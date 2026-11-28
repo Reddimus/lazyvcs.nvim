@@ -31,8 +31,14 @@ local function patch_hunk_keys()
 	return resolve(keymaps.next_hunk, "]v"), resolve(keymaps.prev_hunk, "[v")
 end
 
-local function patch_hunk_hint()
-	local next_key, prev_key = patch_hunk_keys()
+local function patch_hunk_hint(view)
+	local keys = view and view.hunk_keys
+	local next_key, prev_key
+	if keys then
+		next_key, prev_key = keys.next_hunk, keys.prev_hunk
+	else
+		next_key, prev_key = patch_hunk_keys()
+	end
 	if next_key and prev_key then
 		return "  " .. next_key .. "/" .. prev_key .. " hunk"
 	end
@@ -519,7 +525,7 @@ local function fill(view, text, loading, content, is_error)
 	elseif view.text == "" then
 		title = format_winbar(
 			view,
-			"q close  R reload  Y copy  <CR> file" .. patch_hunk_hint(),
+			"q close  R reload  Y copy  <CR> file" .. patch_hunk_hint(view),
 			"PATCH | No changes under "
 		)
 	else
@@ -531,7 +537,7 @@ local function fill(view, text, loading, content, is_error)
 				#info.files,
 				info.added,
 				info.deleted,
-				patch_hunk_hint()
+				patch_hunk_hint(view)
 			)
 		)
 	end
@@ -911,6 +917,7 @@ local function mappings(view)
 		end, "Open patch file")
 	end
 	local next_hunk, prev_hunk = patch_hunk_keys()
+	view.hunk_keys = { next_hunk = next_hunk, prev_hunk = prev_hunk }
 	for _, spec in ipairs({
 		{ key = next_hunk, direction = 1, desc = "Next patch hunk" },
 		{ key = prev_hunk, direction = -1, desc = "Previous patch hunk" },

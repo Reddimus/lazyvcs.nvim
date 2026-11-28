@@ -94,49 +94,68 @@ function M.read_file(task, path, callback)
 			if stat.size > M.max_file_bytes then
 				return callback(nil, "File exceeds the 1 MiB preview limit")
 			end
-			vim.uv.fs_open(path, "r", 0, function(open_err, fd)
-				if not fd then
-					return schedule_read(task, function()
-						if task:is_active() then
-							callback(nil, open_err)
-						end
-					end)
-				end
-				local chunks, total = {}, 0
-				local function finish(data, read_err, kind)
-					pcall(vim.uv.fs_close, fd)
-					schedule_read(task, function()
-						if task:is_active() then
-							callback(data, read_err, kind)
-						end
-					end)
-				end
-				local function read_next(offset)
-					if not task:is_active() then
+			vim.uv.fs_open(
+				path,
+				"r",
+				0,
+				util.safe_callback(function(open_err, fd)
+					if not fd then
+						return schedule_read(task, function()
+							if task:is_active() then
+								callback(nil, open_err)
+							end
+						end)
+					end
+					local chunks, total = {}, 0
+					local function finish(data, read_err, kind)
 						pcall(vim.uv.fs_close, fd)
-						return
+						schedule_read(task, function()
+							if task:is_active() then
+								callback(data, read_err, kind)
+							end
+						end)
 					end
-					local remaining = M.max_file_bytes + 1 - total
-					local ok, request, start_err = pcall(vim.uv.fs_read, fd, remaining, offset, function(read_err, data)
-						if read_err then
-							return finish(nil, read_err)
+					local function read_next(offset)
+						if not task:is_active() then
+							pcall(vim.uv.fs_close, fd)
+							return
 						end
-						if not data or data == "" then
-							return finish(table.concat(chunks), nil, "file")
+						local remaining = M.max_file_bytes + 1 - total
+						local ok, request, start_err = pcall(
+							vim.uv.fs_read,
+							fd,
+							remaining,
+							offset,
+							util.safe_callback(function(read_err, data)
+								local handled, handler_err = pcall(function()
+									if read_err then
+										return finish(nil, read_err)
+									end
+									if not data or data == "" then
+										return finish(table.concat(chunks), nil, "file")
+									end
+									chunks[#chunks + 1] = data
+									total = total + #data
+									if total > M.max_file_bytes then
+										return finish(nil, "File exceeds the 1 MiB preview limit")
+									end
+									read_next(offset + #data)
+								end)
+								if not handled then
+									pcall(vim.uv.fs_close, fd)
+									schedule_read(task, function()
+										error(handler_err, 0)
+									end)
+								end
+							end)
+						)
+						if not ok or not request then
+							finish(nil, ok and start_err or request)
 						end
-						chunks[#chunks + 1] = data
-						total = total + #data
-						if total > M.max_file_bytes then
-							return finish(nil, "File exceeds the 1 MiB preview limit")
-						end
-						read_next(offset + #data)
-					end)
-					if not ok or not request then
-						finish(nil, ok and start_err or request)
 					end
-				end
-				read_next(0)
-			end)
+					read_next(0)
+				end)
+			)
 		end)
 	end)
 end

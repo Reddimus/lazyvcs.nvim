@@ -390,6 +390,47 @@ return function(ctx)
 					end, "comparison.read_file did not finish", 15000)
 					assert(got_bytes == payload and not got_err, tostring(got_err))
 					assert(reads > 20, "expected multi-chunk reads, got " .. tostring(reads))
+
+					local orig_close, orig_notify = uv.fs_close, vim.notify
+					local ok_err, err_msg = xpcall(function()
+						local closed_fds, notices = {}, {}
+						local bad_task = Task.new(function() end)
+						---@diagnostic disable-next-line: duplicate-set-field
+						uv.fs_close = function(open_fd)
+							closed_fds[open_fd] = true
+							---@diagnostic disable-next-line: return-type-mismatch
+							return orig_close(open_fd)
+						end
+						---@diagnostic disable-next-line: duplicate-set-field
+						uv.fs_read = function(_, _, _, cb)
+							vim.schedule(function()
+								---@type any
+								local invalid_chunk = true
+								cb(nil, invalid_chunk)
+							end)
+							return {}
+						end
+						---@diagnostic disable-next-line: duplicate-set-field
+						vim.notify = function(msg, level)
+							notices[#notices + 1] = { msg = msg, level = level }
+						end
+						vim.v.errmsg = ""
+						comparison.read_file(bad_task, path, function()
+							bad_task:finish()
+						end)
+						ctx.wait_for(function()
+							return #notices == 1 and not bad_task:is_active()
+						end, "comparison.read_file error did not notify and kill task", 15000)
+						assert(vim.v.errmsg == "", "fs_read callback error escaped: " .. vim.v.errmsg)
+						assert(
+							notices[1].level == vim.log.levels.ERROR
+								and tostring(notices[1].msg):find("^Comparison read:") ~= nil,
+							vim.inspect(notices)
+						)
+						assert(next(closed_fds) ~= nil, "fs_read callback error leaked open fd")
+					end, debug.traceback)
+					uv.fs_close, vim.notify = orig_close, orig_notify
+					assert(ok_err, err_msg)
 				end, debug.traceback)
 				uv.fs_read = orig_read
 				assert(ok, err)
@@ -615,6 +656,34 @@ return function(ctx)
 						"conflicting hunk keymaps still shown in winbar: " .. protected_winbar
 					)
 					close_patch(protected_buf)
+
+					require("lazyvcs").setup({ keymaps = { next_hunk = "]v", prev_hunk = "[v" } })
+					local active_buf, active_win = open_patch_and_wait()
+					assert(
+						vim.wo[active_win].winbar:find("]v/[v hunk", 1, true) ~= nil,
+						"default hunk hint missing before reload: " .. vim.wo[active_win].winbar
+					)
+					require("lazyvcs").setup({ keymaps = { next_hunk = "]x", prev_hunk = "[x" } })
+					h.write_file(f.file, "one\nchanged\nextra\nthree\n")
+					keys("R")
+					ctx.wait_for(function()
+						return vim.wo[active_win].winbar:find("+2 -1", 1, true) ~= nil
+					end, "patch reload did not finish", 15000)
+					local reloaded_winbar = vim.wo[active_win].winbar
+					assert(
+						reloaded_winbar:find("]v/[v hunk", 1, true) ~= nil,
+						"reload hint drifted from installed mappings: " .. reloaded_winbar
+					)
+					assert(
+						not reloaded_winbar:find("]x/[x", 1, true),
+						"reload hint advertised unmapped keys: " .. reloaded_winbar
+					)
+					assert(
+						vim.fn.maparg("]v", "n", false, true).desc == "Next patch hunk",
+						"existing ]v mapping was not preserved"
+					)
+					assert(vim.tbl_isempty(vim.fn.maparg("]x", "n", false, true)), "]x should not be mapped on reload")
+					close_patch(active_buf)
 				end, debug.traceback)
 
 				for _, buf in ipairs(api.nvim_list_bufs()) do
