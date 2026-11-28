@@ -96,6 +96,10 @@ function M.setup(load_plugin)
 		return false
 	end
 	attached = resession
+	if group then
+		pcall(vim.api.nvim_del_augroup_by_id, group)
+		group = nil
+	end
 	return true
 end
 

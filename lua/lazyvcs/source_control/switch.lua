@@ -1,3 +1,4 @@
+local display = require("lazyvcs.source_control.display")
 local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
 local picker = require("lazyvcs.picker")
@@ -89,9 +90,9 @@ local function snacks_branch_select(items, opts, on_choice)
 				end
 				completed = true
 				active_picker:close()
-				vim.schedule(function()
+				vim.schedule(util.safe_callback(function()
 					on_choice(item and item.item or nil)
-				end)
+				end))
 			end,
 		},
 		on_close = function()
@@ -99,9 +100,9 @@ local function snacks_branch_select(items, opts, on_choice)
 				return
 			end
 			completed = true
-			vim.schedule(function()
+			vim.schedule(util.safe_callback(function()
 				on_choice(nil)
-			end)
+			end))
 		end,
 	})
 end
@@ -461,7 +462,9 @@ function M.collect_async(repo, run_command, on_done, opts)
 						if ref.ref_kind == "local_branch" then
 							locals_by_name[ref.branch_name] = ref
 							if ref.upstream_ref and ref.upstream_ref ~= "" then
-								locals_by_upstream[ref.upstream_ref] = ref
+								if ref.current or not locals_by_upstream[ref.upstream_ref] then
+									locals_by_upstream[ref.upstream_ref] = ref
+								end
 							end
 						end
 					end
@@ -545,6 +548,24 @@ function M.collect_async(repo, run_command, on_done, opts)
 			finish(context)
 		end
 
+		local function is_svn_missing(err)
+			err = tostring(err or "")
+			return err:match("W160013") ~= nil
+				or err:match("E160013") ~= nil
+				or err:match("E200009") ~= nil
+				or err:match("W155010") ~= nil
+				or err:match("non%-existent") ~= nil
+				or err:match("not found") ~= nil
+		end
+		local function svn_list_error(res, err, label)
+			if res and res.stdout_truncated then
+				return "SVN " .. label .. " listing exceeded the output limit"
+			end
+			if not res and err and not is_svn_missing(err) then
+				return err
+			end
+		end
+
 		run({ "svn", "info", "--xml", util.svn_target(root .. "/trunk") }, { kind = "switch" }, function(trunk_info)
 			if trunk_info then
 				local trunk_meta = parse_svn_info_xml(trunk_info.stdout) or {}
@@ -554,36 +575,50 @@ function M.collect_async(repo, run_command, on_done, opts)
 					author = "",
 					date = "",
 				}, layout.target_kind == "trunk")
-			else
-				add_svn_target(items, layout, "trunk", nil, layout.target_kind == "trunk")
 			end
-			run({ "svn", "ls", "--xml", util.svn_target(root .. "/branches") }, { kind = "switch" }, function(branches)
-				if branches then
-					for _, entry in ipairs(parse_svn_list_xml(branches.stdout)) do
-						add_svn_target(
-							items,
-							layout,
-							"branch",
-							entry,
-							layout.target_kind == "branch" and layout.target_name == entry.name
-						)
+			run(
+				{ "svn", "ls", "--xml", util.svn_target(root .. "/branches") },
+				{ kind = "switch" },
+				function(branches, branches_err)
+					local list_err = svn_list_error(branches, branches_err, "branches")
+					if list_err then
+						return finish(nil, list_err)
 					end
-				end
-				run({ "svn", "ls", "--xml", util.svn_target(root .. "/tags") }, { kind = "switch" }, function(tags)
-					if tags then
-						for _, entry in ipairs(parse_svn_list_xml(tags.stdout)) do
+					if branches then
+						for _, entry in ipairs(parse_svn_list_xml(branches.stdout)) do
 							add_svn_target(
 								items,
 								layout,
-								"tag",
+								"branch",
 								entry,
-								layout.target_kind == "tag" and layout.target_name == entry.name
+								layout.target_kind == "branch" and layout.target_name == entry.name
 							)
 						end
 					end
-					finish_sorted()
-				end)
-			end)
+					run(
+						{ "svn", "ls", "--xml", util.svn_target(root .. "/tags") },
+						{ kind = "switch" },
+						function(tags, tags_err)
+							local tags_list_err = svn_list_error(tags, tags_err, "tags")
+							if tags_list_err then
+								return finish(nil, tags_list_err)
+							end
+							if tags then
+								for _, entry in ipairs(parse_svn_list_xml(tags.stdout)) do
+									add_svn_target(
+										items,
+										layout,
+										"tag",
+										entry,
+										layout.target_kind == "tag" and layout.target_name == entry.name
+									)
+								end
+							end
+							finish_sorted()
+						end
+					)
+				end
+			)
 		end)
 	end)
 	return task
@@ -597,7 +632,6 @@ local function group_label(item)
 		tags = "tags",
 		trunk = "trunk",
 		branches = "branches",
-		tags_svn = "tags",
 	}
 	return map[item.group] or item.group or ""
 end
@@ -610,6 +644,12 @@ local function item_description(item)
 		return "Tag at " .. item.short_hash
 	end
 	if item.current then
+		if item.kind == "svn_trunk" then
+			return "Current trunk"
+		end
+		if item.kind == "svn_tag" then
+			return "Current tag"
+		end
 		return "Current branch"
 	end
 	if item.kind == "local_branch" and item.short_hash and item.short_hash ~= "" then
@@ -718,6 +758,9 @@ local function git_checkout(repo, item, context, opts)
 
 		local tail = item.refname:match("^refs/remotes/[^/]+/(.+)$")
 		local function finish(name)
+			if opts.is_stale and opts.is_stale() then
+				return
+			end
 			name = util.trim(name or "")
 			if name == "" then
 				return
@@ -730,7 +773,13 @@ local function git_checkout(repo, item, context, opts)
 		end
 
 		if context.locals_by_name[tail] then
-			return prompt_text(opts, string.format(" Track Remote Branch: %s ", repo.name), " ", tail, finish)
+			return prompt_text(
+				opts,
+				string.format(" Track Remote Branch: %s ", display.label(repo.name or "")),
+				" ",
+				tail,
+				finish
+			)
 		end
 		return finish(tail)
 	end
@@ -739,9 +788,14 @@ local function git_checkout(repo, item, context, opts)
 end
 
 local function git_create_branch(repo, base_ref, context, opts)
-	local title = base_ref and string.format(" New Branch From %s: %s ", base_ref.short, repo.name)
-		or string.format(" New Branch: %s ", repo.name)
+	local repo_label = display.label(repo.name or "")
+	local title = base_ref
+			and string.format(" New Branch From %s: %s ", display.label(base_ref.short or ""), repo_label)
+		or string.format(" New Branch: %s ", repo_label)
 	return prompt_text(opts, title, " ", "", function(name)
+		if opts.is_stale and opts.is_stale() then
+			return
+		end
 		name = util.trim(name or "")
 		if name == "" then
 			return
@@ -794,7 +848,7 @@ local function execute_git(repo, context, choice, opts)
 				},
 				prompt = "Create new branch from " .. repo.name,
 			}, function(ref)
-				if ref then
+				if ref and not (opts.is_stale and opts.is_stale()) then
 					git_create_branch(repo, ref, context, opts)
 				end
 			end)
@@ -809,7 +863,7 @@ local function execute_git(repo, context, choice, opts)
 				},
 				prompt = "Checkout detached in " .. repo.name,
 			}, function(ref)
-				if ref then
+				if ref and not (opts.is_stale and opts.is_stale()) then
 					perform(repo, ref, opts, { "git", "switch", "--detach", "--", ref.refname })
 				end
 			end)
@@ -820,19 +874,39 @@ local function execute_git(repo, context, choice, opts)
 	return git_checkout(repo, choice, context, opts)
 end
 
-local function svn_manual_switch(repo, context, opts)
-	return prompt_text(opts, string.format(" Switch SVN URL: %s ", repo.name), "󰌘 ", context.info.url, function(url)
-		url = util.trim(url or "")
-		if url == "" or url == context.info.url then
-			return
-		end
+local function valid_svn_manual_url(url)
+	return type(url) == "string"
+		and url ~= ""
+		and url:sub(1, 1) ~= "-"
+		and not url:match("[%s%c]")
+		and (url:match("^[A-Za-z][A-Za-z0-9+.-]*://") ~= nil or url:match("^%^/") ~= nil)
+end
 
-		perform(repo, {
-			kind = "svn_url",
-			label = url,
-			target_url = url,
-		}, opts, { "svn", "switch", url, repo.root })
-	end)
+local function svn_manual_switch(repo, context, opts)
+	return prompt_text(
+		opts,
+		string.format(" Switch SVN URL: %s ", display.label(repo.name or "")),
+		"󰌘 ",
+		context.info.url,
+		function(url)
+			if opts.is_stale and opts.is_stale() then
+				return
+			end
+			url = util.trim(url or "")
+			if url == "" or url == context.info.url then
+				return
+			end
+			if not valid_svn_manual_url(url) then
+				return opts.notify("Invalid SVN URL: " .. display.label(url), vim.log.levels.WARN)
+			end
+
+			perform(repo, {
+				kind = "svn_url",
+				label = url,
+				target_url = url,
+			}, opts, { "svn", "switch", "--", url, repo.root })
+		end
+	)
 end
 
 local function execute_svn(repo, context, choice, opts)
@@ -848,7 +922,7 @@ local function execute_svn(repo, context, choice, opts)
 		repo,
 		choice,
 		opts,
-		{ "svn", "switch", "--ignore-ancestry", util.svn_target(choice.target_url), repo.root }
+		{ "svn", "switch", "--ignore-ancestry", "--", util.svn_target(choice.target_url), repo.root }
 	)
 end
 

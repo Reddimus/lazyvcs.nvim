@@ -397,39 +397,36 @@ function M.start(repo, args, opts, guards, on_exit)
 								end
 							)
 						end
+						local action_name = guards.git_stage and "Stage" or "Tracked Discard"
 						if stat and stat.type ~= "file" and stat.type ~= "link" then
 							return reject(
-								"Tracked Discard refuses " .. stat.type .. " obstruction at " .. target.relpath
+								action_name .. " refuses " .. stat.type .. " obstruction at " .. target.relpath
 							)
 						end
 						if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
 							-- libuv reports junctions and file and directory symbolic links as links on Windows.
-							local script = "$item = Get-Item -Force -ErrorAction Stop -LiteralPath $env:LAZYVCS_LINK; "
-								.. "'{0}|{1}' -f $item.LinkType, $item.PSIsContainer"
-							return spawn(
-								{ "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script },
-								function(result)
-									local kind, directory = util.trim(result.stdout):match("^(%a+)|(%a+)$")
-									if kind ~= "SymbolicLink" or (directory ~= "True" and directory ~= "False") then
-										return reject(
-											"Tracked Discard refuses junction or unknown link obstruction at "
-												.. target.relpath
-										)
-									end
-									if directory == "True" and repo.vcs == "svn" then
-										-- Subversion cannot replace a directory link on Windows; revert
-										-- fails and leaves the working copy locked.
-										return reject(
-											"Tracked Discard refuses directory link obstruction at "
-												.. target.relpath
-												.. "; Subversion cannot replace it on Windows"
-										)
-									end
-									check_next()
-								end,
-								nil,
-								{ LAZYVCS_LINK = target.path }
-							)
+							local argv, link_env = util.windows_link_command(target.path)
+							return spawn(argv, function(result)
+								local is_symlink, is_directory = util.parse_windows_symlink(result)
+								if not is_symlink then
+									return reject(
+										action_name
+											.. " refuses junction or unknown link obstruction at "
+											.. target.relpath
+									)
+								end
+								if is_directory and repo.vcs == "svn" then
+									-- Subversion cannot replace a directory link on Windows; revert
+									-- fails and leaves the working copy locked.
+									return reject(
+										action_name
+											.. " refuses directory link obstruction at "
+											.. target.relpath
+											.. "; Subversion cannot replace it on Windows"
+									)
+								end
+								check_next()
+							end, nil, link_env)
 						end
 						check_next()
 					end, target.path, true)
@@ -448,7 +445,11 @@ function M.start(repo, args, opts, guards, on_exit)
 					offset = separator + 1
 					local prefix = target.relpath:sub(1, separator - 1)
 					local function refuse()
-						return reject("Tracked Discard refuses nested repository ancestor at " .. prefix)
+						return reject(
+							(guards.git_stage and "Stage" or "Tracked Discard")
+								.. " refuses nested repository ancestor at "
+								.. prefix
+						)
 					end
 					local function contains_gitlink(result, head)
 						if result.stdout == "" and not result.stdout_truncated then
@@ -466,7 +467,11 @@ function M.start(repo, args, opts, guards, on_exit)
 							end
 						end
 						if not mode then
-							reject("Tracked Discard ancestor check could not complete at " .. prefix)
+							reject(
+								(guards.git_stage and "Stage" or "Tracked Discard")
+									.. " ancestor check could not complete at "
+									.. prefix
+							)
 							return nil
 						end
 						return mode == "160000" and path == prefix

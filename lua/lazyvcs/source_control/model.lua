@@ -346,10 +346,21 @@ function M.discover_async(root, max_depth, on_done, opts)
 					end
 				elseif name == ".git" then
 					frame.kind = "git"
-				elseif name == ".svn" and entry_type == "directory" then
-					frame.kind = frame.kind or "svn"
-				elseif entry_type == "directory" and frame.depth < max_depth then
-					frame.children[#frame.children + 1] = join(frame.root, name)
+				elseif name == ".svn" or frame.depth < max_depth then
+					local kind = entry_type
+					if not kind then
+						local stat = uv.fs_lstat(join(frame.root, name))
+						if stat then
+							kind = stat.type
+						end
+					end
+					if name == ".svn" then
+						if kind == "directory" then
+							frame.kind = frame.kind or "svn"
+						end
+					elseif kind == "directory" and frame.depth < max_depth then
+						frame.children[#frame.children + 1] = join(frame.root, name)
+					end
 				end
 			end
 		end
@@ -881,6 +892,7 @@ build_svn_detail = function(repo, opts, status_stdout, info_stdout)
 	local counts = {
 		local_changes = 0,
 		staged = 0,
+		conflicts = 0,
 		remote = previous.counts and previous.counts.remote or 0,
 	}
 	local remote_count = 0
@@ -916,6 +928,9 @@ build_svn_detail = function(repo, opts, status_stdout, info_stdout)
 					}
 				)
 				counts.local_changes = counts.local_changes + 1
+				if kind == "conflict" then
+					counts.conflicts = counts.conflicts + 1
+				end
 			end
 			if opts.remote_refresh and svn_remote_changed(entry) then
 				local remote_property_only = (entry.repos_item == "normal" or entry.repos_item == "none")
@@ -1312,10 +1327,6 @@ function M.load_repo_summary_async(repo, opts, run_command, on_done)
 				if not status then
 					return on_done(nil, status_err)
 				end
-				local truncated_err = truncated_output_error(status, "Git status")
-				if truncated_err then
-					return on_done(nil, truncated_err)
-				end
 				run_command(
 					{ "git", "remote" },
 					{ kind = "summary", timeout_ms = opts.status_timeout_ms },
@@ -1353,10 +1364,6 @@ function M.load_repo_summary_async(repo, opts, run_command, on_done)
 									end
 									if not refreshed then
 										return on_done(nil, refresh_err)
-									end
-									local refreshed_truncated_err = truncated_output_error(refreshed, "Git status")
-									if refreshed_truncated_err then
-										return on_done(nil, refreshed_truncated_err)
 									end
 									on_done(
 										build_git_summary(
@@ -1403,10 +1410,6 @@ function M.load_repo_summary_async(repo, opts, run_command, on_done)
 			end
 			return on_done(nil, status_err)
 		end
-		local truncated_err = truncated_output_error(status, "SVN status")
-		if truncated_err then
-			return on_done(nil, truncated_err)
-		end
 		run_command(
 			{ "svn", "info", "--xml", util.svn_target(repo.root) },
 			{ kind = "summary", timeout_ms = opts.status_timeout_ms, output_limit_bytes = STATUS_OUTPUT_LIMIT },
@@ -1437,10 +1440,6 @@ function M.load_repo_details_async(repo, opts, run_command, on_done)
 				end
 				if not files then
 					return on_done(nil, files_err)
-				end
-				local truncated_err = truncated_output_error(files, "Git status")
-				if truncated_err then
-					return on_done(nil, truncated_err)
 				end
 				local headers = {}
 				for record in files.stdout:gmatch("([^%z]+)%z") do
@@ -1504,10 +1503,6 @@ function M.load_repo_details_async(repo, opts, run_command, on_done)
 		end
 		if not status then
 			return on_done(nil, status_err)
-		end
-		local truncated_err = truncated_output_error(status, "SVN status")
-		if truncated_err then
-			return on_done(nil, truncated_err)
 		end
 		run_command(
 			{ "svn", "info", "--xml", util.svn_target(repo.root) },
@@ -2109,7 +2104,11 @@ function M.collect(state, opts)
 			type = "message",
 			name = state.lazyvcs_discovering and "Discovering repositories..."
 				or state.lazyvcs_discovery_cancelled and "R: retry discovery (cancelled)"
-				or (complete and clean_hidden > 0 and "H: show " .. clean_hidden .. " clean repositories")
+				or (complete and clean_hidden > 0 and string.format(
+					"H: show %d clean %s",
+					clean_hidden,
+					clean_hidden == 1 and "repository" or "repositories"
+				))
 				or (complete and #repo_specs == 0 and "No repositories found")
 				or (not complete and "Discovery incomplete; press R to retry")
 				or "No repositories selected",

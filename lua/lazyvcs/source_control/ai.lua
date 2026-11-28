@@ -362,7 +362,7 @@ end
 
 local function write_private_attachment(prompt)
 	local path = vim.fn.tempname() .. "-lazyvcs-ai.txt"
-	local fd, err = vim.uv.fs_open(path, "w", 384)
+	local fd, err = vim.uv.fs_open(path, "wx", 384)
 	if not fd then
 		return nil, err
 	end
@@ -370,10 +370,10 @@ local function write_private_attachment(prompt)
 	if written then
 		pcall(vim.uv.fs_fsync, fd)
 	end
-	vim.uv.fs_close(fd)
-	if not written then
+	local closed, close_err = vim.uv.fs_close(fd)
+	if not written or not closed then
 		pcall(vim.uv.fs_unlink, path)
-		return nil, write_err
+		return nil, write_err or close_err
 	end
 	return path
 end

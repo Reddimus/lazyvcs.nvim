@@ -599,6 +599,23 @@ function M.cancel_owner(owner, opts)
 	end, opts.reason)
 end
 
+function M.has_active_repo(root)
+	root = normalize_root(root)
+	for _, job in pairs(running) do
+		if job.root == root then
+			return true
+		end
+	end
+	for _, queue in pairs(queues) do
+		for _, job in ipairs(queue) do
+			if job.root == root then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 function M.history()
 	return vim.deepcopy(history)
 end

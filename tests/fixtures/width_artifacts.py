@@ -13,7 +13,7 @@ for key, name in [("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"),
     os.environ[key] = str(scratch / name)
 os.environ["LAZYVCS_E2E_PLUGIN_ROOT"] = str(root)
 workspace = scratch / "workspace"
-repo = workspace / "team-a/integrated-solutions-rdk-webserver"
+repo = workspace / "team-a/demo-webserver"
 repo.mkdir(parents=True)
 subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
 (repo / "changed.txt").write_text("changed\n")

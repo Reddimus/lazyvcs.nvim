@@ -4,7 +4,7 @@ local runtime = require("lazyvcs.process_runtime")
 local M = {}
 
 local REQUIREMENT =
-	"CopilotChat commit generation requires the main client API (client:ask, client:models, client:get_providers) and plenary.async.run with cancellable plenary.curl Jobs; update CopilotChat.nvim."
+	"CopilotChat commit generation requires a newer CopilotChat.nvim and plenary.nvim with cancellable curl requests."
 
 function M.start(prompt, settings, on_done)
 	local active, settled, timer = true, false, nil
@@ -86,7 +86,7 @@ function M.start(prompt, settings, on_done)
 	end
 	local config = chat.config or {}
 	if type(config.model) ~= "string" or config.model == "" then
-		finish(nil, "CopilotChat commit generation requires a scalar configured model.")
+		finish(nil, "CopilotChat commit generation requires a configured model name.")
 		return handle
 	end
 	local model = config.model

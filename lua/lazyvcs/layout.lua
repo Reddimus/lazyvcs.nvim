@@ -191,19 +191,47 @@ end
 -- close_buffer saves wininfo before BufWinLeave. Clean inherited records on entry,
 -- before a transfer can capture them as the next session's original options.
 function M.remember_departed(session)
-	if not util.buf_is_valid(session.editable_bufnr) then
-		return
+	if not util.buf_is_valid(session.editable_bufnr) or not util.win_is_valid(session.editable_win) then
+		return nil
 	end
-	departed_buffers[session.editable_bufnr] = {
+	local windows = departed_buffers[session.editable_bufnr]
+	if not windows then
+		windows = {}
+		departed_buffers[session.editable_bufnr] = windows
+	end
+	local record = {
 		options = session.editable_window_options,
 		applied = session.editable_applied_options,
 		winbar = session.editable_prev_winbar,
 		label = session.editable_label,
 	}
+	windows[session.editable_win] = record
+	return record
 end
 
-function M.forget_departed(bufnr)
-	departed_buffers[bufnr] = nil
+function M.forget_departed(bufnr, win)
+	if not bufnr then
+		if win then
+			for buf, windows in pairs(departed_buffers) do
+				windows[win] = nil
+				if not next(windows) then
+					departed_buffers[buf] = nil
+				end
+			end
+		end
+		return
+	end
+	if win then
+		local windows = departed_buffers[bufnr]
+		if windows then
+			windows[win] = nil
+			if not next(windows) then
+				departed_buffers[bufnr] = nil
+			end
+		end
+	else
+		departed_buffers[bufnr] = nil
+	end
 end
 
 local function undo_applied(win, record, bindings_only)
@@ -241,7 +269,16 @@ function M.cleanup_buffer(bufnr, win)
 	then
 		return
 	end
-	undo_applied(win, departed_buffers[bufnr])
+	local windows = departed_buffers[bufnr]
+	local record = windows and windows[win]
+	if not record then
+		return
+	end
+	windows[win] = nil
+	if not next(windows) then
+		departed_buffers[bufnr] = nil
+	end
+	undo_applied(win, record)
 end
 
 ---Reset diff mode in one owned window without touching unrelated diff groups.
@@ -293,7 +330,7 @@ function M.release_buffer_diff(session, bufnr)
 	if owner and owner ~= session then
 		return
 	end
-	-- A pre-existing user diff window may still keep E in this tab's diff set.
+	-- A pre-existing user diff window may still keep the editable buffer in this tab's diff set.
 	for _, win in ipairs(vim.api.nvim_tabpage_list_wins(session.tabpage)) do
 		if
 			win ~= session.editable_win
@@ -612,10 +649,10 @@ function M.rebind(old, replacement)
 	}) do
 		replacement[key] = old[key]
 	end
-	-- The target is now displayed in EW. Its FileType/window settings belong to
+	-- The target is now displayed in the editable window. Its FileType/window settings belong to
 	-- this session; restoring the previous buffer's snapshot would overwrite them.
 	util.diff_off(replacement.editable_win)
-	M.forget_departed(replacement.editable_bufnr)
+	M.forget_departed(replacement.editable_bufnr, replacement.editable_win)
 	replacement.editable_window_options = capture_window_options(replacement.editable_win)
 	replacement.editable_prev_winbar = util.get_win_option(replacement.editable_win, "winbar")
 	replacement.editable_had_diff = util.get_win_option(replacement.editable_win, "diff")
@@ -674,7 +711,7 @@ function M.open(session)
 			session.preexisting_diff_windows[win] = true
 		end
 	end
-	M.forget_departed(session.editable_bufnr)
+	M.forget_departed(session.editable_bufnr, editable_win)
 	session.editable_had_diff = vim.wo[editable_win].diff
 	session.editable_window_options = capture_window_options(editable_win)
 
@@ -902,8 +939,8 @@ function M.close(session, opts)
 			restore_window_options(session.editable_win, session.editable_window_options, true)
 			editable_restored = true
 		else
-			M.remember_departed(session)
-			undo_applied(session.editable_win, departed_buffers[session.editable_bufnr], true)
+			local record = M.remember_departed(session)
+			undo_applied(session.editable_win, record, true)
 		end
 	end
 

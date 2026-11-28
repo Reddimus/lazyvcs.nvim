@@ -107,7 +107,7 @@ function M.setup()
 							vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, resource.lines)
 						end)
 					end
-					return util.notify("This comparison is closed; the snapshot is unchanged", vim.log.levels.INFO)
+					return util.notify("This comparison is closed; the snapshot is read-only", vim.log.levels.INFO)
 				end
 				protected_write(args.buf, function()
 					vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, { "Snapshot no longer available" })
@@ -220,7 +220,6 @@ local function discard(s, pair)
 				vim.api.nvim_buf_delete(buf, { force = true })
 			end
 		end
-		s.keymaps[buf] = nil
 	end
 end
 
@@ -341,7 +340,6 @@ function M.store(s, item, result)
 			resources[side[2]] = resource
 			resource.path = s.root .. "/" .. side[3]
 			source_context(side[2], resource)
-			s.keymaps[side[2]] = s.pane_mappings
 		end
 	end
 	pair.profile_key = result.profile_key

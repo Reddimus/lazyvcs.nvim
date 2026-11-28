@@ -187,18 +187,43 @@ local function uses_git_work_tree(environment, cwd)
 	return relative ~= nil and not inside_nested_repository(root, relative), git_work_tree_cache.directory, root
 end
 
+local function apply_c_messages_locale(opts, extra)
+	-- Snapshot via libuv because commands can start in fast-event callbacks.
+	local environment =
+		vim.tbl_extend("force", opts.clear_env and {} or vim.uv.os_environ(), extra or {}, opts.env or {})
+	-- Preserve the effective character locale for hooks and filters, but keep
+	-- diagnostics stable for messages parsed by the Git and SVN backends.
+	local all = environment.LC_ALL
+	environment.LC_ALL = nil
+	if all and all ~= "" then
+		for _, category in ipairs({
+			"CTYPE",
+			"NUMERIC",
+			"TIME",
+			"COLLATE",
+			"MONETARY",
+			"PAPER",
+			"NAME",
+			"ADDRESS",
+			"TELEPHONE",
+			"MEASUREMENT",
+			"IDENTIFICATION",
+		}) do
+			environment["LC_" .. category] = all
+		end
+	end
+	environment.LC_MESSAGES = "C"
+	opts.clear_env = true
+	opts.env = environment
+	return environment
+end
+
 local function command_options(args, opts)
 	opts = vim.tbl_extend("force", {}, opts or {})
 	if args[1] == "git" then
 		-- Preserve a dotfiles repository only within its explicit work tree and
-		-- outside nested repositories. Snapshot via libuv because commands can
-		-- start in fast-event callbacks.
-		local environment = vim.tbl_extend(
-			"force",
-			opts.clear_env and {} or vim.uv.os_environ(),
-			{ GIT_TERMINAL_PROMPT = "0", GIT_OPTIONAL_LOCKS = "0" },
-			opts.env or {}
-		)
+		-- outside nested repositories.
+		local environment = apply_c_messages_locale(opts, { GIT_TERMINAL_PROMPT = "0", GIT_OPTIONAL_LOCKS = "0" })
 		local keep_work_tree, git_dir, work_tree = uses_git_work_tree(environment, opts.cwd)
 		local selectors = {
 			GIT_LITERAL_PATHSPECS = true,
@@ -226,30 +251,6 @@ local function command_options(args, opts)
 				environment[key] = work_tree
 			end
 		end
-		opts.clear_env = true
-		-- Preserve the effective character locale for hooks and filters, but keep
-		-- diagnostics stable for the few Git errors parsed by the backend.
-		local all = environment.LC_ALL
-		environment.LC_ALL = nil
-		if all and all ~= "" then
-			for _, category in ipairs({
-				"CTYPE",
-				"NUMERIC",
-				"TIME",
-				"COLLATE",
-				"MONETARY",
-				"PAPER",
-				"NAME",
-				"ADDRESS",
-				"TELEPHONE",
-				"MEASUREMENT",
-				"IDENTIFICATION",
-			}) do
-				environment["LC_" .. category] = all
-			end
-		end
-		environment.LC_MESSAGES = "C"
-		opts.env = environment
 		-- Git's global literal flag exports GIT_LITERAL_PATHSPECS to hooks.
 		-- Use pathspec magic only for commands that accept pathspecs. Other
 		-- commands (blame/check-attr/hash-object) already accept literal paths.
@@ -301,9 +302,11 @@ local function command_options(args, opts)
 			end
 			args = rewritten
 		end
-	end
-	if args[1] == "svn" and not vim.tbl_contains(args, "--non-interactive") then
-		args = vim.list_extend({ "svn", "--non-interactive" }, vim.list_slice(args, 2))
+	elseif args[1] == "svn" then
+		apply_c_messages_locale(opts)
+		if not vim.tbl_contains(args, "--non-interactive") then
+			args = vim.list_extend({ "svn", "--non-interactive" }, vim.list_slice(args, 2))
+		end
 	end
 	return opts, args
 end
@@ -331,7 +334,10 @@ function M.show_text(title, lines)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 	vim.bo[buf].modifiable, vim.bo[buf].readonly = false, true
 	M.set_win_option(win, "winbar", title:gsub("%%", "%%%%"))
-	require("lazyvcs.compat").keymap_set("n", "q", "<Cmd>close<CR>", { buffer = buf, silent = true })
+	local compat = require("lazyvcs.compat")
+	for _, key in ipairs({ "q", "<Esc>" }) do
+		compat.keymap_set("n", key, "<Cmd>close<CR>", { buffer = buf, silent = true, nowait = true })
+	end
 	return buf
 end
 
@@ -671,8 +677,8 @@ function M.system_start(args, opts, on_exit)
 	-- cannot find descendants of an exited parent with taskkill, so an inherited
 	-- pipe must not keep a cancelled command's worker forever. After the grace
 	-- period, discard those pipes only once the direct process has really exited.
-	-- Both supported Neovim versions keep these handles in SystemObj._state;
-	-- there is no public method for closing its output pipes.
+	-- Neovim keeps these handles in SystemObj._state; there is no public
+	-- method for closing its output pipes.
 	reap_retained_pipes = function()
 		if done or reap_timer or not process or not process.is_closing then
 			return
@@ -878,7 +884,9 @@ function M.system_start(args, opts, on_exit)
 		}
 		if process then
 			signal_scope(signal or 15)
-			if signal ~= 9 then
+			if signal == 9 then
+				reap_retained_pipes()
+			else
 				schedule_kill()
 			end
 		end
@@ -996,17 +1004,21 @@ function M.system_start(args, opts, on_exit)
 			if windows and mutation and not runtime.is_shutting_down() then
 				hint_pending = true
 				local command = { "git", "rev-parse", "--path-format=absolute", "--git-path", "index.lock" }
-				M.system_start(command, { cwd = opts.cwd, timeout_ms = 2000 }, function(location)
-					local path = location and M.trim(location.stdout)
-					if path and path ~= "" and vim.uv.fs_lstat(path) then
-						local hint = "; Git lock remains at "
-							.. path
-							.. ". After all Git processes stop, remove this lock before retrying."
-						forced_result.err = forced_result.err .. hint
-						forced_result.raw.stderr = forced_result.err
+				M.system_start(
+					command,
+					{ cwd = opts.cwd, timeout_ms = 2000, on_exit_during_shutdown = true },
+					function(location)
+						local path = location and M.trim(location.stdout)
+						if path and path ~= "" and vim.uv.fs_lstat(path) then
+							local hint = "; Git lock remains at "
+								.. path
+								.. ". After all Git processes stop, remove this lock before retrying."
+							forced_result.err = forced_result.err .. hint
+							forced_result.raw.stderr = forced_result.err
+						end
+						complete(forced_result.result, forced_result.err, forced_result.raw)
 					end
-					complete(forced_result.result, forced_result.err, forced_result.raw)
-				end)
+				)
 				return
 			end
 			complete(forced_result.result, forced_result.err, forced_result.raw)
@@ -1279,14 +1291,7 @@ function M.canonical_entry_path(path, strict)
 		-- ENOENT can mean a missing directory or a dangling symlink. Only the
 		-- former has a knowable entry identity beneath an existing ancestor.
 		local component = vim.fs.basename(parent)
-		if
-			code ~= "ENOENT"
-			or vim.uv.fs_lstat(parent)
-			or component == "."
-			or component == ".."
-			or suffix[1] == "."
-			or suffix[1] == ".."
-		then
+		if code ~= "ENOENT" or vim.uv.fs_lstat(parent) or component == "." or component == ".." then
 			if strict then
 				return nil, "Cannot resolve repository entry parent: " .. tostring(err):gsub("[%c]", " ")
 			end
@@ -1506,6 +1511,34 @@ function M.truncate_display(text, max_width)
 		return fit(max_width)
 	end
 	return fit(max_width - 3) .. "..."
+end
+
+---Build a PowerShell command that inspects whether a Windows link is a symlink.
+---@param path string
+---@return string[] argv, table<string, string> env
+function M.windows_link_command(path)
+	return {
+		"powershell.exe",
+		"-NoProfile",
+		"-NonInteractive",
+		"-Command",
+		"$item = Get-Item -Force -ErrorAction Stop -LiteralPath $env:LAZYVCS_LINK; "
+			.. "'{0}|{1}' -f $item.LinkType, $item.PSIsContainer",
+	}, { LAZYVCS_LINK = path }
+end
+
+---Parse stdout from `M.windows_link_command`.
+---@param result table|nil
+---@return boolean is_symlink, boolean? is_directory
+function M.parse_windows_symlink(result)
+	if not result or result.stdout_truncated or result.stderr_truncated then
+		return false, nil
+	end
+	local directory = M.trim(result.stdout):match("^SymbolicLink|(%a+)$")
+	if directory ~= "True" and directory ~= "False" then
+		return false, nil
+	end
+	return true, directory == "True"
 end
 
 return M

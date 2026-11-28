@@ -40,7 +40,7 @@ local function save_cache()
 	local ok, err = json_file.write(state_path(), cache)
 	if not ok and not warned then
 		warned = true
-		require("lazyvcs.util").notify("Could not persist LazyVCS state: " .. tostring(err), vim.log.levels.WARN)
+		util.notify("Could not persist LazyVCS state: " .. tostring(err), vim.log.levels.WARN)
 	end
 end
 

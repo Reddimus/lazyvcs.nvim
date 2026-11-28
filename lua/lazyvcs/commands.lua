@@ -17,19 +17,33 @@ local function sidebar()
 	return require("lazyvcs")
 end
 
--- Paths typed into :LazyVCS sidebar expand ~ and environment variables.
--- Filesystem data and Lua API paths use util.normalize_literal_path instead.
+-- Paths passed to `:LazyVCS sidebar` or `:LazyVCS patch` expand `~` and
+-- environment variables. Filesystem data and Lua API paths use
+-- `util.normalize_literal_path` instead.
 local function path_arg(args, expand)
 	local path = args[1]
 	return (path and path ~= "") and (expand and require("lazyvcs.util").expand_user_path(path) or path) or nil
 end
 
-local function show_profile(args)
-	local jobs = require("lazyvcs.source_control.jobs")
-	if args[1] == "clear" then
-		jobs.clear_history()
-		return require("lazyvcs.util").notify("Cleared source-control job history")
+local function clear_profile(args)
+	if #args > 0 then
+		return require("lazyvcs.util").notify(
+			"Unknown argument for 'profile clear': " .. table.concat(args, " "),
+			vim.log.levels.ERROR
+		)
 	end
+	require("lazyvcs.source_control.jobs").clear_history()
+	return require("lazyvcs.util").notify("Cleared source-control job history")
+end
+
+local function show_profile(args)
+	if #args > 0 then
+		return require("lazyvcs.util").notify(
+			"Unknown argument for 'profile show': " .. table.concat(args, " "),
+			vim.log.levels.ERROR
+		)
+	end
+	local jobs = require("lazyvcs.source_control.jobs")
 
 	local lines = {}
 	for _, item in ipairs(jobs.history()) do
@@ -232,11 +246,7 @@ local spec = {
 		default = "show",
 		verbs = {
 			show = { run = show_profile },
-			clear = {
-				run = function()
-					show_profile({ "clear" })
-				end,
-			},
+			clear = { run = clear_profile },
 		},
 	},
 	files = {
@@ -321,8 +331,8 @@ local function dispatch(opts)
 
 	local action = entry.verbs[verb]
 	if not action then
-		-- A path-taking group (`:LazyVCS sidebar ~/code`) should treat an unknown
-		-- first token as the argument to its default verb rather than an error.
+		-- A path-taking group (`:LazyVCS sidebar ~/code`) treats an unrecognized
+		-- first argument as a path for `open` rather than rejecting it.
 		local default = entry.verbs[entry.default]
 		if
 			default.complete == "dir"
@@ -369,6 +379,33 @@ local ex_modifiers = {
 	hide = true,
 	sandbox = true,
 }
+
+local function split_command_tokens(text)
+	local tokens, current, escaped = {}, {}, false
+	local function flush()
+		if #current > 0 then
+			tokens[#tokens + 1] = table.concat(current)
+			current = {}
+		end
+	end
+	for index = 1, #text do
+		local char = text:sub(index, index)
+		if escaped then
+			current[#current + 1] = char
+			escaped = false
+		elseif char == "\\" then
+			current[#current + 1] = char
+			escaped = true
+		elseif char:match("%s") then
+			flush()
+		else
+			current[#current + 1] = char
+		end
+	end
+	local completing_new = not escaped and #current == 0 and #text > 0 and text:sub(-1):match("%s") ~= nil
+	flush()
+	return tokens, completing_new
+end
 
 local function complete(arg_lead, cmd_line, cursor_pos)
 	cursor_pos = cursor_pos or #cmd_line
@@ -421,9 +458,8 @@ local function complete(arg_lead, cmd_line, cursor_pos)
 		end
 	end
 	cmd_line = command_end and cmd_line:sub(command_end + 1) or ""
-	local typed = vim.split(vim.trim(cmd_line), "%s+", { trimempty = true })
-	-- A trailing space means the user is starting a new token.
-	local completing_new = cmd_line:sub(-1) == " "
+	-- Keep escaped spaces (`\ `) inside one token while preserving trailing unescaped whitespace.
+	local typed, completing_new = split_command_tokens(cmd_line)
 	local depth = #typed + (completing_new and 1 or 0)
 
 	local function matching(candidates)
@@ -438,7 +474,7 @@ local function complete(arg_lead, cmd_line, cursor_pos)
 
 	local entry = spec[typed[1]]
 	if entry and entry.complete == "dir" then
-		return require("lazyvcs.command_path").complete(arg_lead)
+		return depth == 2 and require("lazyvcs.command_path").complete(arg_lead) or {}
 	end
 	if not entry or not entry.verbs then
 		return {}
@@ -453,10 +489,12 @@ local function complete(arg_lead, cmd_line, cursor_pos)
 		return candidates
 	end
 
-	-- Third token: only directory-taking verbs accept an argument.
-	local action = entry.verbs[typed[2]] or entry.verbs[entry.default]
-	if action and action.complete == "dir" then
-		return require("lazyvcs.command_path").complete(arg_lead)
+	-- Third token: only directory-taking verbs accept one path argument.
+	if depth == 3 then
+		local action = entry.verbs[typed[2]]
+		if action and action.complete == "dir" then
+			return require("lazyvcs.command_path").complete(arg_lead)
+		end
 	end
 	return {}
 end

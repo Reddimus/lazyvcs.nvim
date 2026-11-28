@@ -11,9 +11,8 @@ local defaults = {
 		-- sets 'cursorbind'; lazyvcs re-asserts it so a later ftplugin or
 		-- colorscheme cannot silently unbind the pair.
 		cursor_sync = true,
-		-- "auto" pads wrapped lines with virtual rows. It aligns stationary panes, but native
-		-- scrollbind cannot see that padding. "off" keeps native binding and enables
-		-- smoothscroll.
+		-- "auto" pads wrapped lines with virtual rows to align stationary panes. "off"
+		-- keeps native scrollbind.
 		align_wrapped = "off",
 	},
 	use_gitsigns = true,
@@ -254,29 +253,29 @@ local function normalize(opts)
 	end
 
 	for name, value in pairs({
-		debounce_ms = opts.debounce_ms,
-		width = opts.base_window.width,
-		signs_debounce_ms = opts.signs.debounce_ms,
-		signs_sign_priority = opts.signs.sign_priority,
-		signs_max_file_bytes = opts.signs.max_file_bytes,
-		blame_delay_ms = opts.blame.delay_ms,
-		blame_loading_delay_ms = opts.blame.loading_delay_ms,
-		blame_max_width = opts.blame.max_width,
-		blame_split_min_width = opts.blame.split_min_width,
-		blame_split_max_width = opts.blame.split_max_width,
-		scan_depth = opts.source_control.scan_depth,
-		source_control_width = opts.source_control.width,
-		auto_expand_max_width_ratio = opts.source_control.auto_expand_max_width_ratio,
-		remote_refresh_interval_ms = opts.source_control.remote_refresh_interval_ms,
-		commit_timeout_ms = opts.ai.commit_message.timeout_ms,
-		commit_max_context_chars = opts.ai.commit_message.max_context_chars,
-		git_workers = opts.source_control.background.git_workers,
-		svn_workers = opts.source_control.background.svn_workers,
-		status_timeout_ms = opts.source_control.background.status_timeout_ms,
-		remote_timeout_ms = opts.source_control.background.remote_timeout_ms,
-		switch_timeout_ms = opts.source_control.background.switch_timeout_ms,
-		mutation_timeout_ms = opts.source_control.background.mutation_timeout_ms,
-		history_limit = opts.source_control.background.history_limit,
+		["debounce_ms"] = opts.debounce_ms,
+		["base_window.width"] = opts.base_window.width,
+		["signs.debounce_ms"] = opts.signs.debounce_ms,
+		["signs.sign_priority"] = opts.signs.sign_priority,
+		["signs.max_file_bytes"] = opts.signs.max_file_bytes,
+		["blame.delay_ms"] = opts.blame.delay_ms,
+		["blame.loading_delay_ms"] = opts.blame.loading_delay_ms,
+		["blame.max_width"] = opts.blame.max_width,
+		["blame.split_min_width"] = opts.blame.split_min_width,
+		["blame.split_max_width"] = opts.blame.split_max_width,
+		["source_control.scan_depth"] = opts.source_control.scan_depth,
+		["source_control.width"] = opts.source_control.width,
+		["source_control.auto_expand_max_width_ratio"] = opts.source_control.auto_expand_max_width_ratio,
+		["source_control.remote_refresh_interval_ms"] = opts.source_control.remote_refresh_interval_ms,
+		["ai.commit_message.timeout_ms"] = opts.ai.commit_message.timeout_ms,
+		["ai.commit_message.max_context_chars"] = opts.ai.commit_message.max_context_chars,
+		["source_control.background.git_workers"] = opts.source_control.background.git_workers,
+		["source_control.background.svn_workers"] = opts.source_control.background.svn_workers,
+		["source_control.background.status_timeout_ms"] = opts.source_control.background.status_timeout_ms,
+		["source_control.background.remote_timeout_ms"] = opts.source_control.background.remote_timeout_ms,
+		["source_control.background.switch_timeout_ms"] = opts.source_control.background.switch_timeout_ms,
+		["source_control.background.mutation_timeout_ms"] = opts.source_control.background.mutation_timeout_ms,
+		["source_control.background.history_limit"] = opts.source_control.background.history_limit,
 	}) do
 		finite_number(name, value)
 	end
@@ -427,8 +426,12 @@ end
 function M.setup(opts)
 	warn_unknown_options(opts, defaults, "")
 	local merged = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
-	if opts and opts.ai and opts.ai.commit_message and opts.ai.commit_message.provider_order then
-		merged.ai.commit_message.provider_order = vim.deepcopy(opts.ai.commit_message.provider_order)
+	local commit_message = type(opts) == "table"
+		and type(opts.ai) == "table"
+		and type(opts.ai.commit_message) == "table"
+		and opts.ai.commit_message
+	if commit_message and commit_message.provider_order ~= nil then
+		merged.ai.commit_message.provider_order = vim.deepcopy(commit_message.provider_order)
 	end
 	options = normalize(merged)
 	return options

@@ -120,14 +120,17 @@ return function(ctx)
 		setup()
 		local win = window()
 		local global, width = vim.go.fillchars, vim.o.ambiwidth
-		vim.go.fillchars = "eob:~"
-		vim.o.ambiwidth = "double"
-		guard.apply(win, "editor", "new")
-		assert(raw(win) == "eob:~,diff:/", raw(win))
-		guard.release(win)
-		assert(raw(win) == "")
+		local ok, err = xpcall(function()
+			vim.go.fillchars = "eob:~"
+			vim.o.ambiwidth = "double"
+			guard.apply(win, "editor", "new")
+			assert(raw(win) == "eob:~,diff:/", raw(win))
+			guard.release(win)
+			assert(raw(win) == "")
+		end, debug.traceback)
 		vim.o.ambiwidth, vim.go.fillchars = width, global
 		vim.cmd.tabclose()
+		assert(ok, err)
 	end)
 	add("core_diff_style_config_and_directional_colors", function()
 		for _, filler in ipairs({ false, 12, "", "ab", "界", "\n" }) do

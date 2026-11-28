@@ -71,7 +71,9 @@ return function()
 			vim.fn.executable = function()
 				return 0
 			end
-			local ok, result = pcall(require("lazyvcs.integrations.optional").status)
+			local ok, result = xpcall(function()
+				return require("lazyvcs.integrations.optional").status()
+			end, debug.traceback)
 			vim.fn.executable = old
 			package.preload.copilot = original
 			assert(ok, result)

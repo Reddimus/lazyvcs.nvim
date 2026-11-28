@@ -24,9 +24,7 @@ return function(ctx)
 				if vim.fn.executable("python3") == 0 or vim.fn.has("win32") == 1 then
 					error({ lazyvcs_skip = "POSIX Python terminal driver" }, 0)
 				end
-				if vim.fn.executable("svn") ~= 1 or vim.fn.executable("svnadmin") ~= 1 then
-					error({ lazyvcs_skip = "terminal driver requires SVN tools" }, 0)
-				end
+				h.require_svn("terminal driver requires SVN tools")
 				local available = vim.system({ "python3", "-c", "import pexpect" }):wait()
 				if available.code ~= 0 then
 					error({ lazyvcs_skip = "pexpect unavailable" }, 0)
@@ -151,7 +149,8 @@ return function(ctx)
 		{
 			"test_svn_literal_path_fixture_skips_missing_tools",
 			function()
-				local executable, exec = vim.fn.executable, h.exec
+				local executable, exec, require_svn = vim.fn.executable, h.exec, vim.env.LAZYVCS_REQUIRE_SVN
+				vim.env.LAZYVCS_REQUIRE_SVN = nil
 				---@diagnostic disable-next-line: duplicate-set-field
 				vim.fn.executable = function(name)
 					return (name == "svn" or name == "svnadmin") and 0 or executable(name)
@@ -183,7 +182,7 @@ return function(ctx)
 					end
 					assert(checked == 2, "literal-path fixture cases were not found")
 				end)
-				vim.fn.executable, h.exec = executable, exec
+				vim.fn.executable, h.exec, vim.env.LAZYVCS_REQUIRE_SVN = executable, exec, require_svn
 				assert(ok, err)
 			end,
 		},

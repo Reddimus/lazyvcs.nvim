@@ -36,7 +36,8 @@ function M.ensure_wrapped()
 		return false
 	end
 
-	original_is_ignored_win = aerial_util.is_ignored_win
+	local previous = aerial_util.is_ignored_win
+	original_is_ignored_win = previous
 	wrapper = function(winid)
 		if not winid or winid == 0 then
 			winid = vim.api.nvim_get_current_win()
@@ -44,7 +45,7 @@ function M.ensure_wrapped()
 		if suspended_wins[winid] then
 			return true, "lazyvcs suspended Aerial for diff transfer"
 		end
-		return original_is_ignored_win(winid)
+		return previous(winid)
 	end
 	aerial_util.is_ignored_win = wrapper
 	wrapped = true

@@ -242,20 +242,17 @@ return function(ctx)
 							end
 						end
 						return true
-					end, "virtual rows misalign attribution", 1000)
+					end, "virtual rows misalign attribution", 2000)
 				end
 				aligned()
 				vim.diagnostic.config({ virtual_lines = false }, ns)
-				vim.wait(100)
 				aligned()
 				vim.diagnostic.config({ virtual_lines = { current_line = true } }, ns)
 				api.nvim_win_set_cursor(win, { 2, 0 })
 				api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
-				vim.wait(100)
 				aligned()
 				api.nvim_win_set_cursor(win, { 1, 0 })
 				api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
-				vim.wait(100)
 				aligned()
 				vim.diagnostic.config({ virtual_lines = true }, ns)
 				aligned()

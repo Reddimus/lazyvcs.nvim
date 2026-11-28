@@ -4,7 +4,7 @@ local M = {}
 local windows, pool = {}, {}
 local group
 local hidden = "LazyVcsSemanticHidden"
-local writing = false
+local writing = 0
 local filler_writes = 0
 local max_overlay_bytes = 256 * 1024
 local filler_slots = {}
@@ -252,9 +252,9 @@ user_mappings = function(value)
 end
 
 write_mapping = function(win, value)
-	writing = true
+	writing = writing + 1
 	local ok, err = pcall(util.set_win_option, win, "winhighlight", value)
-	writing = false
+	writing = math.max(0, writing - 1)
 	if not ok then
 		error(err)
 	end
@@ -960,10 +960,7 @@ local function listen()
 				local ok, err = pcall(M.refresh, win)
 				if not ok then
 					M.release(win)
-					require("lazyvcs.util").notify(
-						"Diff highlighting: " .. tostring(err):gsub("%s+", " "),
-						vim.log.levels.WARN
-					)
+					util.notify("Diff highlighting: " .. tostring(err):gsub("%s+", " "), vim.log.levels.WARN)
 				end
 			end
 		end))
@@ -972,15 +969,15 @@ local function listen()
 		group = group,
 		pattern = "winhighlight",
 		callback = protected(function()
-			if writing then
+			if writing > 0 then
 				return
 			end
 			local global = api.nvim_get_option_value("winhighlight", { scope = "global" })
 			local clean = user_mappings(global)
 			if clean ~= global then
-				writing = true
+				writing = writing + 1
 				local ok, err = pcall(api.nvim_set_option_value, "winhighlight", clean, { scope = "global" })
-				writing = false
+				writing = math.max(0, writing - 1)
 				if not ok then
 					error(err)
 				end
@@ -1059,26 +1056,26 @@ local function listen()
 	api.nvim_create_autocmd({ "ColorScheme", "FileType", "LspAttach", "BufWinEnter" }, {
 		group = group,
 		callback = protected(function(event)
+			if event.event == "BufWinEnter" then
+				local release = {}
+				for win, state in pairs(windows) do
+					if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) ~= state.buf then
+						release[#release + 1] = win
+					end
+				end
+				for _, win in ipairs(release) do
+					M.release(win)
+				end
+			end
 			for win, state in pairs(windows) do
 				if
 					event.event == "ColorScheme"
 					or (api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == event.buf)
 				then
 					invalidate(state)
-				end
-				if
-					event.event == "BufWinEnter"
-					and api.nvim_win_is_valid(win)
-					and api.nvim_win_get_buf(win) ~= state.buf
-				then
-					M.release(win)
-				end
-				if
-					owned(win, state)
-					and (event.event == "ColorScheme" or api.nvim_win_get_buf(win) == event.buf)
-					and not state.pending
-				then
-					schedule(win, state)
+					if owned(win, state) and not state.pending then
+						schedule(win, state)
+					end
 				end
 			end
 		end),

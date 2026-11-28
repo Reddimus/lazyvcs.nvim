@@ -20,8 +20,9 @@ local function exec(args, cwd)
 end
 
 local root = vim.fn.tempname()
+workspaces[#workspaces + 1] = root
 local repos = {
-  root .. "/team-a/integrated-solutions-rdk-webserver",
+  root .. "/team-a/demo-webserver",
   root .. "/team-b/libadn",
 }
 for _, repo in ipairs(repos) do
@@ -72,7 +73,21 @@ end
 
 T["native sidebar"] = MiniTest.new_set({
 	hooks = {
-		pre_case = child_setup,
+		pre_case = function()
+			child_setup()
+			child.lua("workspaces = {}")
+		end,
+		post_case = function()
+			pcall(
+				child.lua,
+				[[
+for _, dir in ipairs(workspaces or {}) do
+  vim.fn.delete(dir, "rf")
+end
+workspaces = {}
+]]
+			)
+		end,
 		post_once = function()
 			child.stop()
 		end,
@@ -87,7 +102,7 @@ T["native sidebar"]["opens with command"] = function()
 	eq(type(state.winid), "number")
 	eq(state.width, 24)
 	assert(state.text:match("Repositories %(2%)"), state.text)
-	assert(state.text:match("integrated"), state.text)
+	assert(state.text:match("demo%-webserver"), state.text)
 end
 
 T["native sidebar"]["opens from leader mapping"] = function()
@@ -103,6 +118,7 @@ end
 T["native sidebar"]["e toggles auto width and preserves cursor"] = function()
 	local workspace = make_workspace()
 	child.cmd("LazyVCS sidebar open " .. vim.fn.fnameescape(workspace))
+	wait_for_discovery()
 	child.lua([[
 local state = require("lazyvcs.source_control.native")._state()
 vim.api.nvim_win_set_width(state.winid, 24)
@@ -111,12 +127,24 @@ vim.api.nvim_win_set_cursor(state.winid, { 1, 0 })
 ]])
 
 	child.type_keys("e")
+	child.lua([[
+assert(vim.wait(5000, function()
+  local s = require("lazyvcs.source_control.native")._state()
+  return s and vim.api.nvim_win_is_valid(s.winid) and vim.api.nvim_win_get_width(s.winid) > 24
+end, 10), "expected auto-fit to expand the sidebar")
+]])
 	local expanded = sidebar_state()
 	eq(expanded.cursor, { 1, 0 })
 	assert(expanded.width > 24, "expected auto-fit to expand the sidebar")
 	assert(expanded.width <= 60, "expected auto-fit to respect the 50% width cap")
 
 	child.type_keys("e")
+	child.lua([[
+assert(vim.wait(5000, function()
+  local s = require("lazyvcs.source_control.native")._state()
+  return s and vim.api.nvim_win_is_valid(s.winid) and vim.api.nvim_win_get_width(s.winid) == 24
+end, 10), "expected e to restore sidebar width")
+]])
 	local restored = sidebar_state()
 	eq(restored.width, 24)
 	eq(restored.cursor, { 1, 0 })

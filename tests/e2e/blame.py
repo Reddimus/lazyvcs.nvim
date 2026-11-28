@@ -153,8 +153,15 @@ with (artifacts / "blame-terminal.log").open("w") as transcript:
         ex("LazyVCS blame split")
         ex("2,3LazyVCS blame")
         selected = snapshot("selection")
-        assert "Uncommitted line | new" in selected["selection"][2], selected
-        assert selected["selection"][3].startswith("3  2  "), selected
+        assert (
+            selected["selection"][2].startswith("2  Uncommitted line")
+            and selected["selection"][2].endswith(" | new")
+        ), selected
+        assert (
+            selected["selection"][3].startswith("3  r2  ")
+            and selected["selection"][3].endswith(" | TWO")
+        ), selected
+        assert selected["selection"][2].index(" | ") == selected["selection"][3].index(" | "), selected
         child.send("q")
         child.send("3G")
         ex("LazyVCS blame log")

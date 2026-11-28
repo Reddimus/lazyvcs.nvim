@@ -1,6 +1,7 @@
 -- Cancellable owner for a chain (or fan-out) of asynchronous VCS processes.
 -- Backends replace several short-lived child processes while loading a single
 -- logical result; exposing only the newest process made cancellation race-prone.
+local util = require("lazyvcs.util")
 local M = {}
 
 function M.new(on_done, opts)
@@ -58,7 +59,7 @@ function M.new(on_done, opts)
 		deadline_timer:start(
 			timeout_ms,
 			0,
-			vim.schedule_wrap(function()
+			vim.schedule_wrap(util.safe_callback(function()
 				if not self:is_active() then
 					stop_deadline()
 					return
@@ -76,7 +77,7 @@ function M.new(on_done, opts)
 				if type(on_done) == "function" then
 					on_done(nil, message or "Comparison timed out")
 				end
-			end)
+			end))
 		)
 		return self
 	end

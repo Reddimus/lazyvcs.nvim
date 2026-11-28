@@ -220,89 +220,95 @@ return function(ctx)
 		{
 			"test_core_highlighting_reused_pool_resolves_source_parent_links",
 			function()
-				vim.o.termguicolors = true
+				local colors = vim.o.termguicolors
 				vim.cmd.enew()
 				local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-				vim.wo.number, vim.wo.relativenumber, vim.wo.signcolumn, vim.wo.foldcolumn = false, false, "no", "0"
-				api.nvim_buf_set_lines(buf, 0, -1, false, { "linked" })
-				api.nvim_set_hl(0, "LazyVCSEdgeParent", { fg = "#ee1234" })
-				api.nvim_set_hl(0, "LazyVCSEdgeChild", { link = "LazyVCSEdgeParent" })
-				api.nvim_set_hl(0, "LazyVCSEdgeChain", { link = "LazyVCSEdgeChild" })
-				local old = api.nvim_create_namespace("lazyvcs-edge-old")
-				local source = api.nvim_create_namespace("lazyvcs-edge-source")
-				api.nvim_set_hl(old, "LazyVCSEdgeChild", { fg = "#1234ee" })
-				api.nvim_set_hl(old, "LazyVCSEdgeChain", { fg = "#1234ee" })
-				api.nvim_set_hl(source, "LazyVCSEdgeParent", { fg = "#12ee34" })
-				local marks = api.nvim_create_namespace("lazyvcs-edge-render")
-				api.nvim_buf_set_extmark(buf, marks, 0, 0, { end_col = 6, hl_group = "LazyVCSEdgeChild" })
-				api.nvim_win_set_hl_ns(win, source)
-				guard.apply(win, "syntax")
-				local pooled = api.nvim_get_hl_ns({ winid = win })
-				local expected = foreground(win)
-				assert(expected == 0x12ee34, "fresh slot changed linked colors")
-				guard.release(win)
-				api.nvim_win_set_hl_ns(win, old)
-				guard.apply(win, "syntax")
-				guard.release(win)
-				api.nvim_win_set_hl_ns(win, source)
-				api.nvim_set_hl(source, "LazyVCSEdgeParent", { fg = "#12ee34" })
-				guard.apply(win, "syntax")
-				local ok, err = pcall(function()
-					assert(api.nvim_get_hl_ns({ winid = win }) == pooled, "pool slot was not reused")
-					assert(foreground(win) == expected, "reused slot resolved child through global parent")
-					api.nvim_set_hl(0, "LazyVCSEdgeStable", { fg = "#12ee34" })
-					api.nvim_set_hl(source, "LazyVCSEdgeStable", { fg = "#12ee34" })
-					api.nvim_set_hl(0, "LazyVCSEdgeSelf", { link = "LazyVCSEdgeStable" })
-					api.nvim_set_hl(source, "LazyVCSEdgeSelf", { link = "LazyVCSEdgeSelf" })
-					api.nvim_set_hl(source, "LazyVCSEdgeChain", { link = "LazyVCSEdgeSelf" })
-					api.nvim_set_hl(0, "LazyVCSEdgeChain", { link = "LazyVCSEdgeSelf" })
-					api.nvim_set_hl(source, "LazyVCSEdgeCycleA", { link = "LazyVCSEdgeCycleB" })
-					api.nvim_set_hl(source, "LazyVCSEdgeCycleB", { link = "LazyVCSEdgeCycleA" })
-					api.nvim_set_hl(source, "LazyVCSEdgeMissing", { link = "LazyVCSEdgeAbsent" })
-					guard.release(win)
-					local self_mark = api.nvim_buf_set_extmark(
-						buf,
-						marks,
-						0,
-						0,
-						{ end_col = 6, hl_group = "LazyVCSEdgeSelf", priority = 210 }
-					)
-					local expected_source = foreground(win)
+				local passed, failure = xpcall(function()
+					vim.o.termguicolors = true
+					vim.wo.number, vim.wo.relativenumber, vim.wo.signcolumn, vim.wo.foldcolumn = false, false, "no", "0"
+					api.nvim_buf_set_lines(buf, 0, -1, false, { "linked" })
+					api.nvim_set_hl(0, "LazyVCSEdgeParent", { fg = "#ee1234" })
+					api.nvim_set_hl(0, "LazyVCSEdgeChild", { link = "LazyVCSEdgeParent" })
+					api.nvim_set_hl(0, "LazyVCSEdgeChain", { link = "LazyVCSEdgeChild" })
+					local old = api.nvim_create_namespace("lazyvcs-edge-old")
+					local source = api.nvim_create_namespace("lazyvcs-edge-source")
+					api.nvim_set_hl(old, "LazyVCSEdgeChild", { fg = "#1234ee" })
+					api.nvim_set_hl(old, "LazyVCSEdgeChain", { fg = "#1234ee" })
+					api.nvim_set_hl(source, "LazyVCSEdgeParent", { fg = "#12ee34" })
+					local marks = api.nvim_create_namespace("lazyvcs-edge-render")
+					api.nvim_buf_set_extmark(buf, marks, 0, 0, { end_col = 6, hl_group = "LazyVCSEdgeChild" })
+					api.nvim_win_set_hl_ns(win, source)
 					guard.apply(win, "syntax")
-					assert(foreground(win) == expected_source, "self-link changed rendered color")
-					api.nvim_buf_del_extmark(buf, marks, self_mark)
-					local active = api.nvim_get_hl_ns({ winid = win })
-					for _, name in ipairs({ "LazyVCSEdgeMissing", "LazyVCSEdgeCycleA", "LazyVCSEdgeCycleB" }) do
-						assert(
-							not api.nvim_get_hl(active, { name = name }).fg,
-							"missing or cyclic link acquired colors"
+					local pooled = api.nvim_get_hl_ns({ winid = win })
+					local expected = foreground(win)
+					assert(expected == 0x12ee34, "fresh slot changed linked colors")
+					guard.release(win)
+					api.nvim_win_set_hl_ns(win, old)
+					guard.apply(win, "syntax")
+					guard.release(win)
+					api.nvim_win_set_hl_ns(win, source)
+					api.nvim_set_hl(source, "LazyVCSEdgeParent", { fg = "#12ee34" })
+					guard.apply(win, "syntax")
+					local ok, err = pcall(function()
+						assert(api.nvim_get_hl_ns({ winid = win }) == pooled, "pool slot was not reused")
+						assert(foreground(win) == expected, "reused slot resolved child through global parent")
+						api.nvim_set_hl(0, "LazyVCSEdgeStable", { fg = "#12ee34" })
+						api.nvim_set_hl(source, "LazyVCSEdgeStable", { fg = "#12ee34" })
+						api.nvim_set_hl(0, "LazyVCSEdgeSelf", { link = "LazyVCSEdgeStable" })
+						api.nvim_set_hl(source, "LazyVCSEdgeSelf", { link = "LazyVCSEdgeSelf" })
+						api.nvim_set_hl(source, "LazyVCSEdgeChain", { link = "LazyVCSEdgeSelf" })
+						api.nvim_set_hl(0, "LazyVCSEdgeChain", { link = "LazyVCSEdgeSelf" })
+						api.nvim_set_hl(source, "LazyVCSEdgeCycleA", { link = "LazyVCSEdgeCycleB" })
+						api.nvim_set_hl(source, "LazyVCSEdgeCycleB", { link = "LazyVCSEdgeCycleA" })
+						api.nvim_set_hl(source, "LazyVCSEdgeMissing", { link = "LazyVCSEdgeAbsent" })
+						guard.release(win)
+						local self_mark = api.nvim_buf_set_extmark(
+							buf,
+							marks,
+							0,
+							0,
+							{ end_col = 6, hl_group = "LazyVCSEdgeSelf", priority = 210 }
 						)
-					end
-				end)
-				guard.release(win)
-				assert(api.nvim_get_hl_ns({ winid = win }) == source, "explicit namespace not restored")
-				assert(ok, err)
-				local anonymous = api.nvim_create_namespace("")
-				api.nvim_set_hl(anonymous, "LazyVCSEdgeChild", { fg = "#1234ee" })
-				api.nvim_win_set_hl_ns(win, anonymous)
-				api.nvim_set_hl(anonymous, "@lsp.type.lazyvcsAnonymous", { fg = "#ee1234", italic = true })
-				local token = api.nvim_buf_set_extmark(buf, marks, 0, 0, {
-					end_col = 6,
-					hl_group = "@lsp.type.lazyvcsAnonymous",
-					priority = 200,
-				})
-				guard.apply(win, "syntax")
-				assert(foreground(win) == 0x1234ee, "anonymous namespace did not suppress semantic color")
-				local pos = vim.fn.win_screenpos(win)
-				assert(
-					not api.nvim__inspect_cell(1, pos[1] - 1, pos[2] - 1)[2].italic,
-					"anonymous namespace did not suppress semantic italic"
-				)
-				api.nvim_buf_del_extmark(buf, marks, token)
-				assert(foreground(win) == 0x1234ee, "anonymous custom namespace lost its colors")
-				guard.release(win)
-				assert(api.nvim_get_hl_ns({ winid = win }) == anonymous, "anonymous namespace not restored")
-				api.nvim_win_set_hl_ns(win, -1)
+						local expected_source = foreground(win)
+						guard.apply(win, "syntax")
+						assert(foreground(win) == expected_source, "self-link changed rendered color")
+						api.nvim_buf_del_extmark(buf, marks, self_mark)
+						local active = api.nvim_get_hl_ns({ winid = win })
+						for _, name in ipairs({ "LazyVCSEdgeMissing", "LazyVCSEdgeCycleA", "LazyVCSEdgeCycleB" }) do
+							assert(
+								not api.nvim_get_hl(active, { name = name }).fg,
+								"missing or cyclic link acquired colors"
+							)
+						end
+					end)
+					guard.release(win)
+					assert(api.nvim_get_hl_ns({ winid = win }) == source, "explicit namespace not restored")
+					assert(ok, err)
+					local anonymous = api.nvim_create_namespace("")
+					api.nvim_set_hl(anonymous, "LazyVCSEdgeChild", { fg = "#1234ee" })
+					api.nvim_win_set_hl_ns(win, anonymous)
+					api.nvim_set_hl(anonymous, "@lsp.type.lazyvcsAnonymous", { fg = "#ee1234", italic = true })
+					local token = api.nvim_buf_set_extmark(buf, marks, 0, 0, {
+						end_col = 6,
+						hl_group = "@lsp.type.lazyvcsAnonymous",
+						priority = 200,
+					})
+					guard.apply(win, "syntax")
+					assert(foreground(win) == 0x1234ee, "anonymous namespace did not suppress semantic color")
+					local pos = vim.fn.win_screenpos(win)
+					assert(
+						not api.nvim__inspect_cell(1, pos[1] - 1, pos[2] - 1)[2].italic,
+						"anonymous namespace did not suppress semantic italic"
+					)
+					api.nvim_buf_del_extmark(buf, marks, token)
+					assert(foreground(win) == 0x1234ee, "anonymous custom namespace lost its colors")
+					guard.release(win)
+					assert(api.nvim_get_hl_ns({ winid = win }) == anonymous, "anonymous namespace not restored")
+				end, debug.traceback)
+				pcall(guard.release, win)
+				pcall(api.nvim_win_set_hl_ns, win, -1)
+				vim.o.termguicolors = colors
+				assert(passed, failure)
 			end,
 		},
 		{

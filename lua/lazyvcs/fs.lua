@@ -34,7 +34,8 @@ function M.read_exact(fd, size, offset)
 end
 
 -- Follow working-file links, cap allocation, and yield between read chunks.
-function M.read_file_async(task, path, limit, done)
+function M.read_file_async(task, path, limit, done, opts)
+	local label = opts and opts.label or "File"
 	local uv = vim.uv
 	local fd, chunks, total = nil, {}, 0
 	local function finish(bytes, err)
@@ -75,7 +76,7 @@ function M.read_file_async(task, path, limit, done)
 				end
 				total = total + #bytes
 				if total > limit then
-					return finish(nil, "File exceeds the blame byte limit")
+					return finish(nil, label .. " exceeds the byte limit")
 				end
 				chunks[#chunks + 1] = bytes
 				read_next()
@@ -98,10 +99,10 @@ function M.read_file_async(task, path, limit, done)
 						return finish(nil, stat_err)
 					end
 					if stat.type ~= "file" then
-						return finish(nil, "Blame requires a regular file")
+						return finish(nil, label .. " requires a regular file")
 					end
 					if stat.size > limit then
-						return finish(nil, "File exceeds the blame byte limit")
+						return finish(nil, label .. " exceeds the byte limit")
 					end
 					read_next()
 				end)

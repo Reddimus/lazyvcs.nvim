@@ -1,3 +1,5 @@
+local util = require("lazyvcs.util")
+
 local M = {}
 
 local function item_text(item)
@@ -28,14 +30,29 @@ function M.select(items, opts, on_choice)
 			entries[#entries + 1] = id .. "\t" .. text
 			lookup[id] = item
 		end
+		local settled = false
+		local function settle(choice, index)
+			if settled then
+				return
+			end
+			settled = true
+			on_choice(choice, index)
+		end
 		return fzf.fzf_exec(entries, {
 			prompt = opts.prompt or "Select> ",
 			fzf_opts = { ["--delimiter"] = "\t", ["--with-nth"] = "2.." },
+			winopts = {
+				on_close = function()
+					vim.schedule(util.safe_callback(function()
+						settle(nil)
+					end))
+				end,
+			},
 			actions = {
 				["default"] = function(selected)
 					local value = selected and selected[1]
 					local id = value and value:match("^(%d+)\t")
-					on_choice(id and lookup[id] or nil)
+					settle(id and lookup[id] or nil, id and tonumber(id) or nil)
 				end,
 			},
 		})

@@ -70,7 +70,7 @@ require("lazyvcs").setup({
 LUA
 
 workspace=/tmp/lazyvcs-native/workspace
-repo="${workspace}/team-a/integrated-solutions-rdk-webserver"
+repo="${workspace}/team-a/demo-webserver"
 mkdir -p "${repo}"
 git -C "${repo}" init >/dev/null
 printf 'changed from native e2e\n' >"${repo}/changed.txt"
@@ -79,9 +79,10 @@ printf 'changed from native e2e\n' >"${repo}/changed.txt"
 # "Discovering repositories..." and the rows arrive after it, so the buffer
 # has to be sampled once discovery has settled rather than immediately.
 nvim --headless \
-	"+lua local ok, err = pcall(function() require('lazyvcs').source_control_open({ path = '${workspace}' }); local state = require('lazyvcs.source_control.native')._state(); assert(state and vim.api.nvim_buf_is_valid(state.bufnr)); assert(vim.wait(60000, function() return state.lazyvcs_discovering ~= true and state.lazyvcs_repo_specs ~= nil end, 25), 'discovery did not finish'); local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), '\n'); assert(text:match('integrated%-solutions'), text) end); if not ok then print(err); vim.cmd('cquit 1') end" \
+	"+lua local ok, err = pcall(function() require('lazyvcs').source_control_open({ path = '${workspace}' }); local state = require('lazyvcs.source_control.native')._state(); assert(state and vim.api.nvim_buf_is_valid(state.bufnr)); assert(vim.wait(60000, function() return state.lazyvcs_discovering ~= true and state.lazyvcs_repo_specs ~= nil end, 25), 'discovery did not finish'); local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), '\n'); assert(text:match('demo%-webserver'), text) end); if not ok then print(err); vim.cmd('cquit 1') end" \
 	"+checkhealth lazyvcs" \
-	"+qa" >/artifacts/native-smoke.log 2>&1
+	"+if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" \
+	"+quitall" >/artifacts/native-smoke.log 2>&1
 
 cat >/tmp/lazyvcs-pty-smoke.py <<'PY'
 import os
@@ -144,7 +145,7 @@ def write_width(name, settle="~= nil"):
 
 try:
     ex("LazyVCS sidebar open " + workspace)
-    child.expect("integrated", timeout=30)
+    child.expect("demo-webserver", timeout=30)
 
     before = write_width("pty-width-before.txt")
     child.send("e")

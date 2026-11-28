@@ -1,23 +1,28 @@
 ## What and why
 
-<!-- What changes, and what problem it solves. -->
+<!-- Describe the change and the problem it fixes. -->
 
 ## Verification
 
-<!-- How you know it works. Paste the suite summary. -->
+<!-- Summarize checks run and any platform scope. -->
 
 - [ ] `stylua --check lua tests`
-- [ ] `nvim --headless -u NONE -l tests/run.lua`
+- [ ] `lua-language-server --check=. --check_format=pretty --checklevel=Warning`
+- [ ] `LAZYVCS_REQUIRE_SVN=1 nvim --headless -u NONE -l tests/run.lua`
+- [ ] `bash tests/minitest.sh`
 - [ ] `nvim --headless -u NONE -l tests/native_smoke.lua`
-- [ ] Ran against a real Git working copy
-- [ ] Ran against a real SVN working copy (or: no SVN available, specs skipped)
+- [ ] Markdown checks (`npm run format:md:check`, `npm run lint:md`,
+      `npm run lint:links`)
 
 ## Invariants
 
-See CONTRIBUTING.md. Confirm the change does not violate these:
+Confirm the change adheres to `CONTRIBUTING.md`:
 
-- [ ] No synchronous VCS call on a navigation, autocmd, or keystroke path
-- [ ] No error can escape a `vim.schedule` or autocmd callback
-- [ ] VCS access goes through `lazyvcs.backends`, not a concrete backend
-- [ ] Paths normalized with `vim.fs.normalize`
-- [ ] Highlights link to standard groups; no hardcoded colors
+- [ ] No synchronous VCS call on navigation, autocmd, or keystroke paths
+- [ ] Async/scheduled/autocmd callbacks wrap errors cleanly
+      (`util.safe_callback`)
+- [ ] VCS operations go through `lazyvcs.backends`
+- [ ] Paths normalized carefully (`normalize_literal_path` / `relpath` /
+      `svn_target`)
+- [ ] Highlights link to standard groups (`default = true`) with no hardcoded
+      colors

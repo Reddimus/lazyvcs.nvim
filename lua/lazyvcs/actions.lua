@@ -95,6 +95,7 @@ local function build_session_async(bufnr, on_done, winid)
 				tracked = result.tracked,
 				presence = result.presence,
 				base_label = result.base_label,
+				right_label = "WORKTREE",
 				base_lines = document.lines,
 				base_text = document,
 				base_identity = result.base_identity,
@@ -276,10 +277,7 @@ local function close_automatically(session, opts)
 	end
 end
 
-local function commit_transfer(old, replacement)
-	session_sequence = session_sequence + 1
-	replacement.id = session_sequence
-	replacement.phase = "committing"
+local function release_transfer_resources(old)
 	clear_session_maps(old)
 	if old.augroup then
 		vim.api.nvim_del_augroup_by_id(old.augroup)
@@ -287,6 +285,7 @@ local function commit_transfer(old, replacement)
 	end
 	if old.refresh_job and type(old.refresh_job.kill) == "function" then
 		pcall(old.refresh_job.kill, old.refresh_job, 15)
+		old.refresh_job = nil
 	end
 	if old.diff_queue then
 		old.diff_queue:close()
@@ -295,6 +294,13 @@ local function commit_transfer(old, replacement)
 	require("lazyvcs.align").clear(old)
 	editor.restore_buffer(old.editor_state)
 	old.editor_state = nil
+end
+
+local function commit_transfer(old, replacement)
+	session_sequence = session_sequence + 1
+	replacement.id = session_sequence
+	replacement.phase = "committing"
+	release_transfer_resources(old)
 	layout.rebind(old, replacement)
 	state.replace(old, replacement)
 	old.phase, old.closing = "closed", true
@@ -330,14 +336,7 @@ local function pause_transfer(old, target, path, reason)
 	}
 	session_sequence = session_sequence + 1
 	paused.id = session_sequence
-	clear_session_maps(old)
-	if old.augroup then
-		vim.api.nvim_del_augroup_by_id(old.augroup)
-	end
-	if old.refresh_job then
-		pcall(old.refresh_job.kill, old.refresh_job, 15)
-	end
-	editor.restore_buffer(old.editor_state)
+	release_transfer_resources(old)
 	layout.rebind(old, paused)
 	state.replace(old, paused)
 	old.closing, old.phase = true, "closed"
@@ -407,7 +406,10 @@ local function ensure_global_autocmds()
 	})
 	vim.api.nvim_create_autocmd({ "WinNew", "WinClosed", "BufWinLeave" }, {
 		group = global_augroup,
-		callback = safe_callback(function()
+		callback = safe_callback(function(args)
+			if args.event == "WinClosed" then
+				layout.forget_departed(nil, tonumber(args.match))
+			end
 			for _, session in ipairs(state.list()) do
 				require("lazyvcs.align").schedule(session)
 			end
@@ -769,7 +771,10 @@ set_session_maps = function(session)
 	local maps = session.opts.keymaps
 	local close = { { key = maps.close, callback = M.close, desc = "lazyvcs close diff view" } }
 	local base = vim.deepcopy(close)
-	if maps.close ~= "<leader>q" then
+	local function key_identity(key)
+		return key and key ~= false and vim.api.nvim_replace_termcodes(key, true, true, true) or nil
+	end
+	if key_identity(maps.close) ~= key_identity("<leader>q") then
 		base[#base + 1] = { key = "<leader>q", callback = M.close, desc = "lazyvcs close diff view" }
 	end
 	for _, definition in ipairs(base) do
@@ -990,9 +995,9 @@ attach_session = function(session)
 		vim.api.nvim_create_autocmd("BufWinLeave", {
 			group = session.augroup,
 			buffer = session.editable_bufnr,
-			callback = function()
+			callback = safe_callback(function()
 				transfer.leave(session)
-			end,
+			end),
 		})
 	end
 
@@ -1027,14 +1032,17 @@ end
 
 function M.open(opts)
 	opts = opts or {}
-	if vim.w[opts.winid or vim.api.nvim_get_current_win()].lazyvcs_compare then
+	local invoking_win = opts.winid or vim.api.nvim_get_current_win()
+	if not util.win_is_valid(invoking_win) then
+		return
+	end
+	if vim.w[invoking_win].lazyvcs_compare then
 		return util.notify("Open the file in an editing window before starting a live diff", vim.log.levels.INFO)
 	end
 	ensure_global_autocmds()
 
 	local bufnr = opts.bufnr or vim.api.nvim_get_current_buf()
-	local invoking_win = opts.winid or vim.api.nvim_get_current_win()
-	local invoking_tab = util.win_is_valid(invoking_win) and vim.api.nvim_win_get_tabpage(invoking_win)
+	local invoking_tab = vim.api.nvim_win_get_tabpage(invoking_win)
 	local owner = state.for_window(invoking_win)
 	if owner and owner.paused then
 		transfer.retry(owner)
@@ -1237,6 +1245,7 @@ local function open_target_impl(comparison, failure_context)
 		comparison = vim.deepcopy(comparison)
 		comparison.left = { label = "PROPERTIES", lines = {}, modifiable = false }
 		comparison.right = comparison.property_patch
+		comparison.property_patch = nil
 		comparison.editable_side = nil
 	end
 
@@ -1706,6 +1715,8 @@ reload_session = function(session)
 		live.reload_error, live.reload_retry_at = nil, nil
 		if live.comparison then
 			live.comparison = result
+			live.left_label = result.left.label
+			live.right_label = result.right.label
 			result.base_label = result.left.label
 			result.base_lines = result.left.lines or {}
 			result.base_encoding = result.left.base_encoding

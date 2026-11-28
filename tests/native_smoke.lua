@@ -1,9 +1,13 @@
 local test_state_dir = vim.fs.normalize(vim.fn.tempname())
 vim.env.XDG_STATE_HOME = test_state_dir
 vim.env.XDG_CACHE_HOME = test_state_dir .. "/cache"
+local root
 vim.api.nvim_create_autocmd("VimLeave", {
 	once = true,
 	callback = function()
+		if root then
+			vim.fn.delete(root, "rf")
+		end
 		vim.fn.delete(test_state_dir, "rf")
 	end,
 })
@@ -45,7 +49,7 @@ end
 -- macOS puts temporary files under /var, a symlink to /private/var, so Neovim
 -- reports buffer names resolved while this path stays unresolved. Resolve once
 -- so the buffer-name comparison below matches on every platform.
-local root = vim.fs.normalize(vim.fn.tempname())
+root = vim.fs.normalize(vim.fn.tempname())
 vim.fn.mkdir(root .. "/team-a/service/.git", "p")
 vim.fn.mkdir(root .. "/team-b/service/.git", "p")
 root = vim.fs.normalize(vim.uv.fs_realpath(root) or root)

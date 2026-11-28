@@ -115,6 +115,7 @@ end
 function M.invalidate(root)
 	epochs[root] = nil
 	pending[root] = nil
+	dropped[root] = nil
 	remove(root)
 	if listener then
 		listener(root)

@@ -15,6 +15,9 @@ vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 vim.keymap.set('x', '<leader>vb', '<Plug>(LazyVCSBlameSelection)')
 ]])
 		end,
+		post_case = function()
+			pcall(child.lua, "if package.loaded.helpers then require('helpers').cleanup() end")
+		end,
 		post_once = function()
 			child.stop()
 		end,

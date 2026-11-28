@@ -77,43 +77,39 @@ function M.start(args, opts, callback)
 	return task
 end
 
+local function truncation_error(args, opts)
+	if args[1] == "git" and args[2] == "blame" then
+		local limit = (opts and (opts.output_limit_bytes or opts.output_limit)) or (4 * 1024 * 1024)
+		return string.format("Blame output exceeded the %d MiB limit", math.floor(limit / 2 / 1024 / 1024))
+	end
+	return "Command output was truncated; refusing incomplete contents"
+end
+
 ---@param args string[]
----@param opts table
+---@param opts? table
 ---@param callback fun(bytes: string?, err: string?, raw: table?): any
 ---@return table task
 function M.bytes(args, opts, callback)
-	return M.start(args, vim.tbl_extend("force", opts or {}, { text = false }), function(result, err, raw)
+	opts = opts or {}
+	return M.start(args, vim.tbl_extend("force", opts, { text = false }), function(result, err, raw)
 		if not result then
 			return callback(nil, err, raw)
 		end
 		if result.stdout_truncated or result.stderr_truncated then
-			local message = args[1] == "git"
-					and args[2] == "blame"
-					and string.format(
-						"Blame output exceeded the %d MiB limit",
-						math.floor((opts.output_limit_bytes or opts.output_limit or 4 * 1024 * 1024) / 2 / 1024 / 1024)
-					)
-				or "Command output was truncated; refusing incomplete contents"
-			return callback(nil, message, raw)
+			return callback(nil, truncation_error(args, opts), raw)
 		end
 		callback(result.stdout or "", nil, raw)
 	end)
 end
 
 function M.lines(args, opts, callback)
+	opts = opts or {}
 	return M.start(args, opts, function(result, err, raw)
 		if not result then
 			return callback(nil, err, raw)
 		end
 		if result.stdout_truncated or result.stderr_truncated then
-			local message = args[1] == "git"
-					and args[2] == "blame"
-					and string.format(
-						"Blame output exceeded the %d MiB limit",
-						math.floor((opts.output_limit_bytes or opts.output_limit or 4 * 1024 * 1024) / 2 / 1024 / 1024)
-					)
-				or "Command output was truncated; refusing incomplete contents"
-			return callback(nil, message, raw)
+			return callback(nil, truncation_error(args, opts), raw)
 		end
 		callback(util.split_lines(result.stdout), nil, raw)
 	end)

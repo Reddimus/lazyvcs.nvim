@@ -72,28 +72,6 @@ local function setup_highlights()
 	vim.api.nvim_set_hl(0, "LazyVcsSecondary", { default = true, link = "Comment" })
 end
 
-local function truncate_right(text, max_width)
-	text = text or ""
-	if max_width <= 0 then
-		return ""
-	end
-	if strwidth(text) <= max_width then
-		return text
-	end
-	if max_width <= 3 then
-		return vim.fn.strcharpart(text, 0, max_width)
-	end
-	local out = ""
-	for index = 0, vim.fn.strchars(text) - 1 do
-		local next_text = out .. vim.fn.strcharpart(text, index, 1)
-		if strwidth(next_text) > max_width - 3 then
-			break
-		end
-		out = next_text
-	end
-	return out .. "..."
-end
-
 local function truncate_left(text, max_width)
 	text = text or ""
 	if max_width <= 0 then
@@ -415,7 +393,7 @@ local function line_for_node(node, depth, width)
 			local prefix = string.rep("  ", depth) .. marker .. icon(node) .. " SC: "
 			return prefix .. truncate_left(display.label(node.path), math.max(0, width - strwidth(prefix)))
 		end
-		return truncate_right(left, width)
+		return util.truncate_display(left, width)
 	end
 
 	local meta_budget = width - left_width - 1
@@ -969,13 +947,13 @@ local function setup_buffer(state)
 	end, "Close lazyvcs node")
 	bind(bufnr, "?", function()
 		require("lazyvcs.util").show_text("Source control help", {
-			"Enter/l/double-click: open or expand; toggle Changes repository rows",
-			"h: collapse   q: close",
-			"Space/Tab: repository visibility   H: show clean repositories",
-			"R: refresh   X: cancel repository operation (API cancel also stops discovery)",
+			"Enter/l/double-click: open file diff or toggle section",
+			"h: collapse   q/Esc: close",
+			"Space/Tab: toggle folder, section, or repository visibility   H: show clean repositories",
+			"R: refresh   X: cancel active operation or discovery",
 			"s: Sync (sync_button_behavior: picker opens actions; direct synchronizes)",
 			"Direct Sync requests Git sync or SVN update, subject to confirm_mutations",
-			".: always open repository actions   b: switch branch or target",
+			".: open repository actions   b: switch branch or target",
 			"c: commit   e: edit commit message or auto-fit width",
 			"ga: stage   gu: unstage   gr: revert   gm: generate commit message",
 			"v: tree/list   S: change sort order   C: compare against base",
@@ -1369,10 +1347,6 @@ local function teardown_state(state, opts)
 	state.lazyvcs_tearing_down = true
 	persist.save_state(state)
 	cancel_state_jobs(state)
-	if state.augroup then
-		pcall(vim.api.nvim_del_augroup_by_id, state.augroup)
-		state.augroup = nil
-	end
 	if opts.close_window and owns_window(state) then
 		if #vim.api.nvim_tabpage_list_wins(state.tabid) == 1 then
 			pcall(vim.api.nvim_win_call, state.winid, function()
@@ -1675,14 +1649,15 @@ local function setup_lifecycle()
 		group = lifecycle_augroup,
 		callback = function(args)
 			safely(function()
-				if not valid_buf(args.buf) or vim.bo[args.buf].buftype ~= "" then
+				if args.event == "BufWritePost" and (not valid_buf(args.buf) or vim.bo[args.buf].buftype ~= "") then
 					return
 				end
-				local name = vim.api.nvim_buf_get_name(args.buf)
-				if name == "" or name:match("^lazyvcs://") then
+				local name = (args.file and args.file ~= "") and args.file
+					or (valid_buf(args.buf) and vim.api.nvim_buf_get_name(args.buf) or "")
+				if name == "" or name:match("^%a[%a-]*://") then
 					return
 				end
-				local path = vim.uv.fs_realpath(name)
+				local path = util.canonical_entry_path(name) or vim.uv.fs_realpath(name)
 				if not path then
 					return
 				end

@@ -113,8 +113,8 @@ return function(ctx)
 		end
 	end
 	local function literal_scenarios(vcs)
-		if vcs == "svn" and (vim.fn.executable("svn") ~= 1 or vim.fn.executable("svnadmin") ~= 1) then
-			error({ lazyvcs_skip = "svn or svnadmin unavailable" }, 0)
+		if vcs == "svn" then
+			h.require_svn("svn or svnadmin unavailable")
 		end
 		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
 		local previous, unset = vim.env.LAZYVCS_PATH_SEG, vim.env.LAZYVCS_UNSET_PATH

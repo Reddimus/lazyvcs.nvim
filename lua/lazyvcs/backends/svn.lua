@@ -14,6 +14,13 @@ local ROOT_INFO_ARGS = { "svn", "info", "--xml", "--", "." }
 
 local literal_target = util.svn_target
 
+local function resolve_timeout(value)
+	if value == 0 then
+		return nil
+	end
+	return value or ASYNC_TIMEOUT_MS
+end
+
 -- Cache executable availability by PATH. Missing SVN must not break Git; recheck when a
 -- GUI session adds Homebrew to PATH.
 local svn_cached_path, svn_present = nil, false
@@ -107,7 +114,8 @@ end
 
 local function discover_root_async(path, opts, callback)
 	local task = Task.new(callback)
-	local deadline = vim.uv.now() + (opts.timeout_ms or ASYNC_TIMEOUT_MS)
+	local timeout_ms = resolve_timeout(opts.timeout_ms)
+	local deadline = timeout_ms and (vim.uv.now() + timeout_ms) or nil
 	local function probe(dir, dir_err)
 		if not task:is_active() then
 			return
@@ -115,8 +123,8 @@ local function discover_root_async(path, opts, callback)
 		if not dir then
 			return task:finish(nil, dir_err)
 		end
-		local remaining = deadline - vim.uv.now()
-		if remaining <= 0 then
+		local remaining = deadline and (deadline - vim.uv.now()) or nil
+		if remaining and remaining <= 0 then
 			return task:finish(nil, "SVN root discovery timed out")
 		end
 		local function completed(root, err, raw)
@@ -129,7 +137,12 @@ local function discover_root_async(path, opts, callback)
 			end
 			task:finish(nil, err)
 		end
-		local command_opts = { cwd = dir, timeout = remaining, probe = true, output_limit_bytes = 2 * ROOT_INFO_LIMIT }
+		local command_opts = {
+			cwd = dir,
+			timeout = remaining or 0,
+			probe = true,
+			output_limit_bytes = 2 * ROOT_INFO_LIMIT,
+		}
 		if opts.root then
 			command_opts.root = opts.root
 			task:add(process.root(ROOT_INFO_ARGS, command_opts, completed))
@@ -251,9 +264,9 @@ function M.probe_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
 	if not svn_available() then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, "svn executable not found")
-		end)
+		end))
 		return task
 	end
 	task:add(discover_root_async(path, opts, function(result, err)
@@ -376,9 +389,9 @@ local function load_payload_async(path, on_done, opts, base_only)
 	opts = opts or {}
 	local task = Task.new(on_done)
 	if not svn_available() then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, "svn executable not found")
-		end)
+		end))
 		return task
 	end
 
@@ -794,9 +807,9 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	local task = Task.new(on_done)
 	if not comparison then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, resolve_err)
-		end)
+		end))
 		return task
 	end
 
@@ -861,9 +874,12 @@ function M.load_diff_target_async(target, on_done, opts)
 				-- Preserve the logical empty snapshot; only ENOENT proves absence.
 				comparison.presence = comparison.presence or { left = "unknown", right = "unknown" }
 				comparison.presence.right = "unknown"
-				task:set_deadline(opts.timeout_ms or ASYNC_TIMEOUT_MS, "SVN comparison timed out")
+				local timeout_ms = resolve_timeout(opts.timeout_ms)
+				if timeout_ms then
+					task:set_deadline(timeout_ms, "SVN comparison timed out")
+				end
 				vim.uv.fs_lstat(comparison.path, function(err, stat)
-					vim.schedule(function()
+					vim.schedule(util.safe_callback(function()
 						if not task:is_active() then
 							return
 						end
@@ -871,7 +887,7 @@ function M.load_diff_target_async(target, on_done, opts)
 							comparison.presence.right = "absent"
 						end
 						task:finish(comparison)
-					end)
+					end))
 				end)
 			else
 				task:finish(comparison)
@@ -1091,15 +1107,16 @@ function M.load_diff_target_async(target, on_done, opts)
 		classify_sides(nil)
 		return task
 	end
-	local deadline = vim.uv.now() + (opts.timeout_ms or ASYNC_TIMEOUT_MS)
+	local timeout_ms = resolve_timeout(opts.timeout_ms)
+	local deadline = timeout_ms and (vim.uv.now() + timeout_ms) or nil
 	local function resolve_url(path, suffix)
-		local remaining = deadline - vim.uv.now()
-		if remaining <= 0 then
+		local remaining = deadline and (deadline - vim.uv.now()) or nil
+		if remaining and remaining <= 0 then
 			return task:finish(nil, "SVN URL discovery timed out")
 		end
 		task:add(process.start({ "svn", "info", "--xml", literal_target(path) }, {
 			cwd = comparison.root,
-			timeout = remaining,
+			timeout = remaining or 0,
 		}, function(result, err, raw)
 			if not result then
 				local parent = vim.fs.dirname(path)
@@ -1152,7 +1169,9 @@ local function cache_blame(path, identity, lines, base)
 		end
 	end
 end
+local blame_augroup = vim.api.nvim_create_augroup("lazyvcs_svn_blame", { clear = true })
 vim.api.nvim_create_autocmd("BufWipeout", {
+	group = blame_augroup,
 	callback = function(event)
 		local path = util.normalize_literal_path(vim.api.nvim_buf_get_name(event.buf))
 		local old = blame_cache[path]
@@ -1258,20 +1277,23 @@ function M.blame_lines_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
 	if not svn_available() then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, "svn executable not found")
-		end)
+		end))
 		return task
 	end
 	local stat, stat_err, stat_code = vim.uv.fs_stat(path)
 	if not stat then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, (stat_code ~= "ENOENT" and stat_code ~= "ENOTDIR") and stat_err or nil)
-		end)
+		end))
 		return task
 	end
 	if opts.contents == nil and opts.text == nil then
-		task:set_deadline(opts.timeout_ms or ASYNC_TIMEOUT_MS, "SVN blame timed out")
+		local timeout_ms = resolve_timeout(opts.timeout_ms)
+		if timeout_ms then
+			task:set_deadline(timeout_ms, "SVN blame timed out")
+		end
 		require("lazyvcs.fs").read_file_async(
 			task,
 			path,
@@ -1284,7 +1306,8 @@ function M.blame_lines_async(path, on_done, opts)
 				task:add(M.blame_lines_async(path, function(...)
 					task:finish(...)
 				end, captured))
-			end
+			end,
+			{ label = "Blame" }
 		)
 		return task
 	end

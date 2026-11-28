@@ -2,6 +2,7 @@ local Task = require("lazyvcs.backends.task")
 local process = require("lazyvcs.backends.process")
 local format = require("lazyvcs.backends.blame_format")
 local comparison = require("lazyvcs.backends.comparison")
+local util = require("lazyvcs.util")
 local M = {}
 local legacy_git = {}
 
@@ -53,9 +54,9 @@ function M.load(target, contents, callback, capture)
 				)
 			end
 			if not document then
-				vim.schedule(function()
+				vim.schedule(util.safe_callback(function()
 					task:finish(nil, lines_err)
-				end)
+				end))
 				return
 			end
 			-- Keep decoded rows for line-model and clean-filter validation.
@@ -331,19 +332,17 @@ function M.load(target, contents, callback, capture)
 				end))
 			end
 		elseif target.side == "base" then
-			local path = item.relpath:gsub("[^%w%-%._~/]", function(char)
-				return string.format("%%%02X", char:byte())
-			end)
-			local url = snapshot.url .. "/" .. path
+			local url = require("lazyvcs.backends.svn_url").append_path(snapshot.url, item.relpath)
 			task:add(process.lines({
 				"svn",
 				"--non-interactive",
 				"blame",
+				"--force",
 				"-v",
 				"-r",
 				snapshot.revision,
 				url .. "@" .. snapshot.revision,
-			}, { cwd = root }, function(raw, err)
+			}, { cwd = root, output_limit_bytes = 32 * 1024 * 1024 }, function(raw, err)
 				if raw then
 					local document = target.text
 					if not document then

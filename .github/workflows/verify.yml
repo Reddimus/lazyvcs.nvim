@@ -22,6 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  LAZYVCS_REQUIRE_SVN: "1"
   MINI_TEST_COMMIT: 2df201d9b217bc0ad54e5d077fc4c228e6e4ef96
   NVIM_STABLE: v0.12.6
   NVIM_STABLE_LINUX_SHA256: 474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
@@ -134,6 +135,8 @@ jobs:
           actionlint
           zizmor --offline --format plain .github
           shellcheck tests/minitest.sh tests/ci/install-neovim.sh tests/e2e/*.sh
+          node --test .github/scripts/review-fallback.test.cjs
+          python3 -m py_compile tests/e2e/*.py tests/fixtures/*.py
           python3 -m unittest discover -s tests/e2e -p 'test_*.py'
           for script in tests/minitest.sh tests/ci/install-neovim.sh tests/e2e/*.sh; do bash -n "$script" || exit "$?"; done
 
@@ -180,7 +183,7 @@ jobs:
 
       # The spec suite also checks MiniTest's isolation, so fetch the pinned
       # Mini.nvim first.
-      - name: Native sidebar UI tests
+      - name: MiniTest UI tests
         env:
           MINI_TEST_PATH: ${{ runner.temp }}/mini.nvim-v0.18.0
         run: tests/minitest.sh
@@ -314,7 +317,7 @@ jobs:
           nvim --headless -u NONE -l tests/run.lua
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Native sidebar UI tests
+      - name: MiniTest UI tests
         if: matrix.group == 'core'
         shell: pwsh
         run: |
