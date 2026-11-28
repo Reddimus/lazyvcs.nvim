@@ -21,7 +21,7 @@ inner spec to your plugin list:
 return {
   {
     "Reddimus/lazyvcs.nvim",
-    version = "^0.13",
+    version = "^0.14",
     main = "lazyvcs",
     cmd = "LazyVCS",
     event = { "BufReadPost", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
@@ -39,6 +39,23 @@ return {
 
 Restart Neovim and run `:checkhealth lazyvcs`. See `:help lazyvcs-configuration`
 for options and optional integrations.
+
+## Workflow overview
+
+```mermaid
+flowchart LR
+  Editor["Open Git/SVN File"] --> Sidebar[":LazyVCS Sidebar"]
+  Editor --> LiveDiff[":LazyVCS diff open"]
+  Editor --> Compare[":LazyVCS compare"]
+  Editor --> Patch[":LazyVCS patch"]
+  Editor --> Blame[":LazyVCS blame"]
+  Sidebar -->|"<CR> / l"| LiveDiff
+  Sidebar -->|"C"| Compare
+  Sidebar -->|"c / b / s"| Actions["Commit, Switch, Sync"]
+  Compare -->|"o / <leader>ve"| EditBuf["Editable Worktree"]
+```
+
+![LazyVCS workflow tour across sidebar, live diff, compare, patch, and blame](.github/images/workflow.gif)
 
 ## Start here
 
@@ -58,6 +75,8 @@ compare the selected repository, `R` to refresh, and `.` for repository actions.
 After a failed action, press `.` and choose **Show Last Error**.
 
 ## Review and edit
+
+![Compare branch review with base snapshot and editable worktree](.github/images/compare.png)
 
 By default, Compare edits supported real files on the right and keeps the base
 read-only. Normal motions, search, undo, and `:write` work. Edited buffers
@@ -83,6 +102,8 @@ strip to expand it:
 ![Added file with a collapsed missing side](.github/images/added.png)
 
 ## Patches and blame
+
+![Working-directory patch review split](.github/images/patch.png)
 
 `:LazyVCS patch [path]` shows saved Git or Subversion changes, including
 untracked files that are not ignored. By default, it uses the current window's

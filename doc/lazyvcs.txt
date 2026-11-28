@@ -885,7 +885,7 @@ Minimal lazy.nvim or AstroNvim spec, matching the README:
 >lua
   {
     "Reddimus/lazyvcs.nvim",
-    version = "^0.13",
+    version = "^0.14",
     main = "lazyvcs",
     cmd = "LazyVCS",
     event = { "BufReadPost", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
