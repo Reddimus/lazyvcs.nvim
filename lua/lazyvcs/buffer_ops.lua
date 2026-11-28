@@ -88,10 +88,6 @@ function M.preview_diff()
 	return signs.preview_diff()
 end
 
-function M.revert_hunk()
-	return signs.revert_hunk()
-end
-
 function M.revert_buffer()
 	local bufnr = vim.api.nvim_get_current_buf()
 	local path = util.is_real_file_buffer(bufnr) and util.buf_path(bufnr)

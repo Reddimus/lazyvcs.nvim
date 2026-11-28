@@ -75,10 +75,15 @@ end
 
 function M.restore(s, saved, stamp)
 	s.navigation.reviewed = saved.reviewed == true
-	if saved.stamp == stamp and saved.index and saved.index <= #s.navigation.saved then
-		s.navigation.index = saved.index
-		if saved.positions then
-			s.navigation.positions = { [s.leftwin] = saved.positions[1], [s.rightwin] = saved.positions[2] }
+	if saved.stamp == stamp and saved.index then
+		if s.navigation.pending then
+			s.navigation.saved_index = saved.index
+			s.navigation.saved_positions = saved.positions
+		elseif saved.index <= #s.navigation.saved then
+			s.navigation.index = saved.index
+			if saved.positions then
+				s.navigation.positions = { [s.leftwin] = saved.positions[1], [s.rightwin] = saved.positions[2] }
+			end
 		end
 	end
 end
@@ -143,7 +148,18 @@ function M.load(s, result, item, computed)
 				end
 				M.load(s, result, item, diff.text_hunks(raw, result.left_document, result.right_document))
 				s.navigation.reviewed = pending.reviewed
-				M.complete(s, s.navigation_intent)
+				if pending.saved_index and pending.saved_index <= #s.navigation.saved then
+					s.navigation.index = pending.saved_index
+					if pending.saved_positions then
+						s.navigation.positions = {
+							[s.leftwin] = pending.saved_positions[1],
+							[s.rightwin] = pending.saved_positions[2],
+						}
+					end
+				end
+				if M.complete(s, s.navigation_intent) and type(s.resize) == "function" then
+					s.resize()
+				end
 			end)
 			return
 		end
@@ -206,6 +222,9 @@ local function current_navigation(s)
 		and vim.api.nvim_buf_is_valid(record.buf)
 		and (not nav or nav.tick ~= vim.api.nvim_buf_get_changedtick(record.buf) or nav.version ~= record.version)
 	then
+		if not s.preview_result then
+			return nil
+		end
 		local current = require("lazyvcs.compare_worktree").capture(record)
 		if not current then
 			return nil
@@ -215,7 +234,9 @@ local function current_navigation(s)
 			return nil
 		end
 		local reviewed = nav and nav.reviewed
-		s.preview_result = result
+		if result.profile_key == s.preview_result.profile_key then
+			s.preview_result = result
+		end
 		M.load(s, result, s.shown_item)
 		s.navigation.reviewed = reviewed == true
 	end
@@ -250,9 +271,22 @@ function M.complete(s, intent)
 		vim.api.nvim_win_set_cursor(win, { line, column })
 		vim.cmd("normal! zv")
 		navigation.reviewed, navigation.index, navigation.positions = true, nil, nil
-		return
+		return true
 	end
 	if s.mode ~= "text" or not navigation or #navigation.saved == 0 then
+		if
+			s.mode == "text"
+			and intent.kind == "review"
+			and s.worktree
+			and vim.api.nvim_win_is_valid(s.rightwin)
+			and vim.api.nvim_win_get_buf(s.rightwin) == s.right
+		then
+			vim.api.nvim_set_current_win(s.rightwin)
+			if navigation then
+				navigation.reviewed = true
+			end
+			return true
+		end
 		if intent.kind ~= "file" and intent.kind ~= "native" then
 			util.notify("No text hunks to review; use :LazyVCS compare metadata", vim.log.levels.INFO)
 		end
@@ -264,15 +298,16 @@ function M.complete(s, intent)
 	end
 	if (intent.kind == "review" or intent.kind == "file") and navigation.reviewed then
 		vim.api.nvim_set_current_win(win)
-		return
+		return true
 	end
 	local supported, why = diff.native_hunks_supported()
 	if not supported then
 		util.notify(why, vim.log.levels.WARN)
 		vim.api.nvim_set_current_win(win)
-		return
+		return true
 	end
 	focus(s, intent.kind == "last" and #navigation.saved or 1, win)
+	return true
 end
 
 function M.jump(s, direction)

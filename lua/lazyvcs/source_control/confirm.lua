@@ -22,17 +22,72 @@ local function popup_content(prompt)
 	local lines, option_rows, first_option = {}, {}, nil
 	local function append(text, index)
 		local line, cells = "", 0
-		for _, char in ipairs(vim.fn.split(text, "\\zs")) do
-			local char_width = vim.fn.strdisplaywidth(char)
-			if cells + char_width > width and line ~= "" then
+		local function flush_line()
+			if line ~= "" then
 				lines[#lines + 1] = line
 				option_rows[#lines] = index
 				line, cells = "", 0
 			end
-			line, cells = line .. char, cells + char_width
 		end
-		lines[#lines + 1] = line
-		option_rows[#lines] = index
+		local function append_chars(word)
+			for _, char in ipairs(vim.fn.split(word, "\\zs")) do
+				local char_width = vim.fn.strdisplaywidth(char)
+				if cells + char_width > width and line ~= "" then
+					flush_line()
+				end
+				line, cells = line .. char, cells + char_width
+			end
+		end
+		for ws, word in text:gmatch("(%s*)(%S+)") do
+			local word_width = vim.fn.strdisplaywidth(word)
+			if line == "" then
+				local piece = ws .. word
+				local piece_width = vim.fn.strdisplaywidth(piece)
+				if piece_width <= width then
+					line, cells = piece, piece_width
+				else
+					append_chars(piece)
+				end
+			else
+				local piece = ws .. word
+				local piece_width = vim.fn.strdisplaywidth(piece)
+				if cells + piece_width <= width then
+					line, cells = line .. piece, cells + piece_width
+				else
+					local ws_width = vim.fn.strdisplaywidth(ws)
+					if cells + ws_width <= width then
+						line, cells = line .. ws, cells + ws_width
+						flush_line()
+						if word_width <= width then
+							line, cells = word, word_width
+						else
+							append_chars(word)
+						end
+					else
+						flush_line()
+						if piece_width <= width then
+							line, cells = piece, piece_width
+						else
+							append_chars(piece)
+						end
+					end
+				end
+			end
+		end
+		local trailing = text:match("(%s+)$")
+		if trailing then
+			local trailing_width = vim.fn.strdisplaywidth(trailing)
+			if cells + trailing_width <= width then
+				line, cells = line .. trailing, cells + trailing_width
+			else
+				flush_line()
+				append_chars(trailing)
+			end
+		end
+		if line ~= "" or #lines == 0 then
+			lines[#lines + 1] = line
+			option_rows[#lines] = index
+		end
 	end
 	append(prompt)
 	lines[#lines + 1] = ""

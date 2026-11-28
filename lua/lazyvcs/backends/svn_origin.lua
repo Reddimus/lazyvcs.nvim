@@ -9,7 +9,9 @@ function M.copy_async(root, path, info, start, callback, opts)
 	-- Discovery resolves the root's symlinks; spell the entry the same way.
 	path = util.canonical_entry_path(path) or path
 	local task = Task.new(callback)
-	task:set_deadline(opts.timeout or opts.timeout_ms or 30000, "SVN copy ancestry lookup timed out")
+	if opts.timeout ~= 0 and opts.timeout_ms ~= 0 then
+		task:set_deadline(opts.timeout or opts.timeout_ms or 30000, "SVN copy ancestry lookup timed out")
+	end
 	local visit
 	visit = function(parent)
 		if not parent or not util.relative_literal_path(root, parent) then

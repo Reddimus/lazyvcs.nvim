@@ -7,11 +7,18 @@ local owners, active = {}, nil
 local initialized, syncing = false, false
 local sequence = 0
 
+local function leader_value(value, fallback)
+	if type(value) == "string" and value ~= "" then
+		return value
+	end
+	return fallback
+end
+
 local function mapping(buf, key)
 	local expanded = key:gsub("<leader>", function()
-		return vim.g.mapleader or "\\"
+		return leader_value(vim.g.mapleader, "\\")
 	end):gsub("<localleader>", function()
-		return vim.g.maplocalleader or "\\"
+		return leader_value(vim.g.maplocalleader, "\\")
 	end)
 	local raw = vim.api.nvim_replace_termcodes(expanded, true, false, true)
 	for _, value in ipairs(vim.api.nvim_buf_get_keymap(buf, "n")) do
@@ -127,9 +134,11 @@ function M.sync()
 end
 
 function M.unregister(owner)
+	local was_active = active and active.owner == owner
 	owners[owner] = nil
-	if active and active.owner == owner then
+	if was_active then
 		release()
+		M.sync()
 	end
 end
 

@@ -68,6 +68,10 @@ function M.compare_refresh()
 	return require("lazyvcs.compare").refresh()
 end
 
+function M.compare_base()
+	return require("lazyvcs.compare").base()
+end
+
 function M.compare_close()
 	return require("lazyvcs.compare").close()
 end
@@ -132,6 +136,10 @@ end
 
 function M.files()
 	return require("lazyvcs.buffer_ops").files()
+end
+
+function M.signs_refresh()
+	return require("lazyvcs.buffer_ops").refresh()
 end
 
 -- Source-control sidebar -----------------------------------------------------

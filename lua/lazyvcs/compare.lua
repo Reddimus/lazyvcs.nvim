@@ -126,7 +126,19 @@ end
 local function layout_constraints()
 	return { min_width = vim.o.winminwidth, min_height = vim.o.winminheight, height = vim.o.lines - vim.o.cmdheight - 3 }
 end
-local resize
+local resize, set_label
+set_label = function(s, win, label, expected)
+	if not valid(win) or vim.api.nvim_win_get_buf(win) ~= expected then
+		return
+	end
+	local collapsed_rail = s.rail and not s.rail.stacked and s.rail.win == win
+	local value = collapsed_rail and " - " or ("%<" .. (label or ""))
+	util.set_win_option(win, "winbar", value)
+	local buf = vim.api.nvim_win_get_buf(win)
+	if not buffers.is_managed(buf) then
+		worktree.mark_pane(buf, value)
+	end
+end
 resize = rail.guard(function(s, manual_event)
 	if not alive(s) or vim.api.nvim_get_current_tabpage() ~= s.tab or s.resizing then
 		return
@@ -155,90 +167,96 @@ resize = rail.guard(function(s, manual_event)
 		end
 	end
 	s.resizing = true
-	local width, stacked, err = view.layout(
-		vim.o.columns,
-		s.manual_width,
-		s.auto_width,
-		s.rows_cache and s.rows_cache.width or 0,
-		layout_constraints()
-	)
-	if err then
-		s.resizing = false
-		return
-	end
-	local focused = vim.api.nvim_get_current_win()
-	local left_view, right_view = capture(s.leftwin), capture(s.rightwin)
-	local side_view = capture(s.sidewin)
-	local bindings = {}
-	for _, win in ipairs({ s.leftwin, s.rightwin }) do
-		bindings[win] = util.capture_win_options(win, { "scrollbind", "cursorbind" })
-		util.set_win_options(win, { scrollbind = false, cursorbind = false })
-	end
-	local right_focused = focused == s.rightwin
-	if stacked ~= s.stacked then
-		rail.release(s)
-		-- Move the existing windows so their native jump histories survive.
-		vim.api.nvim_win_call(s.rightwin, function()
-			vim.cmd(stacked and "wincmd J" or "wincmd L")
-		end)
-		vim.api.nvim_win_call(s.sidewin, function()
-			vim.cmd("wincmd H")
-		end)
-		s.stacked = stacked
-		preview_options(s, s.leftwin)
-		preview_options(s, s.rightwin)
-	end
-	vim.api.nvim_win_set_width(s.sidewin, width)
-	local absent
-	if
-		s.mode == "text"
-		and s.presence
-		and s.preview_result
-		and s.preview_result.left_document
-		and s.preview_result.right_document
-		and not (s.worktree and s.capture_failed_record == s.worktree)
-		and s.shown_item
-		and not s.shown_item.property_only
-		and s.shown_item.kind ~= "dir"
-		and s.shown_item.kind_before ~= "dir"
-		and config.get().compare.collapse_absent
-		and not s.rail_expanded
-		and not s.transitioning
-		and (not s.router or not s.router.busy())
-	then
-		if s.presence.left == "absent" and s.presence.right == "present" then
-			absent = "left"
-		elseif s.presence.right == "absent" and s.presence.left == "present" then
-			absent = "right"
+	local ok, err = xpcall(function()
+		local width, stacked, layout_err = view.layout(
+			vim.o.columns,
+			s.manual_width,
+			s.auto_width,
+			s.rows_cache and s.rows_cache.width or 0,
+			layout_constraints()
+		)
+		if layout_err then
+			return
 		end
-	end
-	local candidate = absent == "left" and s.leftwin or absent == "right" and s.rightwin
-	if candidate == focused and not s.rail then
-		absent = nil
-	end
-	local total = stacked and (vim.fn.getwininfo(s.leftwin)[1].height + vim.fn.getwininfo(s.rightwin)[1].height)
-		or (vim.api.nvim_win_get_width(s.leftwin) + vim.api.nvim_win_get_width(s.rightwin))
-	local left_size, _, collapsed =
-		view.pane_sizes(total, stacked, absent, stacked and vim.o.winminheight or vim.o.winminwidth)
-	rail.apply(s, collapsed and candidate, stacked)
-	local setter = stacked and vim.api.nvim_win_set_height or vim.api.nvim_win_set_width
-	local sized_win = collapsed and candidate or s.leftwin
-	local size = collapsed == "right" and total - left_size or left_size
-	if (stacked and vim.fn.getwininfo(sized_win)[1].height or vim.api.nvim_win_get_width(sized_win)) ~= size then
-		setter(sized_win, size + (stacked and vim.fn.getwininfo(sized_win)[1].winbar or 0))
-	end
-	s.applied_width = vim.api.nvim_win_get_width(s.sidewin)
+		local focused = vim.api.nvim_get_current_win()
+		local left_view, right_view = capture(s.leftwin), capture(s.rightwin)
+		local side_view = capture(s.sidewin)
+		local bindings = {}
+		for _, win in ipairs({ s.leftwin, s.rightwin }) do
+			bindings[win] = util.capture_win_options(win, { "scrollbind", "cursorbind" })
+			util.set_win_options(win, { scrollbind = false, cursorbind = false })
+		end
+		local right_focused = focused == s.rightwin
+		if stacked ~= s.stacked then
+			rail.release(s)
+			-- Move the existing windows so their native jump histories survive.
+			vim.api.nvim_win_call(s.rightwin, function()
+				vim.cmd(stacked and "wincmd J" or "wincmd L")
+			end)
+			vim.api.nvim_win_call(s.sidewin, function()
+				vim.cmd("wincmd H")
+			end)
+			s.stacked = stacked
+			preview_options(s, s.leftwin)
+			preview_options(s, s.rightwin)
+		end
+		vim.api.nvim_win_set_width(s.sidewin, width)
+		local absent
+		if
+			s.mode == "text"
+			and s.presence
+			and s.preview_result
+			and s.preview_result.left_document
+			and s.preview_result.right_document
+			and not (s.worktree and s.capture_failed_record == s.worktree)
+			and s.shown_item
+			and not s.shown_item.property_only
+			and s.shown_item.kind ~= "dir"
+			and s.shown_item.kind_before ~= "dir"
+			and config.get().compare.collapse_absent
+			and not s.rail_expanded
+			and not s.transitioning
+			and (not s.router or not s.router.busy())
+		then
+			if s.presence.left == "absent" and s.presence.right == "present" then
+				absent = "left"
+			elseif s.presence.right == "absent" and s.presence.left == "present" then
+				absent = "right"
+			end
+		end
+		local candidate = absent == "left" and s.leftwin or absent == "right" and s.rightwin
+		if candidate == focused and not s.rail then
+			absent = nil
+		end
+		local total = stacked and (vim.fn.getwininfo(s.leftwin)[1].height + vim.fn.getwininfo(s.rightwin)[1].height)
+			or (vim.api.nvim_win_get_width(s.leftwin) + vim.api.nvim_win_get_width(s.rightwin))
+		local left_size, _, collapsed =
+			view.pane_sizes(total, stacked, absent, stacked and vim.o.winminheight or vim.o.winminwidth)
+		rail.apply(s, collapsed and candidate, stacked)
+		local setter = stacked and vim.api.nvim_win_set_height or vim.api.nvim_win_set_width
+		local sized_win = collapsed and candidate or s.leftwin
+		local size = collapsed == "right" and total - left_size or left_size
+		if (stacked and vim.fn.getwininfo(sized_win)[1].height or vim.api.nvim_win_get_width(sized_win)) ~= size then
+			setter(sized_win, size + (stacked and vim.fn.getwininfo(sized_win)[1].winbar or 0))
+		end
+		set_label(s, s.leftwin, s.left_label, s.left)
+		set_label(s, s.rightwin, s.right_label, s.right)
+		s.applied_width = vim.api.nvim_win_get_width(s.sidewin)
+		restore(s.leftwin, left_view)
+		restore(s.rightwin, right_view)
+		restore(s.sidewin, side_view)
+		for win, values in pairs(bindings) do
+			util.set_win_options(win, values)
+		end
+		if right_focused then
+			vim.api.nvim_set_current_win(s.rightwin)
+		end
+		view.hints(s)
+	end, debug.traceback)
 	s.resizing = false
-	restore(s.leftwin, left_view)
-	restore(s.rightwin, right_view)
-	restore(s.sidewin, side_view)
-	for win, values in pairs(bindings) do
-		util.set_win_options(win, values)
+	if not ok then
+		error(err, 0)
 	end
-	if right_focused then
-		vim.api.nvim_set_current_win(s.rightwin)
-	end
-	view.hints(s)
 end)
 local function message(s, text)
 	if not alive(s) then
@@ -258,21 +276,10 @@ end
 -- such as a picker preview; Neovim would save the label with that buffer's
 -- options, so write it only while the pane shows its own buffer. The routing
 -- restore applies the latest label when the pane gets its buffer back.
-local function set_label(win, label, expected)
-	if not valid(win) or vim.api.nvim_win_get_buf(win) ~= expected then
-		return
-	end
-	local value = "%<" .. (label or "")
-	util.set_win_option(win, "winbar", value)
-	local buf = vim.api.nvim_win_get_buf(win)
-	if not buffers.is_managed(buf) then
-		worktree.mark_pane(buf, value)
-	end
-end
 local function labels(s, left, right)
 	s.left_label, s.right_label = display(left):gsub("%%", "%%%%"), display(right):gsub("%%", "%%%%")
-	set_label(s.leftwin, s.left_label, s.left)
-	set_label(s.rightwin, s.right_label, s.right)
+	set_label(s, s.leftwin, s.left_label, s.left)
+	set_label(s, s.rightwin, s.right_label, s.right)
 end
 -- Neovim saves a pane's options for the buffer it hides. Leave no Compare state
 -- for an ordinary window to inherit when it later shows that real buffer. A
@@ -418,7 +425,7 @@ set_panes = rail.guard(function(s, next_display)
 				view.labels(s)
 			else
 				preview_options(s, win)
-				set_label(win, win == s.leftwin and s.left_label or s.right_label, buf)
+				set_label(s, win, win == s.leftwin and s.left_label or s.right_label, buf)
 			end
 			bind(s, buf)
 			if s.mode == "text" then
@@ -500,10 +507,23 @@ set_panes = rail.guard(function(s, next_display)
 				local pair = buffers.store(s, item, result)
 				if left ~= pair.left then
 					left = pair.left
+					release_pane_buffer(s, s.leftwin, left)
 					show_slot(s, s.leftwin, left)
 					check()
 				end
 				d.right_label = (vim.bo[right].modified and "WORKTREE (unsaved)" or "WORKTREE") .. " | " .. item.relpath
+			elseif vim.api.nvim_buf_is_valid(next_worktree.buf) and not next_worktree.deleted then
+				s.capture_failed_record = next_worktree
+				d.right_label = (vim.bo[right].modified and "WORKTREE (unsaved)" or "WORKTREE")
+					.. " | "
+					.. item.relpath
+					.. " | hunks unavailable"
+			else
+				s.worktree = nil
+				if acquired_worktree == next_worktree then
+					acquired_worktree = nil
+				end
+				worktree.release(s, next_worktree)
 			end
 		end
 		s.left, s.right, s.mode = left, right, d.mode
@@ -617,8 +637,8 @@ set_panes = rail.guard(function(s, next_display)
 			s.text_views, s.display = before.text_views, before.display
 			s.navigation, s.navigation_intent = before.navigation, before.intent
 			s.left_label, s.right_label = before.left_label, before.right_label
-			set_label(s.leftwin, before.left_label, s.left)
-			set_label(s.rightwin, before.right_label, s.right)
+			set_label(s, s.leftwin, before.left_label, s.left)
+			set_label(s, s.rightwin, before.right_label, s.right)
 			preview_options(s, s.leftwin)
 			preview_options(s, s.rightwin)
 			restore(s.leftwin, before.views[1])
@@ -811,7 +831,7 @@ local function update_worktree(s, record)
 		s.right_label = display(
 			"WORKTREE (unsaved) | " .. s.shown_item.relpath .. " | hunks unavailable: " .. (why or "unsupported text")
 		):gsub("%%", "%%%%")
-		set_label(s.rightwin, s.right_label, s.right)
+		set_label(s, s.rightwin, s.right_label, s.right)
 		-- Shared buffers notify several views; each view owns its recovery state.
 		s.capture_failed_record = record
 		local capture_error = why or "Working buffer hunks are unavailable"
@@ -949,13 +969,16 @@ worktree_event = function(s, kind, record)
 			end
 			local focused = vim.api.nvim_get_current_win()
 			s.swapping = (s.swapping or 0) + 1
-			vim.api.nvim_win_call(s.leftwin, function()
+			local swap_ok, swap_err = pcall(vim.api.nvim_win_call, s.leftwin, function()
 				vim.cmd(s.stacked and "rightbelow split" or "rightbelow vsplit")
 				s.rightwin = vim.api.nvim_get_current_win()
 				s.right = s.message_right
 				util.show_win_buffer(s.rightwin, s.right)
 			end)
-			s.swapping = s.swapping - 1
+			s.swapping = math.max(0, s.swapping - 1)
+			if not swap_ok then
+				error(swap_err, 0)
+			end
 			s.panes_invalid = nil
 			if valid(focused) then
 				vim.api.nvim_set_current_win(focused)
@@ -1008,6 +1031,24 @@ worktree_event = function(s, kind, record)
 	end
 end
 
+local function open_item_preview(s, item, intent)
+	if is_shown(s, item) and s.preview_result then
+		if s.preview_result.loaded and not s.preview_result.loaded.text then
+			preview(s, item, "text", nil, intent)
+			return true
+		end
+		if s.mode ~= "text" then
+			show_result(s, "text")
+		end
+		navigation.complete(s, intent)
+		return true
+	elseif is_shown(s, item) and s.preview_job then
+		s.preview_mode = "text"
+	else
+		preview(s, item, "text", nil, intent)
+	end
+end
+
 local function request_preview(s, kind)
 	local item = vim.api.nvim_get_current_win() == s.sidewin and selected(s) or s.shown_item
 	navigation.cancel(s)
@@ -1019,45 +1060,40 @@ local function request_preview(s, kind)
 		s.worktree_deleted = nil
 		return preview(s, item, "text", nil, intent)
 	end
-	if is_shown(s, item) and s.preview_result then
-		if s.preview_result.loaded and not s.preview_result.loaded.text then
-			preview(s, item, "text", nil, intent)
-			return true
-		end
-		if s.mode ~= "text" then
-			show_result(s, "text")
-		end
-		navigation.complete(s, intent)
-	elseif is_shown(s, item) and s.preview_job then
-		s.preview_mode = "text"
-	else
-		preview(s, item, "text", nil, intent)
-	end
+	return open_item_preview(s, item, intent)
 end
 local function choose_base(s)
 	if s.prompting then
 		return
 	end
 	s.prompting = true
-	vim.ui.input({
-		prompt = s.vcs == "git" and "Comparison base (branch or commit): " or "SVN base URL@revision: ",
-		default = s.base or s.context.suggestion or "",
-	}, function(value)
-		s.prompting = false
-		if not alive(s) then
-			return
-		end
-		if not value or value == "" then
-			if not s.base then
-				M.close(s)
-			elseif not s.snapshot then
-				M.refresh(s)
+	local ok, err = pcall(
+		vim.ui.input,
+		{
+			prompt = s.vcs == "git" and "Comparison base (branch or commit): " or "SVN base URL@revision: ",
+			default = s.base or s.context.suggestion or "",
+		},
+		protected(function(value)
+			s.prompting = false
+			if not alive(s) then
+				return
 			end
-			return
-		end
-		s.base, s.explicit_base = value, true
-		M.refresh(s)
-	end)
+			if not value or value == "" then
+				if not s.base then
+					M.close(s)
+				elseif not s.snapshot then
+					M.refresh(s)
+				end
+				return
+			end
+			s.base, s.explicit_base = value, true
+			M.refresh(s)
+		end)
+	)
+	if not ok then
+		s.prompting = false
+		error(err, 0)
+	end
 end
 local function matching(s)
 	for _, other in pairs(sessions) do
@@ -1310,20 +1346,7 @@ function M.navigate_file(direction, count)
 		vim.api.nvim_win_set_cursor(s.sidewin, { s.row_by_path[item.relpath], 0 })
 	end
 	local intent = navigation.intent(s, item, "file")
-	if is_shown(s, item) and s.preview_result then
-		if s.preview_result.loaded and not s.preview_result.loaded.text then
-			preview(s, item, "text", nil, intent)
-			return true
-		end
-		if s.mode ~= "text" then
-			show_result(s, "text")
-		end
-		navigation.complete(s, intent)
-	elseif is_shown(s, item) and s.preview_job then
-		s.preview_mode = "text"
-	else
-		preview(s, item, "text", nil, intent)
-	end
+	open_item_preview(s, item, intent)
 	return true
 end
 local function editor_window(win)
@@ -1554,18 +1577,21 @@ local function edit(s)
 	local buf = -1
 	do
 		local resolved = util.canonical_path(path)
+		local literal = util.normalize_literal_path(path)
 		for _, candidate in ipairs(vim.api.nvim_list_bufs()) do
+			local name = util.buf_path(candidate)
 			if
-				util.is_real_file_buffer(candidate)
-				and util.canonical_path(vim.api.nvim_buf_get_name(candidate)) == resolved
+				name
+				and vim.bo[candidate].buftype == ""
+				and (name == literal or (util.is_real_file_buffer(candidate) and util.canonical_path(name) == resolved))
 			then
 				buf = candidate
 				break
 			end
 		end
 	end
-	local created = buf < 0 and vim.fn.bufnr(path) < 0
-	buf = buf < 0 and vim.fn.bufadd(path) or buf
+	local created = buf < 0
+	buf = created and vim.fn.bufadd(path) or buf
 	local previous_listed = vim.bo[buf].buflisted
 	vim.bo[buf].buflisted = true
 	local position, saved_lines = { 1, 0 }, nil
@@ -1609,38 +1635,59 @@ local function help(s)
 		vim.api.nvim_win_close(s.helpwin, true)
 		return
 	end
+	local opts = config.get()
+	local catalog_by_name = {}
 	local lines = { "Comparison help", "", "File list:" }
 	for _, action in ipairs(catalog) do
+		catalog_by_name[action.name] = action
 		if action.key then
-			lines[#lines + 1] = action.key .. ": " .. action.description
+			lines[#lines + 1] = "  " .. action.key .. ": " .. action.description
 		end
 	end
-	vim.list_extend(lines, {
-		"",
-		s.worktree and "Text panes use normal Vim keys; the right pane edits the real file."
-			or "Text panes use normal Vim keys; both panes are read-only snapshots.",
-		s.worktree and "Use :write to save. Edited buffers survive closing Compare."
-			or "Save editing buffers before refreshing to include their changes.",
-		"File search opens your editing buffer; the list selects a review.",
-		"Commands: :LazyVCS compare metadata / width / base / refresh / close",
-	})
-	local opts = config.get()
+	local nav_lines = {}
 	if opts.session_keymaps then
-		for name, key in pairs(opts.compare.keymaps) do
+		for _, mapping in ipairs({
+			{ opts.keymaps.next_hunk, "next hunk; wraps within this file" },
+			{ opts.keymaps.prev_hunk, "previous hunk; wraps within this file" },
+			{ opts.keymaps.next_file, "next file; wraps and restores your position" },
+			{ opts.keymaps.prev_file, "previous file; wraps and restores your position" },
+		}) do
+			if mapping[1] then
+				nav_lines[#nav_lines + 1] = "  " .. mapping[1] .. ": " .. mapping[2]
+			end
+		end
+	end
+	if #nav_lines > 0 then
+		lines[#lines + 1] = ""
+		lines[#lines + 1] = "Navigation:"
+		vim.list_extend(lines, nav_lines)
+	end
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = "Text panes:"
+	lines[#lines + 1] = s.worktree and "  Right pane edits the real file (:write saves; edits survive closing)."
+		or s.editable and "  Current preview is read-only; tracked worktree files open editable on the right."
+		or "  Read-only comparison: both panes are read-only snapshots; save buffers and refresh."
+	lines[#lines + 1] = "  File search opens your editing buffer; the list selects a review."
+	if opts.session_keymaps then
+		for _, name in ipairs({ "files", "edit", "help" }) do
+			local key = opts.compare.keymaps[name]
+			local action = catalog_by_name[name]
 			if key then
-				lines[#lines + 1] = key .. ": " .. name
+				lines[#lines + 1] = "  " .. key .. ": " .. (action and action.description or name)
 			end
 		end
-		for _, mapping in ipairs({ { opts.keymaps.next_file, "next" }, { opts.keymaps.prev_file, "previous" } }) do
-			if mapping[1] then
-				table.insert(lines, 5, mapping[1] .. ": " .. mapping[2] .. " file; wraps and restores your position")
-			end
-		end
-		for _, mapping in ipairs({ { opts.keymaps.next_hunk, "next" }, { opts.keymaps.prev_hunk, "previous" } }) do
-			if mapping[1] then
-				table.insert(lines, 5, mapping[1] .. ": " .. mapping[2] .. " hunk; wraps within this file")
-			end
-		end
+	end
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = "Commands: :LazyVCS compare metadata / width / base / refresh"
+	lines[#lines + 1] = "          / next / prev / edit / files / help / close"
+	local max_width = 76
+	for _, line in ipairs(lines) do
+		max_width = math.max(max_width, vim.fn.strdisplaywidth(line) + 2)
+	end
+	local width = math.max(1, math.min(max_width, vim.o.columns - 4))
+	local wrapped_lines = 0
+	for _, line in ipairs(lines) do
+		wrapped_lines = wrapped_lines + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
 	end
 	local buf = vim.api.nvim_create_buf(false, true)
 	vim.bo[buf].bufhidden = "wipe"
@@ -1651,8 +1698,8 @@ local function help(s)
 		border = "rounded",
 		row = 1,
 		col = 1,
-		width = math.max(1, math.min(76, vim.o.columns - 4)),
-		height = math.max(1, math.min(#lines, vim.o.lines - 5)),
+		width = width,
+		height = math.max(1, math.min(wrapped_lines, vim.o.lines - 5)),
 	})
 	util.unbind_window(s.helpwin)
 	util.set_win_option(s.helpwin, "foldenable", false)
@@ -1662,7 +1709,7 @@ local function help(s)
 			if valid(s.helpwin) then
 				vim.api.nvim_win_close(s.helpwin, true)
 			end
-		end, { buffer = buf, silent = true })
+		end, { buffer = buf, silent = true, nowait = true })
 	end
 	local helpwin = s.helpwin
 	autocmd("WinLeave", {
@@ -1721,6 +1768,9 @@ local function construct_session(s)
 	vim.bo[s.sidebar].filetype = "lazyvcs-comparison"
 	sidebar_options(s)
 	sessions[s.tab] = s
+	s.resize = function()
+		resize(s)
+	end
 	resize(s)
 	s.actions = {
 		review = function()
@@ -1743,9 +1793,7 @@ local function construct_session(s)
 			M.refresh(s)
 		end,
 		base = function()
-			if s.context then
-				choose_base(s)
-			end
+			return M.base()
 		end,
 		help = function()
 			help(s)
@@ -1775,7 +1823,7 @@ local function construct_session(s)
 			end
 		end,
 	}
-	s.keymaps, s.pane_mappings = {}, {}
+	s.pane_mappings = {}
 	local sidebar_mappings, opts = {}, config.get()
 	for _, action in ipairs(catalog) do
 		local callback = function()
@@ -1825,7 +1873,6 @@ local function construct_session(s)
 			end
 		end
 	end
-	s.keymaps[s.sidebar], s.keymaps[s.left], s.keymaps[s.right] = sidebar_mappings, s.pane_mappings, s.pane_mappings
 	require("lazyvcs.window_controls").register(s, function(win, buf)
 		if not s.closed then
 			if win == s.sidewin and buf == s.sidebar then
@@ -1922,7 +1969,7 @@ local function construct_session(s)
 			if not ok then
 				util.notify(tostring(update_err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
 			end
-		end)
+		end, { mode = "text", editable = s.editable })
 	end
 	s.augroup = vim.api.nvim_create_augroup("lazyvcs_compare_" .. s.tab, { clear = true })
 	vim.api.nvim_create_autocmd("WinEnter", {
@@ -1953,8 +2000,8 @@ local function construct_session(s)
 		relabel = function()
 			preview_options(s, s.leftwin)
 			preview_options(s, s.rightwin)
-			set_label(s.leftwin, s.left_label, s.left)
-			set_label(s.rightwin, s.right_label, s.right)
+			set_label(s, s.leftwin, s.left_label, s.left)
+			set_label(s, s.rightwin, s.right_label, s.right)
 			view.labels(s)
 		end,
 		resume = function()
@@ -1977,7 +2024,7 @@ local function construct_session(s)
 		end,
 		jump = function(buf, position)
 			local name = util.buf_path(buf)
-			local path = name and util.relative_literal_path(s.root, name)
+			local path = name and s.root and util.relative_literal_path(s.root, name)
 			if path and s.rows_cache and s.rows_cache.by_path[path] then
 				s.select_snapshot({ pair = { path = path }, side = "saved" }, position)
 				return true
@@ -2250,7 +2297,7 @@ function M.blame_target(buf)
 		#lines == 0
 		or (item.kind == "dir" and not item.kind_before)
 		or (side == "base" and item.kind_before == "dir")
-		or (side == "saved" and item.kind_after == "dir")
+		or (side == "saved" and (item.kind_after == "dir" or item.obstructed or result.right_label == "OBSTRUCTED WORKTREE"))
 		or item.property_only
 		or result.right_label == "SUBMODULE / DIRECTORY"
 	then

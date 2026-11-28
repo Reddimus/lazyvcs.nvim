@@ -57,7 +57,7 @@ function M.command(task, repo, args, callback, opts)
 end
 
 local function schedule_read(task, callback)
-	vim.schedule(function()
+	vim.schedule(util.safe_callback(function()
 		if not task:is_active() then
 			return
 		end
@@ -66,7 +66,7 @@ local function schedule_read(task, callback)
 			task:kill()
 			util.notify("Comparison read: " .. tostring(err):gsub("%s+", " "), vim.log.levels.ERROR)
 		end
-	end)
+	end))
 end
 
 function M.read_file(task, path, callback)
@@ -102,30 +102,40 @@ function M.read_file(task, path, callback)
 						end
 					end)
 				end
-				local ok, request, start_err = pcall(
-					vim.uv.fs_read,
-					fd,
-					M.max_file_bytes + 1,
-					0,
-					function(read_err, data)
-						pcall(vim.uv.fs_close, fd)
-						schedule_read(task, function()
-							if not task:is_active() then
-								return
-							end
-							if data and #data > M.max_file_bytes then
-								return callback(nil, "File exceeds the 1 MiB preview limit")
-							end
-							callback(data, read_err, "file")
-						end)
-					end
-				)
-				if not ok or not request then
+				local chunks, total = {}, 0
+				local function finish(data, read_err, kind)
 					pcall(vim.uv.fs_close, fd)
 					schedule_read(task, function()
-						callback(nil, ok and start_err or request)
+						if task:is_active() then
+							callback(data, read_err, kind)
+						end
 					end)
 				end
+				local function read_next(offset)
+					if not task:is_active() then
+						pcall(vim.uv.fs_close, fd)
+						return
+					end
+					local remaining = M.max_file_bytes + 1 - total
+					local ok, request, start_err = pcall(vim.uv.fs_read, fd, remaining, offset, function(read_err, data)
+						if read_err then
+							return finish(nil, read_err)
+						end
+						if not data or data == "" then
+							return finish(table.concat(chunks), nil, "file")
+						end
+						chunks[#chunks + 1] = data
+						total = total + #data
+						if total > M.max_file_bytes then
+							return finish(nil, "File exceeds the 1 MiB preview limit")
+						end
+						read_next(offset + #data)
+					end)
+					if not ok or not request then
+						finish(nil, ok and start_err or request)
+					end
+				end
+				read_next(0)
 			end)
 		end)
 	end)

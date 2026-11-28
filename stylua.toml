@@ -1,6 +1,4 @@
-# CI enforces `stylua --check lua tests`, but the repo had no StyLua config, so
-# formatting depended on StyLua's built-in defaults plus .editorconfig. Pin it
-# explicitly so a StyLua upgrade cannot silently reformat the whole tree.
+# Match .editorconfig and keep formatting uniform across environments.
 column_width = 120
 line_endings = "Unix"
 indent_type = "Tabs"

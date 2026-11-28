@@ -144,9 +144,9 @@ function M.probe_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
 	if not git_available() then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, "git executable not found")
-		end)
+		end))
 		return task
 	end
 	task:add(discover_root_async(path, opts, function(root, err)
@@ -404,9 +404,9 @@ local function load_payload_async(path, on_done, opts, base_only)
 	opts = opts or {}
 	local task = Task.new(on_done)
 	if not git_available() then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, "git executable not found")
-		end)
+		end))
 		return task
 	end
 
@@ -711,9 +711,9 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	local task = Task.new(on_done)
 	if not comparison then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, resolve_err)
-		end)
+		end))
 		return task
 	end
 
@@ -1142,23 +1142,11 @@ local function revert_stat_error(stat, err)
 end
 
 -- Windows lstat also calls junctions links. Only symbolic links are eligible.
-local function revert_link_command(path)
-	return {
-		"powershell.exe",
-		"-NoProfile",
-		"-NonInteractive",
-		"-Command",
-		"$item = Get-Item -Force -ErrorAction Stop -LiteralPath $env:LAZYVCS_LINK; "
-			.. "'{0}|{1}' -f $item.LinkType, $item.PSIsContainer",
-	}, { LAZYVCS_LINK = path }
-end
+local revert_link_command = util.windows_link_command
 
 local function revert_link_valid(result)
-	local directory = result and util.trim(result.stdout):match("^SymbolicLink|(%a+)$")
-	return result
-		and not result.stdout_truncated
-		and not result.stderr_truncated
-		and (directory == "True" or directory == "False")
+	local is_symlink = util.parse_windows_symlink(result)
+	return is_symlink
 end
 
 function M.revert_file(path)
@@ -1328,9 +1316,9 @@ function M.blame_lines_async(path, on_done, opts)
 	local cwd = util.dir_of(path)
 	local task = Task.new(on_done)
 	if not git_available() then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, "git executable not found")
-		end)
+		end))
 		return task
 	end
 

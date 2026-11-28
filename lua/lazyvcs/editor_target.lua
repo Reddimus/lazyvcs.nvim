@@ -12,7 +12,7 @@ function M.eligible(win, tab)
 	local editable = session and session.editable_win == win and session.editable_bufnr == buf
 	return api.nvim_win_get_config(win).relative == ""
 		and (editable or vim.bo[buf].buftype == "")
-		and vim.bo[api.nvim_win_get_buf(win)].filetype ~= "lazyvcs-source-control"
+		and vim.bo[buf].filetype ~= "lazyvcs-source-control"
 		and not util.get_win_option(win, "winfixbuf")
 		and not util.get_win_option(win, "previewwindow")
 		and not vim.w[win].lazyvcs_compare

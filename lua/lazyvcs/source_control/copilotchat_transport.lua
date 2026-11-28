@@ -60,6 +60,8 @@ function M.new_scope()
 						if scope.terminal then
 							owned:stop("cancelled")
 						end
+					elseif files and not files.attached then
+						files:release()
 					end
 					return result
 				end

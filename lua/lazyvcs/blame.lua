@@ -47,14 +47,32 @@ end
 
 local function supported_blame_buffer(bufnr)
 	if not util.is_real_file_buffer(bufnr) then
-		return nil
+		return nil, nil, "Current buffer is not a file buffer"
 	end
-	local path = context.path(util.buf_path(bufnr))
-	if not path or math.max(util.file_size(path), util.buffer_size(bufnr)) > config.get().signs.max_file_bytes then
-		return nil
+	local name = util.buf_path(bufnr)
+	if not name then
+		return nil, nil, "Current buffer has no file path"
+	end
+	local path = context.path(name)
+	if not path then
+		return nil, nil, "Could not resolve the buffer file path"
+	end
+	if math.max(util.file_size(path), util.buffer_size(bufnr)) > config.get().signs.max_file_bytes then
+		return nil, nil, "File exceeds the blame byte limit"
 	end
 	local backend = backend_for_path(path)
 	return path, backend
+end
+
+local function stop_timer(timer)
+	if not timer then
+		return
+	end
+	local ok, closing = pcall(timer.is_closing, timer)
+	if ok and not closing then
+		pcall(timer.stop, timer)
+		pcall(timer.close, timer)
+	end
 end
 
 local function belongs_to_root(path, root)
@@ -82,8 +100,7 @@ local function close_blame(source_bufnr, expected, deferred)
 		pcall(vim.api.nvim_del_augroup_by_id, view.augroup)
 	end
 	if view.timer then
-		view.timer:stop()
-		view.timer:close()
+		stop_timer(view.timer)
 		view.timer = nil
 	end
 	if view.handle then
@@ -142,12 +159,12 @@ end
 local function clear_inline(bufnr)
 	local view = inline_views[bufnr]
 	if view and view.timer then
-		view.timer:stop()
-		view.timer:close()
+		stop_timer(view.timer)
+		view.timer = nil
 	end
 	if view and view.loading_timer then
-		view.loading_timer:stop()
-		view.loading_timer:close()
+		stop_timer(view.loading_timer)
+		view.loading_timer = nil
 	end
 	if view and view.handle then
 		pcall(view.handle.kill, view.handle, 15)
@@ -168,12 +185,14 @@ local function bounded_span(bufnr, row, first, last, line, group)
 	end
 end
 
-local function highlight_blame(bufnr, lines)
+local function highlight_blame(bufnr, lines, spans)
 	for idx, line in ipairs(lines) do
-		local first, last = line:find("%S+")
-		bounded_span(bufnr, idx - 1, first and first - 1, last, line, "LazyVcsBlameRevision")
-		first, last = line:find("%S+", 10)
-		bounded_span(bufnr, idx - 1, first and first - 1, last, line, "LazyVcsBlameAuthor")
+		local row_spans = spans and spans[idx]
+		if row_spans then
+			for _, span in ipairs(row_spans) do
+				bounded_span(bufnr, idx - 1, span[1], span[2], line, span[3])
+			end
+		end
 	end
 end
 
@@ -285,8 +304,7 @@ local function load_inline(bufnr, path, backend)
 			return
 		end
 		if view.loading_timer then
-			view.loading_timer:stop()
-			view.loading_timer:close()
+			stop_timer(view.loading_timer)
 			view.loading_timer = nil
 		end
 		if view.handle then
@@ -299,11 +317,11 @@ local function load_inline(bufnr, path, backend)
 	end
 	view.loading_timer = vim.defer_fn(
 		protect(function()
+			view.loading_timer = nil
 			local live = inline_views[bufnr]
 			if live ~= view or live.generation ~= generation or not live.loading then
 				return
 			end
-			live.loading_timer = nil
 			live.loading_visible = true
 			render_loading_inline(bufnr)
 		end, failed),
@@ -322,8 +340,7 @@ local function load_inline(bufnr, path, backend)
 					return
 				end
 				if live.loading_timer then
-					live.loading_timer:stop()
-					live.loading_timer:close()
+					stop_timer(live.loading_timer)
 					live.loading_timer = nil
 				end
 				live.loading = false
@@ -393,6 +410,13 @@ local function update_inline(bufnr)
 	if history_changing(path) then
 		return
 	end
+	if view.identity and not vim.deep_equal(text.identity(bufnr), view.identity) then
+		invalidate_inline(bufnr)
+		return
+	end
+	if view.error then
+		return
+	end
 	if not backend then
 		if view.resolving then
 			return
@@ -429,16 +453,8 @@ local function update_inline(bufnr)
 		return
 	end
 
-	if view.identity and not vim.deep_equal(text.identity(bufnr), view.identity) then
-		invalidate_inline(bufnr)
-		return
-	end
 	if view.entries then
 		render_inline(bufnr)
-		return
-	end
-
-	if view.error then
 		return
 	end
 
@@ -450,17 +466,16 @@ local function update_inline(bufnr)
 	end
 
 	if view.timer then
-		view.timer:stop()
-		view.timer:close()
+		stop_timer(view.timer)
 		view.timer = nil
 	end
 	view.timer = vim.defer_fn(
 		protect(function()
+			view.timer = nil
 			local live = inline_views[bufnr]
 			if live ~= view or not inline_enabled then
 				return
 			end
-			live.timer = nil
 			local current_path, current_backend = supported_blame_buffer(bufnr)
 			if not current_path then
 				clear_inline(bufnr)
@@ -494,13 +509,11 @@ function invalidate_inline(bufnr)
 		view.handle = nil
 	end
 	if view.loading_timer then
-		view.loading_timer:stop()
-		view.loading_timer:close()
+		stop_timer(view.loading_timer)
 		view.loading_timer = nil
 	end
 	if view.timer then
-		view.timer:stop()
-		view.timer:close()
+		stop_timer(view.timer)
 		view.timer = nil
 	end
 	view.entries = nil
@@ -542,9 +555,12 @@ local function set_inline_enabled(enabled)
 end
 
 local function toggle_inline()
-	if not inline_enabled and not supported_blame_buffer(vim.api.nvim_get_current_buf()) then
-		notify("Current buffer is not a Git or SVN file", vim.log.levels.WARN)
-		return false
+	if not inline_enabled then
+		local path, _, reason = supported_blame_buffer(vim.api.nvim_get_current_buf())
+		if not path then
+			notify(reason or "Current buffer is not a Git or SVN file", vim.log.levels.WARN)
+			return false
+		end
 	end
 	set_inline_enabled(not inline_enabled)
 	return true
@@ -755,9 +771,9 @@ function M.blame_split()
 	if close_blame(source_bufnr) then
 		return true
 	end
-	local path = supported_blame_buffer(source_bufnr)
+	local path, _, reason = supported_blame_buffer(source_bufnr)
 	if not path then
-		notify("Current buffer is not a Git or SVN file", vim.log.levels.WARN)
+		notify(reason or "Current buffer is not a Git or SVN file", vim.log.levels.WARN)
 		return false
 	end
 	local view = { source_winid = source_win, generation = 0, loading = true }
@@ -781,11 +797,10 @@ function M.blame_split()
 			pcall(handle.kill, handle, 15)
 		end
 		if view.timer then
-			view.timer:stop()
-			view.timer:close()
+			stop_timer(view.timer)
+			view.timer = nil
 		end
 		if history_changing(path) then
-			view.timer = nil
 			return
 		end
 		view.timer = vim.defer_fn(
@@ -824,19 +839,40 @@ function M.blame_split()
 		width = view.winid and vim.api.nvim_win_get_width(view.winid)
 			or math.min(math.max(width + 2, blame_opts.split_min_width), max_width)
 		view.formatted_width = width
+		local spans = {}
 		for i, entry in ipairs(entries) do
-			if not entry.uncommitted then
+			if entry.uncommitted then
+				local row_spans = {}
+				if lines[i] ~= "" then
+					row_spans[#row_spans + 1] = { 0, #lines[i], "LazyVcsBlame" }
+				end
+				spans[i] = row_spans
+			else
 				local revision, date =
 					entry.backend == "svn" and string.format("%6s", entry.revision) or entry.revision, entry.date
 				local budget = width - vim.fn.strdisplaywidth(revision .. "  " .. date)
+				local row_spans = {}
 				if budget >= 0 then
 					local author = util.truncate_display(entry.author, budget)
 					local padding = math.max(0, math.min(15, budget) - vim.fn.strdisplaywidth(author))
 					lines[i] = revision .. " " .. string.rep(" ", padding) .. author .. " " .. date
+					local rev_first, rev_last = revision:find("%S+")
+					if rev_first then
+						row_spans[#row_spans + 1] = { rev_first - 1, rev_last, "LazyVcsBlameRevision" }
+					end
+					if author ~= "" then
+						local author_start = #revision + 1 + padding
+						row_spans[#row_spans + 1] = { author_start, author_start + #author, "LazyVcsBlameAuthor" }
+					end
 				else
 					revision = util.truncate_display(revision, width - vim.fn.strdisplaywidth(" " .. date))
 					lines[i] = (revision ~= "" and revision .. " " or "") .. util.truncate_display(date, width)
+					local rev_first, rev_last = revision:find("%S+")
+					if rev_first then
+						row_spans[#row_spans + 1] = { rev_first - 1, rev_last, "LazyVcsBlameRevision" }
+					end
 				end
+				spans[i] = row_spans
 			end
 		end
 		if view.winid then
@@ -845,7 +881,7 @@ function M.blame_split()
 			vim.bo[view.bufnr].modifiable = false
 			vim.api.nvim_buf_clear_namespace(view.bufnr, split_ns_id, 0, -1)
 			view.virtual_rows = nil
-			highlight_blame(view.bufnr, lines)
+			highlight_blame(view.bufnr, lines, spans)
 			align_split_view(view)
 			return
 		end
@@ -856,7 +892,7 @@ function M.blame_split()
 		vim.bo[view.bufnr].bufhidden = "wipe"
 		vim.bo[view.bufnr].swapfile = false
 		vim.bo[view.bufnr].modifiable = false
-		highlight_blame(view.bufnr, lines)
+		highlight_blame(view.bufnr, lines, spans)
 		local callback_win = vim.api.nvim_get_current_win()
 		vim.api.nvim_win_call(source_win, function()
 			vim.cmd("leftabove " .. width .. "vsplit")
@@ -913,14 +949,39 @@ function M.blame_split()
 				sync_cursor(view.winid, source_win)
 			end),
 		})
-		vim.api.nvim_create_autocmd({ "WinScrolled", "WinResized" }, {
+		local on_geometry_change = safe(function()
+			if
+				blame_views[source_bufnr] ~= view
+				or not source_present(source_bufnr, source_win)
+				or not util.win_is_valid(view.winid)
+				or vim.api.nvim_win_get_buf(view.winid) ~= view.bufnr
+			then
+				return
+			end
+			if view.formatted_width ~= vim.api.nvim_win_get_width(view.winid) then
+				render(vim.deepcopy(view.raw_lines), view.entries)
+			end
+			schedule_split_alignment(source_bufnr, view)
+		end)
+		vim.api.nvim_create_autocmd("WinScrolled", {
 			group = view.augroup,
 			pattern = { tostring(source_win), tostring(view.winid) },
-			callback = safe(function()
-				if view.formatted_width ~= vim.api.nvim_win_get_width(view.winid) then
-					render(vim.deepcopy(view.raw_lines), view.entries)
+			callback = on_geometry_change,
+		})
+		vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
+			group = view.augroup,
+			callback = safe(function(event)
+				if event.event == "WinResized" then
+					local resized = (vim.v.event or {}).windows
+					if
+						type(resized) == "table"
+						and not vim.tbl_contains(resized, source_win)
+						and not vim.tbl_contains(resized, view.winid)
+					then
+						return
+					end
 				end
-				schedule_split_alignment(source_bufnr, view)
+				on_geometry_change()
 			end),
 		})
 		vim.api.nvim_create_autocmd("OptionSet", {
@@ -1014,13 +1075,24 @@ function M.blame_split()
 						notify(blame_err or "No blame information available", vim.log.levels.WARN)
 						return
 					end
-					local lines = backend.parse_blame_metadata(raw, config.get().blame.uncommitted_text)
-					if #lines == 0 then
+					local entries = backend.parse_blame_entries(raw)
+					if #entries == 0 then
 						close()
 						notify("No blame information available", vim.log.levels.WARN)
 						return
 					end
-					render(lines, backend.parse_blame_entries(raw))
+					local uncommitted_text = config.get().blame.uncommitted_text or "Uncommitted line"
+					local lines = {}
+					for i, entry in ipairs(entries) do
+						if entry.uncommitted then
+							lines[i] = uncommitted_text
+						elseif entry.backend == "svn" then
+							lines[i] = string.format("%6s %15s %s", entry.revision, entry.author, entry.date)
+						else
+							lines[i] = string.format("%8s %15s %s", entry.revision, entry.author, entry.date)
+						end
+					end
+					render(lines, entries)
 					if not valid() then
 						debounce()
 					end
@@ -1043,10 +1115,10 @@ end
 function M.line_log()
 	local source_bufnr, source_win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
 	close_line_log(source_bufnr)
-	local path, cached_backend = supported_blame_buffer(source_bufnr)
+	local path, cached_backend, path_err = supported_blame_buffer(source_bufnr)
 	local captured = context.capture(source_bufnr, source_win)
 	if not path or not captured then
-		notify("Current buffer is not a Git or SVN file", vim.log.levels.WARN)
+		notify(path_err or "Current buffer is not a Git or SVN file", vim.log.levels.WARN)
 		return false
 	end
 	local contents, capture_err, capture = context.contents(captured, config.get().signs.max_file_bytes)
@@ -1106,7 +1178,7 @@ function M.line_log()
 		for _, line in ipairs(lines) do
 			width = math.max(width, vim.fn.strdisplaywidth(line))
 		end
-		width = math.min(math.max(width + 2, 40), vim.o.columns - 4)
+		width = math.max(1, math.min(math.max(width + 2, 40), vim.o.columns - 4))
 		local height = math.min(math.max(#lines, 1), math.max(vim.o.lines - 6, 1))
 		local buf = vim.api.nvim_create_buf(false, true)
 		view.bufnr = buf
@@ -1115,6 +1187,8 @@ function M.line_log()
 		vim.bo[buf].bufhidden = "wipe"
 		vim.bo[buf].swapfile = false
 		vim.bo[buf].filetype = backend.name == "git" and "git" or "svn"
+		vim.bo[buf].modifiable = false
+		vim.bo[buf].readonly = true
 
 		local win
 		vim.api.nvim_win_call(source_win, function()
@@ -1209,7 +1283,12 @@ function M.line_log()
 end
 
 function M.refresh(bufnr)
-	invalidate_inline(bufnr or vim.api.nvim_get_current_buf())
+	bufnr = bufnr or vim.api.nvim_get_current_buf()
+	invalidate_inline(bufnr)
+	local view = blame_views[bufnr]
+	if view and type(view.reload) == "function" then
+		view.reload()
+	end
 end
 
 function M.begin_history_change(root)
@@ -1229,8 +1308,7 @@ function M.begin_history_change(root)
 				view.handle = nil
 			end
 			if view.timer then
-				view.timer:stop()
-				view.timer:close()
+				stop_timer(view.timer)
 				view.timer = nil
 			end
 		end

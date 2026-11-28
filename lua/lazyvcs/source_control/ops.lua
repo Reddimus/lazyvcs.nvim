@@ -117,7 +117,7 @@ local function current_node(state)
 	if state.lazyvcs_get_node then
 		return state.lazyvcs_get_node(state)
 	end
-	return state.tree and state.tree:get_node() or nil
+	return nil
 end
 
 local function navigate(state)
@@ -598,6 +598,7 @@ local function parse_git_branch_state(line)
 		ahead = tonumber(line:match("ahead (%d+)") or "0") or 0,
 		behind = tonumber(line:match("behind (%d+)") or "0") or 0,
 		has_upstream = line:match("%.%.%.") ~= nil,
+		gone = line:find("[gone]", 1, true) ~= nil,
 	}
 end
 
@@ -914,6 +915,16 @@ local function start_git_integrate(repo, sync, on_done)
 								if status_err then
 									return on_done(nil, status_err, status_raw)
 								end
+								if branch_state.gone then
+									return on_done(
+										nil,
+										"Upstream branch "
+											.. upstream.remote
+											.. "/"
+											.. upstream.branch:gsub("^refs/heads/", "")
+											.. " is gone. Push to publish or unset upstream."
+									)
+								end
 								if branch_state.ahead > 0 and branch_state.behind > 0 then
 									return on_done(
 										nil,
@@ -1091,13 +1102,18 @@ function M.generate_commit_message(state, node)
 		end
 		local draft = util.trim((state.lazyvcs_commit_drafts or {})[repo.root] or "")
 		if message and util.trim(message) ~= "" and draft ~= "" and draft ~= message then
-			return picker.select({ "Replace", "Keep" }, { prompt = "Replace existing commit draft?" }, function(choice)
-				if
-					finish_commit_generation(ticket, choice == "Replace" and message or nil) and state.lazyvcs_repaint
-				then
-					state.lazyvcs_repaint(state)
+			return picker.select(
+				{ "Replace", "Keep" },
+				{ prompt = "Replace commit draft with: " .. util.truncate_display(message, 60) .. "?" },
+				function(choice)
+					if
+						finish_commit_generation(ticket, choice == "Replace" and message or nil)
+						and state.lazyvcs_repaint
+					then
+						state.lazyvcs_repaint(state)
+					end
 				end
-			end)
+			)
 		end
 		finish_commit_generation(ticket, message)
 	end
@@ -1192,10 +1208,6 @@ function M.open_change(state, node)
 			return
 		end
 		local actions = require("lazyvcs.actions")
-		if type(actions.open_target) ~= "function" then
-			util.notify("Typed diff UI support is unavailable", vim.log.levels.ERROR)
-			return
-		end
 		destination.preserve_focus = vim.api.nvim_get_current_win() ~= origin_win
 		local ok, open_err = pcall(actions.open_target, loaded, destination)
 		if not ok then
@@ -1266,6 +1278,15 @@ function M.unstage_file(state, node)
 		util.notify("Unstage is only supported for Git file nodes", vim.log.levels.WARN)
 		return
 	end
+	if
+		not node.extra
+		or not node.extra.relpath
+		or node.extra.section == "untracked"
+		or node.extra.section == "remote"
+	then
+		util.notify("Unstage is only supported for tracked Git changes", vim.log.levels.WARN)
+		return
+	end
 	local busy, job = repo_is_busy(repo.root)
 	if busy then
 		return notify_repo_busy(repo, job)
@@ -1315,6 +1336,12 @@ function M.revert_file(state, node)
 		)
 	end
 	local section = node.extra.section
+	if section == "remote" then
+		return util.notify(
+			"Cannot discard incoming remote SVN changes; update or compare instead.",
+			vim.log.levels.WARN
+		)
+	end
 	local change_kind = node.extra.change_kind
 	local status = node.extra.status or ""
 	if repo.vcs == "git" and (node.extra.intent_to_add or status == " A") then
@@ -1477,7 +1504,7 @@ function M.commit_repo(state, node)
 	local draft_revision = draft_record(state, repo.root).revision
 
 	local preparing = { status = "running", action = "commit", label = "Preparing commit...", owner = state }
-	session_state.set_repo_job(repo.root, preparing)
+	set_repo_job(state, repo.root, preparing)
 	preparing = session_state.get_repo_job(repo.root)
 
 	model.load_repo_summary_async(repo, { remote_refresh = false }, function(args, opts, done)
@@ -1493,6 +1520,10 @@ function M.commit_repo(state, node)
 			return
 		end
 		session_state.clear_repo_job(repo.root)
+		if state.lazyvcs_tearing_down or not window_exists(state) then
+			return
+		end
+		navigate_if_visible(state)
 		if not fresh or fresh.incomplete or fresh.error then
 			return util.notify(
 				"Commit status failed; refresh and retry: " .. tostring(err or fresh and fresh.error),
@@ -1500,50 +1531,44 @@ function M.commit_repo(state, node)
 			)
 		end
 		repo = fresh
-		confirm_mutation(state, "Commit changes in " .. repo.name .. "?", function()
-			if repo.vcs == "git" then
-				if repo.counts.staged == 0 and repo.counts.local_changes > 0 then
-					picker.select({
-						"Stage all and commit",
-						"Cancel",
-					}, {
-						prompt = "No staged changes in " .. repo.name,
-						snacks = {
-							layout = "select",
-							matcher = { sort_empty = true },
-						},
-					}, function(choice)
-						if choice ~= "Stage all and commit" then
-							return
-						end
-						start_repo_job(state, repo, {
-							action = "commit",
-							label = "Committing...",
-							sync_text = "Commit",
-							remote_refresh = true,
-							clear_draft = true,
-							draft_revision = draft_revision,
-							start = function(resolve, reject)
-								start_command(
-									repo,
-									"git_stage_all",
-									{ "git", "add", "-A" },
-									function(_, add_err, add_raw)
-										if add_err then
-											return reject(add_err, add_raw)
-										end
-										start_commit_command(repo, message, function(result, commit_err, commit_raw)
-											if commit_err then
-												return reject(commit_err, commit_raw)
-											end
-											resolve(result, commit_raw)
-										end)
-									end,
-									{ git_require_resolved = true }
-								)
-							end,
-						})
-					end)
+		if repo.counts.local_changes == 0 then
+			util.notify(
+				repo.vcs == "git" and "No local Git changes to commit" or "No local SVN changes to commit",
+				vim.log.levels.WARN
+			)
+			return
+		end
+		local function start_commit(stage_all)
+			confirm_mutation(state, "Commit changes in " .. repo.name .. "?", function()
+				if state.lazyvcs_tearing_down or not window_exists(state) then
+					return
+				end
+				local busy_now, current_job = repo_is_busy(repo.root)
+				if busy_now then
+					return notify_repo_busy(repo, current_job)
+				end
+				if stage_all then
+					start_repo_job(state, repo, {
+						action = "commit",
+						label = "Committing...",
+						sync_text = "Commit",
+						remote_refresh = true,
+						clear_draft = true,
+						draft_revision = draft_revision,
+						start = function(resolve, reject)
+							start_command(repo, "git_stage_all", { "git", "add", "-A" }, function(_, add_err, add_raw)
+								if add_err then
+									return reject(add_err, add_raw)
+								end
+								start_commit_command(repo, message, function(result, commit_err, commit_raw)
+									if commit_err then
+										return reject(commit_err, commit_raw)
+									end
+									resolve(result, commit_raw)
+								end)
+							end, { git_require_resolved = true })
+						end,
+					})
 					return
 				end
 				start_repo_job(state, repo, {
@@ -1554,38 +1579,35 @@ function M.commit_repo(state, node)
 					clear_draft = true,
 					draft_revision = draft_revision,
 					start = function(resolve, reject)
-						start_commit_command(repo, message, function(result, err, raw)
-							if err then
-								return reject(err, raw)
+						start_commit_command(repo, message, function(result, commit_err, commit_raw)
+							if commit_err then
+								return reject(commit_err, commit_raw)
 							end
-							resolve(result, raw)
+							resolve(result, commit_raw)
 						end)
 					end,
 				})
-				return
-			end
-
-			if repo.counts.local_changes == 0 then
-				util.notify("No local SVN changes to commit", vim.log.levels.WARN)
-				return
-			end
-			start_repo_job(state, repo, {
-				action = "commit",
-				label = "Committing...",
-				sync_text = "Commit",
-				remote_refresh = true,
-				clear_draft = true,
-				draft_revision = draft_revision,
-				start = function(resolve, reject)
-					start_commit_command(repo, message, function(result, err, raw)
-						if err then
-							return reject(err, raw)
-						end
-						resolve(result, raw)
-					end)
-				end,
-			})
-		end)
+			end)
+		end
+		if repo.vcs == "git" and repo.counts.staged == 0 then
+			picker.select({
+				"Stage all and commit",
+				"Cancel",
+			}, {
+				prompt = "No staged changes in " .. repo.name,
+				snacks = {
+					layout = "select",
+					matcher = { sort_empty = true },
+				},
+			}, function(choice)
+				if choice ~= "Stage all and commit" or state.lazyvcs_tearing_down or not window_exists(state) then
+					return
+				end
+				start_commit(true)
+			end)
+			return
+		end
+		start_commit(false)
 	end)
 end
 
@@ -1698,6 +1720,7 @@ local function repo_actions(repo)
 		or repo.error
 		or repo.detail_error
 		or repo.remote_error
+		or (repo.sync and repo.sync.fetch_error)
 		or ai.last_error(repo.root)
 	then
 		actions[#actions + 1] = { label = "Show Last Error", action = "show_error" }
@@ -1770,12 +1793,12 @@ function M.cancel(path, opts)
 	end
 	if root then
 		local current = session_state.get_repo_job(root)
-		if current and current.status == "running" and count == 0 and owns(current) then
+		if current and current.status == "running" and not jobs.has_active_repo(root) and owns(current) then
 			session_state.clear_repo_job(root)
 		end
-	elseif count == 0 then
+	else
 		for _, job in ipairs(session_state.list_repo_jobs()) do
-			if job.status == "running" and owns(job) then
+			if job.status == "running" and not jobs.has_active_repo(job.root) and owns(job) then
 				session_state.clear_repo_job(job.root)
 			end
 		end
@@ -1786,7 +1809,28 @@ end
 function M.cancel_repo(state, node)
 	local repo = current_repo(state, node or current_node(state))
 	if not repo then
-		return 0
+		local count = invalidate_hydration(state, nil, "user")
+		local handle = state.lazyvcs_discovery_handle
+		state.lazyvcs_discovery_generation = (state.lazyvcs_discovery_generation or 0) + 1
+		state.lazyvcs_discovery_handle = nil
+		if state.lazyvcs_discovering then
+			state.lazyvcs_discovery_cancelled = true
+			count = count + 1
+		end
+		state.lazyvcs_discovering = false
+		if handle and type(handle.kill) == "function" then
+			pcall(handle.kill, handle, 15)
+		end
+		if state.lazyvcs_repaint then
+			state.lazyvcs_repaint(state)
+		else
+			navigate_if_visible(state)
+		end
+		util.notify(
+			count > 0 and string.format("Cancelled %d active operation(s)", count) or "No active operation to cancel",
+			count > 0 and vim.log.levels.INFO or vim.log.levels.WARN
+		)
+		return count
 	end
 	local hydration_count = invalidate_hydration(state, repo.root, "user")
 	clear_repo_details_loading(state, repo.root)
@@ -1812,13 +1856,16 @@ local function execute_repo_action(state, repo, action, node)
 	if action == "show_error" then
 		local job = current_repo_job(repo.root)
 		local errors = {}
-		for _, err in pairs({
+		local candidates = {
 			job and job.error,
 			repo.error,
 			repo.detail_error,
 			repo.remote_error,
+			repo.sync and repo.sync.fetch_error,
 			ai.last_error(repo.root),
-		}) do
+		}
+		for i = 1, 6 do
+			local err = candidates[i]
 			if err then
 				errors[#errors + 1] = tostring(err):gsub("\n$", "")
 			end
@@ -1968,9 +2015,9 @@ local function execute_repo_action(state, repo, action, node)
 		})
 		return
 	end
-	if action == "update" then
+	if action == "update" or (action == "sync" and repo.vcs ~= "git") then
 		start_repo_job(state, repo, {
-			action = "update",
+			action = action,
 			label = "Updating...",
 			sync_text = "Update",
 			remote_refresh = true,
@@ -1995,48 +2042,22 @@ local function execute_repo_action(state, repo, action, node)
 		return
 	end
 	if action == "sync" then
-		if repo.vcs == "git" then
-			local publishing = repo_needs_publish(repo)
-			start_repo_job(state, repo, {
-				action = "sync",
-				label = publishing and "Publishing..." or "Syncing...",
-				sync_text = publishing and "Publish" or "Sync",
-				remote_refresh = true,
-				checktime = true,
-				start = function(resolve, reject)
-					start_git_integrate(repo, true, function(result, err, raw)
-						if err then
-							return reject(err, raw)
-						end
-						resolve(result, raw)
-					end)
-				end,
-			})
-		else
-			start_repo_job(state, repo, {
-				action = "sync",
-				label = "Updating...",
-				sync_text = "Update",
-				remote_refresh = true,
-				checktime = true,
-				close_sessions = true,
-				guard_modified_buffers = true,
-				start = function(resolve, reject)
-					start_command(
-						repo,
-						"svn_update",
-						{ "svn", "update", util.svn_target(repo.root) },
-						function(result, err, raw)
-							if err then
-								return reject(err, raw)
-							end
-							resolve(result, raw)
-						end,
-						{ guard_modified_buffers = true }
-					)
-				end,
-			})
-		end
+		local publishing = repo_needs_publish(repo)
+		start_repo_job(state, repo, {
+			action = "sync",
+			label = publishing and "Publishing..." or "Syncing...",
+			sync_text = publishing and "Publish" or "Sync",
+			remote_refresh = true,
+			checktime = true,
+			start = function(resolve, reject)
+				start_git_integrate(repo, true, function(result, err, raw)
+					if err then
+						return reject(err, raw)
+					end
+					resolve(result, raw)
+				end)
+			end,
+		})
 		return
 	end
 end

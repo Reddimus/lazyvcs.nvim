@@ -182,20 +182,23 @@ function M.new(changes)
 			end
 		end
 		requests[request] = true
+		local on_event = protected(function()
+			vim.schedule(protected(function()
+				if owner:is_active() then
+					check_context()
+				end
+			end))
+		end)
 		events = {
-			vim.api.nvim_create_autocmd(
-				{ "BufEnter", "BufWinEnter", "BufFilePost", "BufWipeout", "WinClosed", "OptionSet" },
-				{
-					desc = "LazyVCS pending base read",
-					callback = function()
-						vim.schedule(function()
-							if owner:is_active() then
-								check_context()
-							end
-						end)
-					end,
-				}
-			),
+			vim.api.nvim_create_autocmd({ "BufEnter", "BufWinEnter", "BufFilePost", "BufWipeout", "WinClosed" }, {
+				desc = "LazyVCS pending base read",
+				callback = on_event,
+			}),
+			vim.api.nvim_create_autocmd("OptionSet", {
+				desc = "LazyVCS pending base read options",
+				pattern = { "fileencoding", "fileformat", "bomb", "binary", "endofline", "endoffile", "fixendofline" },
+				callback = on_event,
+			}),
 		}
 		attempt()
 		return owner

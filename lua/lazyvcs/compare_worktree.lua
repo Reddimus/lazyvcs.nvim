@@ -494,6 +494,9 @@ end
 -- Match the real buffer's newline interpretation while decoding the base in
 -- its own encoding. Snapshot-only previews keep their normalized documents.
 function M.result(record, result, current)
+	if not result then
+		return nil, "Comparison preview is unavailable"
+	end
 	current = current or M.capture(record)
 	if not current then
 		return nil, "Working buffer is unavailable"
@@ -597,7 +600,7 @@ function M.release(s, record, release_jump)
 		and not vim.bo[record.buf].modified
 	then
 		record.releasing = true
-		vim.api.nvim_buf_delete(record.buf, {})
+		pcall(vim.api.nvim_buf_delete, record.buf, {})
 	end
 end
 

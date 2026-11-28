@@ -788,8 +788,8 @@ function M.refresh(bufnr, reload_base, on_ready, native)
 				state.loading = false
 				job:finish()
 				state.job = nil
-				state.base_waiters = state.base_waiters or {}
-				if on_ready then
+				if state.load_waiters then
+					state.base_waiters = state.base_waiters or {}
 					state.base_waiters[#state.base_waiters + 1] = on_ready
 				end
 				return
@@ -1330,6 +1330,8 @@ local function show_preview(text)
 		vim.bo[buf].swapfile = false
 		vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 		vim.bo[buf].filetype = "diff"
+		vim.bo[buf].modifiable = false
+		vim.bo[buf].readonly = true
 		win = vim.api.nvim_open_win(buf, true, {
 			relative = "editor",
 			width = width,

@@ -192,9 +192,9 @@ local function operation(name, handle, args, callback)
 	args.token = handle.token
 	queue(name, args, function(err, result)
 		handle.pending = false
-		if name == "close" and not err then
+		if name == "close" then
 			handle.closed, live[handle] = true, nil
-			open_count = open_count - 1
+			open_count = math.max(0, open_count - 1)
 		end
 		deliver(name ~= "close" and handle or nil, callback, err, result)
 	end)

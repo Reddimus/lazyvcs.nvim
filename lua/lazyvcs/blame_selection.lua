@@ -6,6 +6,7 @@ local compat = require("lazyvcs.compat")
 local M = {}
 local requests = {}
 local ns = vim.api.nvim_create_namespace("lazyvcs_blame_selection")
+local sequence = 0
 
 local function owns_report(request)
 	return requests[request.source] == request
@@ -163,8 +164,12 @@ function M.open(first, last)
 	local tabstop, vartabstop = vim.bo[source].tabstop, vim.bo[source].vartabstop
 	local bytes = target.snapshot and util.buffer_size(source)
 		or math.max(util.file_size(path), util.buffer_size(source))
-	if bytes > math.min(config.get().signs.max_file_bytes, 1024 * 1024) then
-		return util.notify("Selection blame is limited to files of 1 MiB", vim.log.levels.INFO)
+	local limit_bytes = math.min(config.get().signs.max_file_bytes, 1024 * 1024)
+	if bytes > limit_bytes then
+		local limit_label = limit_bytes == 1024 * 1024 and "1 MiB"
+			or limit_bytes >= 1024 and string.format("%d KiB", math.floor(limit_bytes / 1024))
+			or string.format("%d B", limit_bytes)
+		return util.notify("Selection blame is limited to files of " .. limit_label, vim.log.levels.INFO)
 	end
 	local captured, capture, contents
 	if not target.snapshot then
@@ -173,7 +178,7 @@ function M.open(first, last)
 			return util.notify("Blame source changed", vim.log.levels.INFO)
 		end
 		local err
-		contents, err, capture = context.contents(captured, math.min(config.get().signs.max_file_bytes, 1024 * 1024))
+		contents, err, capture = context.contents(captured, limit_bytes)
 		if not contents then
 			return util.notify(err, vim.log.levels.INFO)
 		end
@@ -182,95 +187,106 @@ function M.open(first, last)
 		close(requests[source])
 	end
 	local lines = util.get_buf_lines(source)
+	sequence = sequence + 1
 	local request = { source = source, tick = vim.api.nvim_buf_get_changedtick(source), first = first, last = last }
 	requests[source] = request
-	request.buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_name(request.buf, "lazyvcs://blame-selection/" .. source)
-	vim.bo[request.buf].bufhidden, vim.bo[request.buf].swapfile = "wipe", false
-	vim.bo[request.buf].filetype = "lazyvcs-blame-selection"
-	write(request, { "Loading blame for lines " .. first .. "-" .. last .. "..." })
+	local setup_ok, setup_err = xpcall(function()
+		request.buf = vim.api.nvim_create_buf(false, true)
+		vim.api.nvim_buf_set_name(request.buf, string.format("lazyvcs://blame-selection/%d/%d", source, sequence))
+		vim.bo[request.buf].bufhidden, vim.bo[request.buf].swapfile = "wipe", false
+		vim.bo[request.buf].filetype = "lazyvcs-blame-selection"
+		write(request, { "Loading blame for lines " .. first .. "-" .. last .. "..." })
+		if request.closed then
+			return
+		end
+		vim.bo[request.buf].readonly = true
+		request.win = vim.api.nvim_open_win(request.buf, true, {
+			relative = "editor",
+			style = "minimal",
+			border = "rounded",
+			row = 1,
+			col = 1,
+			width = math.max(1, math.min(120, vim.o.columns - 4)),
+			height = math.max(1, math.min(last - first + 4, vim.o.lines - 5)),
+		})
+		util.unbind_window(request.win)
+		util.set_win_options(request.win, { wrap = false, cursorline = true, foldenable = false })
+		util.set_win_option(
+			request.win,
+			"winbar",
+			"Blame " .. display(path):gsub("%%", "%%%%") .. " | " .. first .. "-" .. last
+		)
+		for _, key in ipairs({ "q", "<Esc>" }) do
+			compat.keymap_set("n", key, function()
+				close(request)
+			end, { buffer = request.buf, silent = true, nowait = true, desc = "Close selection blame" })
+		end
+		request.group = vim.api.nvim_create_augroup("lazyvcs_blame_selection_" .. source, { clear = true })
+		vim.api.nvim_create_autocmd("BufWipeout", {
+			group = request.group,
+			buffer = source,
+			callback = protect(request, function()
+				close(request)
+			end),
+		})
+		vim.api.nvim_create_autocmd("WinClosed", {
+			group = request.group,
+			pattern = tostring(request.win),
+			callback = protect(request, function()
+				close(request)
+			end),
+		})
+		vim.api.nvim_create_autocmd({ "BufUnload", "BufWipeout" }, {
+			group = request.group,
+			buffer = request.buf,
+			callback = protect(request, function()
+				retire_request(request, false)
+			end),
+		})
+		if captured then
+			local changed = protect(request, function()
+				if request.handle and not context.valid(captured) then
+					local handle = request.handle
+					request.handle = nil
+					pcall(handle.kill, handle)
+					write(request, { "Source changed while loading. Select the lines again." })
+				end
+			end)
+			vim.api.nvim_create_autocmd(
+				"OptionSet",
+				{ group = request.group, pattern = context.options, callback = changed }
+			)
+			vim.api.nvim_create_autocmd(
+				{ "TextChanged", "TextChangedI" },
+				{ group = request.group, buffer = source, callback = changed }
+			)
+			compat.on_modified({ group = request.group, buffer = source, callback = changed })
+		end
+		local check = protect(request, function()
+			if not request.closed and not owns_report(request) then
+				retire_request(request, false)
+			end
+		end)
+		vim.api.nvim_create_autocmd({ "BufEnter", "BufWinEnter" }, {
+			group = request.group,
+			callback = check,
+		})
+		vim.api.nvim_create_autocmd("BufWinLeave", {
+			group = request.group,
+			buffer = request.buf,
+			callback = protect(request, function()
+				vim.schedule(check)
+			end),
+		})
+	end, debug.traceback)
+	if not setup_ok then
+		retire_request(request, true)
+		util.notify("Selection blame failed: " .. tostring(setup_err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
+		return nil
+	end
 	if request.closed then
 		return nil
 	end
-	vim.bo[request.buf].readonly = true
-	request.win = vim.api.nvim_open_win(request.buf, true, {
-		relative = "editor",
-		style = "minimal",
-		border = "rounded",
-		row = 1,
-		col = 1,
-		width = math.max(1, math.min(120, vim.o.columns - 4)),
-		height = math.max(1, math.min(last - first + 4, vim.o.lines - 5)),
-	})
-	util.unbind_window(request.win)
-	util.set_win_options(request.win, { wrap = false, cursorline = true, foldenable = false })
-	util.set_win_option(
-		request.win,
-		"winbar",
-		"Blame " .. display(path):gsub("%%", "%%%%") .. " | " .. first .. "-" .. last
-	)
-	for _, key in ipairs({ "q", "<Esc>" }) do
-		compat.keymap_set("n", key, function()
-			close(request)
-		end, { buffer = request.buf, silent = true, desc = "Close selection blame" })
-	end
-	request.group = vim.api.nvim_create_augroup("lazyvcs_blame_selection_" .. source, { clear = true })
-	vim.api.nvim_create_autocmd("BufWipeout", {
-		group = request.group,
-		buffer = source,
-		callback = protect(request, function()
-			close(request)
-		end),
-	})
-	vim.api.nvim_create_autocmd("WinClosed", {
-		group = request.group,
-		pattern = tostring(request.win),
-		callback = protect(request, function()
-			close(request)
-		end),
-	})
-	vim.api.nvim_create_autocmd({ "BufUnload", "BufWipeout" }, {
-		group = request.group,
-		buffer = request.buf,
-		callback = protect(request, function()
-			retire_request(request, false)
-		end),
-	})
-	if captured then
-		local changed = protect(request, function()
-			if request.handle and not context.valid(captured) then
-				local handle = request.handle
-				request.handle = nil
-				pcall(handle.kill, handle)
-				write(request, { "Source changed while loading. Select the lines again." })
-			end
-		end)
-		vim.api.nvim_create_autocmd(
-			"OptionSet",
-			{ group = request.group, pattern = context.options, callback = changed }
-		)
-		vim.api.nvim_create_autocmd(
-			{ "TextChanged", "TextChangedI" },
-			{ group = request.group, buffer = source, callback = changed }
-		)
-		compat.on_modified({ group = request.group, buffer = source, callback = changed })
-	end
-	local check = protect(request, function()
-		if not request.closed and not owns_report(request) then
-			retire_request(request, false)
-		end
-	end)
-	vim.api.nvim_create_autocmd({ "BufEnter", "BufWinEnter" }, {
-		group = request.group,
-		callback = check,
-	})
-	vim.api.nvim_create_autocmd("BufWinLeave", {
-		group = request.group,
-		buffer = request.buf,
-		callback = protect(request, function()
-			vim.schedule(check)
-		end),
-	})
 	protect(request, function()
 		request.handle = loader.load(
 			target,
@@ -305,31 +321,60 @@ function M.open(first, last)
 					or "Buffer at request time"
 				local out = { label .. "  |  q close", "" }
 				request.entries = {}
+				local num_width = #tostring(last)
+				local formatted, rev_width, author_width = {}, 0, 0
 				for number = first, last do
 					local entry = entries[number]
 					request.entries[number] = entry
-					local metadata = "No attribution"
-					if entry then
-						metadata = entry.uncommitted and config.get().blame.uncommitted_text
-							or table.concat(
-								{ display(entry.revision), display(entry.author), display(entry.date) },
-								"  "
-							)
+					local item = { number = number }
+					if not entry then
+						item.plain = "No attribution"
+					elseif entry.uncommitted then
+						item.plain = config.get().blame.uncommitted_text
+					else
+						local rev = display(entry.revision)
+						if entry.backend == "svn" then
+							rev = "r" .. rev
+						elseif entry.backend == "git" then
+							rev = rev:sub(1, 8)
+						end
+						item.rev = rev
+						item.author = display(entry.author)
+						item.date = display(entry.date)
+						rev_width = math.max(rev_width, vim.fn.strdisplaywidth(item.rev))
+						author_width = math.max(author_width, vim.fn.strdisplaywidth(item.author))
 					end
-					out[#out + 1] =
-						string.format("%d  %s | %s", number, metadata, source_text(lines[number], tabstop, vartabstop))
+					formatted[#formatted + 1] = item
+				end
+				local meta_width = 0
+				for _, item in ipairs(formatted) do
+					if item.plain then
+						item.meta = item.plain
+					else
+						local rev_pad = string.rep(" ", math.max(0, rev_width - vim.fn.strdisplaywidth(item.rev)))
+						local author_pad =
+							string.rep(" ", math.max(0, author_width - vim.fn.strdisplaywidth(item.author)))
+						item.meta = item.rev .. rev_pad .. "  " .. item.author .. author_pad .. "  " .. item.date
+					end
+					meta_width = math.max(meta_width, vim.fn.strdisplaywidth(item.meta))
+				end
+				local prefix_bytes = {}
+				for _, item in ipairs(formatted) do
+					local meta_pad = string.rep(" ", math.max(0, meta_width - vim.fn.strdisplaywidth(item.meta)))
+					local prefix = string.format("%" .. num_width .. "d  %s%s", item.number, item.meta, meta_pad)
+					prefix_bytes[#prefix_bytes + 1] = #prefix
+					out[#out + 1] = prefix .. " | " .. source_text(lines[item.number], tabstop, vartabstop)
 				end
 				if not write(request, out) then
 					return
 				end
 				for i = 3, #out do
-					local ending = out[i]:find(" | ", 1, true)
 					vim.api.nvim_buf_set_extmark(
 						request.buf,
 						ns,
 						i - 1,
 						0,
-						{ end_col = ending and ending - 1 or #out[i], hl_group = "Comment" }
+						{ end_col = prefix_bytes[i - 2], hl_group = "Comment" }
 					)
 				end
 			end),

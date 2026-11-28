@@ -14,8 +14,17 @@ local links = {
 	Current = "Special",
 	Property = "DiagnosticInfo",
 }
-local statuses =
-	{ A = "Add", ["?"] = "Add", M = "Change", T = "Change", R = "Change", C = "Change", D = "Delete", U = "Conflict" }
+local statuses = {
+	A = "Add",
+	["?"] = "Add",
+	M = "Change",
+	T = "Change",
+	R = "Change",
+	C = "Change",
+	D = "Delete",
+	U = "Conflict",
+	["!"] = "Conflict",
+}
 
 function M.highlights()
 	for name, link in pairs(links) do

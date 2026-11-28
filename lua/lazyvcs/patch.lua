@@ -349,15 +349,23 @@ end
 
 local function clear_departed_winbars(view)
 	local titles = vim.tbl_extend("force", {}, view.winbars)
+	local known = vim.tbl_extend("force", {}, view.titles or {})
 	vim.schedule(util.safe_callback(function()
-		for win, title in pairs(titles) do
-			if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= view.buf then
-				if api.nvim_win_is_valid(win) and util.get_win_option(win, "winbar") == title then
+		for _, win in ipairs(api.nvim_list_wins()) do
+			if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) ~= view.buf then
+				local current_winbar = util.get_win_option(win, "winbar")
+				local tracked = titles[win]
+				if (tracked and current_winbar == tracked) or known[current_winbar] then
 					util.set_win_option(win, "winbar", "")
 				end
-				if view.winbars[win] == title then
+				if tracked and view.winbars[win] == tracked then
 					view.winbars[win] = nil
 				end
+			end
+		end
+		for win, title in pairs(titles) do
+			if not api.nvim_win_is_valid(win) and view.winbars[win] == title then
+				view.winbars[win] = nil
 			end
 		end
 	end))
@@ -373,7 +381,37 @@ local function owned_winbar(view, win)
 	return title == view.winbars[win] or title == view.published_title or title == view.publishing_title
 end
 
-local function fill(view, text, loading, content)
+local function format_winbar(view, suffix, custom_prefix)
+	local safe_path = view.path:gsub("[%c]", function(char)
+		return string.format("\\x%02x", char:byte())
+	end)
+	local body = (custom_prefix and (custom_prefix .. safe_path) or ("PATCH | " .. safe_path))
+		.. (suffix and (" | " .. suffix) or "")
+	return "%<" .. body:gsub("%%", "%%%%")
+end
+
+local function publish_cancelled_winbar(view, guard_fn)
+	local title = format_winbar(view, "CANCELLED | R reload  q close")
+	view.titles[title] = true
+	for _, win in ipairs(vim.fn.win_findbuf(view.buf)) do
+		if not guard_fn() then
+			return false
+		end
+		if owned_winbar(view, win) then
+			view.winbars[win] = title
+			util.set_win_option(win, "winbar", title)
+			if not guard_fn() then
+				return false
+			end
+		end
+	end
+	if guard_fn() then
+		view.published_title, view.publishing_title = title, nil
+	end
+	return true
+end
+
+local function fill(view, text, loading, content, is_error)
 	local generation, task = view.generation, view.task
 	local writable = false
 	local function owned()
@@ -404,22 +442,7 @@ local function fill(view, text, loading, content)
 					return false
 				end
 			end
-			local title = ("PATCH | " .. view.path .. " | CANCELLED | R reload  q close"):gsub("%%", "%%%%")
-			for _, win in ipairs(vim.fn.win_findbuf(view.buf)) do
-				if not unchanged() then
-					return false
-				end
-				if owned_winbar(view, win) then
-					view.winbars[win] = title
-					util.set_win_option(win, "winbar", title)
-					if not unchanged() then
-						return false
-					end
-				end
-			end
-			if unchanged() then
-				view.published_title, view.publishing_title = title, nil
-			end
+			publish_cancelled_winbar(view, unchanged)
 		end
 		return false
 	end
@@ -449,13 +472,26 @@ local function fill(view, text, loading, content)
 			return
 		end
 	end
-	local info = view.index or { files = {}, added = 0, deleted = 0 }
-	local title = loading and ("PATCH | " .. view.path .. " | LOADING")
-		or string.format("PATCH | %s | %d files +%d -%d", view.path, #info.files, info.added, info.deleted)
-	if not loading and view.text == "" then
-		title = "PATCH | No changes under " .. view.path
+	local title
+	if is_error then
+		title = format_winbar(view, "ERROR | q close  R reload")
+	elseif loading then
+		title = format_winbar(view, "LOADING | q close  R reload")
+	elseif view.text == "" then
+		title = format_winbar(view, "q close  R reload  Y copy  <CR> file  ]v/[v hunk", "PATCH | No changes under ")
+	else
+		local info = view.index or { files = {}, added = 0, deleted = 0 }
+		title = format_winbar(
+			view,
+			string.format(
+				"%d files +%d -%d | q close  R reload  Y copy  <CR> file  ]v/[v hunk",
+				#info.files,
+				info.added,
+				info.deleted
+			)
+		)
 	end
-	title = (title .. " | q close  R reload  Y copy  <CR> file  ]v/[v hunk"):gsub("%%", "%%%%")
+	view.titles[title] = true
 	view.publishing_title = title
 	for _, win in ipairs(vim.fn.win_findbuf(view.buf)) do
 		-- A title callback can retire this render or close another captured window.
@@ -659,22 +695,7 @@ local function cancel_loading(view, task, generation, name, tick)
 			return
 		end
 	end
-	local title = ("PATCH | " .. view.path .. " | CANCELLED | R reload  q close"):gsub("%%", "%%%%")
-	for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-		if not current() then
-			return
-		end
-		if owned_winbar(view, win) then
-			view.winbars[win] = title
-			util.set_win_option(win, "winbar", title)
-			if not current() then
-				return
-			end
-		end
-	end
-	if current() then
-		view.published_title, view.publishing_title = title, nil
-	end
+	publish_cancelled_winbar(view, current)
 end
 
 local function rerun(view)
@@ -746,7 +767,7 @@ local function rerun(view)
 				-- fill owns cancellation inside its observable write boundaries.
 				loading = false
 				view.text, view.index = text, index
-				if not fill(view, err or text, false, not err and content or nil) then
+				if not fill(view, err or text, false, not err and content or nil, err ~= nil) then
 					return
 				end
 				if err then
@@ -788,12 +809,26 @@ local function open_file(view)
 	end
 	local editor = require("lazyvcs.editor_target")
 	local win = view.editor
-	if not (api.nvim_win_is_valid(win) and editor.eligible(win, api.nvim_win_get_tabpage(win))) then
-		vim.cmd("belowright new")
-		win = api.nvim_get_current_win()
+	local can_split_editor = api.nvim_win_is_valid(win) and editor.eligible(win, api.nvim_win_get_tabpage(win))
+	local cur_buf = can_split_editor and api.nvim_win_get_buf(win)
+	local can_hide = cur_buf
+		and (vim.bo[cur_buf].bufhidden == "hide" or (vim.bo[cur_buf].bufhidden == "" and vim.o.hidden))
+	if not can_split_editor or (vim.bo[cur_buf].modified and not can_hide) then
+		if can_split_editor then
+			vim.api.nvim_win_call(win, function()
+				vim.cmd("belowright split")
+				win = api.nvim_get_current_win()
+			end)
+		else
+			vim.cmd("belowright split")
+			win = api.nvim_get_current_win()
+		end
+		util.editor_window(win)
 	end
+	local target_buf = vim.fn.bufadd(path)
+	vim.bo[target_buf].buflisted = true
 	api.nvim_set_current_win(win)
-	util.show_win_buffer(win, vim.fn.bufadd(path))
+	util.show_win_buffer(win, target_buf)
 	vim.fn.bufload(api.nvim_win_get_buf(win))
 	api.nvim_win_set_cursor(win, { math.min(item.line, api.nvim_buf_line_count(api.nvim_win_get_buf(win))), 0 })
 end
@@ -819,37 +854,47 @@ local function mappings(view)
 		end
 		local register = vim.v.register
 		local content = view.text == "" and {} or lines(view.text)
+		local line_count = #content
 		for i, line in ipairs(content) do
 			content[i] = line:gsub("%z", "\n")
 		end
 		vim.fn.setreg(register, content, "V")
-		util.notify("Patch copied (" .. (view.text == "" and 0 or #lines(view.text)) .. " lines)")
+		util.notify("Patch copied (" .. line_count .. " lines)")
 	end, "Copy whole patch")
 	for _, key in ipairs({ "<CR>", "gf" }) do
 		map(key, function()
 			open_file(view)
 		end, "Open patch file")
 	end
-	for key, direction in pairs({ ["]v"] = 1, ["[v"] = -1 }) do
-		map(key, function()
-			if not view.index then
-				return
-			end
-			local row, count = api.nvim_win_get_cursor(0)[1], vim.v.count1
-			local hunks = direction == 1 and view.index.hunks or vim.fn.reverse(vim.deepcopy(view.index.hunks))
-			local target
-			for _, hunk in ipairs(hunks) do
-				if (hunk - row) * direction > 0 then
-					target, count = hunk, count - 1
-					if count == 0 then
-						break
+	local keymaps = require("lazyvcs.config").get().keymaps
+	for _, spec in ipairs({
+		{ key = keymaps.next_hunk or "]v", direction = 1, desc = "Next patch hunk" },
+		{ key = keymaps.prev_hunk or "[v", direction = -1, desc = "Previous patch hunk" },
+	}) do
+		if spec.key ~= false then
+			map(spec.key, function()
+				if not view.index or #view.index.hunks == 0 then
+					return
+				end
+				local row, count, hunks = api.nvim_win_get_cursor(0)[1], vim.v.count1, view.index.hunks
+				local target
+				if spec.direction == 1 then
+					local idx = preceding(hunks, row) + 1
+					if idx <= #hunks then
+						target = hunks[math.min(#hunks, idx + count - 1)]
+					end
+				else
+					local idx = preceding(hunks, row - 1)
+					if idx >= 1 then
+						target = hunks[math.max(1, idx - count + 1)]
 					end
 				end
-			end
-			if target then
-				api.nvim_win_set_cursor(0, { target, 0 })
-			end
-		end, direction == 1 and "Next patch hunk" or "Previous patch hunk")
+				if target then
+					vim.cmd("normal! m'")
+					api.nvim_win_set_cursor(0, { target, 0 })
+				end
+			end, spec.desc)
+		end
 	end
 end
 
@@ -970,8 +1015,16 @@ function M.open(opts)
 		task:cancel()
 		return task
 	end
-	view =
-		{ path = path, buf = buf, editor = destination.winid, opts = opts, generation = 0, winbars = {}, task = task }
+	view = {
+		path = path,
+		buf = buf,
+		editor = destination.winid,
+		opts = opts,
+		generation = 0,
+		winbars = {},
+		titles = {},
+		task = task,
+	}
 	views[path] = view
 	own_buffer(view)
 	local generation, expected_name = view.generation, api.nvim_buf_get_name(buf)

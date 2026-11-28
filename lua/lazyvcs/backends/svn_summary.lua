@@ -184,12 +184,12 @@ function M.load(task, snapshot, command, done, local_path)
 				return done("<diff><paths>" .. table.concat(result) .. "</paths></diff>")
 			end
 			if rows[path] then
-				return vim.schedule(visit)
+				return vim.schedule(util.safe_callback(visit))
 			end
 			local entry = candidates[path]
 			local target = snapshot.root .. (path == "." and "" or "/" .. path)
 			vim.uv.fs_lstat(target, function(stat_err, stat)
-				vim.schedule(function()
+				vim.schedule(util.safe_callback(function()
 					if not task:is_active() then
 						return
 					end
@@ -303,7 +303,7 @@ function M.load(task, snapshot, command, done, local_path)
 							compare(info.kind)
 						end
 					)
-				end)
+				end))
 			end)
 		end
 		visit()

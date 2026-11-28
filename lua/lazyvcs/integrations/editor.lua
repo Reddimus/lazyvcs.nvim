@@ -25,19 +25,6 @@ function M.is_markdown_path(path)
 	return markdown_extensions[ext] == true
 end
 
-function M.is_markdown_buffer(bufnr)
-	if not util.buf_is_valid(bufnr) then
-		return false
-	end
-
-	local filetype = vim.bo[bufnr].filetype
-	if markdown_filetypes[filetype] then
-		return true
-	end
-
-	return M.is_markdown_path(util.buf_path(bufnr))
-end
-
 function M.guard_scratch_buffer(bufnr)
 	if not util.buf_is_valid(bufnr) then
 		return nil

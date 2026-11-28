@@ -1,3 +1,4 @@
+local display = require("lazyvcs.source_control.display")
 local config = require("lazyvcs.config")
 local compat = require("lazyvcs.compat")
 local modal = require("lazyvcs.source_control.modal")
@@ -23,8 +24,12 @@ local function footer_text(opts, generating)
 	local parts = {}
 	if opts.can_generate then
 		local cfg = config.get().ai.commit_message
-		parts[#parts + 1] = (generating and "Generating..." or cfg.generate_key .. " Generate")
-		parts[#parts + 1] = cfg.insert_generate_key .. " Generate"
+		if generating then
+			parts[#parts + 1] = "Generating..."
+		else
+			parts[#parts + 1] = cfg.generate_key .. " Generate"
+			parts[#parts + 1] = cfg.insert_generate_key .. " Generate"
+		end
 	end
 	parts[#parts + 1] = "Esc Cancel"
 	return " " .. table.concat(parts, " • ") .. " "
@@ -60,7 +65,7 @@ function M.open_text(opts, on_submit)
 	local generating = false
 	local generation = 0
 
-	vim.api.nvim_buf_set_name(bufnr, "lazyvcs://commit-input/" .. bufnr)
+	vim.api.nvim_buf_set_name(bufnr, (opts.buffer_prefix or "lazyvcs://input/") .. bufnr)
 	vim.bo[bufnr].buftype = "nofile"
 	vim.bo[bufnr].bufhidden = "wipe"
 	vim.bo[bufnr].swapfile = false
@@ -114,35 +119,40 @@ function M.open_text(opts, on_submit)
 		owner:finish(line_value(bufnr))
 	end
 
+	local function refocus_input(line, col)
+		if util.win_is_valid(winid) then
+			pcall(vim.api.nvim_set_current_win, winid)
+			if line and col then
+				pcall(vim.api.nvim_win_set_cursor, winid, { line, col })
+			end
+		end
+	end
+
 	local function apply_generated(message, current_generation)
 		if not owner:is_live() or current_generation ~= generation then
 			return
 		end
 		local current = util.trim(line_value(bufnr))
 		if current ~= "" then
+			vim.cmd("stopinsert")
 			vim.ui.select(
 				{ "Replace current message", "Keep current message" },
 				{
-					prompt = "Generated message is ready",
+					prompt = "Generated message: " .. util.truncate_display(message, 60),
 				},
 				util.safe_callback(function(choice)
+					if not owner:is_live() or current_generation ~= generation then
+						return
+					end
 					if choice == "Replace current message" then
-						if not owner:is_live() or current_generation ~= generation then
-							return
-						end
 						set_line(bufnr, message)
 						resize()
 						if type(opts.on_generated_accept) == "function" then
 							opts.on_generated_accept(message)
 						end
-						if util.win_is_valid(winid) then
-							pcall(vim.api.nvim_set_current_win, winid)
-							pcall(
-								vim.api.nvim_win_set_cursor,
-								winid,
-								{ 1, #vim.split(message, "\n", { plain = true })[1] }
-							)
-						end
+						refocus_input(1, #vim.split(message, "\n", { plain = true })[1])
+					else
+						refocus_input()
 					end
 				end)
 			)
@@ -230,13 +240,15 @@ function M.open_text(opts, on_submit)
 end
 
 function M.open(_state, repo, default_value, on_submit)
-	local title = string.format(" Commit Message: %s ", repo.name)
+	local name = display.label(repo.name or "")
+	local title = string.format(" Commit Message: %s ", name)
 	if repo.branch and repo.branch ~= "" then
-		title = string.format(" Commit Message: %s (%s) ", repo.name, repo.branch)
+		title = string.format(" Commit Message: %s (%s) ", name, display.label(repo.branch))
 	end
 
 	local ai = require("lazyvcs.source_control.ai")
 	return M.open_text({
+		buffer_prefix = "lazyvcs://commit-input/",
 		title = title,
 		default_value = default_value or "",
 		can_generate = ai.available(),

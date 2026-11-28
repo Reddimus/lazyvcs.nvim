@@ -460,30 +460,16 @@ function M.load_diff_target_async(target, on_done, opts)
 			load(backend)
 		end, opts))
 	else
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			task:finish(nil, "Diff target requires vcs or path")
-		end)
+		end))
 	end
 	return task
-end
-
---- Backend name ("git"/"svn") owning `path`, or nil.
-function M.name_for(path)
-	local backend = M.resolve(path)
-	return backend and backend.name or nil
 end
 
 ---Collect raw diff sections through the shared cancellable process layer.
 function M.patch_repository_async(repo, path, opts, on_done)
 	return require("lazyvcs.backends.patch").collect(repo, path, opts, on_done)
-end
-
-function M.root(path)
-	local backend, root, err = M.resolve(path)
-	if not backend then
-		return nil, err
-	end
-	return root
 end
 
 vim.api.nvim_create_augroup("lazyvcs_backends", { clear = true })
