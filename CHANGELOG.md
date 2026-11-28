@@ -8,14 +8,46 @@ and this project adheres to
 
 ## [Unreleased]
 
-## [0.13.6] - 2026-11-25
+## [0.14.0] - 2026-11-28
+
+### Added
+
+- Enforce `LAZYVCS_REQUIRE_SVN=1` in CI and expose structured SVN tool
+  availability diagnostics in `tests/helpers.lua` (`svn_on_path` and
+  `require_svn`), including Windows quoted `PATH` recovery
+  ([#187](https://github.com/Reddimus/lazyvcs.nvim/issues/187)).
+- Add regression test coverage in `tests/spec_audit_v0140.lua` across SVN tool
+  gates, empty `mapleader` window controls, `fzf-lua` close callbacks, sidebar
+  guards/error surfacing, chunked comparison file reads, blame cleanup, patch
+  buffer listing, and collapsed Compare absent rails.
+- Add animated workflow tour (`.github/images/workflow.gif`) and updated
+  Compare/Patch screenshots in `README.md` alongside updated contributor docs.
+
+### Changed
+
+- Update documented plugin version spec (`^0.14`), security support range
+  (`0.14.x`), and contributor architecture guide (`CONTRIBUTING.md`).
+- Run JS fallback unit tests and Python syntax checks in
+  `.github/workflows/verify.yml`, and use monotonic deadlines and condition
+  polling in test wait helpers.
 
 ### Fixed
 
-- Stop the untracked Discard timeout test from failing on a heavily loaded host.
-  A pause of more than 25 ms before the test's first file check let the deadline
-  expire before that check started
+- Stop the untracked Discard timeout test from failing on a heavily loaded host
   ([#189](https://github.com/Reddimus/lazyvcs.nvim/issues/189)).
+- Guard option-like manual SVN switch targets with `--`, keep literal local
+  `WCPATH` arguments free of peg `@` suffixes, surface non-missing `svn ls`
+  errors, avoid fake `trunk` fallback on failed `svn info`, and support
+  `status_timeout_ms = 0` unbounded waits in SVN status/origin commands.
+- Wrap all remaining `vim.schedule` callbacks in `util.safe_callback`, guard
+  empty `mapleader` in `window_controls.lua`, trigger `fzf-lua` cancel callbacks
+  via `on_close`, read comparison files cleanly in loops to EOF, and fix Compare
+  help popup sizing/wrapping and collapsed absent-rail winbars.
+- Fix `source_control` prompt wrapping spaces in `confirm.lua`, include
+  `sync.fetch_error` in **Show Last Error**, handle `DT_UNKNOWN` entries via
+  `lstat`, count SVN conflicts consistently, clean up unused transport files on
+  early failure, and harden cancel/reload handling across `ops.lua`,
+  `input.lua`, `native.lua`, and `blame.lua`.
 
 ## [0.13.5] - 2026-11-23
 
@@ -1022,8 +1054,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.6...HEAD
-[0.13.6]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.5...v0.13.6
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.5...v0.14.0
 [0.13.5]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.2...v0.13.3
