@@ -263,7 +263,9 @@ return function(ctx)
 				assert(not vim.bo[buf].buflisted, "a.txt is not private")
 				api.nvim_set_current_win(s.rightwin)
 				vim.cmd(variant == "range" and "1,1write!" or "write >> %")
-				vim.wait(50)
+				ctx.wait_for(function()
+					return vim.bo[buf].buflisted
+				end, "writing to its own file left the buffer private")
 				assert(vim.bo[buf].buflisted, "writing to its own file left the buffer private")
 				navigate(s, "next", "b.txt")
 				assert(api.nvim_buf_is_valid(buf), "Compare discarded the buffer the user wrote")
@@ -305,7 +307,9 @@ return function(ctx)
 			-- The picker closes and puts the sidebar back itself.
 			api.nvim_win_set_buf(s.sidewin, s.sidebar)
 			api.nvim_win_close(input, true)
-			vim.wait(100)
+			ctx.wait_for(function()
+				return tostring(util.get_win_option(s.sidewin, "statusline")):find("? help", 1, true) ~= nil
+			end, "the sidebar lost its hints")
 			assert(
 				tostring(util.get_win_option(s.sidewin, "statusline")):find("? help", 1, true),
 				"the sidebar lost its hints"
@@ -336,7 +340,9 @@ return function(ctx)
 			end, "Compare did not see the change", 3000)
 			-- The picker cancels and restores the pane's buffer itself.
 			api.nvim_win_set_buf(s.rightwin, buf)
-			vim.wait(100)
+			ctx.wait_for(function()
+				return tostring(util.get_win_option(s.rightwin, "winbar")):find("WORKTREE (unsaved)", 1, true) ~= nil
+			end, "the pane shows a stale label")
 			local winbar = tostring(util.get_win_option(s.rightwin, "winbar"))
 			assert(winbar:find("WORKTREE (unsaved)", 1, true), "the pane shows a stale label: " .. winbar)
 			vim.bo[buf].modified = false
@@ -367,7 +373,9 @@ return function(ctx)
 					ready(s)
 					api.nvim_set_current_win(from == "side" and s.sidewin or s.rightwin)
 					vim.cmd("source " .. vim.fn.fnameescape(session))
-					vim.wait(200)
+					ctx.wait_for(function()
+						return s.closed and not vim.w[api.nvim_get_current_win()].lazyvcs_compare
+					end, "Compare did not end")
 					local names = {}
 					for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
 						names[#names + 1] = vim.fs.basename(api.nvim_buf_get_name(api.nvim_win_get_buf(win)))
@@ -400,16 +408,19 @@ return function(ctx)
 				api.nvim_set_current_win(s.rightwin)
 				vim.cmd("mksession! " .. vim.fn.fnameescape(session))
 				vim.cmd("source " .. vim.fn.fnameescape(session))
-				vim.wait(200)
 				local restored
-				for _, win in ipairs(api.nvim_list_wins()) do
-					if
-						util.canonical_path(api.nvim_buf_get_name(api.nvim_win_get_buf(win)))
-						== util.canonical_path(path)
-					then
-						restored = win
+				ctx.wait_for(function()
+					restored = nil
+					for _, win in ipairs(api.nvim_list_wins()) do
+						if
+							util.canonical_path(api.nvim_buf_get_name(api.nvim_win_get_buf(win)))
+							== util.canonical_path(path)
+						then
+							restored = win
+						end
 					end
-				end
+					return restored ~= nil
+				end, "the session did not restore the pane's file")
 				assert(restored, "the session did not restore the pane's file")
 				api.nvim_set_current_win(restored)
 				vim.cmd("diffoff")

@@ -110,13 +110,23 @@ def expect_focus(kind, line=None):
     return state
 
 
-def assert_editor(name, line):
+def assert_editor(name, line, timeout=5.0):
     path = artifacts / "editor-state.json"
-    path.unlink(missing_ok=True)
-    ex("lua vim.fn.writefile({vim.json.encode({name=vim.api.nvim_buf_get_name(0),line=vim.api.nvim_win_get_cursor(0)[1],editable=vim.bo.modifiable and vim.bo.buftype==''})}," + quote(path) + ")")
-    pause(0.5)
-    state = json.loads(path.read_text())
-    assert state["name"].endswith("/" + name) and state["line"] == line and state["editable"], state
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        path.unlink(missing_ok=True)
+        ex("lua vim.fn.writefile({vim.json.encode({name=vim.api.nvim_buf_get_name(0),line=vim.api.nvim_win_get_cursor(0)[1],editable=vim.bo.modifiable and vim.bo.buftype==''})}," + quote(path) + ")")
+        wait_deadline = min(deadline, time.monotonic() + 1.0)
+        while not path.exists() and time.monotonic() < wait_deadline:
+            pause(0.05)
+        if path.exists():
+            state = json.loads(path.read_text())
+            last = state
+            if state["name"].endswith("/" + name) and state["line"] == line and state["editable"]:
+                return state
+        pause(0.1)
+    raise AssertionError(f"expected editor {name}:{line}, got {last}")
 
 
 with (artifacts / "compare-terminal.log").open("w") as transcript:
@@ -237,7 +247,6 @@ with (artifacts / "compare-terminal.log").open("w") as transcript:
                 child.send("second.txt")
                 pause(0.7)
                 child.send("\r")
-                pause(0.7)
                 assert_editor("second.txt", 1)
                 ex("lua vim.api.nvim_set_current_win(review_win)")
                 picked = expect_focus("saved", 8)
@@ -245,7 +254,6 @@ with (artifacts / "compare-terminal.log").open("w") as transcript:
                 ex("lua Snacks.picker.grep({cwd=fixture.root,search='changed thirty',glob='third.txt'})")
                 pause(1)
                 child.send("\r")
-                pause(0.7)
                 assert_editor("third.txt", 30)
                 ex("lua vim.api.nvim_set_current_win(review_win)")
                 # The selected path is already the real right-hand buffer.

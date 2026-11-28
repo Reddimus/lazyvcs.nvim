@@ -1,5 +1,6 @@
 local M = {}
 local temp_roots = {}
+local native_executable = vim.fn.executable
 
 -- Isolate fixture and plugin Git subprocesses from developer signing settings. Git 2.32+
 -- accepts config-file overrides; use an empty file for Windows portability.
@@ -235,12 +236,95 @@ function M.make_git_markdown_transfer_fixture()
 	}
 end
 
-function M.make_svn_fixture()
-	if vim.fn.executable("svnadmin") ~= 1 or vim.fn.executable("svn") ~= 1 then
-		-- Raised as a structured value so the test runner classifies this as a
-		-- SKIP instead of a hard failure that aborts the rest of the suite.
-		error({ lazyvcs_skip = "svnadmin not installed — SVN tests skipped" })
+function M.svn_on_path()
+	local is_win = vim.fn.has("win32") == 1
+	local sep = is_win and ";" or ":"
+	local path_env = vim.env.PATH or ""
+	local pathext = {}
+	if is_win then
+		for ext in (vim.env.PATHEXT or ".EXE;.CMD;.BAT;.COM"):gmatch("[^;]+") do
+			ext = vim.trim(ext)
+			if ext ~= "" then
+				local lower, upper = ext:lower(), ext:upper()
+				pathext[#pathext + 1] = lower
+				if upper ~= lower then
+					pathext[#pathext + 1] = upper
+				end
+			end
+		end
 	end
+	local function has_tool(dir, name)
+		local base = dir:gsub("[/\\]+$", "") .. "/" .. name
+		if not is_win then
+			local st = vim.uv.fs_stat(base)
+			return st ~= nil and st.type == "file" and vim.uv.fs_access(base, "X") == true
+		end
+		for _, ext in ipairs(pathext) do
+			local st = vim.uv.fs_stat(base .. ext)
+			if st ~= nil and st.type == "file" then
+				return true
+			end
+		end
+		local st = vim.uv.fs_stat(base)
+		return st ~= nil and st.type == "file"
+	end
+	local found_svn, found_svnadmin = false, false
+	for entry in path_env:gmatch("[^" .. sep .. "]+") do
+		local dir = vim.trim(entry)
+		if is_win then
+			dir = dir:gsub('^"(.*)"$', "%1")
+		end
+		if dir ~= "" then
+			if not found_svn and has_tool(dir, "svn") then
+				found_svn = true
+			end
+			if not found_svnadmin and has_tool(dir, "svnadmin") then
+				found_svnadmin = true
+			end
+			if found_svn and found_svnadmin then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function M.require_svn(label)
+	if vim.fn.executable("svn") == 1 and vim.fn.executable("svnadmin") == 1 then
+		return true
+	end
+	if
+		vim.fn.executable == native_executable
+		and vim.fn.has("win32") == 1
+		and (vim.env.PATH or ""):find('"', 1, true)
+		and M.svn_on_path()
+	then
+		return true
+	end
+	local exec_info = type(debug) == "table" and debug.getinfo and debug.getinfo(vim.fn.executable, "S")
+	local exec_src = exec_info
+			and (tostring(exec_info.short_src or "?") .. ":" .. tostring(exec_info.linedefined or "?"))
+		or "unknown"
+	local diag = string.format(
+		"label=%s executable(svn)=%s executable(svnadmin)=%s exepath(svn)=%q exepath(svnadmin)=%q svn_on_path=%s cwd=%q exec_src=%s PATH=%q",
+		tostring(label or "svn"),
+		tostring(vim.fn.executable("svn")),
+		tostring(vim.fn.executable("svnadmin")),
+		tostring(vim.fn.exepath("svn")),
+		tostring(vim.fn.exepath("svnadmin")),
+		tostring(M.svn_on_path()),
+		tostring(vim.fn.getcwd()),
+		exec_src,
+		tostring(vim.env.PATH or "")
+	)
+	if vim.env.LAZYVCS_REQUIRE_SVN == "1" then
+		error("SVN required (LAZYVCS_REQUIRE_SVN=1) but unavailable: " .. diag, 0)
+	end
+	error({ lazyvcs_skip = (label or "svnadmin not installed — SVN tests skipped") .. " (" .. diag .. ")" }, 0)
+end
+
+function M.make_svn_fixture()
+	M.require_svn()
 
 	local root = tempdir()
 	local repo = join(root, "repo")
@@ -267,9 +351,7 @@ function M.make_svn_fixture()
 end
 
 function M.make_svn_added_fixture()
-	if vim.fn.executable("svnadmin") ~= 1 or vim.fn.executable("svn") ~= 1 then
-		error({ lazyvcs_skip = "svnadmin not installed — SVN tests skipped" })
-	end
+	M.require_svn()
 
 	local root = tempdir()
 	local repo = join(root, "repo")
@@ -374,9 +456,7 @@ function M.make_git_switch_fixture()
 end
 
 function M.make_svn_transfer_fixture()
-	if vim.fn.executable("svnadmin") ~= 1 or vim.fn.executable("svn") ~= 1 then
-		error({ lazyvcs_skip = "svnadmin not installed — SVN tests skipped" })
-	end
+	M.require_svn()
 
 	local root = tempdir()
 	local repo = join(root, "repo")
@@ -418,9 +498,7 @@ function M.make_svn_transfer_fixture()
 end
 
 function M.make_svn_update_fixture()
-	if vim.fn.executable("svnadmin") ~= 1 or vim.fn.executable("svn") ~= 1 then
-		error({ lazyvcs_skip = "svnadmin not installed — SVN tests skipped" })
-	end
+	M.require_svn()
 
 	local root = tempdir()
 	local repo = join(root, "repo")
@@ -451,9 +529,7 @@ function M.make_svn_update_fixture()
 end
 
 function M.make_svn_switch_fixture()
-	if vim.fn.executable("svnadmin") ~= 1 or vim.fn.executable("svn") ~= 1 then
-		error({ lazyvcs_skip = "svnadmin not installed — SVN tests skipped" })
-	end
+	M.require_svn()
 
 	local root = tempdir()
 	local repo = join(root, "repo")
@@ -511,9 +587,7 @@ function M.make_git_source_control_fixture()
 end
 
 function M.make_mixed_source_control_fixture()
-	if vim.fn.executable("svnadmin") ~= 1 or vim.fn.executable("svn") ~= 1 then
-		error({ lazyvcs_skip = "svnadmin not installed — SVN tests skipped" })
-	end
+	M.require_svn()
 
 	local root = tempdir()
 

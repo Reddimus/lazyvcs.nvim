@@ -606,29 +606,32 @@ local function test_picker_uses_snacks_select_module_when_available()
 		end,
 	}
 
-	local selected
-	require("lazyvcs.picker").select({
-		{ label = "first" },
-	}, {
-		prompt = "Pick",
-		snacks = {
+	local ok, err = xpcall(function()
+		local selected
+		require("lazyvcs.picker").select({
+			{ label = "first" },
+		}, {
+			prompt = "Pick",
+			snacks = {
+				layout = "select",
+				matcher = { sort_empty = true },
+			},
+		}, function(item)
+			selected = item
+		end)
+
+		eq(#calls, 1)
+		eq(calls[1].opts.prompt, "Pick")
+		eq(calls[1].opts.snacks, {
 			layout = "select",
 			matcher = { sort_empty = true },
-		},
-	}, function(item)
-		selected = item
-	end)
-
-	eq(#calls, 1)
-	eq(calls[1].opts.prompt, "Pick")
-	eq(calls[1].opts.snacks, {
-		layout = "select",
-		matcher = { sort_empty = true },
-	})
-	eq(selected, { label = "first" })
+		})
+		eq(selected, { label = "first" })
+	end, debug.traceback)
 
 	package.loaded["lazyvcs.picker"] = previous_picker
 	package.loaded["snacks.picker.select"] = previous_snacks
+	assert(ok, err)
 end
 
 local function test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
@@ -649,25 +652,28 @@ local function test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
 		end,
 	}
 
-	local selected
-	require("lazyvcs.picker").select({
-		{ label = "first" },
-		{ label = "second" },
-	}, {
-		prompt = "Choose> ",
-	}, function(item)
-		selected = item
-	end)
+	local ok, err = xpcall(function()
+		local selected
+		require("lazyvcs.picker").select({
+			{ label = "first" },
+			{ label = "second" },
+		}, {
+			prompt = "Choose> ",
+		}, function(item)
+			selected = item
+		end)
 
-	assert(captured, "fzf-lua should receive the shared picker request")
-	eq(captured.opts.prompt, "Choose> ")
-	assert(captured.entries[1]:match("^00000001\tfirst$"), captured.entries[1])
-	assert(captured.entries[2]:match("^00000002\tsecond$"), captured.entries[2])
-	eq(selected, { label = "second" })
+		assert(captured, "fzf-lua should receive the shared picker request")
+		eq(captured.opts.prompt, "Choose> ")
+		assert(captured.entries[1]:match("^00000001\tfirst$"), captured.entries[1])
+		assert(captured.entries[2]:match("^00000002\tsecond$"), captured.entries[2])
+		eq(selected, { label = "second" })
+	end, debug.traceback)
 
 	package.loaded["lazyvcs.picker"] = previous_picker
 	package.loaded["snacks.picker.select"] = previous_snacks
 	package.loaded["fzf-lua"] = previous_fzf
+	assert(ok, err)
 end
 
 local function test_core_backend_task_cancellation_finish_and_late_add()
@@ -1098,12 +1104,7 @@ local function test_source_control_confirm_popup_key_paths()
 end
 
 local function test_svn_async_blame_cancels_active_child_process()
-	if vim.fn.executable("svn") ~= 1 then
-		-- backends/svn.lua short-circuits when the svn executable is missing,
-		-- so blame_lines_async never reaches the mocked system_start. Skip
-		-- rather than fail (consistent with the other SVN tests).
-		error({ lazyvcs_skip = "svn not installed — SVN tests skipped" })
-	end
+	helpers.require_svn("svn not installed — SVN tests skipped")
 
 	local backend = require("lazyvcs.backends.svn")
 	local jobs = require("lazyvcs.source_control.jobs")
@@ -4227,17 +4228,17 @@ end
 local function test_store_persists_values_across_reload()
 	store._test_set_dir(STORE_DIR)
 	store.set("lazyvcs_test_flag", true)
-	store.set("lazyvcs_test_name", "kevin")
+	store.set("lazyvcs_test_name", "sample")
 
 	eq(store.get("lazyvcs_test_flag"), true)
-	eq(store.get("lazyvcs_test_name"), "kevin")
+	eq(store.get("lazyvcs_test_name"), "sample")
 	eq(store.get("lazyvcs_test_missing", "fallback"), "fallback")
 
 	-- Drop the in-memory cache and re-read from disk to prove the values were
 	-- actually written, not just memoized.
 	store._test_set_dir(STORE_DIR)
 	eq(store.get("lazyvcs_test_flag"), true)
-	eq(store.get("lazyvcs_test_name"), "kevin")
+	eq(store.get("lazyvcs_test_name"), "sample")
 	assert(vim.uv.fs_stat(store.path()), "state file should exist on disk")
 
 	store.set("lazyvcs_test_flag", nil)
@@ -6595,6 +6596,7 @@ local function test_source_control_switch_open_async_uses_async_default_mutation
 			"svn",
 			"switch",
 			"--ignore-ancestry",
+			"--",
 			"https://example.test/svn/branches/next@",
 			vim.fn.getcwd(),
 		})
@@ -7544,6 +7546,7 @@ vim.list_extend(cases, require("spec_absent_rail")({ helpers = helpers, wait_for
 
 vim.list_extend(cases, require("spec_file_reads")({ helpers = helpers, wait_for = wait_for }))
 vim.list_extend(cases, require("spec_jobs_reentrancy")({ helpers = helpers, wait_for = wait_for }))
+vim.list_extend(cases, require("spec_audit_v0140")({ helpers = helpers, wait_for = wait_for }))
 
 local svn_group_overrides = {
 	test_source_control_collects_dirty_nested_repos = true,

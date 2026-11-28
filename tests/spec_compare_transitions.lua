@@ -121,7 +121,9 @@ return function(ctx)
 				local ok, err = pcall(function()
 					api.nvim_set_current_win(s.rightwin)
 					api.nvim_win_set_buf(s.rightwin, borrowed)
-					vim.wait(100)
+					ctx.wait_for(function()
+						return restored and updates > 0 and api.nvim_win_get_buf(s.rightwin) == s.right
+					end, "routing restore did not settle")
 				end)
 				vim.cmd, util.show_win_buffer = command, show
 				assert(ok, err)
@@ -206,7 +208,9 @@ return function(ctx)
 					assert(deliver)()
 					assert(s.deferred_display == deferred, "older reload replaced the newer deferred preview")
 					api.nvim_set_current_win(s.rightwin)
-					vim.wait(100)
+					ctx.wait_for(function()
+						return s.mode == "text" and s.shown_item and s.shown_item.relpath == "beta.txt"
+					end, "resume lost the latest preview")
 					assert(s.mode == "text" and s.shown_item.relpath == "beta.txt", "resume lost the latest preview")
 					assert(vim.deep_equal(api.nvim_buf_get_lines(s.right, 0, -1, false), vim.fn.readfile(f.file2)))
 					assert(#errors == 0, table.concat(errors, "\n"))
@@ -241,7 +245,9 @@ return function(ctx)
 					api.nvim_win_set_buf(s.rightwin, picked)
 					api.nvim_win_set_cursor(s.rightwin, { 4, 2 })
 					local ok = pcall(deliver)
-					vim.wait(100)
+					ctx.wait_for(function()
+						return api.nvim_win_get_buf(origin) == picked and api.nvim_win_get_buf(s.rightwin) == s.right
+					end, "picker selection was swallowed")
 					assert(ok, "preview completion escaped while routing a selection")
 					assert(
 						api.nvim_win_get_buf(origin) == picked,

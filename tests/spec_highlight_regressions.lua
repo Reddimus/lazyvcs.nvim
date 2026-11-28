@@ -8,7 +8,7 @@ return function(ctx)
 			function()
 				local names =
 					{ "Normal", "@lsp.type.liveRegression", "LazyVCSRegressionTarget", "LazyVCSRegressionAlias" }
-				local definitions = {}
+				local definitions, colors = {}, vim.o.termguicolors
 				for _, group in ipairs(names) do
 					definitions[group] = api.nvim_get_hl(0, { name = group, create = false })
 				end
@@ -21,6 +21,7 @@ return function(ctx)
 				for _, group in ipairs(names) do
 					api.nvim_set_hl(0, group, definitions[group])
 				end
+				vim.o.termguicolors = colors
 				assert(ok, err)
 			end,
 		}

@@ -242,7 +242,10 @@ return function(ctx)
 				if mode == "cancel" then
 					handle:cancel("test")
 				elseif mode == "timeout" then
-					vim.wait(1100)
+					local timeout_deadline = vim.uv.hrtime() + 1200 * 1e6
+					vim.wait(1500, function()
+						return vim.uv.hrtime() >= timeout_deadline
+					end, 25)
 				else
 					buf = vim.fn.bufadd(f.file)
 					vim.fn.bufload(buf)

@@ -669,8 +669,12 @@ return function(ctx)
 			"test_core_compare_preview_size_errors_name_the_oversized_side",
 			function()
 				for _, vcs in ipairs({ "git", "svn" }) do
-					if vcs == "svn" and vim.fn.executable("svn") ~= 1 then
-						break
+					if vcs == "svn" then
+						if vim.env.LAZYVCS_REQUIRE_SVN == "1" then
+							h.require_svn("compare preview size error requires SVN")
+						elseif not pcall(h.require_svn, "compare preview size error requires SVN") then
+							break
+						end
 					end
 					local f = vcs == "git" and h.make_git_fixture() or h.make_svn_fixture()
 					h.write_file(f.file, string.rep("x", 2 * 1024 * 1024 + 1) .. "\n")

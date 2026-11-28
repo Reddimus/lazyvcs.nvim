@@ -132,7 +132,7 @@ return {
       { "CopilotC-Nvim/CopilotChat.nvim", optional = true },
     },
     cmd = { "LazyVCS" },
-    event = { "BufReadPre", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
+    event = { "BufReadPost", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
     keys = {
       { "<leader>vs", "<cmd>LazyVCS sidebar toggle<cr>", desc = "Toggle VCS sidebar" },
       { "<leader>vc", "<cmd>LazyVCS compare<cr>", desc = "Compare against base" },
@@ -161,7 +161,7 @@ cp "${XDG_CONFIG_HOME}/nvim/lazy-lock.json" /artifacts/astronvim-lazy-lock.json
 run_logged plugin-registration timeout 180s nvim --headless "+Lazy! sync" \
 	"+lua local ok, err = pcall(function() local plugin = require('lazy.core.config').plugins['lazyvcs.nvim']; assert(plugin and plugin.dir == '/work/lazyvcs.nvim', 'lazyvcs.nvim is not registered from the mounted plugin path') end); if not ok then print(err); vim.cmd('cquit 1') end" \
 	"+qa"
-run_logged checkhealth timeout 180s nvim --headless "+checkhealth lazyvcs" "+qa"
+run_logged checkhealth timeout 180s nvim --headless "+checkhealth lazyvcs" "+if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" "+quitall"
 run_logged compare-terminal timeout 180s python3 /work/lazyvcs.nvim/tests/e2e/compare.py /artifacts/compare
 run_logged blame-terminal timeout 180s python3 /work/lazyvcs.nvim/tests/e2e/blame.py /artifacts/blame
 
