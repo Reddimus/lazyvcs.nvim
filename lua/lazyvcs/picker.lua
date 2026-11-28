@@ -1,3 +1,5 @@
+local util = require("lazyvcs.util")
+
 local M = {}
 
 local function item_text(item)
@@ -41,9 +43,9 @@ function M.select(items, opts, on_choice)
 			fzf_opts = { ["--delimiter"] = "\t", ["--with-nth"] = "2.." },
 			winopts = {
 				on_close = function()
-					vim.schedule(function()
+					vim.schedule(util.safe_callback(function()
 						settle(nil)
-					end)
+					end))
 				end,
 			},
 			actions = {

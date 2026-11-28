@@ -121,6 +121,7 @@ return function(ctx)
 				local prev_picker = package.loaded["lazyvcs.picker"]
 				local prev_snacks = package.loaded["snacks.picker.select"]
 				local prev_fzf = package.loaded["fzf-lua"]
+				local notify = vim.notify
 				package.loaded["lazyvcs.picker"] = nil
 				package.loaded["snacks.picker.select"] = {}
 
@@ -154,8 +155,29 @@ return function(ctx)
 						assert(count == 1, current .. " invoked callback " .. tostring(count) .. " times")
 						assert(choice == nil, current .. " passed non-nil choice on cancel")
 					end
+
+					mode = "close_only"
+					local notices = {}
+					---@diagnostic disable-next-line: duplicate-set-field
+					vim.notify = function(msg, level)
+						notices[#notices + 1] = { msg = msg, level = level }
+					end
+					vim.v.errmsg = ""
+					picker.select({ { label = "only" } }, { prompt = "Pick> " }, function()
+						error("boom on cancel")
+					end)
+					ctx.wait_for(function()
+						return #notices == 1
+					end, "safe_callback did not catch picker cancel error", 2000)
+					assert(vim.v.errmsg == "", "picker cancel error escaped: " .. vim.v.errmsg)
+					assert(
+						notices[1].level == vim.log.levels.ERROR
+							and tostring(notices[1].msg):find("boom on cancel", 1, true),
+						vim.inspect(notices)
+					)
 				end, debug.traceback)
 
+				vim.notify = notify
 				package.loaded["lazyvcs.picker"] = prev_picker
 				package.loaded["snacks.picker.select"] = prev_snacks
 				package.loaded["fzf-lua"] = prev_fzf
@@ -277,39 +299,61 @@ return function(ctx)
 					tostring(collect_err)
 				)
 
-				local notice, switch_spawned = nil, false
 				local util = require("lazyvcs.util")
 				local system_start = util.system_start
 				local ok, err = xpcall(function()
+					local switch_args, after_called, notice
 					---@diagnostic disable-next-line: duplicate-set-field
-					util.system_start = function(args, opts, cb)
+					util.system_start = function(args, run_opts, cb)
 						if args[1] == "svn" and args[2] == "switch" then
-							switch_spawned = true
+							switch_args = args
+							cb({ code = 0, stdout = "", stderr = "" })
+							return { kill = function() end }
 						end
-						return system_start(args, opts, cb)
+						return system_start(args, run_opts, cb)
 					end
-					switch.open_async({ root = f.root, vcs = "svn", name = "repo" }, {
-						select = function(items, _, cb)
-							for _, item in ipairs(items) do
-								if item.action == "svn_switch_url" then
-									return cb(item)
+					local function run_manual_svn(value)
+						switch_args, after_called, notice = nil, false, nil
+						switch.open_async({ root = f.root, vcs = "svn", name = "repo" }, {
+							select = function(items, _, cb)
+								for _, item in ipairs(items) do
+									if item.action == "svn_switch_url" then
+										return cb(item)
+									end
 								end
-							end
-							cb(nil)
-						end,
-						input = function(_, cb)
-							cb("-r1")
-						end,
-						notify = function(msg)
-							notice = msg
-						end,
-					}, function(args, run_opts, cb)
-						return util.system_start(args, { cwd = f.root, timeout = run_opts.timeout_ms }, cb)
-					end)
+								cb(nil)
+							end,
+							input = function(_, cb)
+								cb(value)
+							end,
+							notify = function(msg)
+								notice = msg
+							end,
+							after_mutation = function()
+								after_called = true
+							end,
+						}, function(args, run_opts, cb)
+							return util.system_start(args, { cwd = f.root, timeout = run_opts.timeout_ms }, cb)
+						end)
+					end
+
+					for _, invalid in ipairs({ "-r1", "^branches/next" }) do
+						run_manual_svn(invalid)
+						ctx.wait_for(function()
+							return notice ~= nil
+						end, "expected validation error for manual SVN target " .. invalid, 15000)
+						assert(switch_args == nil, "invalid manual SVN target must not run svn switch: " .. invalid)
+					end
+
+					run_manual_svn("^/branches/next")
 					ctx.wait_for(function()
-						return notice ~= nil
-					end, "expected validation error for option-like manual SVN target", 15000)
-					assert(not switch_spawned, "invalid manual SVN target must not run svn switch")
+						return after_called
+					end, "relative SVN target ^/branches/next did not invoke svn switch", 15000)
+					assert(notice == nil, "unexpected notice for ^/branches/next: " .. tostring(notice))
+					assert(
+						vim.deep_equal(switch_args, { "svn", "switch", "--", "^/branches/next", f.root }),
+						vim.inspect(switch_args)
+					)
 				end, debug.traceback)
 				util.system_start = system_start
 				assert(ok, err)
@@ -516,6 +560,69 @@ return function(ctx)
 					)
 				end, debug.traceback)
 				pcall(compare.close, s)
+				assert(ok, err)
+			end,
+		},
+		{
+			"test_core_patch_hunk_keymaps_disable_and_protect_fixed_controls",
+			function()
+				local patch = require("lazyvcs.patch")
+				local config = require("lazyvcs.config")
+				local saved_config = vim.deepcopy(config.get())
+				local f = h.make_git_fixture()
+
+				local function open_patch_and_wait()
+					local task = patch.open({ path = f.root })
+					local buf = api.nvim_get_current_buf()
+					local win = api.nvim_get_current_win()
+					ctx.wait_for(function()
+						return task.done
+					end, "patch.open did not finish", 15000)
+					return buf, win
+				end
+
+				local function close_patch(buf)
+					if api.nvim_buf_is_valid(buf) then
+						pcall(api.nvim_buf_delete, buf, { force = true })
+					end
+				end
+
+				local ok, err = xpcall(function()
+					require("lazyvcs").setup({ keymaps = { next_hunk = false, prev_hunk = false } })
+					local disabled_buf, disabled_win = open_patch_and_wait()
+					assert(vim.tbl_isempty(vim.fn.maparg("]v", "n", false, true)), "disabled next_hunk remained mapped")
+					assert(vim.tbl_isempty(vim.fn.maparg("[v", "n", false, true)), "disabled prev_hunk remained mapped")
+					local disabled_winbar = vim.wo[disabled_win].winbar
+					assert(
+						disabled_winbar:match("<CR> file$") ~= nil,
+						"disabled hunk keymaps still shown in winbar: " .. disabled_winbar
+					)
+					close_patch(disabled_buf)
+
+					require("lazyvcs").setup({ keymaps = { next_hunk = "Y", prev_hunk = "gf" } })
+					local protected_buf, protected_win = open_patch_and_wait()
+					assert(
+						vim.fn.maparg("Y", "n", false, true).desc == "Copy whole patch",
+						"keymaps.next_hunk overwrote Y copy control"
+					)
+					assert(
+						vim.fn.maparg("gf", "n", false, true).desc == "Open patch file",
+						"keymaps.prev_hunk overwrote gf control"
+					)
+					local protected_winbar = vim.wo[protected_win].winbar
+					assert(
+						protected_winbar:match("<CR> file$") ~= nil,
+						"conflicting hunk keymaps still shown in winbar: " .. protected_winbar
+					)
+					close_patch(protected_buf)
+				end, debug.traceback)
+
+				for _, buf in ipairs(api.nvim_list_bufs()) do
+					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+						pcall(api.nvim_buf_delete, buf, { force = true })
+					end
+				end
+				config.setup(saved_config)
 				assert(ok, err)
 			end,
 		},

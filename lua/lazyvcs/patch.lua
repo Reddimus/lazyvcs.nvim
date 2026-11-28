@@ -6,6 +6,45 @@ local M = {}
 local views = {}
 local LIMIT = 16 * 1024 * 1024
 local MARKER = "# lazyvcs: output truncated at 16 MiB\n"
+local FIXED_PATCH_KEYS = { "q", "R", "Y", "<CR>", "gf" }
+
+local function mapping_identity(key)
+	return api.nvim_replace_termcodes(key, true, true, true)
+end
+
+local function patch_hunk_keys()
+	local reserved = {}
+	for _, key in ipairs(FIXED_PATCH_KEYS) do
+		reserved[mapping_identity(key)] = true
+	end
+	local keymaps = require("lazyvcs.config").get().keymaps or {}
+	local function resolve(value, fallback)
+		local key = value == nil and fallback or value
+		if type(key) ~= "string" or vim.trim(key) == "" then
+			return nil
+		end
+		if reserved[mapping_identity(key)] then
+			return nil
+		end
+		return key
+	end
+	return resolve(keymaps.next_hunk, "]v"), resolve(keymaps.prev_hunk, "[v")
+end
+
+local function patch_hunk_hint()
+	local next_key, prev_key = patch_hunk_keys()
+	if next_key and prev_key then
+		return "  " .. next_key .. "/" .. prev_key .. " hunk"
+	end
+	if next_key then
+		return "  " .. next_key .. " next hunk"
+	end
+	if prev_key then
+		return "  " .. prev_key .. " prev hunk"
+	end
+	return ""
+end
+
 local buffer_options = {
 	"buftype",
 	"bufhidden",
@@ -478,16 +517,21 @@ local function fill(view, text, loading, content, is_error)
 	elseif loading then
 		title = format_winbar(view, "LOADING | q close  R reload")
 	elseif view.text == "" then
-		title = format_winbar(view, "q close  R reload  Y copy  <CR> file  ]v/[v hunk", "PATCH | No changes under ")
+		title = format_winbar(
+			view,
+			"q close  R reload  Y copy  <CR> file" .. patch_hunk_hint(),
+			"PATCH | No changes under "
+		)
 	else
 		local info = view.index or { files = {}, added = 0, deleted = 0 }
 		title = format_winbar(
 			view,
 			string.format(
-				"%d files +%d -%d | q close  R reload  Y copy  <CR> file  ]v/[v hunk",
+				"%d files +%d -%d | q close  R reload  Y copy  <CR> file%s",
 				#info.files,
 				info.added,
-				info.deleted
+				info.deleted,
+				patch_hunk_hint()
 			)
 		)
 	end
@@ -866,12 +910,12 @@ local function mappings(view)
 			open_file(view)
 		end, "Open patch file")
 	end
-	local keymaps = require("lazyvcs.config").get().keymaps
+	local next_hunk, prev_hunk = patch_hunk_keys()
 	for _, spec in ipairs({
-		{ key = keymaps.next_hunk or "]v", direction = 1, desc = "Next patch hunk" },
-		{ key = keymaps.prev_hunk or "[v", direction = -1, desc = "Previous patch hunk" },
+		{ key = next_hunk, direction = 1, desc = "Next patch hunk" },
+		{ key = prev_hunk, direction = -1, desc = "Previous patch hunk" },
 	}) do
-		if spec.key ~= false then
+		if spec.key then
 			map(spec.key, function()
 				if not view.index or #view.index.hunks == 0 then
 					return

@@ -879,7 +879,7 @@ local function valid_svn_manual_url(url)
 		and url ~= ""
 		and url:sub(1, 1) ~= "-"
 		and not url:match("[%s%c]")
-		and url:match("^[A-Za-z][A-Za-z0-9+.-]*://") ~= nil
+		and (url:match("^[A-Za-z][A-Za-z0-9+.-]*://") ~= nil or url:match("^%^/") ~= nil)
 end
 
 local function svn_manual_switch(repo, context, opts)
