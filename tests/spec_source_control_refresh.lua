@@ -472,11 +472,9 @@ return function(ctx)
 								end
 							end)
 						end
-						-- This is the same action dispatched by A's Refresh picker entry.
-						ops.run_primary_action(s, {
-							path = f.git_clean,
-							extra = { repo_root = f.git_clean, action = "refresh" },
-						})
+						-- Trigger a full concurrent summary refresh on both repos without leaking single-repo refresh across repos.
+						s.lazyvcs_remote_refresh = true
+						native.navigate(s)
 						ctx.wait_for(function()
 							return summary_done ~= nil
 						end, "B refresh summary not ready", 15000)

@@ -53,20 +53,14 @@ local function wheel(win)
 	local before = child.lua_get("vim.api.nvim_win_call(session." .. win .. ",vim.fn.winsaveview).topline")
 	local pos = child.lua_get("vim.api.nvim_win_get_position(session." .. win .. ")")
 	child.api.nvim_input_mouse("wheel", "down", "", 0, pos[1] + 8, pos[2] + 8)
-	child.lua("vim.wait(100)")
-	assert(
-		child.lua_get("vim.api.nvim_win_call(session." .. win .. ",vim.fn.winsaveview).topline") > before,
-		"wheel did not scroll the targeted pane"
+	child.lua(
+		"assert(vim.wait(5000,function() local a=vim.api.nvim_win_call(session.editable_win,vim.fn.winsaveview); local b=vim.api.nvim_win_call(session.base_win,vim.fn.winsaveview); return (session."
+			.. win
+			.. "==session.editable_win and a.topline or b.topline)>"
+			.. before
+			.. " and math.abs(a.topline-b.topline)<=1 end,10),'wheel did not scroll and sync panes')"
 	)
 	bound()
-	eq(
-		child.lua_get([[(function()
-local a=vim.api.nvim_win_call(session.editable_win,vim.fn.winsaveview)
-local b=vim.api.nvim_win_call(session.base_win,vim.fn.winsaveview)
-return math.abs(a.topline-b.topline)<=1
-end)()]]),
-		true
-	)
 end
 T["keys, mouse, unfocused wheels, and folds preserve the live pair"] = function()
 	open()

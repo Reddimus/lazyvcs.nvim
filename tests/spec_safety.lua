@@ -1590,14 +1590,13 @@ return function(ctx)
 		end
 
 		for _, case in ipairs({
-			{ name = "Git remote list", truncate_call = 2 },
-			{ name = "refreshed Git status", truncate_call = 4 },
+			{ name = "Git remote list", truncate_call = 1 },
+			{ name = "refreshed Git status", truncate_call = 3 },
 		}) do
 			local calls = 0
 			local loaded
 			local load_err
 			local outputs = {
-				"## main...origin/main\n",
 				"origin\n",
 				"",
 				"## main...origin/main [behind 1]\n",
@@ -1622,7 +1621,7 @@ return function(ctx)
 				end
 			)
 
-			if case.truncate_call == 4 then
+			if case.truncate_call == 3 then
 				assert(loaded and loaded.incomplete and loaded.branch == "main" and loaded.counts.complete == false)
 			else
 				assert(
