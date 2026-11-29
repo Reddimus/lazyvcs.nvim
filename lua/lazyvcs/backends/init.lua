@@ -14,10 +14,23 @@ local rank = { [git] = 1, [svn] = 2 }
 -- That used to run on every call, including per-keystroke sign refreshes. Cache
 -- the answer per absolute directory; revalidation detects changed ownership.
 local probe_cache = {}
-local probe_order, probe_cursor = {}, 0
+local probe_order, probe_slot, probe_cursor = {}, {}, 0
 local in_flight = {}
 local cache_generation = 0
 local checked_at = {}
+
+local function cache_key(path)
+	return util.dir_of(util.absolute_literal_path(path) or path)
+end
+
+local function cache_evict(key)
+	probe_cache[key], checked_at[key] = nil, nil
+	local slot = probe_slot[key]
+	if slot then
+		probe_order[slot] = false
+		probe_slot[key] = nil
+	end
+end
 
 local function cache_put(key, value)
 	if not probe_cache[key] then
@@ -25,8 +38,12 @@ local function cache_put(key, value)
 		local previous = probe_order[probe_cursor]
 		if previous then
 			probe_cache[previous], checked_at[previous] = nil, nil
+			if probe_slot[previous] == probe_cursor then
+				probe_slot[previous] = nil
+			end
 		end
 		probe_order[probe_cursor] = key
+		probe_slot[key] = probe_cursor
 	end
 	probe_cache[key] = value
 end
@@ -37,23 +54,18 @@ local NEGATIVE_TTL_MS = 5000
 function M.invalidate(path)
 	util.invalidate_git_entries()
 	if path then
-		local key = util.dir_of(vim.fs.abspath(path))
-		probe_cache[key], checked_at[key] = nil, nil
+		local key = cache_key(path)
+		cache_evict(key)
 		local shared = in_flight[key]
 		if shared then
 			shared.stale = true
-		end
-		for slot, entry in pairs(probe_order) do
-			if entry == key then
-				probe_order[slot] = false
-			end
 		end
 		in_flight[key] = nil
 		return
 	end
 	probe_cache = {}
 	checked_at = {}
-	probe_order, probe_cursor = {}, 0
+	probe_order, probe_slot, probe_cursor = {}, {}, 0
 	cache_generation = cache_generation + 1
 	in_flight = {}
 end
@@ -69,7 +81,7 @@ function M.resolve(path, opts)
 	-- dir_of, not dirname: callers also pass directories (buffer_ops falls back to
 	-- the cwd for non-file buffers), and dirname would probe the PARENT of a
 	-- working copy, so a repo root resolved to "no working copy found".
-	local key = util.dir_of(vim.fs.abspath(path))
+	local key = cache_key(path)
 	local hit = probe_cache[key]
 	if hit ~= nil then
 		if hit.backend then
@@ -80,7 +92,7 @@ function M.resolve(path, opts)
 		if vim.uv.now() - hit.at < NEGATIVE_TTL_MS then
 			return nil, nil, hit.err
 		end
-		probe_cache[key] = nil
+		cache_evict(key)
 	end
 
 	local best
@@ -103,7 +115,7 @@ end
 
 ---Return only a still-valid cached resolution. This never spawns a process.
 function M.resolve_cached(path)
-	local key = util.dir_of(vim.fs.abspath(path))
+	local key = cache_key(path)
 	local hit = probe_cache[key]
 	if not hit then
 		return nil
@@ -114,7 +126,7 @@ function M.resolve_cached(path)
 	if vim.uv.now() - hit.at < NEGATIVE_TTL_MS then
 		return nil, nil, hit.err
 	end
-	probe_cache[key] = nil
+	cache_evict(key)
 	return nil
 end
 
@@ -149,7 +161,7 @@ function M.resolve_async(path, on_done, opts)
 		M.invalidate(path)
 	end
 	local task = Task.new(on_done)
-	local key = util.dir_of(vim.fs.abspath(path))
+	local key = cache_key(path)
 	local hit = probe_cache[key]
 	if hit ~= nil and not opts.revalidate then
 		if hit.backend then
@@ -164,7 +176,7 @@ function M.resolve_async(path, on_done, opts)
 			end))
 			return task
 		end
-		probe_cache[key] = nil
+		cache_evict(key)
 	end
 
 	local shared = in_flight[key]
@@ -484,7 +496,7 @@ vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost" }, {
 		if not path then
 			return
 		end
-		local key = util.dir_of(vim.fs.abspath(path))
+		local key = cache_key(path)
 		local now = vim.uv.now()
 		if checked_at[key] and now - checked_at[key] < 5000 then
 			return

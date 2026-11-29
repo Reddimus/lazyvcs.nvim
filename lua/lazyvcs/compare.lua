@@ -352,6 +352,7 @@ local function invalidate_panes(s)
 	end
 	cancel(s, "job")
 	cancel(s, "preview_job")
+	cancel(s, "worktree_list_job")
 	for _, pair in pairs(s.buffer_cache.pairs) do
 		pair.reload_generation = (pair.reload_generation or 0) + 1
 		cancel(pair, "reload_job")
@@ -520,6 +521,20 @@ set_panes = rail.guard(function(s, next_display)
 					.. " | hunks unavailable"
 			else
 				s.worktree = nil
+				if s.capture_failed_record == next_worktree then
+					s.capture_failed_record = nil
+				end
+				result = result.disk_result or result
+				local fallback_pair = buffers.store(s, item, result)
+				left, right = fallback_pair.left, fallback_pair.right
+				for _, slot in ipairs({ { s.leftwin, left }, { s.rightwin, right } }) do
+					if vim.api.nvim_win_get_buf(slot[1]) ~= slot[2] then
+						release_pane_buffer(s, slot[1], slot[2])
+						show_slot(s, slot[1], slot[2])
+						check()
+						assert(vim.api.nvim_win_get_buf(slot[1]) == slot[2], "Comparison installation was redirected")
+					end
+				end
 				if acquired_worktree == next_worktree then
 					acquired_worktree = nil
 				end
@@ -915,7 +930,7 @@ local function refresh_worktree_list(s, record)
 		return
 	end
 	cancel(s, "worktree_list_job")
-	local snapshot, generation = s.snapshot, s.generation
+	local snapshot, generation, epoch = s.snapshot, s.generation, s.pane_epoch or 0
 	s.worktree_list_generation = (s.worktree_list_generation or 0) + 1
 	local request = s.worktree_list_generation
 	s.worktree_list_job = s.provider.list(snapshot, s.include_untracked, function(items, err)
@@ -923,7 +938,7 @@ local function refresh_worktree_list(s, record)
 			return
 		end
 		s.worktree_list_job = nil
-		if not alive(s) or s.snapshot ~= snapshot or s.generation ~= generation then
+		if not panes_usable(s, epoch) or s.snapshot ~= snapshot or s.generation ~= generation then
 			return
 		end
 		if not items then
@@ -1126,6 +1141,7 @@ function M.refresh(s, context_checked)
 		s.generation, s.preview_generation = (s.generation or 0) + 1, (s.preview_generation or 0) + 1
 		cancel(s, "job")
 		cancel(s, "preview_job")
+		cancel(s, "worktree_list_job")
 		s.preview_result, s.text_views, s.snapshot = nil, nil, nil
 	end
 	local generation, epoch = s.generation, s.pane_epoch or 0
@@ -2054,6 +2070,10 @@ local function construct_session(s)
 		pattern = "diffopt",
 		callback = function()
 			if alive(s) and s.preview_result and s.shown_item and s.mode == "text" then
+				if s.worktree then
+					update_worktree(s, s.worktree)
+					return
+				end
 				local reviewed = s.navigation and s.navigation.reviewed
 				navigation.load(s, s.preview_result, s.shown_item)
 				s.navigation.reviewed = reviewed == true

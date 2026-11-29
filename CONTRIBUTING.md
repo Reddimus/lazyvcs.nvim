@@ -24,10 +24,11 @@ npm run format:md:check                       # Markdown formatting
 npm run lint:md                               # markdownlint
 npm run lint:links                            # local Markdown links & images
 npm run audit                                 # npm dependency audit
-stylua --check lua tests                      # Lua formatting
+stylua --check lua plugin tests               # Lua formatting
 VIMRUNTIME="$(nvim --headless --clean -c 'lua io.write(vim.env.VIMRUNTIME)' -c 'qa!')"
 export VIMRUNTIME
 lua-language-server --check=. --check_format=pretty --checklevel=Warning
+node --test .github/scripts/review-fallback.test.cjs
 actionlint                                    # workflow lint
 zizmor --offline --format plain .github       # workflow security audit
 SHELLCHECK_OPTS=--external-sources shellcheck tests/minitest.sh tests/ci/install-neovim.sh tests/e2e/*.sh
@@ -56,8 +57,8 @@ Subversion installed so missing SVN tools fail loudly instead of skipping.
 
 ## Conventions
 
-- **Formatting & line endings:** Use `stylua.toml` (`stylua lua tests`) and
-  Prettier (`npm run format:md`); `.gitattributes` enforces LF everywhere.
+- **Formatting & line endings:** Use `stylua.toml` (`stylua lua plugin tests`)
+  and Prettier (`npm run format:md`); `.gitattributes` enforces LF everywhere.
 - **Non-blocking UI thread:** Navigation, autocmds, and keymaps must stay
   asynchronous (`load_base_async`, `blame_lines_async`). Synchronous VCS calls
   belong only in `health.lua`, editor-exit cleanup (`100 ms` TERM / `200 ms`

@@ -89,7 +89,6 @@ local function build_session_async(bufnr, on_done, winid)
 				editable_bufnr = bufnr,
 				source_path = path,
 				backend = result.name,
-				backend_impl = result.impl,
 				root = result.root,
 				relpath = result.relpath,
 				tracked = result.tracked,
@@ -239,12 +238,20 @@ close_session = function(session, opts, automatic_retry)
 	end
 	if not cleanup_error and session.owned_editable_buf and not session.editable_wiping then
 		if
-			not session.owned_editor_win
+			(opts.keep_editor_win or not session.owned_editor_win)
 			and util.win_is_valid(session.editable_win)
-			and util.buf_is_valid(session.original_bufnr)
 			and vim.api.nvim_win_get_buf(session.editable_win) == session.editable_bufnr
 		then
-			pcall(vim.api.nvim_win_set_buf, session.editable_win, session.original_bufnr)
+			local replacement = (not session.owned_editor_win and util.buf_is_valid(session.original_bufnr))
+					and session.original_bufnr
+				or nil
+			if not replacement then
+				replacement = vim.api.nvim_create_buf(not opts.keep_editor_win, opts.keep_editor_win == true)
+				if opts.keep_editor_win then
+					vim.bo[replacement].bufhidden = "wipe"
+				end
+			end
+			pcall(vim.api.nvim_win_set_buf, session.editable_win, replacement)
 		end
 		if util.buf_is_valid(session.editable_bufnr) then
 			pcall(vim.api.nvim_buf_delete, session.editable_bufnr, { force = true })
@@ -361,10 +368,12 @@ transfer = require("lazyvcs.live_transfer").new({
 
 local function safe_callback(fn)
 	return function(...)
-		local ok, err = pcall(fn, ...)
+		local ok, result = pcall(fn, ...)
 		if not ok then
-			util.notify("lazyvcs: " .. one_line(err), vim.log.levels.ERROR)
+			util.notify("lazyvcs: " .. one_line(result), vim.log.levels.ERROR)
+			return nil
 		end
+		return result
 	end
 end
 
@@ -832,6 +841,15 @@ set_session_maps = function(session)
 	session.maps_installed = true
 end
 
+local function has_pending_transfer(bufnr)
+	for _, pending in pairs(state.pending_transfers) do
+		if pending.editable_bufnr == bufnr or pending.target_bufnr == bufnr then
+			return true
+		end
+	end
+	return false
+end
+
 attach_source = function(session, reattach)
 	if not session.paused and not session.readonly_comparison and not source_attachments[session.editable_bufnr] then
 		source_attachments[session.editable_bufnr] = vim.api.nvim_buf_attach(session.editable_bufnr, false, {
@@ -839,6 +857,11 @@ attach_source = function(session, reattach)
 				local live = state.get(bufnr)
 				if live and live.editable_bufnr == bufnr and not live.closing then
 					schedule_refresh(bufnr)
+					return
+				end
+				if not has_pending_transfer(bufnr) then
+					source_attachments[bufnr] = nil
+					return true
 				end
 			end),
 			on_detach = safe_callback(function(_, bufnr)
@@ -1270,17 +1293,11 @@ local function open_target_impl(comparison, failure_context)
 	if existing then
 		close_session(existing)
 	end
-	local backend_impl = comparison.path and backends.resolve_cached(comparison.path) or nil
-	if not backend_impl then
-		local ok, implementation = pcall(require, "lazyvcs.backends." .. (comparison.backend or comparison.vcs or ""))
-		backend_impl = ok and implementation or nil
-	end
 	local session = {
 		editable_bufnr = editable_bufnr,
 		editable_win = editor_win,
 		source_path = comparison.path,
 		backend = comparison.backend or comparison.vcs,
-		backend_impl = backend_impl,
 		root = comparison.root,
 		relpath = comparison.relpath,
 		tracked = comparison.kind ~= "git_untracked" and comparison.kind ~= "svn_untracked",
@@ -1740,7 +1757,7 @@ reload_session = function(session)
 		if not live.comparison then
 			local backend = backends.resolve_cached(live.source_path)
 			if backend then
-				live.backend, live.backend_impl = backend.name, backend
+				live.backend = backend.name
 			end
 		end
 		live.root = result.root

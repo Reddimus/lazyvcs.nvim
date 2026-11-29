@@ -147,9 +147,6 @@ function M.open_text(opts, on_submit)
 					if choice == "Replace current message" then
 						set_line(bufnr, message)
 						resize()
-						if type(opts.on_generated_accept) == "function" then
-							opts.on_generated_accept(message)
-						end
 						refocus_input(1, #vim.split(message, "\n", { plain = true })[1])
 					else
 						refocus_input()
@@ -159,9 +156,6 @@ function M.open_text(opts, on_submit)
 		else
 			set_line(bufnr, message)
 			resize()
-			if type(opts.on_generated_accept) == "function" then
-				opts.on_generated_accept(message)
-			end
 			if util.win_is_valid(winid) then
 				pcall(vim.api.nvim_win_set_cursor, winid, { 1, #vim.split(message, "\n", { plain = true })[1] })
 			end

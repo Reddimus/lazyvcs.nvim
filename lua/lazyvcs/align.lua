@@ -217,6 +217,25 @@ local function alignment_hunks(hunks)
 	return result
 end
 
+local function contiguous_runs(lines)
+	local runs = {}
+	local first, last
+	for _, lnum in ipairs(lines) do
+		if not first then
+			first, last = lnum, lnum
+		elseif lnum == last + 1 then
+			last = lnum
+		else
+			runs[#runs + 1] = { first, last }
+			first, last = lnum, lnum
+		end
+	end
+	if first then
+		runs[#runs + 1] = { first, last }
+	end
+	return runs
+end
+
 ---@return boolean applied
 function M.apply(session)
 	if not session or session.closing or session.phase ~= "active" then
@@ -261,24 +280,37 @@ function M.apply(session)
 	local base_first, base_last, base_segments = visible_range(base_win, base_buf, 10)
 	local edit_first, edit_last, edit_segments = visible_range(edit_win, edit_buf, 10)
 	local units, seen = {}, {}
-	local hunks = alignment_hunks(session.hunks)
+	if session._align_hunks_src ~= session.hunks then
+		session._align_hunks_src = session.hunks
+		session._align_hunks = alignment_hunks(session.hunks)
+	end
+	local hunks = session._align_hunks
 	local base_count, edit_count = vim.api.nvim_buf_line_count(base_buf), vim.api.nvim_buf_line_count(edit_buf)
-	for _, side in ipairs({ { base_segments, true }, { edit_segments, false } }) do
-		for _, line in ipairs(side[1]) do
+	for _, side in ipairs({ { contiguous_runs(base_segments), true }, { contiguous_runs(edit_segments), false } }) do
+		for _, run in ipairs(side[1]) do
 			for _, unit in
 				ipairs(
 					M.pair_units(
 						hunks,
 						base_count,
 						edit_count,
-						side[2] and line or 0,
-						side[2] and 0 or line,
-						side[2] and line or 1,
-						side[2] and 1 or line
+						side[2] and run[2] or 0,
+						side[2] and 0 or run[2],
+						side[2] and run[1] or 1,
+						side[2] and 1 or run[1]
 					)
 				)
 			do
-				local key = vim.inspect(unit)
+				local b, c = unit.base, unit.current
+				local key = string.format(
+					"%d:%d:%d:%d:%d:%d",
+					b and b[1] or 0,
+					b and b[2] or 0,
+					unit.base_anchor or -1,
+					c and c[1] or 0,
+					c and c[2] or 0,
+					unit.current_anchor or -1
+				)
 				if not seen[key] then
 					seen[key] = true
 					units[#units + 1] = unit
@@ -414,6 +446,8 @@ function M.clear(session)
 	-- equal to the stale plan and skip re-applying padding it no longer has.
 	session.align_plan = nil
 	session.align_geometry = nil
+	session._align_hunks_src = nil
+	session._align_hunks = nil
 	for _, bufnr in ipairs({ session.base_bufnr, session.editable_bufnr }) do
 		if bufnr and util.buf_is_valid(bufnr) then
 			pcall(vim.api.nvim_buf_clear_namespace, bufnr, ns, 0, -1)

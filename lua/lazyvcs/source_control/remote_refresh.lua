@@ -22,7 +22,7 @@ function M.claim(root, interval_ms, now_ms)
 	return true
 end
 
-local snapshots, pending = {}, setmetatable({}, { __mode = "v" })
+local snapshots = {}
 local epochs = setmetatable({}, { __mode = "v" })
 local serial, clock, retained_bytes = 0, 0, 0
 -- Remember bounded-cache losses separately from roots that have never been checked.
@@ -68,17 +68,12 @@ function M.begin(root)
 	serial = serial + 1
 	local epoch = epochs[root] or {}
 	epochs[root] = epoch
-	local token = { root = root, version = serial, epoch = epoch }
-	pending[root] = token
-	return token
+	return { root = root, version = serial, epoch = epoch }
 end
 
 function M.publish(token, items)
 	if epochs[token.root] ~= token.epoch or (token.epoch.published and token.epoch.published > token.version) then
 		return false
-	end
-	if pending[token.root] == token then
-		pending[token.root] = nil
 	end
 	token.epoch.published = token.version
 	remove(token.root)
@@ -114,7 +109,6 @@ end
 
 function M.invalidate(root)
 	epochs[root] = nil
-	pending[root] = nil
 	dropped[root] = nil
 	remove(root)
 	if listener then

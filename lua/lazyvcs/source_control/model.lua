@@ -305,7 +305,7 @@ function M.discover_async(root, max_depth, on_done, opts)
 					seen[frame.root] = true
 					frame.children = {}
 					uv.fs_scandir(frame.root, function(err, scanner)
-						vim.schedule(function()
+						vim.schedule(util.safe_callback(function()
 							if not task:is_active() then
 								return
 							end
@@ -328,7 +328,7 @@ function M.discover_async(root, max_depth, on_done, opts)
 							end
 							frame.scanner = scanner
 							step()
-						end)
+						end))
 					end)
 					return
 				end
@@ -371,15 +371,15 @@ function M.discover_async(root, max_depth, on_done, opts)
 				for _, frame in ipairs(stack) do
 					seen[frame.root] = nil
 				end
-				vim.schedule(step)
+				vim.schedule(util.safe_callback(step))
 				return
 			end
 			return finish()
 		end
-		vim.schedule(step)
+		vim.schedule(util.safe_callback(step))
 	end
 
-	vim.schedule(step)
+	vim.schedule(util.safe_callback(step))
 	return task
 end
 
@@ -1193,6 +1193,8 @@ local function section_content_signature(repo, section, source_opts)
 			tostring(item.id or ""),
 			tostring(extra.relpath or item.path or ""),
 			tostring(extra.status or ""),
+			tostring(extra.index_status or ""),
+			tostring(extra.intent_to_add or false),
 			tostring(extra.change_kind or ""),
 			tostring(extra.renamed_from or ""),
 			tostring(extra.gitlink or false),
@@ -1316,10 +1318,19 @@ end
 function M.load_repo_summary_async(repo, opts, run_command, on_done)
 	opts = opts or {}
 	if repo.vcs == "git" then
-		run_command(
-			{ "git", "status", "--branch", "--porcelain=v1", "--untracked-files=all", "--ignored=no" },
-			{ kind = "summary", timeout_ms = opts.status_timeout_ms, output_limit_bytes = STATUS_OUTPUT_LIMIT },
-			function(status, status_err, raw)
+		local function run_status(status_done)
+			run_command({
+				"git",
+				"status",
+				"--branch",
+				"--porcelain=v1",
+				"--untracked-files=all",
+				"--ignored=no",
+			}, {
+				kind = "summary",
+				timeout_ms = opts.status_timeout_ms,
+				output_limit_bytes = STATUS_OUTPUT_LIMIT,
+			}, function(status, status_err, raw)
 				local capped = status_cap(status, raw)
 				if capped then
 					return finish_incomplete(repo, opts, run_command, on_done, "summary", capped, 1)
@@ -1327,59 +1338,50 @@ function M.load_repo_summary_async(repo, opts, run_command, on_done)
 				if not status then
 					return on_done(nil, status_err)
 				end
-				run_command(
-					{ "git", "remote" },
-					{ kind = "summary", timeout_ms = opts.status_timeout_ms },
-					function(remotes, remote_err)
-						if not remotes then
-							return on_done(nil, remote_err)
-						end
-						local remotes_truncated_err = truncated_output_error(remotes, "Git remote list")
-						if remotes_truncated_err then
-							return on_done(nil, remotes_truncated_err)
-						end
-						opts.has_remotes = util.trim(remotes.stdout) ~= ""
-						if not opts.remote_refresh or not opts.has_remotes then
-							return on_done(build_git_summary(repo, opts, status.stdout, nil))
-						end
-						run_command(
-							{ "git", "fetch", "--all", "--prune", "--quiet" },
-							{ kind = "remote", timeout_ms = opts.remote_timeout_ms },
-							function(_, fetch_err)
-								run_command({
-									"git",
-									"status",
-									"--branch",
-									"--porcelain=v1",
-									"--untracked-files=all",
-									"--ignored=no",
-								}, {
-									kind = "summary",
-									timeout_ms = opts.status_timeout_ms,
-									output_limit_bytes = STATUS_OUTPUT_LIMIT,
-								}, function(refreshed, refresh_err, raw)
-									local capped = status_cap(refreshed, raw)
-									if capped then
-										return finish_incomplete(repo, opts, run_command, on_done, "summary", capped, 1)
-									end
-									if not refreshed then
-										return on_done(nil, refresh_err)
-									end
-									on_done(
-										build_git_summary(
-											repo,
-											opts,
-											refreshed and refreshed.stdout or status.stdout,
-											fetch_err
-										)
-									)
-								end)
-							end
-						)
+				status_done(status)
+			end)
+		end
+		local function run_remotes(remotes_done)
+			run_command(
+				{ "git", "remote" },
+				{ kind = "summary", timeout_ms = opts.status_timeout_ms },
+				function(remotes, remote_err)
+					if not remotes then
+						return on_done(nil, remote_err)
 					end
-				)
+					local remotes_truncated_err = truncated_output_error(remotes, "Git remote list")
+					if remotes_truncated_err then
+						return on_done(nil, remotes_truncated_err)
+					end
+					opts.has_remotes = util.trim(remotes.stdout) ~= ""
+					remotes_done()
+				end
+			)
+		end
+		if not opts.remote_refresh then
+			run_status(function(status)
+				run_remotes(function()
+					on_done(build_git_summary(repo, opts, status.stdout, nil))
+				end)
+			end)
+			return
+		end
+		run_remotes(function()
+			if not opts.has_remotes then
+				return run_status(function(status)
+					on_done(build_git_summary(repo, opts, status.stdout, nil))
+				end)
 			end
-		)
+			run_command(
+				{ "git", "fetch", "--all", "--prune", "--quiet" },
+				{ kind = "remote", timeout_ms = opts.remote_timeout_ms },
+				function(_, fetch_err)
+					run_status(function(status)
+						on_done(build_git_summary(repo, opts, status.stdout, fetch_err))
+					end)
+				end
+			)
+		end)
 		return
 	end
 
@@ -1443,6 +1445,9 @@ function M.load_repo_details_async(repo, opts, run_command, on_done)
 				end
 				local headers = {}
 				for record in files.stdout:gmatch("([^%z]+)%z") do
+					if record:sub(1, 2) ~= "# " then
+						break
+					end
 					local key, value = record:match("^# branch%.(%S+) (.*)$")
 					if key then
 						headers[key] = value

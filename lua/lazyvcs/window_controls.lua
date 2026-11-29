@@ -7,26 +7,10 @@ local owners, active = {}, nil
 local initialized, syncing = false, false
 local sequence = 0
 
-local function leader_value(value, fallback)
-	if type(value) == "string" and value ~= "" then
-		return value
-	end
-	return fallback
-end
-
 local function mapping(buf, key)
-	local expanded = key:gsub("<leader>", function()
-		return leader_value(vim.g.mapleader, "\\")
-	end):gsub("<localleader>", function()
-		return leader_value(vim.g.maplocalleader, "\\")
-	end)
-	local raw = vim.api.nvim_replace_termcodes(expanded, true, false, true)
+	local raw = vim.api.nvim_replace_termcodes(key, true, false, true)
 	for _, value in ipairs(vim.api.nvim_buf_get_keymap(buf, "n")) do
-		if
-			value.lhs == expanded
-			or value.lhsraw == raw
-			or vim.api.nvim_replace_termcodes(value.lhs, true, false, true) == raw
-		then
+		if value.lhsraw == raw or vim.api.nvim_replace_termcodes(value.lhs, true, false, true) == raw then
 			return value
 		end
 	end

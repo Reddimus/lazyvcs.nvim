@@ -426,8 +426,11 @@ function M.collect_async(repo, run_command, on_done, opts)
 	end
 
 	if repo.vcs == "git" then
-		run({ "git", "branch", "--show-current" }, { kind = "switch" }, function(branch_result)
-			local branch = util.trim(branch_result and branch_result.stdout or "")
+		run({ "git", "branch", "--show-current" }, { kind = "switch" }, function(branch_result, branch_err, branch_raw)
+			if not branch_result then
+				return finish(nil, branch_err, branch_raw)
+			end
+			local branch = util.trim(branch_result.stdout or "")
 			local function with_head(head)
 				run({
 					"git",
@@ -448,9 +451,9 @@ function M.collect_async(repo, run_command, on_done, opts)
 					"refs/heads",
 					"refs/remotes",
 					"refs/tags",
-				}, { kind = "switch" }, function(result, err)
+				}, { kind = "switch" }, function(result, err, raw)
 					if not result then
-						return finish(nil, err)
+						return finish(nil, err, raw)
 					end
 					if result.stdout_truncated then
 						return finish(nil, "Switch targets exceeded the output limit; use Git directly to select a ref")
@@ -486,141 +489,168 @@ function M.collect_async(repo, run_command, on_done, opts)
 					head = branch,
 				})
 			end
-			run({ "git", "rev-parse", "--short", "HEAD" }, { kind = "switch" }, function(short_result, short_err)
-				local short = util.trim(short_result and short_result.stdout or "")
-				with_head({
-					current_branch = nil,
-					detached = short_result ~= nil,
-					unborn = short_result == nil,
-					head = short ~= "" and short or "HEAD",
-					error = short_result and nil or short_err,
-				})
-			end)
+			run(
+				{ "git", "rev-parse", "--short", "HEAD" },
+				{ kind = "switch" },
+				function(short_result, short_err, short_raw)
+					if not short_result and short_raw and (short_raw.cancelled or short_raw.timed_out) then
+						return finish(nil, short_err, short_raw)
+					end
+					local short = util.trim(short_result and short_result.stdout or "")
+					with_head({
+						current_branch = nil,
+						detached = short_result ~= nil,
+						unborn = short_result == nil,
+						head = short ~= "" and short or "HEAD",
+						error = short_result and nil or short_err,
+					})
+				end
+			)
 		end)
 		return task
 	end
 
-	run({ "svn", "info", "--xml", util.svn_target(repo.root) }, { kind = "switch" }, function(info_result, info_err)
-		if not info_result then
-			return finish(nil, info_err)
-		end
-		local info = parse_svn_info_xml(info_result.stdout)
-		if not info or not info.url then
-			return finish(nil, "Unable to parse svn info for " .. repo.name)
-		end
-		local layout = detect_svn_layout(info.url, info.root)
-		local context = {
-			repo = repo,
-			vcs = "svn",
-			info = info,
-			layout = layout,
-			current_target = layout.standard
-					and (layout.target_kind == "trunk" and "trunk" or (layout.target_kind == "branch" and ("branches/" .. layout.target_name) or ("tags/" .. layout.target_name)))
-				or nil,
-		}
-		local items = {
-			{
-				kind = "command",
-				action = "svn_switch_url",
-				label = "Switch URL...",
-				description = layout.standard and "manual target" or info.url,
-				detail = "Enter a repository URL and switch this working copy to it",
-				group = "commands",
-				order = 1,
-			},
-		}
-		if not layout.standard then
-			context.items = items
-			return finish(context)
-		end
-
-		local root = layout.layout_root
-		-- Distinct name: a local `finish` here would shadow the outer `finish`
-		-- above and make the call below recurse into itself.
-		local function finish_sorted()
-			table.sort(items, function(a, b)
-				if (a.order or 99) ~= (b.order or 99) then
-					return (a.order or 99) < (b.order or 99)
-				end
-				return (a.seq or 0) < (b.seq or 0)
-			end)
-			context.items = items
-			finish(context)
-		end
-
-		local function is_svn_missing(err)
-			err = tostring(err or "")
-			return err:match("W160013") ~= nil
-				or err:match("E160013") ~= nil
-				or err:match("E200009") ~= nil
-				or err:match("W155010") ~= nil
-				or err:match("non%-existent") ~= nil
-				or err:match("not found") ~= nil
-		end
-		local function svn_list_error(res, err, label)
-			if res and res.stdout_truncated then
-				return "SVN " .. label .. " listing exceeded the output limit"
+	run(
+		{ "svn", "info", "--xml", util.svn_target(repo.root) },
+		{ kind = "switch" },
+		function(info_result, info_err, info_raw)
+			if not info_result then
+				return finish(nil, info_err, info_raw)
 			end
-			if not res and err and not is_svn_missing(err) then
-				return err
+			local info = parse_svn_info_xml(info_result.stdout)
+			if not info or not info.url then
+				return finish(nil, "Unable to parse svn info for " .. repo.name)
 			end
-		end
+			local layout = detect_svn_layout(info.url, info.root)
+			local context = {
+				repo = repo,
+				vcs = "svn",
+				info = info,
+				layout = layout,
+				current_target = layout.standard
+						and (layout.target_kind == "trunk" and "trunk" or (layout.target_kind == "branch" and ("branches/" .. layout.target_name) or ("tags/" .. layout.target_name)))
+					or nil,
+			}
+			local items = {
+				{
+					kind = "command",
+					action = "svn_switch_url",
+					label = "Switch URL...",
+					description = layout.standard and "manual target" or info.url,
+					detail = "Enter a repository URL and switch this working copy to it",
+					group = "commands",
+					order = 1,
+				},
+			}
+			if not layout.standard then
+				context.items = items
+				return finish(context)
+			end
 
-		run({ "svn", "info", "--xml", util.svn_target(root .. "/trunk") }, { kind = "switch" }, function(trunk_info)
-			if trunk_info then
-				local trunk_meta = parse_svn_info_xml(trunk_info.stdout) or {}
-				add_svn_target(items, layout, "trunk", {
-					name = "trunk",
-					revision = trunk_meta.revision or "",
-					author = "",
-					date = "",
-				}, layout.target_kind == "trunk")
-			end
-			run(
-				{ "svn", "ls", "--xml", util.svn_target(root .. "/branches") },
-				{ kind = "switch" },
-				function(branches, branches_err)
-					local list_err = svn_list_error(branches, branches_err, "branches")
-					if list_err then
-						return finish(nil, list_err)
+			local root = layout.layout_root
+			-- Distinct name: a local `finish` here would shadow the outer `finish`
+			-- above and make the call below recurse into itself.
+			local function finish_sorted()
+				table.sort(items, function(a, b)
+					if (a.order or 99) ~= (b.order or 99) then
+						return (a.order or 99) < (b.order or 99)
 					end
-					if branches then
-						for _, entry in ipairs(parse_svn_list_xml(branches.stdout)) do
-							add_svn_target(
-								items,
-								layout,
-								"branch",
-								entry,
-								layout.target_kind == "branch" and layout.target_name == entry.name
-							)
-						end
+					return (a.seq or 0) < (b.seq or 0)
+				end)
+				context.items = items
+				finish(context)
+			end
+
+			local function is_svn_missing(err)
+				err = tostring(err or "")
+				return err:match("W160013") ~= nil
+					or err:match("E160013") ~= nil
+					or err:match("E200009") ~= nil
+					or err:match("W155010") ~= nil
+					or err:match("non%-existent") ~= nil
+					or err:match("not found") ~= nil
+			end
+			local function svn_list_error(res, err, label)
+				if res and res.stdout_truncated then
+					return "SVN " .. label .. " listing exceeded the output limit"
+				end
+				if not res and err and not is_svn_missing(err) then
+					return err
+				end
+			end
+
+			run(
+				{ "svn", "info", "--xml", util.svn_target(root .. "/trunk") },
+				{ kind = "switch" },
+				function(trunk_info, trunk_err, trunk_raw)
+					if trunk_raw and trunk_raw.cancelled then
+						return finish(nil, trunk_err, trunk_raw)
+					end
+					if not trunk_info and trunk_err and not is_svn_missing(trunk_err) then
+						return finish(nil, trunk_err, trunk_raw)
+					end
+					if trunk_info then
+						local trunk_meta = parse_svn_info_xml(trunk_info.stdout) or {}
+						add_svn_target(items, layout, "trunk", {
+							name = "trunk",
+							revision = trunk_meta.revision or "",
+							author = "",
+							date = "",
+						}, layout.target_kind == "trunk")
 					end
 					run(
-						{ "svn", "ls", "--xml", util.svn_target(root .. "/tags") },
+						{ "svn", "ls", "--xml", util.svn_target(root .. "/branches") },
 						{ kind = "switch" },
-						function(tags, tags_err)
-							local tags_list_err = svn_list_error(tags, tags_err, "tags")
-							if tags_list_err then
-								return finish(nil, tags_list_err)
+						function(branches, branches_err, branches_raw)
+							if branches_raw and branches_raw.cancelled then
+								return finish(nil, branches_err, branches_raw)
 							end
-							if tags then
-								for _, entry in ipairs(parse_svn_list_xml(tags.stdout)) do
+							local list_err = svn_list_error(branches, branches_err, "branches")
+							if list_err then
+								return finish(nil, list_err, branches_raw)
+							end
+							if branches then
+								for _, entry in ipairs(parse_svn_list_xml(branches.stdout)) do
 									add_svn_target(
 										items,
 										layout,
-										"tag",
+										"branch",
 										entry,
-										layout.target_kind == "tag" and layout.target_name == entry.name
+										layout.target_kind == "branch" and layout.target_name == entry.name
 									)
 								end
 							end
-							finish_sorted()
+							run(
+								{ "svn", "ls", "--xml", util.svn_target(root .. "/tags") },
+								{ kind = "switch" },
+								function(tags, tags_err, tags_raw)
+									if tags_raw and tags_raw.cancelled then
+										return finish(nil, tags_err, tags_raw)
+									end
+									local tags_list_err = svn_list_error(tags, tags_err, "tags")
+									if tags_list_err then
+										return finish(nil, tags_list_err, tags_raw)
+									end
+									if tags then
+										for _, entry in ipairs(parse_svn_list_xml(tags.stdout)) do
+											add_svn_target(
+												items,
+												layout,
+												"tag",
+												entry,
+												layout.target_kind == "tag" and layout.target_name == entry.name
+											)
+										end
+									end
+									finish_sorted()
+								end
+							)
 						end
 					)
 				end
 			)
-		end)
-	end)
+		end
+	)
 	return task
 end
 
@@ -825,11 +855,6 @@ local function pick_git_refs(context, opts, spec, on_choice)
 		prompt = spec.prompt,
 		kind = "git_switch",
 		select = opts.select,
-		input = opts.input,
-		notify = opts.notify,
-		before_mutation = opts.before_mutation,
-		after_mutation = opts.after_mutation,
-		run_mutation = opts.run_mutation,
 	}, on_choice)
 end
 
@@ -938,7 +963,7 @@ function M.open_async(repo, opts, run_command)
 			opts.on_complete()
 		end
 	end
-	local task = M.collect_async(repo, run_command, function(context, err)
+	local task = M.collect_async(repo, run_command, function(context, err, raw)
 		finalize()
 		-- Cancellation invokes callbacks synchronously and the SVN chain can continue. Recheck
 		-- liveness before showing a picker or error during teardown.
@@ -946,6 +971,9 @@ function M.open_async(repo, opts, run_command)
 			return
 		end
 		opts.on_ready(repo, err)
+		if raw and raw.cancelled then
+			return
+		end
 		if not context then
 			opts.notify(err or ("Unable to load switch targets for " .. repo.name), vim.log.levels.ERROR)
 			return
@@ -962,10 +990,6 @@ function M.open_async(repo, opts, run_command)
 				or ("Switch working copy for " .. repo.name),
 			kind = context.vcs == "git" and "git_switch" or nil,
 			select = opts.select,
-			input = opts.input,
-			notify = opts.notify,
-			before_mutation = opts.before_mutation,
-			after_mutation = opts.after_mutation,
 		}, function(choice)
 			if not choice then
 				return

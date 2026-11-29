@@ -66,7 +66,9 @@ function M.new(on_done, opts)
 				end
 				self.done = true
 				stop_deadline()
-				for _, handle in ipairs(self.handles) do
+				local handles = self.handles
+				self.handles = {}
+				for _, handle in ipairs(handles) do
 					stop_handle(handle, 15)
 				end
 				local callbacks = self.cancel_callbacks
@@ -83,10 +85,10 @@ function M.new(on_done, opts)
 	end
 
 	function task:add(handle)
-		if handle == nil or self.done then
+		if handle == nil then
 			return handle
 		end
-		if self.cancelled then
+		if self.done or self.cancelled then
 			stop_handle(handle, 15)
 			return handle
 		end
@@ -116,6 +118,11 @@ function M.new(on_done, opts)
 		end
 		self.done = true
 		stop_deadline()
+		local handles = self.handles
+		self.handles = {}
+		for _, handle in ipairs(handles) do
+			stop_handle(handle, 15)
+		end
 		self.cancel_callbacks = {}
 		if type(on_done) == "function" then
 			on_done(...)
@@ -129,7 +136,9 @@ function M.new(on_done, opts)
 		end
 		self.cancelled = true
 		stop_deadline()
-		for _, handle in ipairs(self.handles) do
+		local handles = self.handles
+		self.handles = {}
+		for _, handle in ipairs(handles) do
 			stop_handle(handle, signal)
 		end
 		local callbacks = self.cancel_callbacks

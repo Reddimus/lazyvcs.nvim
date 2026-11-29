@@ -421,15 +421,24 @@ return function(ctx)
 			local paused = wait_paused(win)
 			local backends = require("lazyvcs.backends")
 			local load = backends.load_async
+			local pending = {}
+			local released = false
+			local completed = 0
 			local ok, err = xpcall(function()
-				-- A slow VCS: every base load completes late.
+				-- A slow VCS: hold base load completions until after returning to outside.txt.
 				---@diagnostic disable-next-line: duplicate-set-field
 				backends.load_async = function(path, callback, opts)
 					return load(path, function(...)
 						local values = { n = select("#", ...), ... }
-						vim.defer_fn(function()
+						local function deliver()
+							completed = completed + 1
 							callback(unpack(values, 1, values.n))
-						end, 800)
+						end
+						if released then
+							vim.schedule(deliver)
+						else
+							pending[#pending + 1] = deliver
+						end
 					end, opts)
 				end
 				-- The paused file becomes supported, and the user retries it on line 5.
@@ -447,6 +456,12 @@ return function(ctx)
 					end, 1),
 					"the retry did not start loading"
 				)
+				assert(
+					vim.wait(5000, function()
+						return #pending >= 1
+					end, 1),
+					"outside load never reached hold gate"
+				)
 				api.nvim_win_set_cursor(win, { 40, 0 })
 				vim.cmd.edit(vim.fn.fnameescape(f.file2))
 				local next_buf = api.nvim_get_current_buf()
@@ -458,9 +473,27 @@ return function(ctx)
 					"the next file did not start loading"
 				)
 				vim.cmd.edit(vim.fn.fnameescape(outside))
-				vim.wait(1500, function()
-					return false
+				released = true
+				for _, deliver in ipairs(pending) do
+					vim.schedule(deliver)
+				end
+				pending = {}
+				assert(
+					vim.wait(5000, function()
+						return completed >= 1
+					end, 5),
+					"delayed load callback never completed"
+				)
+				local drained = false
+				vim.schedule(function()
+					drained = true
 				end)
+				assert(
+					vim.wait(1000, function()
+						return drained
+					end, 1),
+					"scheduled load completion did not drain"
+				)
 				local cursor = api.nvim_win_get_cursor(win)
 				assert(cursor[1] == 40, "returning moved the cursor to the retry's start: " .. vim.inspect(cursor))
 			end, debug.traceback)

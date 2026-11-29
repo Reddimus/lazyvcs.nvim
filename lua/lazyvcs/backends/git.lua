@@ -149,9 +149,9 @@ function M.probe_async(path, on_done, opts)
 		end))
 		return task
 	end
-	task:add(discover_root_async(path, opts, function(root, err)
+	task:add(discover_root_async(path, opts, function(root, err, extra)
 		if not root then
-			return task:finish(nil, err)
+			return task:finish(nil, err, extra)
 		end
 		if root == "" then
 			return task:finish(nil, "Git returned an empty working-tree root")
@@ -299,7 +299,6 @@ function M.load(path)
 			untracked = item.untracked,
 			working_tree_encoding = encoding and encoding.attribute,
 		},
-		impl = M,
 	})
 end
 
@@ -307,27 +306,15 @@ function M.root(path)
 	return get_root(path)
 end
 
-function M.is_versioned(path)
-	local root = get_root(path)
-	if not root then
-		return false
-	end
-	local relpath, err = util.relpath(root, path)
-	if not relpath then
-		return false, err
-	end
-	return is_tracked(root, relpath)
-end
-
 function M.is_versioned_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err)
+	task:add(M.probe_async(path, function(info, err, extra)
 		if not task:is_active() then
 			return
 		end
 		if not info then
-			return task:finish(false, err)
+			return task:finish(false, err, extra)
 		end
 		local relpath, path_err = util.relpath(info.root, path)
 		if not relpath then
@@ -452,7 +439,6 @@ local function load_payload_async(path, on_done, opts, base_only)
 							}
 							if not base_only then
 								payload.name = M.name
-								payload.impl = M
 							end
 							return task:add(
 								process.start(
@@ -499,7 +485,6 @@ local function load_payload_async(path, on_done, opts, base_only)
 							}
 							if not base_only then
 								payload.name = M.name
-								payload.impl = M
 							end
 							finish_index_payload(task, root, relpath, payload, opts)
 						end))
@@ -1096,9 +1081,9 @@ end
 function M.changed_files_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err)
+	task:add(M.probe_async(path, function(info, err, extra)
 		if not info then
-			return task:finish(nil, err or "Not a Git working tree")
+			return task:finish(nil, err or "Not a Git working tree", extra)
 		end
 		task:add(process.bytes({ "git", "status", "--porcelain=v1", "-z", "--untracked-files=all" }, {
 			cwd = info.root,
@@ -1326,12 +1311,12 @@ function M.blame_lines_async(path, on_done, opts)
 		cwd = cwd,
 		root = opts.root,
 		timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-	}, function(result, err)
+	}, function(result, err, extra)
 		if not task:is_active() then
 			return
 		end
 		if err then
-			return task:finish(nil, err)
+			return task:finish(nil, err, extra)
 		end
 
 		local root = result
@@ -1549,9 +1534,9 @@ end
 function M.line_revision_async(path, line_number, on_done, opts)
 	opts = vim.tbl_extend("force", {}, opts or {}, { line_start = line_number, line_end = line_number })
 	local task = Task.new(on_done)
-	task:add(M.blame_lines_async(path, function(lines, err)
+	task:add(M.blame_lines_async(path, function(lines, err, extra)
 		if not lines then
-			return task:finish(nil, err)
+			return task:finish(nil, err, extra)
 		end
 		local entry = M.parse_blame_entries(lines)[1]
 		if not entry then
@@ -1593,12 +1578,12 @@ end
 function M.revision_log_async(path, revision, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err)
+	task:add(M.probe_async(path, function(info, err, extra)
 		if not task:is_active() then
 			return
 		end
 		if not info then
-			return task:finish(nil, err or "Not a Git working tree")
+			return task:finish(nil, err or "Not a Git working tree", extra)
 		end
 		local relpath, path_err = util.relpath(info.root, path)
 		if not relpath then

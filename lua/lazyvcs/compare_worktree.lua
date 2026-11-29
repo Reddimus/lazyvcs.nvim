@@ -210,7 +210,7 @@ local function setup()
 				-- Writing the file is editing it, even when the same command made the
 				-- change or wrote only part of the buffer. Writing a copy elsewhere is
 				-- not; adopt() still catches an edit made by the same command.
-				if util.canonical_path(vim.fn.fnamemodify(args.file, ":p")) == util.canonical_path(record.path) then
+				if util.canonical_path(args.file) == util.canonical_path(record.path) then
 					record.retained = true
 					vim.bo[record.buf].buflisted = true
 				end

@@ -24,6 +24,7 @@ mkdir -p "${ARTIFACT_DIR}"
 docker run --rm -i \
 	-e "NVIM_VERSION=${NVIM_VERSION}" \
 	-e "NVIM_SHA256=${NVIM_SHA256}" \
+	-e "LAZYVCS_REQUIRE_SVN=${LAZYVCS_REQUIRE_SVN:-1}" \
 	-v "${REPO_ROOT}:/work/lazyvcs.nvim:ro" \
 	-v "${ARTIFACT_DIR}:/artifacts" \
 	"${UBUNTU_IMAGE}" bash -s <<'CONTAINER'

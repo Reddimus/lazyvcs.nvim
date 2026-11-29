@@ -249,12 +249,7 @@ local function preceding(items, row, field)
 end
 
 local function index_text(text, default_root, saved, schedule, done)
-	-- Count prefixes in C over the whole text, excluding file headers below.
-	local _, added = text:gsub("\n%+", "")
-	local _, deleted = text:gsub("\n%-", "")
-	added = added + (text:sub(1, 1) == "+" and 1 or 0)
-	deleted = deleted + (text:sub(1, 1) == "-" and 1 or 0)
-	local index = { hunks = {}, files = {}, added = added, deleted = deleted }
+	local index = { hunks = {}, files = {}, added = 0, deleted = 0 }
 	local content, cursor, number = {}, 1, 0
 	local root, file, hunk = default_root, nil, nil
 	local closest, distance
@@ -278,6 +273,11 @@ local function index_text(text, default_root, saved, schedule, done)
 			content[number] = raw_line
 			local line = raw_line:gsub("\r$", "")
 			local prefix = line:sub(1, 1)
+			if prefix == "+" then
+				index.added = index.added + 1
+			elseif prefix == "-" then
+				index.deleted = index.deleted + 1
+			end
 			if line:match("^# Repository: ") then
 				close_file()
 				local header = line:sub(15)

@@ -228,8 +228,10 @@ vim.ui.input=function(_,cb) cb('HEAD') end
 				.. vim.inspect(path)
 				.. " end,10))"
 		)
-		-- Let scheduled layout and WinResized handlers finish before reading sizes.
-		child.lua("vim.wait(100,function() return false end,10)")
+		-- Drain scheduled layout and WinResized handlers before reading sizes.
+		child.lua(
+			"local flushed=false; vim.schedule(function() flushed=true end); assert(vim.wait(5000,function() return flushed end,5))"
+		)
 		return child.lua_get([[(function()
 local s=require('lazyvcs.compare').current()
 return {vim.api.nvim_win_get_width(s.leftwin),vim.api.nvim_win_get_width(s.rightwin),s.rail~=nil}

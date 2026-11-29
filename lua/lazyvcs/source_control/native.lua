@@ -15,6 +15,7 @@ local ns = vim.api.nvim_create_namespace("lazyvcs_native")
 local strwidth = vim.api.nvim_strwidth
 local lifecycle_augroup
 local invalidate_hydration
+local reload_local_repo_for_state
 
 -- Canonical, not merely normalized: `state.path` is an identity that gets
 -- compared against backend-reported roots. See `util.canonical_path`.
@@ -71,6 +72,12 @@ local function setup_highlights()
 	vim.api.nvim_set_hl(0, "LazyVcsSection", { default = true, link = "Title" })
 	vim.api.nvim_set_hl(0, "LazyVcsSecondary", { default = true, link = "Comment" })
 end
+
+setup_highlights()
+vim.api.nvim_create_autocmd("ColorScheme", {
+	group = vim.api.nvim_create_augroup("lazyvcs_source_control_highlights", { clear = true }),
+	callback = util.safe_callback(setup_highlights),
+})
 
 local function truncate_left(text, max_width)
 	text = text or ""
@@ -503,7 +510,10 @@ local function add_line(state, lines, marks, node, depth, width)
 	attach_node_methods(state, node)
 	local expanded = state.lazyvcs_expanded[node.id] == true
 	local has_children = #(node.children or {}) > 0
-	state.lazyvcs_longest_line_width = math.max(state.lazyvcs_longest_line_width or 0, desired_line_width(node, depth))
+	if state.lazyvcs_auto_expand_width then
+		state.lazyvcs_longest_line_width =
+			math.max(state.lazyvcs_longest_line_width or 0, desired_line_width(node, depth))
+	end
 	local line, meta_start = line_for_node(node, depth, width)
 	lines[#lines + 1] = line
 	marks[#lines] = {
@@ -666,6 +676,9 @@ invalidate_hydration = function(state, repo_root, reason, defer_cancel)
 	end
 	state.lazyvcs_cancelled_summaries = state.lazyvcs_cancelled_summaries or {}
 	for root in pairs(roots) do
+		if state.lazyvcs_remote_refresh_roots and reason == "user" then
+			state.lazyvcs_remote_refresh_roots[root] = nil
+		end
 		state.lazyvcs_cancelled_summaries[root] = reason == "user" or nil
 		if reason == "user" and state.lazyvcs_restore_details then
 			state.lazyvcs_restore_details[root] = nil
@@ -712,7 +725,7 @@ remote_admission.set_listener(function(root)
 	end)
 end)
 
-local function start_summary_hydration(state, remote_refresh)
+local function start_summary_hydration(state, remote_refresh, remote_refresh_roots)
 	local specs = state.lazyvcs_repo_specs or {}
 	if #specs == 0 then
 		return
@@ -723,7 +736,9 @@ local function start_summary_hydration(state, remote_refresh)
 		local cached = state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[repo.root] or nil
 		if not (state.lazyvcs_cancelled_summaries or {})[repo.root] and not (cached and cached.loading_summary) then
 			local refresh = remote_refresh == true
-			if remote_refresh == "auto" then
+				or (remote_refresh_roots and remote_refresh_roots[repo.root] == true)
+				or false
+			if not refresh and remote_refresh == "auto" then
 				refresh = remote_admission.claim(
 					repo.root,
 					config.get().source_control.remote_refresh_interval_ms,
@@ -825,7 +840,9 @@ local function start_summary_hydration(state, remote_refresh)
 				end
 				if state.lazyvcs_write_pending and state.lazyvcs_write_pending[current_repo.root] then
 					state.lazyvcs_write_pending[current_repo.root] = nil
-					return M.local_repository_changed(current_repo.root)
+					if reload_local_repo_for_state(state, current_repo.root) then
+						return
+					end
 				end
 				update_hydration_counts(state)
 				resume_details(state)
@@ -948,7 +965,7 @@ local function setup_buffer(state)
 	bind(bufnr, "?", function()
 		require("lazyvcs.util").show_text("Source control help", {
 			"Enter/l/double-click: open file diff or toggle section",
-			"h: collapse   q/Esc: close",
+			"h: collapse   q: close",
 			"Space/Tab: toggle folder, section, or repository visibility   H: show clean repositories",
 			"R: refresh   X: cancel active operation or discovery",
 			"s: Sync (sync_button_behavior: picker opens actions; direct synchronizes)",
@@ -1176,8 +1193,10 @@ function M.navigate(state)
 		return state
 	end
 	local remote_refresh = state.lazyvcs_remote_refresh
+	local remote_refresh_roots = state.lazyvcs_remote_refresh_roots
 	state.lazyvcs_remote_refresh = nil
-	start_summary_hydration(state, remote_refresh)
+	state.lazyvcs_remote_refresh_roots = nil
+	start_summary_hydration(state, remote_refresh, remote_refresh_roots)
 	resume_details(state)
 	return state
 end
@@ -1225,13 +1244,40 @@ function M.repository_changed(origin, root, remote_refresh, cancelled)
 			and (job.scope == "hydration" and not pending_local[job.owner] or job.scope == "details:" .. root)
 	end, "repository changed")
 	for state in pairs(affected) do
-		if state == origin then
-			state.lazyvcs_remote_refresh = remote_refresh ~= false
+		if state == origin and remote_refresh ~= false then
+			state.lazyvcs_remote_refresh_roots = state.lazyvcs_remote_refresh_roots or {}
+			state.lazyvcs_remote_refresh_roots[root] = true
 		end
 		if owns_window(state) then
 			M.navigate(state)
 		end
 	end
+end
+
+reload_local_repo_for_state = function(state, root)
+	local job = require("lazyvcs.state").get_repo_job(root)
+	if job and job.status == "running" then
+		return false
+	end
+	local previous = state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[root]
+	if not (previous and owns_window(state)) then
+		return false
+	end
+	if previous.loading_summary then
+		state.lazyvcs_write_pending = state.lazyvcs_write_pending or {}
+		state.lazyvcs_write_pending[root] = true
+		return true
+	end
+	remember_details(state, root)
+	invalidate_hydration(state, root, "repository changed")
+	local fresh = model.make_placeholder(previous, previous)
+	fresh.summary_loaded, fresh.details_loaded = false, false
+	fresh.loading_summary, fresh.loading_details = false, false
+	fresh.sections = {}
+	state.lazyvcs_repo_cache[root] = fresh
+	state.lazyvcs_loading_details[root] = nil
+	M.navigate(state)
+	return true
 end
 
 function M.local_repository_changed(root)
@@ -1240,23 +1286,7 @@ function M.local_repository_changed(root)
 		return
 	end
 	for _, state in pairs(states) do
-		local previous = state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[root]
-		if previous and owns_window(state) then
-			if previous.loading_summary then
-				state.lazyvcs_write_pending = state.lazyvcs_write_pending or {}
-				state.lazyvcs_write_pending[root] = true
-			else
-				remember_details(state, root)
-				invalidate_hydration(state, root, "repository changed")
-				local fresh = model.make_placeholder(previous, previous)
-				fresh.summary_loaded, fresh.details_loaded = false, false
-				fresh.loading_summary, fresh.loading_details = false, false
-				fresh.sections = {}
-				state.lazyvcs_repo_cache[root] = fresh
-				state.lazyvcs_loading_details[root] = nil
-				M.navigate(state)
-			end
-		end
+		reload_local_repo_for_state(state, root)
 	end
 end
 
@@ -1424,7 +1454,7 @@ function M.cancel(path)
 	if compare and compare.current() then
 		return compare.source_control("cancel", path)
 	end
-	local normalized = path and path ~= "" and normalize(vim.fn.fnamemodify(path, ":p")) or nil
+	local normalized = path and path ~= "" and util.canonical_path(path) or nil
 	local state = states[tabid()]
 	local hydration_count = 0
 	for _, current in pairs(states) do
@@ -1437,6 +1467,9 @@ function M.cancel(path)
 				current.lazyvcs_discovery_cancelled = current.lazyvcs_discovering or current.lazyvcs_discovery_cancelled
 				current.lazyvcs_discovering = false
 				current.lazyvcs_remote_refresh = nil
+				if not normalized then
+					current.lazyvcs_remote_refresh_roots = nil
+				end
 				if handle and type(handle.kill) == "function" then
 					pcall(handle.kill, handle, 15)
 					hydration_count = hydration_count + 1

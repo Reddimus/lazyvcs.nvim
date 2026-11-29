@@ -409,11 +409,126 @@ function M.spawn_error(args, err)
 	return string.format("%s: %s", command, tostring(err))
 end
 
+local function bounded_text(value, limit)
+	value = type(value) == "string" and value or ""
+	if #value <= limit then
+		return value
+	end
+	local suffix = string.format("\n... [truncated %d bytes]", #value - limit)
+	return value:sub(1, math.max(0, limit - #suffix)) .. suffix
+end
+
+local function new_stream_capture(output_limit, text_mode, callbacks)
+	local stdout_limit = math.floor(output_limit / 2)
+	local stderr_limit = output_limit - stdout_limit
+	local streams = {
+		stdout = { chunks = {}, bytes = 0, omitted = 0, callback = callbacks and callbacks.stdout },
+		stderr = { chunks = {}, bytes = 0, omitted = 0, callback = callbacks and callbacks.stderr },
+	}
+	local function capture(name, err, data)
+		local stream = streams[name]
+		if err and not data then
+			data = tostring(err)
+		end
+		if type(data) == "string" and data ~= "" then
+			local limit = name == "stdout" and stdout_limit or stderr_limit
+			local remaining = math.max(0, limit - stream.bytes)
+			if remaining > 0 then
+				local chunk = data:sub(1, remaining)
+				stream.chunks[#stream.chunks + 1] = chunk
+				stream.bytes = stream.bytes + #chunk
+			end
+			stream.omitted = stream.omitted + math.max(0, #data - remaining)
+		end
+		if not runtime.is_shutting_down() and type(stream.callback) == "function" then
+			M.safe_callback(stream.callback)(err, data)
+		end
+	end
+	local function stream_value(name, fallback)
+		local stream = streams[name]
+		local limit = name == "stdout" and stdout_limit or stderr_limit
+		if #stream.chunks == 0 and stream.omitted == 0 then
+			return bounded_text(text_mode and (fallback or ""):gsub("\r\n", "\n") or fallback, limit)
+		end
+		local value = table.concat(stream.chunks)
+		if text_mode then
+			value = value:gsub("\r\n", "\n")
+		end
+		if stream.omitted > 0 then
+			local keep = #value
+			local marker
+			repeat
+				marker = string.format("\n... [truncated at least %d bytes]", stream.omitted + #value - keep)
+				local available = math.max(0, limit - #marker)
+				if keep <= available then
+					break
+				end
+				keep = available
+			until false
+			return value:sub(1, keep) .. marker
+		end
+		return bounded_text(value, limit)
+	end
+	local function stream_truncated(name, fallback)
+		local stream = streams[name]
+		if stream.omitted > 0 then
+			return true
+		end
+		return #stream.chunks == 0
+			and #(type(fallback) == "string" and fallback or "")
+				> (name == "stdout" and stdout_limit or stderr_limit)
+	end
+	local function bounded_result(result)
+		if type(result) ~= "table" then
+			return result
+		end
+		return {
+			code = result.code,
+			signal = result.signal,
+			stdout = stream_value("stdout", result.stdout),
+			stderr = stream_value("stderr", result.stderr),
+			stdout_truncated = stream_truncated("stdout", result.stdout),
+			stderr_truncated = stream_truncated("stderr", result.stderr),
+			cancelled = result.cancelled,
+			timed_out = result.timed_out,
+			reason = result.reason,
+		}
+	end
+	return {
+		streams = streams,
+		stdout = function(err, data)
+			capture("stdout", err, data)
+		end,
+		stderr = function(err, data)
+			capture("stderr", err, data)
+		end,
+		bounded_result = bounded_result,
+	}
+end
+
 function M.system_result(args, opts)
 	opts, args = command_options(args, opts)
 	opts = vim.tbl_extend("keep", opts, { text = true })
 	local timeout_ms = opts.timeout or M.SYNC_TIMEOUT_MS
+	local limit_value = opts.output_limit_bytes or opts.output_limit
 	opts.timeout = nil
+	opts.output_limit = nil
+	opts.output_limit_bytes = nil
+
+	local stream_capture
+	if limit_value ~= nil then
+		local output_limit = math.max(256, math.floor(limit_value))
+		stream_capture = new_stream_capture(output_limit, opts.text ~= false, {
+			stdout = opts.stdout,
+			stderr = opts.stderr,
+		})
+		if opts.stdout ~= false then
+			opts.stdout = stream_capture.stdout
+		end
+		if opts.stderr ~= false then
+			opts.stderr = stream_capture.stderr
+		end
+	end
 
 	-- vim.system raises synchronously when the executable is missing (ENOENT).
 	-- Convert that into a normal non-zero result so callers can handle it via
@@ -431,9 +546,11 @@ function M.system_result(args, opts)
 			code = 124,
 			stdout = "",
 			stderr = string.format("Timed out after %dms: %s", timeout_ms, table.concat(args, " ")),
+			stdout_truncated = stream_capture and stream_capture.streams.stdout.omitted > 0 or nil,
+			stderr_truncated = stream_capture and stream_capture.streams.stderr.omitted > 0 or nil,
 		}
 	end
-	return result
+	return stream_capture and stream_capture.bounded_result(result) or result
 end
 
 function M.system_error(result)
@@ -711,99 +828,10 @@ function M.system_start(args, opts, on_exit)
 		)
 	end
 
-	local function bounded_text(value, limit)
-		value = type(value) == "string" and value or ""
-		if #value <= limit then
-			return value
-		end
-		local suffix = string.format("\n... [truncated %d bytes]", #value - limit)
-		return value:sub(1, math.max(0, limit - #suffix)) .. suffix
-	end
-
-	local stdout_limit = math.floor(output_limit / 2)
-	local stderr_limit = output_limit - stdout_limit
-	local streams = {
-		stdout = { chunks = {}, bytes = 0, omitted = 0, callback = opts.stdout },
-		stderr = { chunks = {}, bytes = 0, omitted = 0, callback = opts.stderr },
-	}
-	local function capture(name, err, data)
-		local stream = streams[name]
-		if err and not data then
-			data = tostring(err)
-		end
-		if type(data) == "string" and data ~= "" then
-			local limit = name == "stdout" and stdout_limit or stderr_limit
-			local remaining = math.max(0, limit - stream.bytes)
-			if remaining > 0 then
-				local chunk = data:sub(1, remaining)
-				stream.chunks[#stream.chunks + 1] = chunk
-				stream.bytes = stream.bytes + #chunk
-			end
-			stream.omitted = stream.omitted + math.max(0, #data - remaining)
-		end
-		if not runtime.is_shutting_down() and type(stream.callback) == "function" then
-			M.safe_callback(stream.callback)(err, data)
-		end
-	end
-	opts.stdout = function(err, data)
-		capture("stdout", err, data)
-	end
-	opts.stderr = function(err, data)
-		capture("stderr", err, data)
-	end
-
-	local function stream_value(name, fallback)
-		local stream = streams[name]
-		local limit = name == "stdout" and stdout_limit or stderr_limit
-		if #stream.chunks == 0 and stream.omitted == 0 then
-			return bounded_text(text_mode and (fallback or ""):gsub("\r\n", "\n") or fallback, limit)
-		end
-		local value = table.concat(stream.chunks)
-		if text_mode then
-			value = value:gsub("\r\n", "\n")
-		end
-		if stream.omitted > 0 then
-			local keep = #value
-			local marker
-			repeat
-				marker = string.format("\n... [truncated at least %d bytes]", stream.omitted + #value - keep)
-				local available = math.max(0, limit - #marker)
-				if keep <= available then
-					break
-				end
-				keep = available
-			until false
-			return value:sub(1, keep) .. marker
-		end
-		return bounded_text(value, limit)
-	end
-
-	local function stream_truncated(name, fallback)
-		local stream = streams[name]
-		if stream.omitted > 0 then
-			return true
-		end
-		return #stream.chunks == 0
-			and #(type(fallback) == "string" and fallback or "")
-				> (name == "stdout" and stdout_limit or stderr_limit)
-	end
-
-	local function bounded_result(result)
-		if type(result) ~= "table" then
-			return result
-		end
-		return {
-			code = result.code,
-			signal = result.signal,
-			stdout = stream_value("stdout", result.stdout),
-			stderr = stream_value("stderr", result.stderr),
-			stdout_truncated = stream_truncated("stdout", result.stdout),
-			stderr_truncated = stream_truncated("stderr", result.stderr),
-			cancelled = result.cancelled,
-			timed_out = result.timed_out,
-			reason = result.reason,
-		}
-	end
+	local stream_capture = new_stream_capture(output_limit, text_mode, { stdout = opts.stdout, stderr = opts.stderr })
+	local streams, bounded_result = stream_capture.streams, stream_capture.bounded_result
+	opts.stdout = stream_capture.stdout
+	opts.stderr = stream_capture.stderr
 
 	local function schedule_kill()
 		if done then
@@ -1075,6 +1103,9 @@ function M.system_lines(args, opts)
 	if not result then
 		return nil, err
 	end
+	if result.stdout_truncated or result.stderr_truncated then
+		return nil, "Command output was truncated; refusing incomplete contents"
+	end
 	return M.split_lines(result.stdout), nil
 end
 
@@ -1226,6 +1257,8 @@ local function absolute_literal_path(path)
 	end
 	return absolute
 end
+
+M.absolute_literal_path = absolute_literal_path
 
 ---Expand command-input paths without collapsing symlink traversal.
 ---@param path string

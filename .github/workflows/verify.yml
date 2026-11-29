@@ -125,7 +125,7 @@ jobs:
         env:
           VIMRUNTIME: ${{ runner.temp }}/nvim/share/nvim/runtime
         run: |
-          stylua --check lua tests
+          stylua --check lua plugin tests
           lua-language-server --check=. --check_format=pretty --checklevel=Warning
 
       - name: Check workflows and shell scripts
@@ -170,7 +170,7 @@ jobs:
       - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ca-certificates curl git subversion
+          sudo apt-get install -y --no-install-recommends ca-certificates curl git python3-pexpect subversion
 
       - name: Install Neovim
         run: tests/ci/install-neovim.sh "${{ matrix.version }}" "${{ matrix.sha256 }}" "${RUNNER_TEMP}/nvim"
@@ -362,8 +362,14 @@ jobs:
           git config --global user.email "lazyvcs-ci@example.invalid"
           git config --global init.defaultBranch main
 
+      - name: Set up Python E2E environment
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/e2e-python"
+          "${RUNNER_TEMP}/e2e-python/bin/pip" install --require-hashes -r tests/e2e/requirements.txt
+
       - name: Test plugin
         run: |
+          export PATH="${RUNNER_TEMP}/e2e-python/bin:${PATH}"
           export MINI_TEST_PATH="${RUNNER_TEMP}/mini.nvim-v0.18.0"
           nvim --headless -u NONE -l tests/native_smoke.lua
           tests/minitest.sh
@@ -373,8 +379,6 @@ jobs:
 
       - name: Native macOS terminal E2E
         run: |
-          python3 -m venv "${RUNNER_TEMP}/e2e-python"
-          "${RUNNER_TEMP}/e2e-python/bin/pip" install --require-hashes -r tests/e2e/requirements.txt
           LAZYVCS_E2E_PYTHON="${RUNNER_TEMP}/e2e-python/bin/python" E2E_ARTIFACT_DIR="${RUNNER_TEMP}/macos-e2e" tests/e2e/host-native.sh
 
       - name: Upload native macOS E2E artifacts

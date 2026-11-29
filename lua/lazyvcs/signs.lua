@@ -70,7 +70,9 @@ local function retire_signs(bufnr, state)
 	remove()
 end
 
-local function clear(bufnr)
+local notify_waiters
+
+local function clear(bufnr, reason)
 	local state = buffers[bufnr]
 	retire_signs(bufnr, state)
 	buffers[bufnr] = nil
@@ -89,6 +91,9 @@ local function clear(bufnr)
 	end
 	if state and state.job and type(state.job.kill) == "function" then
 		pcall(state.job.kill, state.job, 15)
+	end
+	if state then
+		notify_waiters(bufnr, state, { "load_waiters", "compute_waiters", "base_waiters" }, nil, reason)
 	end
 end
 
@@ -297,7 +302,7 @@ local function delegate_after_command(bufnr, state)
 	end
 end
 
-local function notify_waiters(bufnr, state, keys, loaded, err)
+notify_waiters = function(bufnr, state, keys, loaded, err)
 	local waiters = {}
 	for _, key in ipairs(keys) do
 		vim.list_extend(waiters, state[key] or {})
@@ -393,7 +398,17 @@ render = function(bufnr, on_ready)
 			if not vim.api.nvim_buf_is_loaded(bufnr) then
 				return clear(bufnr)
 			end
-			if supported_buffer(bufnr) ~= state.path then
+			local current_path, reason = supported_buffer(bufnr)
+			if current_path ~= state.path then
+				complete(
+					nil,
+					reason == "too_large"
+							and string.format(
+								"File exceeds signs.max_file_bytes (%d bytes); native hunk commands are unavailable",
+								opts().max_file_bytes
+							)
+						or nil
+				)
 				return M.refresh(bufnr, false)
 			end
 			if
@@ -639,18 +654,18 @@ function M.refresh(bufnr, reload_base, on_ready, native)
 			end
 			return
 		end
-		clear(bufnr)
+		local too_large_err = reason == "too_large"
+				and string.format(
+					"File exceeds signs.max_file_bytes (%d bytes); native hunk commands are unavailable",
+					opts().max_file_bytes
+				)
+			or nil
+		clear(bufnr, too_large_err)
 		if reason == "too_large" then
 			ensure_state(bufnr, skipped_path).skipped = true
 		end
 		if on_ready then
-			on_ready(
-				nil,
-				string.format(
-					"File exceeds signs.max_file_bytes (%d bytes); native hunk commands are unavailable",
-					opts().max_file_bytes
-				)
-			)
+			on_ready(nil, too_large_err)
 		end
 		return
 	end
@@ -674,7 +689,7 @@ function M.refresh(bufnr, reload_base, on_ready, native)
 	native = native or (state.native_holds or 0) > 0 or nil
 	local profile, profile_err = compare_text.profile(bufnr)
 	if not profile then
-		clear(bufnr)
+		clear(bufnr, profile_err)
 		if on_ready then
 			on_ready(nil, profile_err)
 		end
@@ -724,12 +739,9 @@ function M.refresh(bufnr, reload_base, on_ready, native)
 			or not current_profile
 			or current_profile.key ~= profile.key
 		then
-			clear(bufnr)
+			clear(bufnr, "Buffer decoding context changed while loading")
 			if reason == "too_large" then
 				ensure_state(bufnr, skipped_path).skipped = true
-			end
-			if on_ready then
-				on_ready(nil, "Buffer decoding context changed while loading")
 			end
 			return
 		end
@@ -739,8 +751,7 @@ function M.refresh(bufnr, reload_base, on_ready, native)
 			if resolved_backend then
 				suspend_base(bufnr, live, err)
 			else
-				clear(bufnr)
-				on_ready(nil, err)
+				clear(bufnr, err)
 			end
 			if
 				err

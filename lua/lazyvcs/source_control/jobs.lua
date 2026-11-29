@@ -119,8 +119,7 @@ local function record(job, status, err)
 		id = job.id,
 		root = job.root,
 		owner = history_text(
-			job.owner_id
-				or (type(job.owner) == "string" and job.owner)
+			(type(job.owner) == "string" and job.owner)
 				or string.format("<%s:%s>", type(job.owner), tostring(job.owner)),
 			256
 		),
@@ -405,7 +404,6 @@ function M.command(repo, kind, args, opts, on_done)
 		seq = next_seq,
 		root = root,
 		owner = owner,
-		owner_id = opts.owner_id,
 		vcs = vcs,
 		queue = queue,
 		kind = kind or "command",
@@ -458,9 +456,9 @@ function M.command(repo, kind, args, opts, on_done)
 	end
 
 	if #queues[queue] >= 4096 then
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			finish(job, "error", nil, "VCS job queue is full; retry after pending work finishes")
-		end)
+		end))
 		return job.id
 	end
 	insert_job(queues[queue], job)

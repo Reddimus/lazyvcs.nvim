@@ -1,5 +1,6 @@
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
+	local wait_for = ctx.wait_for
 	local api = t.api
 	return t.cases({
 		{
@@ -25,12 +26,10 @@ return function(ctx)
 					error("forced startup\nfailure")
 				end)
 				assert(require("lazyvcs.blame").blame())
-				vim.wait(100)
-				local _, view = t.inline(buf)
-				assert(
-					view and not view.loading and not view.loading_timer and not view.handle,
-					"startup failure retained loading state"
-				)
+				wait_for(function()
+					local _, view = t.inline(buf)
+					return view and not view.loading and not view.loading_timer and not view.handle and #t.notices >= 1
+				end, "startup failure retained loading state", 5000)
 				assert(#t.notices == 1 and not t.notices[1]:find("\n"), "expected one single-line startup notification")
 				local backends = require("lazyvcs.backends")
 				backends.invalidate()

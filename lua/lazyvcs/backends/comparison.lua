@@ -69,6 +69,8 @@ local function schedule_read(task, callback)
 	end))
 end
 
+M.schedule_read = schedule_read
+
 function M.read_file(task, path, callback)
 	vim.uv.fs_lstat(path, function(err, stat)
 		schedule_read(task, function()
@@ -160,6 +162,14 @@ function M.read_file(task, path, callback)
 	end)
 end
 
+local function basename_key(path, ignorecase)
+	if vim.fn.has("win32") == 1 then
+		path = path:gsub("\\", "/")
+	end
+	local name = path:match("([^/]+)$") or path
+	return ignorecase and name:lower() or name
+end
+
 function M.decode_options(path)
 	local text = require("lazyvcs.compare_text")
 	local resolved = util.canonical_entry_path(path)
@@ -167,17 +177,22 @@ function M.decode_options(path)
 	if entry and entry.type == "link" then
 		return { fileencodings = vim.o.fileencodings }
 	end
+	local ignorecase = vim.o.fileignorecase
+	local target_name = resolved and resolved ~= "" and basename_key(resolved, ignorecase) or nil
 	local hint
 	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-		if
-			vim.api.nvim_buf_is_loaded(buf)
-			and util.is_real_file_buffer(buf)
-			and util.canonical_entry_path(vim.api.nvim_buf_get_name(buf)) == resolved
-		then
-			local profile = text.profile(buf)
-			if profile then
-				hint = { fileencoding = profile.fileencoding }
-				break
+		if vim.api.nvim_buf_is_loaded(buf) and util.is_real_file_buffer(buf) then
+			local buf_name = vim.api.nvim_buf_get_name(buf)
+			local candidate = basename_key(buf_name, ignorecase)
+			if
+				(not target_name or candidate == "." or candidate == ".." or candidate == target_name)
+				and util.canonical_entry_path(buf_name) == resolved
+			then
+				local profile = text.profile(buf)
+				if profile then
+					hint = { fileencoding = profile.fileencoding }
+					break
+				end
 			end
 		end
 	end

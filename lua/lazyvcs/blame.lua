@@ -876,6 +876,13 @@ function M.blame_split()
 			end
 		end
 		if view.winid then
+			if
+				not util.win_is_valid(view.winid)
+				or not util.buf_is_valid(view.bufnr)
+				or vim.api.nvim_win_get_buf(view.winid) ~= view.bufnr
+			then
+				return close()
+			end
 			vim.bo[view.bufnr].modifiable = true
 			vim.api.nvim_buf_set_lines(view.bufnr, 0, -1, false, lines)
 			vim.bo[view.bufnr].modifiable = false
@@ -1025,7 +1032,7 @@ function M.blame_split()
 			return
 		end
 		local captured = context.capture(source_bufnr, source_win)
-		if not captured then
+		if not captured or not util.is_real_file_buffer(source_bufnr) or captured.name == "" then
 			return close()
 		end
 		local target_path, target_err = context.path(captured.name)
@@ -1046,7 +1053,17 @@ function M.blame_split()
 			if blame_views[source_bufnr] ~= view or generation ~= view.generation then
 				return false
 			end
-			if not source_present(source_bufnr, source_win) then
+			if
+				not source_present(source_bufnr, source_win)
+				or (
+					view.winid
+					and (
+						not util.win_is_valid(view.winid)
+						or not util.buf_is_valid(view.bufnr)
+						or vim.api.nvim_win_get_buf(view.winid) ~= view.bufnr
+					)
+				)
+			then
 				close()
 				return false
 			end
