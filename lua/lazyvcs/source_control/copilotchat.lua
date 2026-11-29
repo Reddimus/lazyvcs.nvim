@@ -92,9 +92,12 @@ function M.start(prompt, settings, on_done)
 	local model = config.model
 	local temperature = type(config.temperature) == "number" and config.temperature or nil
 	if settings.timeout_ms > 0 then
-		timer = vim.defer_fn(function()
-			finish(nil, "CopilotChat timed out")
-		end, settings.timeout_ms)
+		timer = vim.defer_fn(
+			util.safe_callback(function()
+				finish(nil, "CopilotChat timed out")
+			end),
+			settings.timeout_ms
+		)
 	end
 	local ok, run_err = pcall(async.run, function()
 		scope:run(function()

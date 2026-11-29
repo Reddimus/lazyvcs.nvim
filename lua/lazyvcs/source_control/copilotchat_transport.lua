@@ -43,12 +43,12 @@ function M.new_scope()
 				curl[name] = function(url, opts)
 					local scope, files = pending_scope, pending_files
 					pending_scope, pending_files = nil, nil
-					if scope and scope.terminal then
-						error("cancelled", 0)
-					end
 					if files then
 						files:adopt(opts)
 						opts = vim.tbl_extend("force", {}, opts or {}, { dump = { "-D", files:header() } })
+					end
+					if scope and scope.terminal then
+						error("cancelled", 0)
 					end
 					if scope and runtime.is_shutting_down() then
 						error("CopilotChat transport is shutting down", 0)

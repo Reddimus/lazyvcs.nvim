@@ -191,7 +191,9 @@ local function invalidate_hydration(state, repo_root, reason)
 		end
 	end
 	return jobs.cancel(function(job)
-		return job.owner == state and job.scope == "hydration" and (not repo_root or job.root == repo_root)
+		return job.owner == state
+			and (job.scope == "hydration" or job.scope == "details:" .. job.root)
+			and (not repo_root or job.root == repo_root)
 	end, reason or "hydration invalidated")
 end
 
@@ -236,7 +238,10 @@ local function invalidate_repo(state, repo_root, remote_refresh, reason)
 	state.lazyvcs_repo_cache[repo_root] = nil
 	state.lazyvcs_loading_details = state.lazyvcs_loading_details or {}
 	state.lazyvcs_loading_details[repo_root] = nil
-	state.lazyvcs_remote_refresh = remote_refresh ~= false
+	if remote_refresh ~= false then
+		state.lazyvcs_remote_refresh_roots = state.lazyvcs_remote_refresh_roots or {}
+		state.lazyvcs_remote_refresh_roots[repo_root] = true
+	end
 	persist.save_state(state)
 end
 
@@ -787,6 +792,13 @@ local function start_git_fast_forward(repo, branch, upstream, ask, on_done)
 				return
 			end
 			if ask then
+				if not buffer_guard.check(repo.root) then
+					return on_done(
+						nil,
+						"Cancelled",
+						{ code = 130, stdout = "", stderr = "Cancelled", cancelled = true }
+					)
+				end
 				close_sessions_for_repo(repo.root)
 			end
 			start_command(repo, "git_merge", { "git", "merge", "--ff-only", oid }, on_done, {
@@ -1293,7 +1305,8 @@ function M.unstage_file(state, node)
 	end
 	local relpath = node.extra.relpath
 	local paths, index = git_index_paths(node)
-	local args = index == "A" and { "git", "rm", "--cached", "-f", "--" } or { "git", "restore", "--staged", "--" }
+	local addition = index == "A" or node.extra.intent_to_add == true
+	local args = addition and { "git", "rm", "--cached", "-f", "--" } or { "git", "restore", "--staged", "--" }
 	vim.list_extend(args, paths)
 	confirm_mutation(state, "Unstage " .. relpath .. " in " .. repo.name .. "?", function()
 		start_simple_repo_job(
@@ -1308,8 +1321,8 @@ function M.unstage_file(state, node)
 			"git_unstage_file",
 			args,
 			{
-				git_addition = index == "A" and relpath or nil,
-				git_unstage = index ~= "A" and paths or nil,
+				git_addition = addition and relpath or nil,
+				git_unstage = not addition and paths or nil,
 			}
 		)
 	end)
@@ -1415,6 +1428,11 @@ function M.revert_file(state, node)
 			return
 		end
 		confirm_mutation(state, prompt, function()
+			local git_head_restore = repo.vcs == "git"
+					and action == "discard_staged"
+					and status:sub(1, 1) ~= "A"
+					and relpaths
+				or nil
 			start_simple_repo_job(
 				state,
 				repo,
@@ -1436,12 +1454,8 @@ function M.revert_file(state, node)
 					git_addition = repo.vcs == "git" and section == "staged" and status:sub(1, 1) == "A" and relpath
 						or nil,
 					git_conflict = repo.vcs == "git" and section == "merge" and relpath or nil,
-					git_rename_source = #relpaths > 1 and relpaths[2] or nil,
-					git_head_restore = repo.vcs == "git"
-							and action == "discard_staged"
-							and status:sub(1, 1) ~= "A"
-							and relpaths
-						or nil,
+					git_rename_source = not git_head_restore and #relpaths > 1 and relpaths[2] or nil,
+					git_head_restore = git_head_restore,
 					tracked_discard = action ~= "delete_untracked" and vim.tbl_map(function(index)
 						return {
 							path = paths[index],
@@ -1462,7 +1476,10 @@ function M.revert_file(state, node)
 		repo,
 		"svn_discard_info",
 		{ "svn", "info", "--xml", "--depth", "empty", "--", util.svn_wc_target(relpath) },
-		function(result, err)
+		function(result, err, raw)
+			if (raw and raw.cancelled) or state.lazyvcs_tearing_down or not window_exists(state) then
+				return
+			end
 			if err then
 				return util.notify((tostring(err):gsub("[\r\n]+", " ")), vim.log.levels.ERROR)
 			end
@@ -1753,7 +1770,7 @@ local function normalize_cancel_root(path)
 	if not path or path == "" then
 		return nil
 	end
-	return util.canonical_path(vim.fn.fnamemodify(path, ":p"))
+	return util.canonical_path(path)
 end
 
 function M.cancel(path, opts)
@@ -1810,6 +1827,12 @@ function M.cancel_repo(state, node)
 	local repo = current_repo(state, node or current_node(state))
 	if not repo then
 		local count = invalidate_hydration(state, nil, "user")
+		state.lazyvcs_loading_details = {}
+		for _, cached in pairs(state.lazyvcs_repo_cache or {}) do
+			cached.loading_details = false
+		end
+		state.lazyvcs_remote_refresh = nil
+		state.lazyvcs_remote_refresh_roots = nil
 		local handle = state.lazyvcs_discovery_handle
 		state.lazyvcs_discovery_generation = (state.lazyvcs_discovery_generation or 0) + 1
 		state.lazyvcs_discovery_handle = nil
@@ -2098,7 +2121,12 @@ function M.switch_repo(state, node)
 		-- Check picker liveness separately; cancelled SVN callbacks can continue the
 		-- enumeration chain.
 		is_stale = function()
-			return state.lazyvcs_tearing_down == true or not window_exists(state)
+			return state.lazyvcs_tearing_down == true
+				or not window_exists(state)
+				or (
+					state.lazyvcs_switch_generations
+					and state.lazyvcs_switch_generations[switch_scope] ~= switch_generation
+				)
 		end,
 		on_complete = function()
 			local current = session_state.get_repo_job(repo.root)
