@@ -249,13 +249,22 @@ return function(ctx)
 				h.exec({ "git", "commit", "-m", "wild" }, f.root)
 				h.write_file(wild_match, "changed a\n")
 				h.write_file(wild_bracket, "changed bracket\n")
-				vim.cmd.edit(vim.fn.fnameescape(wild_match))
+				local b1 = vim.fn.bufadd(wild_match)
+				vim.fn.bufload(b1)
+				api.nvim_win_set_buf(0, b1)
 				local s1 = open_diff()
-				vim.cmd("tabnew " .. vim.fn.fnameescape(wild_bracket))
+				vim.cmd("tabnew")
+				local empty_tab_buf = api.nvim_get_current_buf()
+				local b2 = vim.fn.bufadd(wild_bracket)
+				vim.fn.bufload(b2)
+				api.nvim_win_set_buf(0, b2)
+				pcall(api.nvim_buf_delete, empty_tab_buf, { force = true })
 				local s2 = open_diff()
+				assert(b1 ~= b2 and s1.editable_bufnr == b1 and s2.editable_bufnr == b2)
 				assert(
 					s1.base_bufnr ~= s2.base_bufnr
 						and api.nvim_buf_get_name(s1.base_bufnr) ~= api.nvim_buf_get_name(s2.base_bufnr)
+						and api.nvim_buf_get_name(s2.base_bufnr):find("wild-[a].txt", 1, true) ~= nil
 				)
 				actions.close(s2)
 				if #api.nvim_list_tabpages() > 1 then
@@ -370,17 +379,50 @@ return function(ctx)
 					return initial_done
 				end, "initial signs load did not finish", 10000)
 
+				-- Path 1: `debounce_ms = 0` rename mid-compute triggers `clear()`, which must flush waiters cleanly.
 				api.nvim_buf_set_lines(buf, 0, 1, false, { "edited-line-1" })
-				local waiter_done = false
-				signs.refresh(buf, false, function()
-					waiter_done = true
+				local waiter_done, waiter_err = false, "sentinel"
+				signs.refresh(buf, false, function(_, err)
+					waiter_done, waiter_err = true, err
 				end, true)
 				local other = f.root .. "/renamed_midflight.txt"
 				h.write_file(other, "small\n")
 				vim.cmd("noautocmd file " .. vim.fn.fnameescape(other))
 				wait_for(function()
 					return waiter_done
-				end, "signs compute waiter did not flush after buffer rename", 10000)
+				end, "signs compute waiter did not flush after buffer rename (clear path)", 10000)
+				assert(waiter_err == nil, "unexpected waiter error on clear path: " .. tostring(waiter_err))
+
+				-- Path 2: `debounce_ms = 60000` lets async diff work finish after rename, exercising `current_path ~= state.path`.
+				require("lazyvcs").setup({ signs = { enabled = true, debounce_ms = 60000 } })
+				local f2 = h.make_git_fixture()
+				h.write_file(f2.file, table.concat(big_lines, "\n") .. "\n")
+				h.exec({ "git", "add", "sample.txt" }, f2.root)
+				h.exec({ "git", "commit", "-m", "large base 2" }, f2.root)
+				big_lines[11] = "changed-line-11"
+				h.write_file(f2.file, table.concat(big_lines, "\n") .. "\n")
+				vim.cmd.edit(vim.fn.fnameescape(f2.file))
+				local buf2 = api.nvim_get_current_buf()
+				local initial2_done = false
+				signs.refresh(buf2, true, function()
+					initial2_done = true
+				end, true)
+				wait_for(function()
+					return initial2_done
+				end, "second initial signs load did not finish", 10000)
+
+				api.nvim_buf_set_lines(buf2, 0, 1, false, { "edited-line-2" })
+				local waiter2_done, waiter2_err = false, "sentinel"
+				signs.refresh(buf2, false, function(_, err)
+					waiter2_done, waiter2_err = true, err
+				end, true)
+				local other2 = f2.root .. "/renamed_midflight_2.txt"
+				h.write_file(other2, "small 2\n")
+				vim.cmd("noautocmd file " .. vim.fn.fnameescape(other2))
+				wait_for(function()
+					return waiter2_done
+				end, "signs compute waiter did not flush after async diff rename", 10000)
+				assert(waiter2_err == nil, "unexpected waiter error after async diff rename: " .. tostring(waiter2_err))
 			end,
 		},
 		{
