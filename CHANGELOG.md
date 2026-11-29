@@ -8,6 +8,54 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-11-28
+
+### Added
+
+- Add regression tests in `tests/spec_audit_v0141.lua` covering alignment
+  caching, Compare worktree refresh and cancellation, sign waiter flushing,
+  blame split reuse, SVN revision argument forwarding and literal path handling,
+  stream bounds and truncation checks, sidebar highlights and cancel matching,
+  and remote-refresh flows.
+- Document `:LazyVCS sidebar cancel [path]` and bare `:LazyVCS sidebar <path>`
+  in `doc/lazyvcs.txt`, and align `stylua --check lua plugin tests` and JS
+  review-fallback test instructions in `CONTRIBUTING.md` and
+  `.github/pull_request_template.md`.
+
+### Changed
+
+- Reduce redundant git/file scanning and text allocations across `align.lua`,
+  `patch.lua`, `blame_selection.lua`, `backends/comparison.lua`,
+  `backends/compare_git.lua`, and `source_control/model.lua`, and consolidate
+  bounded stream capture across `util.lua`, `backends/task.lua`, and
+  `source_control/switch.lua`.
+- Harden `.github/workflows/verify.yml` (`stylua` check on `plugin/`,
+  `python3-pexpect` on Ubuntu, earlier macOS Python E2E venv setup), add
+  explicit `permissions: {}` in `.github/workflows/claude-review.yml`, fix SSH
+  `namespaces="git"` in `.github/allowed_signers`, and replace fixed sleeps with
+  condition polling across E2E and MiniTest specs.
+
+### Fixed
+
+- Guard async/scheduled callbacks and teardown paths in `actions.lua`, `fs.lua`,
+  `compare_text.lua`, `compare_view.lua`, `backends/svn.lua`, `model.lua`,
+  `jobs.lua`, `copilotchat.lua`, `ops.lua`, and `native.lua`, and clean up
+  `libuv` handles and adopted transport files cleanly on cancellation or
+  failure.
+- Preserve literal `~` paths and exact buffer matching across `layout.lua`,
+  `util.lua`, `backends/init.lua`, `backends/svn.lua`,
+  `backends/compare_svn.lua`, `backends/svn_untracked.lua`,
+  `compare_worktree.lua`, `ops.lua`, and `native.lua`, and add `--` separators
+  before SVN working-copy targets.
+- Fix Compare worktree/navigation cache invalidation and fallback recovery,
+  split-window blame reuse and empty buffer name guards, `signs.lua` waiter
+  flushing and size-limit error gating, `layout.lua` false-valued window-option
+  preservation, and sidebar help/highlight refresh and reload guards
+  (`native.lua`, `switch.lua`, `ops.lua`, `window_controls.lua`).
+- Disable background tool installers (`nvim-treesitter`, `mason*`) in AstroNvim
+  E2E runs (`tests/e2e/integrations_init.lua`) and forward `LAZYVCS_REQUIRE_SVN`
+  in `tests/e2e/ubuntu-native.sh`.
+
 ## [0.14.0] - 2026-11-28
 
 ### Added
@@ -1054,7 +1102,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.5...v0.14.0
 [0.13.5]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.3...v0.13.4
