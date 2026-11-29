@@ -76,10 +76,15 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
 :LazyVCS              Toggle the source-control sidebar (the default action).
 
 :LazyVCS sidebar {open, close, toggle, refresh, cancel} [path]
+:LazyVCS sidebar <path>
                       Control the source-control sidebar. `open` and `toggle`
-                      accept an optional directory to scan. On POSIX, selection
-                      follows symlinks before parent traversal. Windows uses
-                      native path semantics, resolving `..` textually first.
+                      accept an optional directory to scan; `cancel` accepts
+                      an optional path to limit which repository jobs stop
+                      (omitting it cancels the current sidebar's operations).
+                      Passing a path directly after `sidebar` opens it there.
+                      On POSIX, selection follows symlinks before parent
+                      traversal. Windows uses native path semantics, resolving
+                      `..` textually first.
 
 :LazyVCS diff {open, close, toggle, refresh}
                       Control the live diff view for the current file.

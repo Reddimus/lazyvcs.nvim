@@ -6,7 +6,7 @@
 
 <!-- Summarize checks run and any platform scope. -->
 
-- [ ] `stylua --check lua tests`
+- [ ] `stylua --check lua plugin tests`
 - [ ] `lua-language-server --check=. --check_format=pretty --checklevel=Warning`
 - [ ] `LAZYVCS_REQUIRE_SVN=1 nvim --headless -u NONE -l tests/run.lua`
 - [ ] `bash tests/minitest.sh`
