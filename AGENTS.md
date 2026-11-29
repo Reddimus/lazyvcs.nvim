@@ -4,6 +4,16 @@
 
 - Follow `.github/review-policy.md`.
 
+## Writing PRs, docs, and comments
+
+- Keep GitHub pull requests, documents, and comments clear, easy to follow, and
+  as short as reasonably possible without sacrificing quality.
+- Write for a contributor, reviewer, or user reading the material for the first
+  time.
+- Include videos, GIFs, images, or Mermaid diagrams whenever they serve as
+  helpful visual aids.
+- Omit context that is only local to you unless it is relevant to the writing.
+
 ## Terminal testing
 
 - When `kettle` ([Reddimus/kettle](https://github.com/Reddimus/kettle)) is
