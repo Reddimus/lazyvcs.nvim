@@ -19,7 +19,12 @@ env["TERM"] = "xterm-256color"
 ready = artifacts / "startup-ready"
 ready.unlink(missing_ok=True)
 env["LAZYVCS_E2E_READY"] = str(ready.resolve())
-startup = ["--cmd", "lua vim.api.nvim_create_autocmd('VimEnter',{once=true,callback=function() vim.fn.writefile({'ready'},vim.env.LAZYVCS_E2E_READY) end})"]
+init_file = os.environ.get("LAZYVCS_E2E_NVIM_INIT")
+startup = [
+    *(["-u", init_file] if init_file else []),
+    "--cmd",
+    "lua vim.api.nvim_create_autocmd('VimEnter',{once=true,callback=function() vim.fn.writefile({'ready'},vim.env.LAZYVCS_E2E_READY) end})",
+]
 child = pexpect.spawn(
     "nvim", ["-i", "NONE", *startup], env=env, dimensions=(40, 160), encoding="utf-8", timeout=30
 )

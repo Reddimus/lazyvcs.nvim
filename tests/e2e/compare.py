@@ -19,7 +19,12 @@ env["TERM"] = "xterm-256color"
 ready = artifacts / "startup-ready"
 ready.unlink(missing_ok=True)
 env["LAZYVCS_E2E_READY"] = str(ready.resolve())
-startup = ["--cmd", "lua vim.api.nvim_create_autocmd('VimEnter',{once=true,callback=function() vim.fn.writefile({'ready'},vim.env.LAZYVCS_E2E_READY) end})"]
+init_file = os.environ.get("LAZYVCS_E2E_NVIM_INIT")
+startup = [
+    *(["-u", init_file] if init_file else []),
+    "--cmd",
+    "lua vim.api.nvim_create_autocmd('VimEnter',{once=true,callback=function() vim.fn.writefile({'ready'},vim.env.LAZYVCS_E2E_READY) end})",
+]
 child = pexpect.spawn("nvim", startup, env=env, dimensions=(40, 160), encoding="utf-8", timeout=40)
 sequence = 0
 deleted_name = "gone-" + "x" * 70 + ".txt"
@@ -239,22 +244,73 @@ with (artifacts / "compare-terminal.log").open("w") as transcript:
             assert not expect_focus("saved", 8)["auto"]
             check_invariants(vcs)
             if state["picker"]:
+                picker_probe = artifacts / "picker-state.json"
+
+                def stop_picker_watch():
+                    ex("lua if _e2e_pt then pcall(function() _e2e_pt:stop() _e2e_pt:close() end); _e2e_pt=nil end")
+
+                def start_picker_watch():
+                    stop_picker_watch()
+                    picker_probe.unlink(missing_ok=True)
+                    ex(
+                        "lua _e2e_pt=vim.uv.new_timer(); _e2e_pt:start(0,30,vim.schedule_wrap(function() "
+                        "pcall(function() "
+                        "local pok,p=pcall(function() return package.loaded.snacks and Snacks.picker.get()[1] or nil end); "
+                        "if not pok then p=nil end; "
+                        "local inp=nil; local sel=''; "
+                        "for _,w in ipairs(vim.api.nvim_list_wins()) do "
+                        "local b=vim.api.nvim_win_get_buf(w); local ft=vim.bo[b].filetype; "
+                        "if ft=='snacks_picker_input' then inp=vim.api.nvim_buf_get_lines(b,0,1,false)[1] or '' "
+                        "elseif ft=='snacks_picker_list' then "
+                        "local c=vim.api.nvim_win_get_cursor(w)[1]; "
+                        "sel=vim.api.nvim_buf_get_lines(b,math.max(0,c-1),c,false)[1] or '' "
+                        "end end; "
+                        "local cok,cur=pcall(function() return p and p:current() end); "
+                        "if cok and cur and cur.file then sel=cur.file .. ' ' .. sel end; "
+                        "local cntok,cval=pcall(function() return p and p:count() or 0 end); "
+                        "pcall(vim.fn.writefile,{vim.json.encode({open=inp~=nil,input=inp or '',mode=vim.api.nvim_get_mode().mode,selected=sel,count=cntok and cval or 0})},"
+                        + quote(picker_probe)
+                        + ") end) end))"
+                    )
+
+                def wait_picker(predicate, timeout=15.0):
+                    watch_deadline = time.monotonic() + timeout
+                    last = None
+                    while time.monotonic() < watch_deadline:
+                        if picker_probe.exists() and picker_probe.stat().st_size:
+                            try:
+                                last = json.loads(picker_probe.read_text())
+                                if predicate(last):
+                                    return last
+                            except json.JSONDecodeError:
+                                pass
+                        pause(0.03)
+                    raise AssertionError(f"timed out waiting for picker state: {last}")
+
                 ex("lua vim.cmd('silent cd ' .. vim.fn.fnameescape(fixture.root))")
                 snapshot()
                 ex("lua review_win=vim.api.nvim_get_current_win()")
+                start_picker_watch()
                 child.send(" ff")
-                pause(0.7)
+                wait_picker(lambda s: s.get("open") and s.get("mode", "").startswith("i"))
                 child.send("second.txt")
-                pause(0.7)
+                wait_picker(
+                    lambda s: s.get("open")
+                    and "second.txt" in s.get("input", "")
+                    and "second.txt" in s.get("selected", "")
+                )
                 child.send("\r")
                 assert_editor("second.txt", 1)
+                stop_picker_watch()
                 ex("lua vim.api.nvim_set_current_win(review_win)")
                 picked = expect_focus("saved", 8)
                 assert picked["path"] == "third.txt", picked
+                start_picker_watch()
                 ex("lua Snacks.picker.grep({cwd=fixture.root,search='changed thirty',glob='third.txt'})")
-                pause(1)
+                wait_picker(lambda s: s.get("open") and s.get("count", 0) > 0 and "third.txt" in s.get("selected", ""))
                 child.send("\r")
                 assert_editor("third.txt", 30)
+                stop_picker_watch()
                 ex("lua vim.api.nvim_set_current_win(review_win)")
                 # The selected path is already the real right-hand buffer.
                 # Native picker jumps update its position without replacing it.

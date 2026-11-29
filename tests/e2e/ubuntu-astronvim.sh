@@ -166,8 +166,8 @@ run_logged checkhealth timeout 180s nvim --headless \
 	'+checkhealth lazyvcs' \
 	'+lua local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false); print(table.concat(lines, "\n")); if vim.v.errmsg ~= "" or vim.fn.search([[\CERROR]], "nw") > 0 or vim.fn.search([[lazyvcs\.nvim]], "nw") == 0 then io.stderr:write("errmsg=" .. tostring(vim.v.errmsg) .. "\n"); vim.cmd("cquit 1") end' \
 	'+quitall'
-run_logged compare-terminal timeout 180s python3 /work/lazyvcs.nvim/tests/e2e/compare.py /artifacts/compare
-run_logged blame-terminal timeout 180s python3 /work/lazyvcs.nvim/tests/e2e/blame.py /artifacts/blame
+run_logged compare-terminal timeout 180s env LAZYVCS_E2E_NVIM_INIT=/work/lazyvcs.nvim/tests/e2e/integrations_init.lua python3 /work/lazyvcs.nvim/tests/e2e/compare.py /artifacts/compare
+run_logged blame-terminal timeout 180s env LAZYVCS_E2E_NVIM_INIT=/work/lazyvcs.nvim/tests/e2e/integrations_init.lua python3 /work/lazyvcs.nvim/tests/e2e/blame.py /artifacts/blame
 
 WORKSPACE=/tmp/lazyvcs-e2e-workspace
 SVN_REPO=/tmp/lazyvcs-e2e-svn-store
@@ -456,6 +456,7 @@ buffer_nav_smoke() {
 	# block scheduled callbacks on hit-enter.
 	timeout 180s script -qefc \
 		"stty rows 60 cols 200; nvim \
+			-u /work/lazyvcs.nvim/tests/e2e/integrations_init.lua \
 			--cmd 'set noswapfile' \
 			--cmd 'set shortmess+=aoOtTAIcF' \
 			--cmd 'set nomore' \
