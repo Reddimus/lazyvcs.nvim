@@ -80,7 +80,7 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       Control the source-control sidebar. `open` and `toggle`
                       accept an optional directory to scan; `cancel` accepts
                       an optional path to limit which repository jobs stop
-                      (omitting it cancels the current sidebar's operations).
+                      (omitting it cancels operations across all sidebars).
                       Passing a path directly after `sidebar` opens it there.
                       On POSIX, selection follows symlinks before parent
                       traversal. Windows uses native path semantics, resolving
