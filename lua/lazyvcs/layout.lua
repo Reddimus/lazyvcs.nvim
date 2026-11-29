@@ -23,17 +23,28 @@ local function base_buffer_name(session)
 	return string.format("lazyvcs://%s/%s//%s", session.backend, root, relpath)
 end
 
+local function find_buffer_by_name(name)
+	if not name or name == "" then
+		return nil
+	end
+	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+		if util.buf_is_valid(buf) and vim.api.nvim_buf_get_name(buf) == name then
+			return buf
+		end
+	end
+end
+
 local function resolve_base_buffer_name(session)
 	local canonical = base_buffer_name(session)
-	local existing = vim.fn.bufnr(canonical)
-	if existing == session.base_bufnr or existing <= 0 or not util.buf_is_valid(existing) then
+	local existing = find_buffer_by_name(canonical)
+	if not existing or existing == session.base_bufnr then
 		return canonical
 	end
 
 	-- Reuse the canonical name when the previous scratch buffer is stale and hidden.
 	if #vim.fn.win_findbuf(existing) == 0 then
 		pcall(vim.api.nvim_buf_delete, existing, { force = true })
-		if vim.fn.bufnr(canonical) <= 0 then
+		if not find_buffer_by_name(canonical) then
 			return canonical
 		end
 	end
@@ -41,8 +52,7 @@ local function resolve_base_buffer_name(session)
 	local suffix = 2
 	while true do
 		local candidate = string.format("%s [%d]", canonical, suffix)
-		local candidate_buf = vim.fn.bufnr(candidate)
-		if candidate_buf <= 0 or not util.buf_is_valid(candidate_buf) then
+		if not find_buffer_by_name(candidate) then
 			return candidate
 		end
 		suffix = suffix + 1
@@ -452,8 +462,12 @@ function M.prepare_sessions_save(sessions, transaction)
 			local uncollapsed = rail.user_options(session, win, record.options)
 			for name, value in pairs(original) do
 				-- Reassigning an unchanged foldmethod recomputes non-diff folds.
-				if uncollapsed[name] == (applied or {})[name] and util.get_win_option(win, name) ~= value then
-					util.set_win_option_noautocmd(win, name, value)
+				local target = value
+				if uncollapsed[name] ~= (applied or {})[name] then
+					target = uncollapsed[name]
+				end
+				if util.get_win_option(win, name) ~= target then
+					util.set_win_option_noautocmd(win, name, target)
 				end
 			end
 			local label = base and session.base_label_winbar or session.editable_label
@@ -677,8 +691,8 @@ function M.rebind(old, replacement)
 	vim.api.nvim_buf_set_name(buf, new_name)
 	-- Renaming a named buffer creates an unlisted alternate with the old name.
 	if old_name ~= "" and old_name ~= new_name then
-		local alternate = vim.fn.bufnr(old_name)
-		if alternate > 0 and alternate ~= buf and #vim.fn.win_findbuf(alternate) == 0 then
+		local alternate = find_buffer_by_name(old_name)
+		if alternate and alternate ~= buf and #vim.fn.win_findbuf(alternate) == 0 then
 			pcall(vim.api.nvim_buf_delete, alternate, { force = true })
 		end
 	end
@@ -830,11 +844,11 @@ function M.rebalance(session)
 	end
 
 	local base_fix = vim.wo[session.base_win].winfixwidth
-	util.set_win_option(session.base_win, "winfixwidth", false)
+	util.set_win_option_noautocmd(session.base_win, "winfixwidth", false)
 
 	local ok = pcall(vim.api.nvim_win_set_width, session.base_win, target_base)
 
-	util.set_win_option(session.base_win, "winfixwidth", base_fix)
+	util.set_win_option_noautocmd(session.base_win, "winfixwidth", base_fix)
 	session.tabpage = vim.api.nvim_win_get_tabpage(session.editable_win)
 	set_window_labels(session)
 

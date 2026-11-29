@@ -2,18 +2,7 @@ local common = require("lazyvcs.backends.comparison")
 local util = require("lazyvcs.util")
 local M = {}
 
-local function schedule(task, callback)
-	vim.schedule(function()
-		if not task:is_active() then
-			return
-		end
-		local ok, err = pcall(callback)
-		if not ok then
-			task:kill()
-			require("lazyvcs.util").notify("SVN comparison: " .. tostring(err):gsub("%s+", " "), vim.log.levels.ERROR)
-		end
-	end)
-end
+local schedule = common.schedule_read
 
 -- Expand only native unversioned rows. lstat keeps directory symlinks as entries.
 function M.expand(task, repo, entries, callback, opts)
@@ -158,7 +147,10 @@ function M.expand(task, repo, entries, callback, opts)
 				if opts.files_only and stat.type ~= "file" then
 					return visit()
 				end
-				local relpath = path:sub(#repo.root + 2)
+				local relpath = util.relative_literal_path(repo.root, path, opts.ignorecase)
+				if not relpath then
+					return visit()
+				end
 				if not seen[relpath] then
 					items[#items + 1] = relpath
 					seen[relpath] = true

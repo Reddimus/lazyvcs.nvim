@@ -393,7 +393,17 @@ render = function(bufnr, on_ready)
 			if not vim.api.nvim_buf_is_loaded(bufnr) then
 				return clear(bufnr)
 			end
-			if supported_buffer(bufnr) ~= state.path then
+			local current_path, reason = supported_buffer(bufnr)
+			if current_path ~= state.path then
+				complete(
+					nil,
+					reason == "too_large"
+							and string.format(
+								"File exceeds signs.max_file_bytes (%d bytes); native hunk commands are unavailable",
+								opts().max_file_bytes
+							)
+						or nil
+				)
 				return M.refresh(bufnr, false)
 			end
 			if
@@ -646,10 +656,12 @@ function M.refresh(bufnr, reload_base, on_ready, native)
 		if on_ready then
 			on_ready(
 				nil,
-				string.format(
-					"File exceeds signs.max_file_bytes (%d bytes); native hunk commands are unavailable",
-					opts().max_file_bytes
-				)
+				reason == "too_large"
+						and string.format(
+							"File exceeds signs.max_file_bytes (%d bytes); native hunk commands are unavailable",
+							opts().max_file_bytes
+						)
+					or nil
 			)
 		end
 		return

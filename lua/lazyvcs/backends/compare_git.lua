@@ -122,9 +122,6 @@ function M.list(snapshot, include_untracked, callback)
 				end
 				by_path[item.relpath] = item
 			end
-			table.sort(items, function(a, b)
-				return a.relpath < b.relpath
-			end)
 			command(task, snapshot, {
 				"diff",
 				"--no-ext-diff",

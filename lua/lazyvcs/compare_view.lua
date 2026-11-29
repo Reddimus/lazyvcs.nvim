@@ -219,6 +219,6 @@ end
 M.highlights()
 vim.api.nvim_create_autocmd("ColorScheme", {
 	group = vim.api.nvim_create_augroup("lazyvcs_compare_highlights", { clear = true }),
-	callback = M.highlights,
+	callback = util.safe_callback(M.highlights),
 })
 return M

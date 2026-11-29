@@ -1,3 +1,4 @@
+local util = require("lazyvcs.util")
 local M = {}
 
 function M.write_all(fd, data, offset)
@@ -42,11 +43,11 @@ function M.read_file_async(task, path, limit, done, opts)
 		local owned = fd
 		fd = nil
 		local function deliver(close_err)
-			vim.schedule(function()
+			vim.schedule(util.safe_callback(function()
 				if task:is_active() then
 					done(bytes, err or close_err)
 				end
-			end)
+			end))
 		end
 		if owned then
 			uv.fs_close(owned, deliver)
@@ -64,7 +65,7 @@ function M.read_file_async(task, path, limit, done, opts)
 			return finish(nil, "File closed before read")
 		end
 		uv.fs_read(opened, math.min(65536, limit + 1 - total), total, function(err, bytes)
-			vim.schedule(function()
+			vim.schedule(util.safe_callback(function()
 				if not task:is_active() then
 					return finish()
 				end
@@ -80,18 +81,18 @@ function M.read_file_async(task, path, limit, done, opts)
 				end
 				chunks[#chunks + 1] = bytes
 				read_next()
-			end)
+			end))
 		end)
 	end
 	local flags = vim.fn.has("win32") == 1 and "r" or uv.constants.O_RDONLY + uv.constants.O_NONBLOCK
 	uv.fs_open(path, flags, 0, function(err, opened)
 		fd = opened
-		vim.schedule(function()
+		vim.schedule(util.safe_callback(function()
 			if not task:is_active() or not fd then
 				return finish(nil, err)
 			end
 			uv.fs_fstat(fd, function(stat_err, stat)
-				vim.schedule(function()
+				vim.schedule(util.safe_callback(function()
 					if not task:is_active() then
 						return finish()
 					end
@@ -105,9 +106,9 @@ function M.read_file_async(task, path, limit, done, opts)
 						return finish(nil, label .. " exceeds the byte limit")
 					end
 					read_next()
-				end)
+				end))
 			end)
-		end)
+		end))
 	end)
 end
 

@@ -93,36 +93,51 @@ local function display(text)
 	)
 end
 
-local function source_text(line, tabstop, vartabstop)
+local function parse_tab_stops(vartabstop)
 	local stops = {}
-	for width in vartabstop:gmatch("%d+") do
+	for width in tostring(vartabstop or ""):gmatch("%d+") do
 		stops[#stops + 1] = tonumber(width)
 	end
-	local column, out = 0, {}
-	for _, character in ipairs(vim.fn.split(line, "\\zs")) do
-		if character == "\t" then
-			local next_stop = 0
-			if #stops == 0 then
-				next_stop = column + tabstop - column % tabstop
-			else
-				for _, width in ipairs(stops) do
-					next_stop = next_stop + width
-					if next_stop > column then
-						break
-					end
-				end
-				if next_stop <= column then
-					local width = stops[#stops]
-					next_stop = next_stop + (math.floor((column - next_stop) / width) + 1) * width
-				end
-			end
-			out[#out + 1] = string.rep(" ", next_stop - column)
-			column = next_stop
-		else
-			local rendered = display(character)
-			out[#out + 1] = rendered
-			column = column + vim.fn.strdisplaywidth(rendered)
+	return stops
+end
+
+local function next_tab_stop(column, tabstop, stops)
+	if #stops == 0 then
+		return column + tabstop - column % tabstop
+	end
+	local next_stop = 0
+	for _, width in ipairs(stops) do
+		next_stop = next_stop + width
+		if next_stop > column then
+			return next_stop
 		end
+	end
+	local width = stops[#stops]
+	return next_stop + (math.floor((column - next_stop) / width) + 1) * width
+end
+
+local function source_text(line, tabstop, stops)
+	if not line:find("\t", 1, true) then
+		return display(line)
+	end
+	local column, pos, len, out = 0, 1, #line, {}
+	while pos <= len do
+		local tab = line:find("\t", pos, true)
+		local segment = line:sub(pos, tab and tab - 1 or len)
+		if segment ~= "" then
+			local rendered = display(segment)
+			out[#out + 1] = rendered
+			if tab then
+				column = column + vim.fn.strdisplaywidth(rendered)
+			end
+		end
+		if not tab then
+			break
+		end
+		local next_stop = next_tab_stop(column, tabstop, stops)
+		out[#out + 1] = string.rep(" ", next_stop - column)
+		column = next_stop
+		pos = tab + 1
 	end
 	return table.concat(out)
 end
@@ -358,12 +373,13 @@ function M.open(first, last)
 					end
 					meta_width = math.max(meta_width, vim.fn.strdisplaywidth(item.meta))
 				end
+				local tab_stops = parse_tab_stops(vartabstop)
 				local prefix_bytes = {}
 				for _, item in ipairs(formatted) do
 					local meta_pad = string.rep(" ", math.max(0, meta_width - vim.fn.strdisplaywidth(item.meta)))
 					local prefix = string.format("%" .. num_width .. "d  %s%s", item.number, item.meta, meta_pad)
 					prefix_bytes[#prefix_bytes + 1] = #prefix
-					out[#out + 1] = prefix .. " | " .. source_text(lines[item.number], tabstop, vartabstop)
+					out[#out + 1] = prefix .. " | " .. source_text(lines[item.number], tabstop, tab_stops)
 				end
 				if not write(request, out) then
 					return

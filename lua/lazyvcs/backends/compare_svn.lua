@@ -6,18 +6,7 @@ local function command(task, repo, args, callback, opts)
 	common.command(task, repo, vim.list_extend({ "svn", "--non-interactive" }, args), callback, opts)
 end
 
-local function schedule(task, callback)
-	vim.schedule(function()
-		if not task:is_active() then
-			return
-		end
-		local ok, err = pcall(callback)
-		if not ok then
-			task:kill()
-			require("lazyvcs.util").notify("SVN comparison: " .. tostring(err):gsub("%s+", " "), vim.log.levels.ERROR)
-		end
-	end)
-end
+local schedule = common.schedule_read
 
 function M.context(repo, callback)
 	local task = common.task(callback)
@@ -176,6 +165,7 @@ end
 
 function M.list(snapshot, include_untracked, callback)
 	local task = common.task(callback)
+	task:set_deadline(30000, "SVN comparison timed out")
 	local root = local_path(snapshot.root)
 	local function summarize(args, done)
 		command(task, snapshot, args, function(raw, err)
@@ -209,10 +199,10 @@ function M.list(snapshot, include_untracked, callback)
 				relpath = "."
 			elseif path:sub(1, #snapshot.url + 1) == snapshot.url .. "/" then
 				relpath = decode_url(path:sub(#snapshot.url + 2))
-			elseif path:sub(1, #root + 1) == root .. "/" then
-				relpath = path:sub(#root + 2)
+			else
+				relpath = require("lazyvcs.util").relative_literal_path(root, path)
 			end
-			if not common.relative(relpath) then
+			if not relpath or not common.relative(relpath) then
 				return task:finish(nil, "SVN returned a path outside the comparison")
 			end
 			local code = ({ added = "A", deleted = "D", modified = "M", normal = "M", none = "M" })[attrs.item] or "M"
@@ -278,7 +268,12 @@ function M.list(snapshot, include_untracked, callback)
 				while cursor < #merged do
 					cursor = cursor + 1
 					local item = merged[cursor]
-					if item.status == "M" and item.kind == "dir" and item.property_only then
+					if
+						item.status == "M"
+						and item.kind == "dir"
+						and item.property_only
+						and vim.uv.hrtime() / 1e6 < deadline
+					then
 						return require("lazyvcs.backends.svn_properties").load_directory_maps(
 							task,
 							snapshot,
@@ -290,7 +285,8 @@ function M.list(snapshot, include_untracked, callback)
 									retained[#retained + 1] = item
 								end
 								schedule(task, reconcile)
-							end
+							end,
+							deadline
 						)
 					end
 					if item.status == "M" and item.kind == "file" and vim.uv.hrtime() / 1e6 < deadline then

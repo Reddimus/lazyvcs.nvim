@@ -211,34 +211,43 @@ end
 
 local function current_navigation(s)
 	local nav, record = s.navigation, s.worktree
+	if record then
+		if s.capture_failed_record == record then
+			return nav
+		end
+		if
+			vim.api.nvim_buf_is_valid(record.buf)
+			and (
+				not nav
+				or nav.diffopt ~= vim.o.diffopt
+				or nav.tick ~= vim.api.nvim_buf_get_changedtick(record.buf)
+				or nav.version ~= record.version
+			)
+		then
+			if not s.preview_result then
+				return nil
+			end
+			local current = require("lazyvcs.compare_worktree").capture(record)
+			if not current then
+				return nil
+			end
+			local result = require("lazyvcs.compare_worktree").result(record, s.preview_result, current)
+			if not result then
+				return nil
+			end
+			local reviewed = nav and nav.reviewed
+			if result.profile_key == s.preview_result.profile_key then
+				s.preview_result = result
+			end
+			M.load(s, result, s.shown_item)
+			s.navigation.reviewed = reviewed == true
+		end
+		return s.navigation
+	end
 	if nav and nav.diffopt ~= vim.o.diffopt and s.preview_result and s.shown_item then
 		local reviewed = nav.reviewed
 		M.load(s, s.preview_result, s.shown_item)
 		s.navigation.reviewed = reviewed
-		nav = s.navigation
-	end
-	if
-		record
-		and vim.api.nvim_buf_is_valid(record.buf)
-		and (not nav or nav.tick ~= vim.api.nvim_buf_get_changedtick(record.buf) or nav.version ~= record.version)
-	then
-		if not s.preview_result then
-			return nil
-		end
-		local current = require("lazyvcs.compare_worktree").capture(record)
-		if not current then
-			return nil
-		end
-		local result = require("lazyvcs.compare_worktree").result(record, s.preview_result, current)
-		if not result then
-			return nil
-		end
-		local reviewed = nav and nav.reviewed
-		if result.profile_key == s.preview_result.profile_key then
-			s.preview_result = result
-		end
-		M.load(s, result, s.shown_item)
-		s.navigation.reviewed = reviewed == true
 	end
 	return s.navigation
 end
