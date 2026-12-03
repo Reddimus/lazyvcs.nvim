@@ -7548,6 +7548,7 @@ vim.list_extend(cases, require("spec_file_reads")({ helpers = helpers, wait_for 
 vim.list_extend(cases, require("spec_jobs_reentrancy")({ helpers = helpers, wait_for = wait_for }))
 vim.list_extend(cases, require("spec_audit_v0140")({ helpers = helpers, wait_for = wait_for }))
 vim.list_extend(cases, require("spec_audit_v0141")({ helpers = helpers, open_diff = open_diff, wait_for = wait_for }))
+vim.list_extend(cases, require("spec_audit_v0142")({ helpers = helpers, wait_for = wait_for }))
 
 local svn_group_overrides = {
 	test_blame_inline_follows_cursor_without_waiting = true,
