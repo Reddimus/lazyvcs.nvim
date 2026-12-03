@@ -397,8 +397,15 @@ return function(ctx)
 
 	case("name_conflict_keeps_hook_text", function()
 		local _, patch_buf, windows = name_conflict(true)
-		assert(#api.nvim_list_wins() == windows + 1, "window with hook text was closed")
-		assert(api.nvim_buf_is_valid(patch_buf) and read(patch_buf) == "hook text", "hook text was discarded")
+		local kept = #api.nvim_list_wins() == windows + 1
+		local text = api.nvim_buf_is_valid(patch_buf) and read(patch_buf)
+		-- The kept window and buffer belong to the hook; later cases need a clean layout.
+		for _, win in ipairs(vim.fn.win_findbuf(patch_buf)) do
+			pcall(api.nvim_win_close, win, true)
+		end
+		pcall(api.nvim_buf_delete, patch_buf, { force = true })
+		assert(kept, "window with hook text was closed")
+		assert(text == "hook text", "hook text was discarded")
 	end)
 
 	return cases
