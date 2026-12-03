@@ -1083,6 +1083,7 @@ function M.merge_summary(current, summary)
 	if fresh then
 		result.sections = summary.sections
 		result.details_loaded = true
+		result.detail_error = nil
 		result.counts = vim.deepcopy(summary.counts)
 	elseif current.details_loaded then
 		result.sections = current.sections
