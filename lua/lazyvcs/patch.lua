@@ -1164,7 +1164,14 @@ function M.open(opts)
 	end)
 	if not named or rename_failed then
 		if rename_failed then
-			if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf and #api.nvim_list_wins() > 1 then
+			-- Close only a window Patch still owns; a hook may have adopted the buffer.
+			if
+				named
+				and not vim.bo[buf].modified
+				and api.nvim_buf_line_count(buf) == 1
+				and api.nvim_buf_get_lines(buf, 0, 1, false)[1] == ""
+				and #api.nvim_list_wins() > 1
+			then
 				pcall(api.nvim_win_close, win, true)
 			end
 			util.notify(

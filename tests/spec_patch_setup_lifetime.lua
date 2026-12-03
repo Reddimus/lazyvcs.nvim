@@ -356,5 +356,50 @@ return function(ctx)
 		preserved(f)
 	end)
 
+	local function name_conflict(modify)
+		local f = fixture()
+		local reserved = "lazyvcs://patch/" .. require("lazyvcs.util").canonical_path(f.root)
+		local claimed, patch_buf
+		hook("OptionSet", "buftype", function()
+			if claimed then
+				return
+			end
+			patch_buf = api.nvim_get_current_buf()
+			-- Another plugin takes the URI before Patch names its buffer.
+			claimed = api.nvim_create_buf(true, false)
+			api.nvim_buf_set_name(claimed, reserved)
+			vim.fn.bufload(claimed)
+			if modify then
+				-- Runs inside the rename, before Neovim rejects the taken name.
+				api.nvim_create_autocmd("BufFilePre", {
+					group = group,
+					buffer = patch_buf,
+					once = true,
+					callback = function()
+						api.nvim_buf_set_lines(patch_buf, 0, -1, false, { "hook text" })
+					end,
+				})
+			end
+		end)
+		local windows = #api.nvim_list_wins()
+		local task = open({ path = f.root })
+		assert(claimed and task.cancelled, "name conflict did not cancel Patch")
+		assert(table.concat(warnings, " "):find("Patch buffer unavailable", 1, true), "name conflict did not warn")
+		preserved(f)
+		return f, patch_buf, windows
+	end
+
+	case("name_conflict_closes_pristine_window", function()
+		local _, patch_buf, windows = name_conflict(false)
+		assert(#api.nvim_list_wins() == windows, "pristine Patch window stayed open")
+		assert(not api.nvim_buf_is_valid(patch_buf), "pristine Patch buffer survived")
+	end)
+
+	case("name_conflict_keeps_hook_text", function()
+		local _, patch_buf, windows = name_conflict(true)
+		assert(#api.nvim_list_wins() == windows + 1, "window with hook text was closed")
+		assert(api.nvim_buf_is_valid(patch_buf) and read(patch_buf) == "hook text", "hook text was discarded")
+	end)
+
 	return cases
 end

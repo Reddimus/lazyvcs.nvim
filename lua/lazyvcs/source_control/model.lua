@@ -878,7 +878,10 @@ local function build_svn_summary(repo, opts, status_stdout, info_stdout)
 		-- One status read lists every change, so publish the details it already has.
 		detail.detail_incomplete = detail.incomplete == true
 		detail.details_fresh = true
-		return M.merge_summary(previous, detail)
+		-- Keep the marker for the sidebar's merge into its live cache.
+		local summary = M.merge_summary(previous, detail)
+		summary.details_fresh = true
+		return summary
 	end
 	detail.sections = previous.sections or {}
 	detail.details_loaded = previous.details_loaded or false

@@ -102,6 +102,38 @@ return function(ctx)
 			end,
 		},
 		{
+			"test_svn_summary_with_details_replaces_loaded_rows",
+			function()
+				local f = h.make_svn_fixture()
+				local model = require("lazyvcs.source_control.model")
+				local repo = { root = f.root, name = "wc", vcs = "svn", order = 1 }
+				local done, summary, err
+				model.load_repo_summary_async(repo, { include_details = true }, function(args, opts, callback)
+					return require("lazyvcs.util").system_start(
+						args,
+						{ cwd = repo.root, timeout = opts.timeout_ms },
+						callback
+					)
+				end, function(value, load_err)
+					summary, err, done = value, load_err, true
+				end)
+				wait_for(function()
+					return done
+				end, "SVN summary did not finish", 15000)
+				summary = assert(summary, err)
+				assert(summary.details_fresh, "SVN summary dropped its fresh-details marker")
+				-- A detail load that finished first must not hide the summary's rows.
+				local cached = git_status(f.root, { local_changes = 0, staged = 0, conflicts = 0, remote = 0 }, {
+					vcs = "svn",
+					sections = {},
+					details_loaded = true,
+				})
+				local merged = model.merge_summary(cached, summary)
+				eq(merged.counts.local_changes, 1, "summary rows lost to earlier details")
+				eq(merged.details_fresh, nil, "cache kept the fresh-details marker")
+			end,
+		},
+		{
 			"test_core_git_revision_log_treats_dash_revision_as_revision",
 			function()
 				local f = h.make_git_fixture()
@@ -147,6 +179,38 @@ return function(ctx)
 				end, "comparison discovery did not finish", 15000)
 				items = assert(items, err)
 				eq(#items, 0, "group execute bit reported a mode change")
+			end,
+		},
+		{
+			"test_core_compare_git_ignores_execute_bits_without_filemode",
+			function()
+				if vim.fn.has("win32") == 1 then
+					skip("POSIX file modes only")
+				end
+				local f = h.make_git_fixture()
+				h.exec({ "git", "checkout", "--", "sample.txt" }, f.root)
+				h.exec({ "git", "update-index", "--chmod=+x", "sample.txt" }, f.root)
+				h.exec({ "git", "commit", "--quiet", "-m", "executable" }, f.root)
+				h.exec({ "git", "rm", "--cached", "--quiet", "--", "sample.txt" }, f.root)
+				assert(vim.uv.fs_chmod(f.file, tonumber("644", 8)))
+				local function count()
+					local done, items, err
+					require("lazyvcs.backends.compare_git").list(
+						{ root = f.root, vcs = "git", revision = "HEAD" },
+						true,
+						function(value, failure)
+							items, err, done = value, failure, true
+						end
+					)
+					wait_for(function()
+						return done
+					end, "comparison discovery did not finish", 15000)
+					return #assert(items, err)
+				end
+				h.exec({ "git", "config", "core.filemode", "true" }, f.root)
+				eq(count(), 1, "execute bit change was hidden while core.filemode is true")
+				h.exec({ "git", "config", "core.filemode", "false" }, f.root)
+				eq(count(), 0, "execute bit change was reported while core.filemode is false")
 			end,
 		},
 		{

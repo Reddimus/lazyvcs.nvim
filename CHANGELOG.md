@@ -27,8 +27,8 @@ and this project adheres to
 
 - Git commit details from blame treat a revision that starts with `-` as a
   revision, never as a command option.
-- Compare no longer reports a mode change for files with only the group or other
-  execute bit set. Git tracks only the owner bit.
+- Compare checks execute bits the way Git does: only the owner bit counts, and
+  none count when `core.filemode` is false.
 - Returning to a live-diff file before the next file loads keeps its diff.
 - Hunk jumps stop with a warning when a live-diff pane has been replaced.
 - Changing the sidebar folder cancels its background reads, branch lookups, and
