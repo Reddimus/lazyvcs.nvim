@@ -12,7 +12,7 @@ function M.context(repo, callback)
 	local task = common.task(callback)
 	command(task, repo, { "info", "--xml", repo.root .. "@" }, function(raw, err)
 		local info = raw and xml.parse_info(raw)
-		if not info or not info.url then
+		if not info or not info.url or not info.revision then
 			return task:finish(nil, err or "SVN returned no working-copy URL")
 		end
 		task:finish({ branch = info.url, suggestion = info.url .. "@" .. info.revision, candidates = {} })
@@ -167,9 +167,11 @@ function M.list(snapshot, include_untracked, callback)
 	local task = common.task(callback)
 	task:set_deadline(30000, "SVN comparison timed out")
 	local root = local_path(snapshot.root)
+	local used_summary_fallback = false
 	local function summarize(args, done)
 		command(task, snapshot, args, function(raw, err)
 			if not raw and type(err) == "string" and err:find("E145001", 1, true) then
+				used_summary_fallback = true
 				return require("lazyvcs.backends.svn_summary").load(task, snapshot, command, done, local_path)
 			end
 			done(raw, err)
@@ -289,7 +291,12 @@ function M.list(snapshot, include_untracked, callback)
 							deadline
 						)
 					end
-					if item.status == "M" and item.kind == "file" and vim.uv.hrtime() / 1e6 < deadline then
+					if
+						not used_summary_fallback
+						and item.status == "M"
+						and item.kind == "file"
+						and vim.uv.hrtime() / 1e6 < deadline
+					then
 						return require("lazyvcs.backends.svn_summary").file_equal(
 							task,
 							snapshot,

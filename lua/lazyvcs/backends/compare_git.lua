@@ -276,7 +276,7 @@ function M.list(snapshot, include_untracked, callback)
 						end
 						for index, value in ipairs(eligible) do
 							local stat = vim.uv.fs_lstat(snapshot.root .. "/" .. value.item.relpath)
-							local executable = stat and bit.band(stat.mode, 73) ~= 0
+							local executable = stat and bit.band(stat.mode, 64) ~= 0
 							value.item.identical = stat
 								and stat.type == "file"
 								and values[index] == value.base.oid

@@ -22,7 +22,7 @@ end
 local job
 local windows = package.config:sub(1, 1) == "\\"
 if windows then
-	local job_path = arg[0]:gsub("windows_process_child.lua$", "windows_process_job.lua")
+	local job_path = arg[0]:gsub("windows_process_child%.lua$", "windows_process_job.lua")
 	local ok, result = pcall(dofile, job_path)
 	if not ok then
 		io.stderr:write("Could not own background command: " .. tostring(result) .. "\n")

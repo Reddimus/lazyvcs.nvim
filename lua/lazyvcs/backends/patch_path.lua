@@ -91,25 +91,35 @@ function M.check(task, file, expected, guard, done)
 		return
 	end
 	local parent = vim.fs.dirname(file)
-	fs.fs_lstat(file, function(err, entry)
-		if not task:is_active() then
-			return
-		end
-		if not M.identified(entry, true) or expected and not M.same(entry, expected) then
-			return vim.schedule(guard(function()
-				task:finish(nil, err or "Patch file changed; retry or narrow the patch path")
-			end))
-		end
-		M.parent(task, parent, guard, function()
-			done({
-				type = entry.type,
-				dev = entry.dev,
-				ino = entry.ino,
-				identity = entry.identity,
-				directory_reparse = entry.directory_reparse,
-			})
+	fs.fs_lstat(
+		file,
+		util.safe_callback(function(err, entry)
+			local ok, call_err = pcall(function()
+				if not task:is_active() then
+					return
+				end
+				if not M.identified(entry, true) or expected and not M.same(entry, expected) then
+					return vim.schedule(guard(function()
+						task:finish(nil, err or "Patch file changed; retry or narrow the patch path")
+					end))
+				end
+				M.parent(task, parent, guard, function()
+					done({
+						type = entry.type,
+						dev = entry.dev,
+						ino = entry.ino,
+						identity = entry.identity,
+						directory_reparse = entry.directory_reparse,
+					})
+				end)
+			end)
+			if not ok then
+				vim.schedule(guard(function()
+					task:finish(nil, tostring(call_err))
+				end))
+			end
 		end)
-	end)
+	)
 end
 
 return M

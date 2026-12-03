@@ -295,7 +295,7 @@ function M.load(task, repo, callback, switched)
 						return
 					end
 					if not resolved then
-						if tostring(path_err):match("ENOENT") then
+						if tostring(path_err):match("^ENOENT[: ]") then
 							next_source()
 						else
 							callback(nil, path_err)

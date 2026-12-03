@@ -267,10 +267,12 @@ function M.resolve_async(path, on_done, opts)
 		end
 		shared.listeners = {}
 	end
+	local probe_opts = vim.tbl_extend("force", opts, {})
+	probe_opts.root = nil
 	for _, backend in ipairs(backends) do
 		shared.owner:add(backend.probe_async(key, function(info, err)
 			completed(backend, info, err)
-		end, opts))
+		end, probe_opts))
 	end
 	return task
 end
@@ -280,6 +282,7 @@ local function read_async(method, path, on_done, opts, arguments)
 	local task = Task.new(on_done)
 	local function attempt(retry)
 		local resolve_opts = vim.tbl_extend("force", opts, { force_resolve = retry or opts.force_resolve })
+		resolve_opts.root = nil
 		task:add(M.resolve_async(path, function(backend, root, err)
 			if not backend then
 				return task:finish(nil, err, { code = "repository_unavailable" })

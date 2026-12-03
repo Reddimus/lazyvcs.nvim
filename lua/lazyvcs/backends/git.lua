@@ -518,7 +518,7 @@ local function conflict_base_async(path, root, relpath, callback, opts)
 		task:add(
 			process.bytes(
 				{ "git", "ls-files", "--stage", "-z", "--", relpath },
-				{ cwd = root },
+				{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
 				function(records, load_err)
 					if not records then
 						return task:finish(nil, load_err)
@@ -546,19 +546,25 @@ local function conflict_base_async(path, root, relpath, callback, opts)
 							presence = { left = "absent", right = "present" },
 						}))
 					end
-					task:add(process.bytes({ "git", "show", ours }, { cwd = root }, function(bytes, show_err)
-						if bytes == nil then
-							return task:finish(nil, show_err)
-						end
-						finish_index_payload(
-							task,
-							root,
-							relpath,
-							{ base_bytes = bytes, base_identity = identity },
-							opts,
-							ours
+					task:add(
+						process.bytes(
+							{ "git", "show", ours },
+							{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
+							function(bytes, show_err)
+								if bytes == nil then
+									return task:finish(nil, show_err)
+								end
+								finish_index_payload(
+									task,
+									root,
+									relpath,
+									{ base_bytes = bytes, base_identity = identity },
+									opts,
+									ours
+								)
+							end
 						)
-					end))
+					)
 				end
 			)
 		)
@@ -1350,9 +1356,9 @@ function M.blame_lines_async(path, on_done, opts)
 								if not policy then
 									return task:finish(nil, policy_err)
 								end
+								local format = require("lazyvcs.backends.blame_format")
 								local function blame()
 									local blame_args = { "git", "blame", "--encoding=UTF-8", "--porcelain" }
-									local format = require("lazyvcs.backends.blame_format")
 									if
 										opts.line_start
 										and opts.line_end
@@ -1430,8 +1436,11 @@ function M.blame_lines_async(path, on_done, opts)
 											return task:finish(nil, read_err)
 										end
 										local profile = opts.profile or { fileencoding = "utf-8", fileformat = "unix" }
-										local decoded, decode_err =
-											require("lazyvcs.compare_text").decode(bytes, profile, 1024 * 1024)
+										local decoded, decode_err = require("lazyvcs.compare_text").decode(
+											bytes,
+											profile,
+											format.decode_limit()
+										)
 										if not decoded then
 											return task:finish(nil, decode_err)
 										end
@@ -1444,7 +1453,13 @@ function M.blame_lines_async(path, on_done, opts)
 												or opts.contents
 										)
 									else
-										require("lazyvcs.backends.comparison").read_file(task, path, captured)
+										require("lazyvcs.fs").read_file_async(
+											task,
+											path,
+											format.decode_limit(),
+											captured,
+											{ label = "Blame" }
+										)
 									end
 								else
 									blame()
@@ -1567,7 +1582,9 @@ function M.revision_log(path, revision)
 		"--stat",
 		"--format=medium",
 		"--encoding=UTF-8",
+		"--end-of-options",
 		tostring(revision),
+		"--",
 	}, { cwd = root })
 	if not lines then
 		return nil, log_err
@@ -1597,7 +1614,9 @@ function M.revision_log_async(path, revision, on_done, opts)
 			"--stat",
 			"--format=medium",
 			"--encoding=UTF-8",
+			"--end-of-options",
 			tostring(revision),
+			"--",
 		}, {
 			cwd = info.root,
 			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,

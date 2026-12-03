@@ -3,9 +3,11 @@
 local M = {}
 local sequence = 0
 M.lua_flag = require("lazyvcs.compat").lua_flag
-local child = vim.fn
-	.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p")
-	:gsub("windows_process.lua$", "windows_process_child.lua")
+local source = debug.getinfo(1, "S").source:sub(2)
+local child = (vim.uv.fs_realpath(source) or require("lazyvcs.util").absolute_literal_path(source) or source):gsub(
+	"windows_process%.lua$",
+	"windows_process_child.lua"
+)
 
 function M.wrap(args, opts)
 	sequence = sequence + 1

@@ -18,6 +18,9 @@ local function decode(value)
 			return nil
 		end
 		local entity = value:sub(first, last)
+		if entity:find("&", 2, true) then
+			return nil
+		end
 		local decoded = xml.decode(entity)
 		if decoded == entity then
 			return nil

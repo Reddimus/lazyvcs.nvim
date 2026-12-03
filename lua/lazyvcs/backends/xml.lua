@@ -18,7 +18,7 @@ local entities = {
 
 local function codepoint(value, base)
 	local number = tonumber(value, base)
-	if not number or number < 0 or number > 0x10FFFF or (number >= 0xD800 and number <= 0xDFFF) then
+	if not number or number < 1 or number > 0x10FFFF or (number >= 0xD800 and number <= 0xDFFF) then
 		return nil
 	end
 	if vim.fn and vim.fn.nr2char then
@@ -33,20 +33,20 @@ local function codepoint(value, base)
 	return nil
 end
 
+local function decode_entity(entity)
+	local hex = entity:match("^#[xX]([%da-fA-F]+)$")
+	local decimal = entity:match("^#(%d+)$")
+	return entities[entity]
+		or (hex and codepoint(hex, 16))
+		or (decimal and codepoint(decimal, 10))
+		or ("&" .. entity .. ";")
+end
+
 function M.decode(value)
-	if type(value) ~= "string" or value == "" then
+	if type(value) ~= "string" or value == "" or not value:find("&", 1, true) then
 		return value
 	end
-	return (
-		value:gsub("&([^;]+);", function(entity)
-			local hex = entity:match("^#[xX]([%da-fA-F]+)$")
-			local decimal = entity:match("^#(%d+)$")
-			return entities[entity]
-				or (hex and codepoint(hex, 16))
-				or (decimal and codepoint(decimal, 10))
-				or ("&" .. entity .. ";")
-		end)
-	)
+	return (value:gsub("&([^;&]+);", decode_entity))
 end
 
 function M.attributes(tag)
@@ -175,7 +175,7 @@ function M.wcroot_abspath(raw)
 		return nil, invalid
 	end
 	local valid = true
-	local remaining = value:gsub("&([^;]*);", function(entity)
+	local remaining = value:gsub("&([^;&]*);", function(entity)
 		local hex, decimal = entity:match("^#[xX]([%da-fA-F]+)$"), entity:match("^#(%d+)$")
 		if
 			(hex and tonumber(hex, 16) == 0)

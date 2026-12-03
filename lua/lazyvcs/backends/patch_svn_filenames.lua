@@ -22,8 +22,9 @@ function M.headers(repo, task, text, guard, done, truncated)
 	if truncated then
 		-- system_start appends one of these exact transport suffixes. Inspect
 		-- only captured command bytes; the caller still appends the original text.
-		local marker = text:find("\n%.%.%. %[truncated at least [1-9]%d* bytes%]$")
-			or text:find("\n%.%.%. %[truncated [1-9]%d* bytes%]$")
+		local search_from = math.max(1, #text - 64)
+		local marker = text:find("\n%.%.%. %[truncated at least [1-9]%d* bytes%]$", search_from)
+			or text:find("\n%.%.%. %[truncated [1-9]%d* bytes%]$", search_from)
 		if marker then
 			limit = marker - 1
 		end
