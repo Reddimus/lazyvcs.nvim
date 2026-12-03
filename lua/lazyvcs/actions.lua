@@ -1064,7 +1064,7 @@ function M.open(opts)
 	end
 	ensure_global_autocmds()
 
-	local bufnr = opts.bufnr or vim.api.nvim_get_current_buf()
+	local bufnr = opts.bufnr or vim.api.nvim_win_get_buf(invoking_win)
 	local invoking_tab = vim.api.nvim_win_get_tabpage(invoking_win)
 	local owner = state.for_window(invoking_win)
 	if owner and owner.paused then
@@ -1634,7 +1634,25 @@ function M.jump_to_hunk(direction)
 	end
 
 	local pane = hunk_pane(session)
-	if not pane then
+	local action_win = pane and hunk_window(session) or nil
+	if not pane or not action_win then
+		util.notify("Live diff panes changed; hunk navigation is unavailable", vim.log.levels.WARN)
+		return
+	end
+	local function panes_valid()
+		return not session.closing
+			and session.phase == "active"
+			and util.win_is_valid(action_win)
+			and vim.api.nvim_win_get_buf(action_win) == session.editable_bufnr
+			and (
+				pane ~= "base"
+				or (
+					util.win_is_valid(session.base_win)
+					and vim.api.nvim_win_get_buf(session.base_win) == session.base_bufnr
+				)
+			)
+	end
+	if not panes_valid() then
 		util.notify("Live diff panes changed; hunk navigation is unavailable", vim.log.levels.WARN)
 		return
 	end
@@ -1644,17 +1662,19 @@ function M.jump_to_hunk(direction)
 		util.notify("Updating diff hunks; try again shortly", vim.log.levels.INFO)
 		return
 	end
-	local action_win = hunk_window(session)
+	if not panes_valid() then
+		util.notify("Live diff panes changed; hunk navigation is unavailable", vim.log.levels.WARN)
+		return
+	end
 	local hunks = session.hunks or {}
 	if #hunks == 0 then
 		util.notify("No hunks in the current buffer", vim.log.levels.INFO)
 		return
 	end
 
-	local line = vim.api.nvim_win_get_cursor(action_win)[1]
 	local base = pane == "base"
 	if base then
-		line = vim.api.nvim_win_get_cursor(session.base_win)[1]
+		local line = vim.api.nvim_win_get_cursor(session.base_win)[1]
 		local ranges = {}
 		for _, h in ipairs(hunks) do
 			ranges[#ranges + 1] = { current_start = h.base_start, current_count = h.base_count, original = h }
@@ -1667,6 +1687,7 @@ function M.jump_to_hunk(direction)
 		end
 		return
 	end
+	local line = vim.api.nvim_win_get_cursor(action_win)[1]
 	local hunk = diff.find_neighbor_hunk(hunks, line, direction)
 	vim.api.nvim_win_call(action_win, function()
 		vim.cmd("normal! m'")

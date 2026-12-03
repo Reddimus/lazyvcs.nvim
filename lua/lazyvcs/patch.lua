@@ -1150,13 +1150,28 @@ function M.open(opts)
 	end) then
 		return stop()
 	end
-	if
-		not setup(function()
-			expected_name = reserved_name
-			view.buffer_owner.name = expected_name
-			api.nvim_buf_set_name(buf, expected_name)
-		end)
-	then
+	-- A hook can claim the URI after the scan above; renaming then fails with E95.
+	local rename_failed = false
+	local named = setup(function()
+		local previous = expected_name
+		expected_name = reserved_name
+		view.buffer_owner.name = expected_name
+		if not pcall(api.nvim_buf_set_name, buf, reserved_name) then
+			rename_failed = true
+			expected_name = previous
+			view.buffer_owner.name = previous
+		end
+	end)
+	if not named or rename_failed then
+		if rename_failed then
+			if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf and #api.nvim_list_wins() > 1 then
+				pcall(api.nvim_win_close, win, true)
+			end
+			util.notify(
+				"Patch buffer unavailable; retry after the current event, or close/rename that buffer",
+				vim.log.levels.WARN
+			)
+		end
 		return stop()
 	end
 	if not setup(function()

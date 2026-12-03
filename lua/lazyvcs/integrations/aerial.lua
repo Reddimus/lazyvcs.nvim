@@ -129,7 +129,7 @@ function M.refetch_buffer(bufnr)
 		return
 	end
 
-	vim.schedule(function()
+	vim.schedule(require("lazyvcs.util").safe_callback(function()
 		if bufnr and bufnr ~= 0 and vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_is_loaded(bufnr) then
 			local ok, aerial_util = pcall(require, "aerial.util")
 			if ok and type(aerial_util.is_ignored_buf) == "function" and aerial_util.is_ignored_buf(bufnr) then
@@ -139,7 +139,7 @@ function M.refetch_buffer(bufnr)
 				aerial.refetch_symbols(bufnr)
 			end)
 		end
-	end)
+	end))
 end
 
 return M
