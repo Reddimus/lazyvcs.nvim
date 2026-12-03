@@ -195,8 +195,8 @@ function M.load(task, snapshot, command, done, local_path)
 					end
 					if
 						stat_err
-						and not tostring(stat_err):match("ENOENT")
-						and not tostring(stat_err):match("ENOTDIR")
+						and not tostring(stat_err):match("^ENOENT[: ]")
+						and not tostring(stat_err):match("^ENOTDIR[: ]")
 					then
 						return done(nil, stat_err)
 					end

@@ -274,15 +274,30 @@ function M.list(snapshot, include_untracked, callback)
 						if #values ~= #eligible then
 							return task:finish(nil, "Invalid Git hash output")
 						end
+						local posix, mode_differs = vim.fn.has("win32") == 0, false
 						for index, value in ipairs(eligible) do
 							local stat = vim.uv.fs_lstat(snapshot.root .. "/" .. value.item.relpath)
-							local executable = stat and bit.band(stat.mode, 73) ~= 0
-							value.item.identical = stat
-								and stat.type == "file"
-								and values[index] == value.base.oid
-								and (vim.fn.has("win32") == 1 or executable == (value.base.mode == "100755"))
+							-- Git records only the owner execute bit.
+							local executable = stat and bit.band(stat.mode, 64) ~= 0
+							value.same_mode = executable == (value.base.mode == "100755")
+							value.same_bytes = stat and stat.type == "file" and values[index] == value.base.oid
+							if posix and value.same_bytes and not value.same_mode then
+								mode_differs = true
+							end
 						end
-						reconcile()
+						local function settle(filemode)
+							for _, value in ipairs(eligible) do
+								value.item.identical = value.same_bytes and (not filemode or value.same_mode)
+							end
+							reconcile()
+						end
+						if not mode_differs then
+							return settle(posix)
+						end
+						-- With core.filemode=false, Git ignores execute bits.
+						command(task, snapshot, { "config", "--bool", "--get", "core.filemode" }, function(raw)
+							settle(not (raw and util.trim(raw) == "false"))
+						end)
 					end)
 				end)
 			end

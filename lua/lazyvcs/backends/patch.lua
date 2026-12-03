@@ -172,7 +172,9 @@ function M.collect(repo, path, opts, callback)
 	end
 	local function command(args, done, extra, difference, metadata)
 		local limit = metadata and 16 * 1024 * 1024 or opts.remaining() + 4096
-		task:add(process.start(
+		local handle
+		local settled = false
+		handle = process.start(
 			args,
 			vim.tbl_extend("force", {
 				cwd = repo.root,
@@ -181,6 +183,8 @@ function M.collect(repo, path, opts, callback)
 				output_limit_bytes = 2 * limit,
 			}, extra or {}),
 			guard(function(result, err, raw)
+				settled = true
+				task:remove(handle)
 				local value = result or raw
 				if
 					difference
@@ -204,7 +208,10 @@ function M.collect(repo, path, opts, callback)
 				end
 				done(value.stdout or "", value.stdout_truncated)
 			end)
-		))
+		)
+		if not settled then
+			task:add(handle)
+		end
 	end
 	local function append(text, truncated)
 		return opts.append(text, truncated)

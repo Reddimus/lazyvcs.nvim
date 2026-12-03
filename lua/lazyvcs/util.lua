@@ -150,6 +150,7 @@ local function inside_nested_repository(root, relative)
 	return false
 end
 
+local absolute_literal_path
 local git_work_tree_cache = {}
 local function uses_git_work_tree(environment, cwd)
 	local git_dir, work_tree
@@ -169,14 +170,10 @@ local function uses_git_work_tree(environment, cwd)
 	then
 		git_work_tree_cache = { git_dir = git_dir, work_tree = work_tree, base = base }
 		if type(git_dir) == "string" and git_dir ~= "" and type(work_tree) == "string" and work_tree ~= "" then
-			local function absolute(path)
-				if path:match("^/") or path:match("^%a:[/\\]") then
-					return path
-				end
-				return base .. "/" .. path
-			end
-			git_work_tree_cache.canonical = M.canonical_path(absolute(work_tree))
-			git_work_tree_cache.directory = M.normalize_literal_path(absolute(git_dir))
+			local resolved_work_tree = absolute_literal_path(work_tree)
+			local resolved_git_dir = absolute_literal_path(git_dir)
+			git_work_tree_cache.canonical = resolved_work_tree and M.canonical_path(resolved_work_tree) or nil
+			git_work_tree_cache.directory = resolved_git_dir and M.normalize_literal_path(resolved_git_dir) or nil
 		end
 	end
 	local root = git_work_tree_cache.canonical
@@ -1243,7 +1240,7 @@ end
 
 ---@param path string
 ---@return string? absolute, string? err
-local function absolute_literal_path(path)
+absolute_literal_path = function(path)
 	local windows_paths = vim.fn.has("win32") == 1
 	if windows_paths then
 		path = path:gsub("\\", "/")
@@ -1302,7 +1299,8 @@ function M.canonical_entry_path(path, strict)
 	end
 	local normalized = M.normalize_literal_path(absolute)
 	local parent = vim.fs.dirname(absolute)
-	local suffix = { vim.fs.basename(absolute) }
+	local base_name = vim.fs.basename(absolute)
+	local suffix = (parent == absolute or base_name == "") and {} or { base_name }
 	-- A final dot component denotes a directory, not an entry to preserve.
 	-- Resolve it as a whole: Windows collapses .. before following junctions.
 	if suffix[1] == "." or suffix[1] == ".." then
@@ -1313,7 +1311,11 @@ function M.canonical_entry_path(path, strict)
 		if resolved then
 			local stat = vim.uv.fs_stat(resolved)
 			if stat and stat.type == "directory" then
-				local parts = { resolved }
+				local root_part = M.normalize_literal_path(resolved)
+				if #suffix == 0 then
+					return root_part
+				end
+				local parts = { root_part == "/" and "" or root_part:gsub("/$", "") }
 				for i = #suffix, 1, -1 do
 					parts[#parts + 1] = suffix[i]
 				end

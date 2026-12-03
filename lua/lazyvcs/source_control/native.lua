@@ -214,9 +214,15 @@ local function reset_for_path(state, path)
 	end
 	ops.cancel_commit_generations(state)
 	ops.cancel_diff_target(state, "source path changed")
+	for scope, generation in pairs(state.lazyvcs_switch_generations or {}) do
+		state.lazyvcs_switch_generations[scope] = (generation or 0) + 1
+	end
+	pcall(jobs.cancel_owner, state, { reason = "source path changed" })
 	reset_discovery(state)
 	state.lazyvcs_restore_details = {}
 	state.lazyvcs_cancelled_summaries = {}
+	state.lazyvcs_reload_after_summary = {}
+	state.lazyvcs_write_pending = {}
 	state.lazyvcs_refresh_view = nil
 	state.lazyvcs_repo_cache = {}
 	state.lazyvcs_loading_details = {}
@@ -619,6 +625,7 @@ local function resume_details(state)
 				and state.lazyvcs_repo_visibility[root]
 				and state.lazyvcs_expanded[state.path .. "::changes"]
 				and state.lazyvcs_expanded[model.repo_changes_id(root)]
+				and not repo.details_loaded
 			then
 				ready[#ready + 1] = root
 			end
@@ -685,6 +692,9 @@ invalidate_hydration = function(state, repo_root, reason, defer_cancel)
 		end
 		if state.lazyvcs_reload_after_summary then
 			state.lazyvcs_reload_after_summary[root] = nil
+		end
+		if state.lazyvcs_write_pending then
+			state.lazyvcs_write_pending[root] = nil
 		end
 		bump_summary_generation(state, root)
 		-- Detail requests survive summary refreshes, but not repository invalidation.
@@ -793,6 +803,11 @@ local function start_summary_hydration(state, remote_refresh, remote_refresh_roo
 		model.load_repo_summary_async(current_repo, {
 			previous = previous or {},
 			remote_refresh = remote_refresh,
+			include_details = current_repo.vcs == "svn"
+					and state.lazyvcs_restore_details
+					and state.lazyvcs_restore_details[current_repo.root] == true
+				or false,
+			changes_sort = state.lazyvcs_changes_sort or config.get().source_control.changes_sort,
 			status_timeout_ms = bg.status_timeout_ms,
 			remote_timeout_ms = bg.remote_timeout_ms,
 		}, function(args, opts, on_done)
@@ -1690,14 +1705,17 @@ local function setup_lifecycle()
 				if name == "" or name:match("^%a[%a-]*://") then
 					return
 				end
-				local path = util.canonical_entry_path(name) or vim.uv.fs_realpath(name)
-				if not path then
+				local entry_path = util.canonical_entry_path(name)
+				local canonical = util.canonical_path(name)
+				if not entry_path and not canonical then
 					return
 				end
 				local deepest
 				for _, state in pairs(states) do
 					for _, repo in ipairs(state.lazyvcs_repo_specs or {}) do
-						if util.relative_literal_path(repo.root, path) and (not deepest or #repo.root > #deepest) then
+						local matches = (entry_path and util.relative_literal_path(repo.root, entry_path))
+							or (canonical and util.relative_literal_path(repo.root, canonical))
+						if matches and (not deepest or #repo.root > #deepest) then
 							deepest = repo.root
 						end
 					end

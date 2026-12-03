@@ -311,6 +311,9 @@ function M.acquire(s, item, result, callback)
 		return nil
 	end
 	local record = records[buf]
+	if record and (record.unloading or record.deleted) then
+		return nil
+	end
 	if not record then
 		record = { buf = buf, path = path, retained = buf <= before, owners = {}, hidden = vim.bo[buf].bufhidden }
 		records[buf] = record

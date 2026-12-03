@@ -468,6 +468,7 @@ set_panes = rail.guard(function(s, next_display)
 			next_worktree, acquire_error = worktree.acquire(s, item, result, function(kind, record)
 				worktree_event(s, kind, record)
 			end)
+			local acquired_result = next_worktree and acquire_error or nil
 			if not next_worktree and type(acquire_error) == "string" then
 				s.worktree_errors = s.worktree_errors or {}
 				if s.worktree_errors[item.relpath] ~= acquire_error then
@@ -477,7 +478,7 @@ set_panes = rail.guard(function(s, next_display)
 			end
 			acquired_worktree = next_worktree
 			if next_worktree then
-				result = assert(worktree.result(next_worktree, result))
+				result = assert(worktree.result(next_worktree, result, acquired_result))
 			end
 			local pair = buffers.store(s, item, next_worktree and result or result.disk_result or result)
 			left, right = pair.left, next_worktree and next_worktree.buf or pair.right
@@ -2280,16 +2281,20 @@ function M.open(opts)
 		elseif #context.repos == 1 then
 			opts = vim.tbl_extend("force", opts, { path = context.repos[1].root })
 		elseif #context.repos > 1 then
-			return require("lazyvcs.picker").select(context.repos, {
-				prompt = "Repository to compare",
-				format_item = function(repo)
-					return repo.root
-				end,
-			}, function(repo)
-				if repo and valid(origin.origin_win) then
-					open_session(vim.tbl_extend("force", opts, { path = repo.root }), origin)
-				end
-			end)
+			return require("lazyvcs.picker").select(
+				context.repos,
+				{
+					prompt = "Repository to compare",
+					format_item = function(repo)
+						return repo.root
+					end,
+				},
+				protected(function(repo)
+					if repo and valid(origin.origin_win) then
+						open_session(vim.tbl_extend("force", opts, { path = repo.root }), origin)
+					end
+				end)
+			)
 		else
 			return util.notify(
 				"No visible repository to compare. Wait for discovery or select a repository.",

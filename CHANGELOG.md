@@ -8,6 +8,45 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-03
+
+### Added
+
+- Add regression tests in `tests/spec_audit_v0142.lua`.
+
+### Changed
+
+- Fetch, Pull, Sync, and Git commits no longer run a second `git fetch` when
+  they finish.
+- An SVN sidebar refresh fills expanded changes from the same `svn status` read
+  instead of running it twice.
+- Opening an SVN change from the sidebar reads its base file once instead of
+  twice.
+
+### Fixed
+
+- Git commit details from blame treat a revision that starts with `-` as a
+  revision, never as a command option.
+- Compare checks execute bits the way Git does: only the owner bit counts, and
+  none count when `core.filemode` is false.
+- Returning to a live-diff file before the next file loads keeps its diff.
+- Hunk jumps stop with a warning when a live-diff pane has been replaced.
+- Changing the sidebar folder cancels its background reads, branch lookups, and
+  pending commit, discard, and switch prompts for the old folder.
+- Saving a file through a symlinked path refreshes its repository.
+- Repeated hunk commands while the repository is still loading run only once.
+- Reloading a blame split stops the previous refresh first.
+- When another plugin takes the patch buffer's name first, Patch closes its
+  window and shows a warning instead of an error.
+- SVN added and replaced files show an empty base side, and SVN property and Git
+  conflict-base reads now time out.
+- Paths at the filesystem root no longer gain a second `/`.
+- SVN XML output no longer decodes `&#0;` into a NUL character.
+- A path that contains the text `ENOENT` is no longer treated as missing.
+- Command-line path completion lists directories on file systems that do not
+  report entry types.
+- CopilotChat commit messages work with a single-table `curl` call.
+
 ## [0.14.1] - 2026-11-28
 
 ### Added
@@ -1102,7 +1141,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.5...v0.14.0
 [0.13.5]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.4...v0.13.5

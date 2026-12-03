@@ -710,23 +710,6 @@ function M.start(repo, args, opts, guards, on_exit)
 				end)
 			end
 			return check_next()
-		elseif guards.git_rename_source then
-			local path = guards.git_rename_source
-			return spawn(
-				{ "git", "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=all", "--", path },
-				function(result)
-					if
-						result.stdout_truncated
-						or result.stdout:find("?? " .. path .. "\0", 1, true)
-						or result.stdout:find("!! " .. path .. "\0", 1, true)
-					then
-						return reject(
-							"Discard refuses untracked or ignored rename source at " .. path .. "; move it and retry."
-						)
-					end
-					mutate()
-				end
-			)
 		elseif guards.git_conflict then
 			return spawn(
 				{ "git", "--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", guards.git_conflict },

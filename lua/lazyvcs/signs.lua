@@ -1540,11 +1540,25 @@ local function dispatch_command(operation)
 		util.notify("No supported VCS buffer", vim.log.levels.WARN)
 		return false
 	end
+	local command
+	local settled = false
 	local state = supported_buffer(context.bufnr) and ensure_state(context.bufnr, context.path)
 		or buffers[context.bufnr]
+	if state and state.command and type(state.command.kill) == "function" then
+		pcall(state.command.kill, state.command, 15)
+		state.command = nil
+	end
 	local function dispatch(backend, _, err)
+		if state and command ~= nil and state.command ~= command then
+			return
+		end
+		if state and command ~= nil and state.command == command then
+			state.command = nil
+		end
+		settled = true
+		local current = buffers[context.bufnr]
 		if
-			buffers[context.bufnr] ~= state
+			(state and current ~= state or (not state and current ~= nil and current.path ~= context.path))
 			or not vim.api.nvim_buf_is_loaded(context.bufnr)
 			or vim.api.nvim_get_current_win() ~= context.winid
 			or not util.buffer_context_is_unchanged(context)
@@ -1565,8 +1579,8 @@ local function dispatch_command(operation)
 	if backend then
 		return dispatch(backend)
 	end
-	local command = backends.resolve_async(context.path, util.safe_callback(dispatch))
-	if state then
+	command = backends.resolve_async(context.path, util.safe_callback(dispatch))
+	if state and not settled then
 		state.command = command
 	end
 	return true

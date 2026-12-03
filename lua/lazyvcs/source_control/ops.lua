@@ -311,7 +311,7 @@ end
 
 local function finish_repo_job(state, repo, spec, result, err, raw)
 	local current = session_state.get_repo_job(repo.root)
-	if current and current.generation and current.generation ~= spec.generation then
+	if not current or current.generation ~= spec.generation then
 		return
 	end
 	if raw and raw.cancelled then
@@ -748,6 +748,9 @@ local function confirm_git_intent(repo, branch, upstream, label, on_ready, on_do
 			end
 			on_ready(intent)
 		end, function()
+			if current_repo_job(repo.root) ~= owner then
+				return
+			end
 			on_done(nil, "Cancelled", { code = 130, stdout = "", stderr = "Cancelled", cancelled = true })
 		end)
 	end)
@@ -826,6 +829,9 @@ local function start_git_fast_forward(repo, branch, upstream, ask, on_done)
 			},
 			start,
 			function()
+				if current_repo_job(repo.root) ~= owner then
+					return
+				end
 				on_done(nil, "Cancelled", { code = 130, stdout = "", stderr = "Cancelled", cancelled = true })
 			end
 		)
@@ -1430,7 +1436,7 @@ function M.revert_file(state, node)
 		confirm_mutation(state, prompt, function()
 			local git_head_restore = repo.vcs == "git"
 					and action == "discard_staged"
-					and status:sub(1, 1) ~= "A"
+					and not (section == "staged" and status:sub(1, 1) == "A")
 					and relpaths
 				or nil
 			start_simple_repo_job(
@@ -1454,7 +1460,6 @@ function M.revert_file(state, node)
 					git_addition = repo.vcs == "git" and section == "staged" and status:sub(1, 1) == "A" and relpath
 						or nil,
 					git_conflict = repo.vcs == "git" and section == "merge" and relpath or nil,
-					git_rename_source = not git_head_restore and #relpaths > 1 and relpaths[2] or nil,
 					git_head_restore = git_head_restore,
 					tracked_discard = action ~= "delete_untracked" and vim.tbl_map(function(index)
 						return {
@@ -1472,12 +1477,18 @@ function M.revert_file(state, node)
 	if repo.vcs ~= "svn" then
 		return discard(action == "delete_untracked" and paths or nil)
 	end
+	local origin_path = state.path
 	start_command(
 		repo,
 		"svn_discard_info",
 		{ "svn", "info", "--xml", "--depth", "empty", "--", util.svn_wc_target(relpath) },
 		function(result, err, raw)
-			if (raw and raw.cancelled) or state.lazyvcs_tearing_down or not window_exists(state) then
+			if
+				(raw and raw.cancelled)
+				or state.lazyvcs_tearing_down
+				or not window_exists(state)
+				or state.path ~= origin_path
+			then
 				return
 			end
 			if err then
@@ -1520,6 +1531,7 @@ function M.commit_repo(state, node)
 	end
 	local draft_revision = draft_record(state, repo.root).revision
 
+	local origin_path = state.path
 	local preparing = { status = "running", action = "commit", label = "Preparing commit...", owner = state }
 	set_repo_job(state, repo.root, preparing)
 	preparing = session_state.get_repo_job(repo.root)
@@ -1537,7 +1549,7 @@ function M.commit_repo(state, node)
 			return
 		end
 		session_state.clear_repo_job(repo.root)
-		if state.lazyvcs_tearing_down or not window_exists(state) then
+		if state.lazyvcs_tearing_down or not window_exists(state) or state.path ~= origin_path then
 			return
 		end
 		navigate_if_visible(state)
@@ -1557,7 +1569,7 @@ function M.commit_repo(state, node)
 		end
 		local function start_commit(stage_all)
 			confirm_mutation(state, "Commit changes in " .. repo.name .. "?", function()
-				if state.lazyvcs_tearing_down or not window_exists(state) then
+				if state.lazyvcs_tearing_down or not window_exists(state) or state.path ~= origin_path then
 					return
 				end
 				local busy_now, current_job = repo_is_busy(repo.root)
@@ -1569,7 +1581,7 @@ function M.commit_repo(state, node)
 						action = "commit",
 						label = "Committing...",
 						sync_text = "Commit",
-						remote_refresh = true,
+						remote_refresh = repo.vcs == "svn",
 						clear_draft = true,
 						draft_revision = draft_revision,
 						start = function(resolve, reject)
@@ -1592,7 +1604,7 @@ function M.commit_repo(state, node)
 					action = "commit",
 					label = "Committing...",
 					sync_text = "Commit",
-					remote_refresh = true,
+					remote_refresh = repo.vcs == "svn",
 					clear_draft = true,
 					draft_revision = draft_revision,
 					start = function(resolve, reject)
@@ -1983,7 +1995,7 @@ local function execute_repo_action(state, repo, action, node)
 			action = "fetch",
 			label = "Fetching...",
 			sync_text = "Fetch",
-			remote_refresh = true,
+			remote_refresh = false,
 			start = function(resolve, reject)
 				start_command(
 					repo,
@@ -2005,7 +2017,7 @@ local function execute_repo_action(state, repo, action, node)
 			action = "pull",
 			label = "Pulling...",
 			sync_text = "Pull",
-			remote_refresh = true,
+			remote_refresh = false,
 			checktime = true,
 			close_sessions = true,
 			guard_modified_buffers = true,
@@ -2070,7 +2082,7 @@ local function execute_repo_action(state, repo, action, node)
 			action = "sync",
 			label = publishing and "Publishing..." or "Syncing...",
 			sync_text = publishing and "Publish" or "Sync",
-			remote_refresh = true,
+			remote_refresh = false,
 			checktime = true,
 			start = function(resolve, reject)
 				start_git_integrate(repo, true, function(result, err, raw)
@@ -2108,6 +2120,7 @@ function M.switch_repo(state, node)
 	-- One generation per enumeration, established here. Bumping it inside the
 	-- per-command runner below would make each step of the chain supersede the
 	-- previous one and cancel the enumeration's own earlier subprocesses.
+	local origin_path = state.path
 	state.lazyvcs_switch_generations = state.lazyvcs_switch_generations or {}
 	local switch_scope = "switch:" .. tostring(repo.root)
 	local switch_generation = (state.lazyvcs_switch_generations[switch_scope] or 0) + 1
@@ -2123,6 +2136,7 @@ function M.switch_repo(state, node)
 		is_stale = function()
 			return state.lazyvcs_tearing_down == true
 				or not window_exists(state)
+				or state.path ~= origin_path
 				or (
 					state.lazyvcs_switch_generations
 					and state.lazyvcs_switch_generations[switch_scope] ~= switch_generation

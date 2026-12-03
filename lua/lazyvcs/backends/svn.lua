@@ -451,11 +451,20 @@ local function load_payload_async(path, on_done, opts, base_only)
 				task:add(
 					process.start(
 						{ "svn", "proplist", "--xml", "-r", "BASE", "--", target },
-						{ cwd = root },
+						{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
 						function(props, props_err)
 							if not props then
 								if is_added_base_error(props_err) then
-									return task:finish(payload(root, relpath, true, "EMPTY", ""))
+									return task:finish(
+										payload(
+											root,
+											relpath,
+											true,
+											"EMPTY",
+											"",
+											{ left = "absent", right = "present" }
+										)
+									)
 								end
 								return task:finish(nil, props_err)
 							end
@@ -473,7 +482,16 @@ local function load_payload_async(path, on_done, opts, base_only)
 									function(lines, cat_err)
 										if not lines then
 											if is_added_base_error(cat_err) then
-												return task:finish(payload(root, relpath, true, "EMPTY", ""))
+												return task:finish(
+													payload(
+														root,
+														relpath,
+														true,
+														"EMPTY",
+														"",
+														{ left = "absent", right = "present" }
+													)
+												)
 											end
 											return task:finish(nil, cat_err)
 										end
@@ -859,10 +877,20 @@ function M.load_diff_target_async(target, on_done, opts)
 						if not payload then
 							return task:finish(nil, err)
 						end
+						if comparison.left and (comparison.left.source or {}).kind == "svn_object" then
+							if payload.base_label == "EMPTY" and comparison.wc_item == "replaced" then
+								comparison.left.label, comparison.left.source, comparison.left.lines =
+									"EMPTY", { kind = "empty" }, {}
+								comparison.title = "EMPTY ↔ " .. comparison.right.label
+							else
+								comparison.left.lines = nil
+							end
+							comparison.left.bytes = payload.base_bytes
+						end
 						comparison.base_identity = payload.base_identity
 						comparison.presence = payload.presence
 						task:finish(comparison)
-					end, { root = comparison.root }))
+					end, { root = comparison.root, timeout_ms = opts.timeout_ms }))
 				end
 			elseif
 				comparison.kind == "svn_local"
@@ -912,7 +940,10 @@ function M.load_diff_target_async(target, on_done, opts)
 					end
 					complete()
 				end)
-			elseif source.kind == "svn_object" or source.kind == "svn_property_patch" then
+			elseif
+				(source.kind == "svn_object" and not (comparison.editable_side == "right" and side == comparison.left))
+				or source.kind == "svn_property_patch"
+			then
 				pending = pending + 1
 				local command_path = source.path
 				if source.remote then
@@ -935,9 +966,6 @@ function M.load_diff_target_async(target, on_done, opts)
 				else
 					args = { "svn", "cat", "-r", source.revision, literal_target(command_path, source.peg_revision) }
 				end
-				local raw_side = comparison.editable_side == "right"
-					and side == comparison.left
-					and source.kind == "svn_object"
 				local loader = source.kind == "svn_object" and process.bytes or process.lines
 				task:add(loader(args, {
 					cwd = comparison.root,
@@ -969,18 +997,14 @@ function M.load_diff_target_async(target, on_done, opts)
 						failed = true
 						return task:finish(nil, err)
 					end
-					if raw_side then
-						side.bytes, side.lines = lines, nil
-					else
-						if source.kind == "svn_object" then
-							local decoded, decode_err = snapshot_side(side, lines)
-							if not decoded then
-								failed = true
-								return task:finish(nil, decode_err)
-							end
-						else
-							side.lines = lines
+					if source.kind == "svn_object" then
+						local decoded, decode_err = snapshot_side(side, lines)
+						if not decoded then
+							failed = true
+							return task:finish(nil, decode_err)
 						end
+					else
+						side.lines = lines
 					end
 					complete()
 				end))
@@ -1411,12 +1435,8 @@ function M.blame_lines_async(path, on_done, opts)
 										local current = opts.text
 										if not current or current.eol == nil then
 											local bytes = opts.contents or current and util.join_lines(current.lines)
-											if not bytes then
-												local ok, rows = pcall(vim.fn.readfile, path, "b")
-												if not ok then
-													return task:finish(nil, tostring(rows))
-												end
-												bytes = table.concat(rows, "\n")
+											if bytes == nil then
+												return task:finish(nil, "Blame text is unavailable")
 											elseif type(bytes) == "table" then
 												bytes = util.join_lines(bytes)
 											end

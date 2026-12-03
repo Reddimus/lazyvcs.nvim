@@ -26,9 +26,23 @@ function M.expand(task, repo, entries, callback, opts)
 			switched[#switched + 1] = { path = entry.path, recursive = entry.wc_item == "external" }
 		end
 		if entry.wc_item == "unversioned" then
-			pending[#pending + 1] = util.normalize_literal_path(
-				common.relative(entry.path) and (repo.root .. "/" .. entry.path) or entry.path
-			)
+			local relpath = common.relative(entry.path) and entry.path
+				or util.relative_literal_path(repo.root, entry.path, opts.ignorecase)
+			local admin = false
+			if relpath then
+				local normalized_rel = vim.fn.has("win32") == 1 and relpath:gsub("\\", "/") or relpath
+				for component in normalized_rel:gmatch("[^/]+") do
+					if component == ".git" or component == ".svn" then
+						admin = true
+						break
+					end
+				end
+			end
+			if not admin then
+				pending[#pending + 1] = util.normalize_literal_path(
+					common.relative(entry.path) and (repo.root .. "/" .. entry.path) or entry.path
+				)
+			end
 		end
 	end
 	local cursor, scanned = 0, 0
@@ -53,7 +67,7 @@ function M.expand(task, repo, entries, callback, opts)
 					return
 				end
 				if stat_err then
-					if not opts.missing_is_error and tostring(stat_err):match("ENOENT") then
+					if not opts.missing_is_error and tostring(stat_err):match("^ENOENT[: ]") then
 						visit()
 						return
 					end
@@ -88,7 +102,7 @@ function M.expand(task, repo, entries, callback, opts)
 									return
 								end
 								if not handle then
-									if not opts.missing_is_error and tostring(scan_err):match("ENOENT") then
+									if not opts.missing_is_error and tostring(scan_err):match("^ENOENT[: ]") then
 										visit()
 										return
 									end
@@ -125,7 +139,7 @@ function M.expand(task, repo, entries, callback, opts)
 								visit()
 								return
 							end
-							if svn_err and not tostring(svn_err):match("ENOENT") then
+							if svn_err and not tostring(svn_err):match("^ENOENT[: ]") then
 								callback(nil, svn_err)
 								return
 							end
@@ -133,7 +147,7 @@ function M.expand(task, repo, entries, callback, opts)
 								schedule(task, function()
 									if git and (git.type == "file" or git.type == "directory") then
 										visit()
-									elseif git_err and not tostring(git_err):match("ENOENT") then
+									elseif git_err and not tostring(git_err):match("^ENOENT[: ]") then
 										callback(nil, git_err)
 									else
 										scan()

@@ -210,6 +210,16 @@ return function(ctx)
 				return node.extra and node.extra.action == "retry_repo" and node.name:find("Retry <CR>:", 1, true)
 			end)
 			key(s, "<CR>")
+			if svn then
+				-- SVN reads the expanded details with the retried summary's status.
+				ctx.wait_for(function()
+					local repo = s.lazyvcs_repo_cache[f.root]
+					return repo and repo.details_loaded and repo.detail_error == nil
+				end, "error row did not explicitly retry", 15000)
+				assert(calls == 2 and warnings == 2, "retry read SVN status twice")
+				assert(s.lazyvcs_expanded[id], "explicit retry collapsed repository")
+				return
+			end
 			ctx.wait_for(function()
 				return warnings == 3
 			end, "error row did not explicitly retry", 1000)

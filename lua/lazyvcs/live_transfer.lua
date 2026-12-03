@@ -172,26 +172,28 @@ function M.new(lifecycle)
 			end
 			if p then
 				local view, detached = p.view, p.detached
-				s.base_lines, s.base_text, s.base_identity = p.base_lines, p.base_text, p.base_identity
-				s.hunks = s.base_invalid and {} or p.hunks
-				s.presence = p.presence
-				state.clear_pending_transfer(s.editable_win)
-				s.phase = "active"
 				if detached then
+					s.base_lines, s.base_text, s.base_identity = p.base_lines, p.base_text, p.base_identity
+					s.hunks = s.base_invalid and {} or p.hunks
+					s.presence = p.presence
+				end
+				state.clear_pending_transfer(s.editable_win)
+				if detached then
+					s.phase = "active"
 					layout.present(s, s.base_lines or {}, vim.bo[s.editable_bufnr].filetype)
 					restore_view(s, view)
 					layout.rebalance(s)
 					layout.refresh(s)
 					assert(layout.bind_pair(s, s.editable_win), "could not restore diff pair")
 					aerial.refetch_buffer(s.editable_bufnr)
+					if p.refresh_completion then
+						p.refresh_completion()
+					end
+					-- Retained sources can change while their refreshes are suspended.
+					lifecycle.refresh(s)
+					-- Leaving installed close-only controls; restore the hunk maps.
+					require("lazyvcs.window_controls").sync()
 				end
-				if p.refresh_completion then
-					p.refresh_completion()
-				end
-				-- Retained sources can change while their refreshes are suspended.
-				lifecycle.refresh(s)
-				-- Leaving installed close-only controls; restore the hunk maps.
-				require("lazyvcs.window_controls").sync()
 			end
 			return
 		end

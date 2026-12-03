@@ -39,7 +39,11 @@ function M.command(task, repo, args, callback, opts)
 			return util.system_start(argv, vim.tbl_extend("force", scheduled, { text = false }), on_exit)
 		end,
 	}, opts or {})
-	task:add(jobs.command(repo, "comparison", args, opts, function(result, err, raw)
+	local handle
+	local settled = false
+	handle = jobs.command(repo, "comparison", args, opts, function(result, err, raw)
+		settled = true
+		task:remove(handle)
 		if not task:is_active() then
 			return
 		end
@@ -53,7 +57,10 @@ function M.command(task, repo, args, callback, opts)
 			stdout = stdout:gsub("\r\n", "\n")
 		end
 		callback(stdout, err, raw)
-	end))
+	end)
+	if not settled then
+		task:add(handle)
+	end
 end
 
 local function schedule_read(task, callback)

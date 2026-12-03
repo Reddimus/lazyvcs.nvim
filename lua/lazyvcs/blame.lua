@@ -1031,6 +1031,15 @@ function M.blame_split()
 		if blame_views[source_bufnr] ~= view or history_changing(path) then
 			return
 		end
+		if view.timer then
+			stop_timer(view.timer)
+			view.timer = nil
+		end
+		if view.handle then
+			local handle = view.handle
+			view.handle = nil
+			pcall(handle.kill, handle, 15)
+		end
 		local captured = context.capture(source_bufnr, source_win)
 		if not captured or not util.is_real_file_buffer(source_bufnr) or captured.name == "" then
 			return close()

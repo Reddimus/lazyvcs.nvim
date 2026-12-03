@@ -22,7 +22,7 @@ function M.classify_async(path, callback)
 		vim.schedule(util.safe_callback(function()
 			if stat then
 				task:finish(stat.type == "link" and "symlink" or stat.type == "file" and "regular" or stat.type)
-			elseif err and err:match("ENOENT") then
+			elseif err and err:match("^ENOENT[: ]") then
 				task:finish("missing")
 			else
 				task:finish(nil, err or "Unable to classify repository entry")

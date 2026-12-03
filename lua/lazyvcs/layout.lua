@@ -84,7 +84,7 @@ local function set_window_labels(session)
 
 	local left_label = (session.left_label or session.base_label):lower()
 	local right_label = (session.right_label or session.base_label):lower()
-	local left_document = session.base_text or { empty = #session.base_lines == 0 }
+	local left_document = session.base_text or { empty = #(session.base_lines or {}) == 0 }
 	local right_document
 	if session.presence and util.buf_is_valid(session.editable_bufnr) then
 		right_document = { empty = require("lazyvcs.compare_text").is_empty(session.editable_bufnr) }

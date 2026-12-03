@@ -70,7 +70,7 @@ function M.complete(lead)
 			and folded_name:sub(1, #folded_prefix) == folded_prefix
 		then
 			local candidate = (parent == "" and name:sub(1, 1) == "~") and ("./" .. name) or (parent .. name)
-			local stat = (kind == "link" or kind == "unknown") and vim.uv.fs_stat(candidate)
+			local stat = (not kind or kind == "link" or kind == "unknown") and vim.uv.fs_stat(candidate)
 			if (kind == "directory" or (stat and stat.type == "directory")) and not excluded(candidate .. "/") then
 				candidates[#candidates + 1] = M.escape(candidate .. "/")
 			end
