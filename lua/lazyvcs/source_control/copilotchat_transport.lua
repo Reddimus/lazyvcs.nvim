@@ -43,9 +43,11 @@ function M.new_scope()
 				curl[name] = function(url, opts)
 					local scope, files = pending_scope, pending_files
 					pending_scope, pending_files = nil, nil
+					local single_table = type(url) == "table" and opts == nil
+					local call_opts = single_table and url or opts
 					if files then
-						files:adopt(opts)
-						opts = vim.tbl_extend("force", {}, opts or {}, { dump = { "-D", files:header() } })
+						files:adopt(call_opts)
+						call_opts = vim.tbl_extend("force", {}, call_opts or {}, { dump = { "-D", files:header() } })
 					end
 					if scope and scope.terminal then
 						error("cancelled", 0)
@@ -53,10 +55,12 @@ function M.new_scope()
 					if scope and runtime.is_shutting_down() then
 						error("CopilotChat transport is shutting down", 0)
 					end
-					local result = original(url, opts)
+					local result = single_table and original(call_opts) or original(url, call_opts)
 					if scope and type(result) == "table" and type(result.shutdown) == "function" then
 						local owned = require("lazyvcs.source_control.copilotchat_job").adopt(result, scope, files)
-						files.attached = true
+						if files then
+							files.attached = true
+						end
 						if scope.terminal then
 							owned:stop("cancelled")
 						end

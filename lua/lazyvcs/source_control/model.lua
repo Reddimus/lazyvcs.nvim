@@ -14,6 +14,7 @@ local remote_snapshots = require("lazyvcs.source_control.remote_refresh")
 ---@field sync table
 ---@field summary_loaded boolean
 ---@field details_loaded boolean
+---@field details_fresh? boolean Summary carries current details; merge_summary clears it.
 ---@field loading_summary? boolean
 ---@field loading_details? boolean
 ---@field refreshing_summary? boolean
@@ -873,6 +874,12 @@ local function build_svn_summary(repo, opts, status_stdout, info_stdout)
 	opts = opts or {}
 	local previous = opts.previous or {}
 	local detail = build_svn_detail(repo, opts, status_stdout, info_stdout)
+	if opts.include_details then
+		-- One status read lists every change, so publish the details it already has.
+		detail.detail_incomplete = detail.incomplete == true
+		detail.details_fresh = true
+		return M.merge_summary(previous, detail)
+	end
 	detail.sections = previous.sections or {}
 	detail.details_loaded = previous.details_loaded or false
 	detail.loading_details = previous.loading_details or false
@@ -1060,14 +1067,24 @@ function M.merge_summary(current, summary)
 	else
 		result.summary_incomplete = summary.incomplete == true
 	end
-	result.detail_incomplete = current.detail_incomplete == true
+	local fresh = summary.details_fresh == true
+	result.details_fresh = nil
+	if fresh then
+		result.detail_incomplete = summary.detail_incomplete == true
+	else
+		result.detail_incomplete = current.detail_incomplete == true
+	end
 	for _, field in ipairs({ "branch", "upstream", "upstream_gone", "detached", "unborn", "has_remotes", "sync" }) do
 		result[field] = summary[field]
 	end
 	-- The live cache may have replaced or invalidated the summary's private snapshot.
 	result.remote_local = current.remote_local
 	result.remote_unknown = current.remote_unknown
-	if current.details_loaded then
+	if fresh then
+		result.sections = summary.sections
+		result.details_loaded = true
+		result.counts = vim.deepcopy(summary.counts)
+	elseif current.details_loaded then
 		result.sections = current.sections
 		result.details_loaded = true
 		result.counts = vim.tbl_extend("force", summary.counts, {
@@ -1375,7 +1392,12 @@ function M.load_repo_summary_async(repo, opts, run_command, on_done)
 			run_command(
 				{ "git", "fetch", "--all", "--prune", "--quiet" },
 				{ kind = "remote", timeout_ms = opts.remote_timeout_ms },
-				function(_, fetch_err)
+				function(_, fetch_err, fetch_raw)
+					if
+						(fetch_raw and fetch_raw.cancelled) or (fetch_err and tostring(fetch_err):match("^[Cc]ancel"))
+					then
+						return on_done(nil, fetch_err)
+					end
 					run_status(function(status)
 						on_done(build_git_summary(repo, opts, status.stdout, fetch_err))
 					end)
