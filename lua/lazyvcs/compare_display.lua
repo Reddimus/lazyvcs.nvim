@@ -13,15 +13,12 @@ local panes = require("lazyvcs.compare_panes")
 local M = {}
 local worktree_event
 local write, display = view.write, view.display
-local protected, schedule, close = panes.protected, panes.schedule, panes.close
-local valid, alive, cancel, capture, restore, bind =
-	panes.valid, panes.alive, panes.cancel, panes.capture, panes.restore, panes.bind
-local sidebar_shown, is_shown, selected = panes.sidebar_shown, panes.is_shown, panes.selected
-local preview_options, sidebar_options, set_label, resize =
-	panes.preview_options, panes.sidebar_options, panes.set_label, panes.resize
-local message, labels, release_pane_buffer, owns_shown, show_slot =
-	panes.message, panes.labels, panes.release_pane_buffer, panes.owns_shown, panes.show_slot
-local panes_usable, invalidate_panes, pane_request = panes.panes_usable, panes.invalidate_panes, panes.pane_request
+local schedule, close, valid, alive, panes_usable =
+	panes.schedule, panes.close, panes.valid, panes.alive, panes.panes_usable
+local capture, restore, bind, is_shown, selected =
+	panes.capture, panes.restore, panes.bind, panes.is_shown, panes.selected
+local preview_options, set_label, resize, message, labels, show_slot =
+	panes.preview_options, panes.set_label, panes.resize, panes.message, panes.labels, panes.show_slot
 
 local set_panes
 set_panes = rail.guard(function(s, next_display)
@@ -71,6 +68,13 @@ set_panes = rail.guard(function(s, next_display)
 	local function check()
 		assert(panes_usable(s, next_display.pane_epoch), "Comparison panes changed during installation")
 	end
+	-- Show `buf` in a pane. An autocommand must not have shown another buffer.
+	local function install(win, buf, redirected)
+		panes.release_pane_buffer(s, win, buf)
+		show_slot(s, win, buf)
+		check()
+		assert(vim.api.nvim_win_get_buf(win) == buf, redirected or "Comparison installation was redirected")
+	end
 	s.transitioning, s.swapping = true, (s.swapping or 0) + 1
 	local ok, err = pcall(function()
 		check()
@@ -81,7 +85,7 @@ set_panes = rail.guard(function(s, next_display)
 			check()
 			assert(vim.api.nvim_win_get_buf(win) == buf, "Comparison restoration was redirected")
 			if win == s.sidewin then
-				sidebar_options(s)
+				panes.sidebar_options(s)
 				view.labels(s)
 			else
 				preview_options(s, win)
@@ -113,7 +117,7 @@ set_panes = rail.guard(function(s, next_display)
 				rail.release(s)
 			end
 			highlighting.release(win)
-			if owns_shown(s, win) then
+			if panes.owns_shown(s, win) then
 				util.diff_off(win)
 			end
 		end
@@ -146,12 +150,8 @@ set_panes = rail.guard(function(s, next_display)
 				vim.bo[left].vartabstop = vim.bo[right].vartabstop
 			end
 		end
-		for _, slot in ipairs({ { s.leftwin, left }, { s.rightwin, right } }) do
-			release_pane_buffer(s, slot[1], slot[2])
-			show_slot(s, slot[1], slot[2])
-			check()
-			assert(vim.api.nvim_win_get_buf(slot[1]) == slot[2], "Comparison installation was redirected")
-		end
+		install(s.leftwin, left)
+		install(s.rightwin, right)
 		check()
 		if left == s.message_left then
 			write(left, d.left or {})
@@ -168,7 +168,7 @@ set_panes = rail.guard(function(s, next_display)
 				local pair = buffers.store(s, item, result)
 				if left ~= pair.left then
 					left = pair.left
-					release_pane_buffer(s, s.leftwin, left)
+					panes.release_pane_buffer(s, s.leftwin, left)
 					show_slot(s, s.leftwin, left)
 					check()
 				end
@@ -189,10 +189,7 @@ set_panes = rail.guard(function(s, next_display)
 				left, right = fallback_pair.left, fallback_pair.right
 				for _, slot in ipairs({ { s.leftwin, left }, { s.rightwin, right } }) do
 					if vim.api.nvim_win_get_buf(slot[1]) ~= slot[2] then
-						release_pane_buffer(s, slot[1], slot[2])
-						show_slot(s, slot[1], slot[2])
-						check()
-						assert(vim.api.nvim_win_get_buf(slot[1]) == slot[2], "Comparison installation was redirected")
+						install(slot[1], slot[2])
 					end
 				end
 				if acquired_worktree == next_worktree then
@@ -285,12 +282,8 @@ set_panes = rail.guard(function(s, next_display)
 	if not ok then
 		local rolled_back = pcall(function()
 			check()
-			for _, slot in ipairs({ { s.leftwin, before.left }, { s.rightwin, before.right } }) do
-				release_pane_buffer(s, slot[1], slot[2])
-				show_slot(s, slot[1], slot[2])
-				check()
-				assert(vim.api.nvim_win_get_buf(slot[1]) == slot[2], "Comparison rollback was redirected")
-			end
+			install(s.leftwin, before.left, "Comparison rollback was redirected")
+			install(s.rightwin, before.right, "Comparison rollback was redirected")
 			local previous_pair = before.item and s.buffer_cache.pairs[before.item.relpath]
 			if
 				before.result
@@ -320,7 +313,7 @@ set_panes = rail.guard(function(s, next_display)
 			restore(s.rightwin, before.views[2])
 		end)
 		if not rolled_back then
-			invalidate_panes(s)
+			panes.invalidate_panes(s)
 			s.preview_result, s.mode, s.presence = nil, "message", nil
 			schedule(function()
 				local closed, close_err = pcall(close, s)
@@ -375,24 +368,25 @@ set_panes = rail.guard(function(s, next_display)
 	return "installed"
 end)
 
+-- Show text instead of a preview: labels and lines for each pane.
+local function show_message(s, value)
+	value.mode = "message"
+	return set_panes(s, panes.pane_request(s, value))
+end
 local function failure(s, err)
 	navigation.cancel(s)
 	s.navigation = nil
 	message(s, "Comparison unavailable")
-	set_panes(
-		s,
-		pane_request(s, {
-			mode = "message",
-			left_label = "Comparison unavailable",
-			right_label = "Recovery",
-			left = util.split_text_lines(tostring(err)),
-			right = s.context and {
-				":LazyVCS compare base: choose another base",
-				":LazyVCS compare refresh: retry",
-				":LazyVCS compare close: close",
-			} or { ":LazyVCS compare refresh: retry", ":LazyVCS compare close: close" },
-		})
-	)
+	show_message(s, {
+		left_label = "Comparison unavailable",
+		right_label = "Recovery",
+		left = util.split_text_lines(tostring(err)),
+		right = s.context and {
+			":LazyVCS compare base: choose another base",
+			":LazyVCS compare refresh: retry",
+			":LazyVCS compare close: close",
+		} or { ":LazyVCS compare refresh: retry", ":LazyVCS compare close: close" },
+	})
 end
 local function file_stamp(path)
 	local stat = vim.uv.fs_lstat(path)
@@ -414,7 +408,7 @@ local function result_display(s, result, item, mode)
 		d.left_label = result.left_label .. " | " .. (item.old_path or item.relpath)
 		d.right_label = result.right_label .. " | " .. item.relpath
 	end
-	return pane_request(s, d)
+	return panes.pane_request(s, d)
 end
 local preview
 local function show_result(s, mode)
@@ -432,7 +426,7 @@ preview = function(s, item, mode, saved_views, intent, saved_reviewed)
 	end
 	navigation.remember(s)
 	s.preview_generation = (s.preview_generation or 0) + 1
-	cancel(s, "preview_job")
+	panes.cancel(s, "preview_job")
 	navigation.cancel(s)
 	s.navigation, s.preview_mode = nil, mode or "text"
 	local generation, epoch = s.preview_generation, s.pane_epoch or 0
@@ -441,17 +435,12 @@ preview = function(s, item, mode, saved_views, intent, saved_reviewed)
 	end
 	local path = s.root .. "/" .. item.relpath
 	local stamp = file_stamp(path)
-	set_panes(
-		s,
-		pane_request(s, {
-			mode = "message",
-			item = item,
-			left_label = "Loading: " .. item.relpath,
-			right_label = "SAVED WORKTREE",
-			left = { "Loading " .. display(item.relpath) .. "..." },
-			right = {},
-		})
-	)
+	show_message(s, {
+		item = item,
+		left_label = "Loading: " .. item.relpath,
+		right_label = "SAVED WORKTREE",
+		left = { "Loading " .. display(item.relpath) .. "..." },
+	})
 	s.navigation_intent = intent
 	s.preview_job = s.provider.preview(s.snapshot, item, function(result, err)
 		if not panes_usable(s, epoch) or generation ~= s.preview_generation then
@@ -463,17 +452,12 @@ preview = function(s, item, mode, saved_views, intent, saved_reviewed)
 		end
 		if not result then
 			navigation.cancel(s)
-			set_panes(
-				s,
-				pane_request(s, {
-					mode = "message",
-					item = item,
-					left_label = "Preview unavailable: " .. item.relpath,
-					right_label = "SAVED WORKTREE",
-					left = vim.list_extend({ "Preview unavailable" }, util.split_text_lines(tostring(err))),
-					right = {},
-				})
-			)
+			show_message(s, {
+				item = item,
+				left_label = "Preview unavailable: " .. item.relpath,
+				right_label = "SAVED WORKTREE",
+				left = vim.list_extend({ "Preview unavailable" }, util.split_text_lines(tostring(err))),
+			})
 			return
 		end
 		if s.preview_mode == "text" and result.loaded and not result.loaded.text then
@@ -589,7 +573,7 @@ local function refresh_worktree_list(s, record)
 	if not s.snapshot then
 		return
 	end
-	cancel(s, "worktree_list_job")
+	panes.cancel(s, "worktree_list_job")
 	local snapshot, generation, epoch = s.snapshot, s.generation, s.pane_epoch or 0
 	s.worktree_list_generation = (s.worktree_list_generation or 0) + 1
 	local request = s.worktree_list_generation
@@ -615,7 +599,7 @@ local function refresh_worktree_list(s, record)
 		buffers.reconcile(s, snapshot, items)
 		navigation.reconcile(s, snapshot, items)
 		summarize_items(s, items)
-		if chosen and s.row_by_path[chosen.relpath] and sidebar_shown(s) then
+		if chosen and s.row_by_path[chosen.relpath] and panes.sidebar_shown(s) then
 			vim.api.nvim_win_set_cursor(s.sidewin, { s.row_by_path[chosen.relpath], 0 })
 		end
 		view.marker(s)
@@ -695,7 +679,7 @@ worktree_event = function(s, kind, record)
 		end
 		s.worktree_update_pending = true
 		vim.defer_fn(
-			protected(function()
+			panes.protected(function()
 				s.worktree_update_pending = false
 				local latest = s.worktree_update_record
 				s.worktree_update_record = nil
@@ -725,7 +709,7 @@ local function open_item_preview(s, item, intent)
 end
 
 local function request_preview(s, kind)
-	local item = vim.api.nvim_get_current_win() == s.sidewin and selected(s) or s.shown_item
+	local item = panes.target(s)
 	navigation.cancel(s)
 	if not item then
 		return
@@ -738,7 +722,96 @@ local function request_preview(s, kind)
 	return open_item_preview(s, item, intent)
 end
 
-M.set_panes, M.failure, M.file_stamp, M.result_display = set_panes, failure, file_stamp, result_display
+-- Show a snapshot buffer's file, at `position`, as a picker or jump selected it.
+local function select_snapshot(s, resource, position)
+	local index = s.rows_cache and s.rows_cache.by_path[resource.pair.path]
+	if not index then
+		return
+	end
+	local item = s.items[index]
+	if panes.sidebar_shown(s) then
+		vim.api.nvim_win_set_cursor(s.sidewin, { s.row_by_path[item.relpath], 0 })
+	end
+	local intent = navigation.intent(s, item, "native")
+	intent.position, intent.side = position, resource.side
+	preview(s, item, "text", nil, intent)
+end
+-- Rereading a cached snapshot buffer (:edit) loads its file again. The shown
+-- display follows only while that file is still the one under review.
+local function reload(s, resource)
+	local pair = resource.pair
+	local index = s.rows_cache and s.rows_cache.by_path[pair.path]
+	if not index then
+		return
+	end
+	if not s.snapshot or not s.items[index] then
+		return util.notify("Comparison is refreshing; the snapshot is unchanged", vim.log.levels.INFO)
+	end
+	if pair.reload_job then
+		pair.reload_job:cancel()
+	end
+	local generation, item, version = s.generation, s.items[index], pair.version
+	local preview_generation = s.preview_generation
+	local epoch = s.pane_epoch or 0
+	local path = s.root .. "/" .. item.relpath
+	local stamp = file_stamp(path)
+	pair.reload_generation = (pair.reload_generation or 0) + 1
+	local reload_generation = pair.reload_generation
+	pair.reload_job = s.provider.preview(s.snapshot, item, function(result, err)
+		if pair.reload_generation ~= reload_generation then
+			return
+		end
+		pair.reload_job = nil
+		if not panes_usable(s, epoch) or s.generation ~= generation or s.buffer_cache.pairs[pair.path] ~= pair then
+			return
+		end
+		local ok, update_err = pcall(function()
+			if pair.version ~= version then
+				buffers.trim(s)
+				return
+			end
+			if result and stamp ~= file_stamp(path) then
+				result, err = nil, "File changed during reload; use :LazyVCS compare refresh"
+			end
+			if result then
+				if
+					not (
+						s.preview_result
+						and s.shown_item
+						and s.shown_item.relpath == item.relpath
+						and s.mode == "text"
+					)
+				then
+					buffers.store(s, item, result)
+				end
+				if
+					preview_generation == s.preview_generation
+					and s.display
+					and s.display.preview_generation == preview_generation
+					and s.preview_result
+					and s.shown_item
+					and s.shown_item.relpath == item.relpath
+				then
+					local reviewed = s.navigation and s.navigation.reviewed
+					local d = result_display(s, result, item, s.mode)
+					d.stamp, d.load_navigation = stamp, true
+					d.saved_views = { capture(s.leftwin), capture(s.rightwin) }
+					d.saved_reviewed = reviewed
+					set_panes(s, d)
+				end
+			else
+				util.notify(err, vim.log.levels.WARN)
+			end
+			buffers.trim(s)
+		end)
+		if not ok then
+			util.notify(tostring(update_err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
+		end
+	end, { mode = "text", editable = s.editable })
+end
+
+M.set_panes, M.show_message, M.failure = set_panes, show_message, failure
 M.show_result, M.preview, M.update_worktree, M.summarize_items = show_result, preview, update_worktree, summarize_items
 M.worktree_event, M.open_item_preview, M.request_preview = worktree_event, open_item_preview, request_preview
+M.select_snapshot, M.reload = select_snapshot, reload
 return M

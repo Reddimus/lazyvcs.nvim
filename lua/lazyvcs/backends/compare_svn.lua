@@ -2,9 +2,7 @@ local common = require("lazyvcs.backends.comparison")
 local xml = require("lazyvcs.backends.xml")
 local M = {}
 
-local function command(task, repo, args, callback, opts)
-	common.command(task, repo, vim.list_extend({ "svn", "--non-interactive" }, args), callback, opts)
-end
+local command = common.runner({ "svn", "--non-interactive" })
 
 local schedule = common.schedule_read
 
@@ -418,12 +416,7 @@ function M.preview(snapshot, item, callback, opts)
 	local task = common.task(callback)
 	local path = snapshot.root .. "/" .. item.relpath
 	local url = require("lazyvcs.backends.svn_url").append_path(snapshot.url, item.relpath)
-	local result = {
-		presence = require("lazyvcs.diff_labels").snapshot(item),
-		left_label = snapshot.url .. " @ r" .. snapshot.revision,
-		right_label = "SAVED WORKTREE",
-		loaded = { text = not (opts and opts.mode == "metadata"), metadata = true },
-	}
+	local result = common.preview_result(item, snapshot.url .. " @ r" .. snapshot.revision, opts)
 	if item.status == "D" or item.status == "!" then
 		result.presence.right = "unknown"
 	end
@@ -528,25 +521,8 @@ function M.preview(snapshot, item, callback, opts)
 		right()
 	else
 		local function read_base()
-			command(
-				task,
-				snapshot,
-				{ "cat", "-r", snapshot.revision, url .. "@" .. snapshot.revision },
-				function(raw, err, output)
-					if output and output.stdout_truncated then
-						return task:finish(nil, "Base preview: File exceeds the 1 MiB preview limit")
-					end
-					if not raw then
-						return task:finish(nil, err)
-					end
-					local decoded, line_err = common.decode_side(result, "left", raw, left_options)
-					if not decoded then
-						return task:finish(nil, line_err)
-					end
-					right()
-				end,
-				{ output_limit_bytes = 2 * common.max_file_bytes }
-			)
+			local args = { "cat", "-r", snapshot.revision, url .. "@" .. snapshot.revision }
+			common.read_base(task, command, snapshot, args, result, left_options, right)
 		end
 		if opts and opts.editable then
 			command(

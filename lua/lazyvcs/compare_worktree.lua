@@ -52,6 +52,15 @@ local function adopt(record)
 	end
 end
 
+-- Tell each session that shows the record what happened to it.
+local function emit(record, kind)
+	for owner, callback in pairs(record.owners) do
+		if not owner.closed and owner.worktree == record then
+			callback(kind, record)
+		end
+	end
+end
+
 local function changed(record)
 	if not valid(record) or record.loading or record.deleted or not vim.api.nvim_buf_is_loaded(record.buf) then
 		return
@@ -72,11 +81,7 @@ local function changed(record)
 	end
 	record.signature = signature
 	record.version = (record.version or 0) + 1
-	for owner, callback in pairs(record.owners) do
-		if not owner.closed and owner.worktree == record then
-			callback("changed", record)
-		end
-	end
+	emit(record, "changed")
 end
 
 -- Take the change baseline once an in-place reread has finished.
@@ -151,14 +156,10 @@ local function settle(record)
 			record.retained = record.retained or loaded
 			records[record.buf] = nil
 		end
-		for owner, callback in pairs(record.owners) do
-			if not owner.closed and owner.worktree == record then
-				if record.deleted then
-					callback("deleted", record)
-				elseif reloaded then
-					callback("reloaded", record)
-				end
-			end
+		if record.deleted then
+			emit(record, "deleted")
+		elseif reloaded then
+			emit(record, "reloaded")
 		end
 	end))
 end
@@ -215,11 +216,7 @@ local function setup()
 					vim.bo[record.buf].buflisted = true
 				end
 				adopt(record)
-				for owner, callback in pairs(record.owners) do
-					if not owner.closed and owner.worktree == record then
-						callback("saved", record)
-					end
-				end
+				emit(record, "saved")
 			end
 		end),
 	})
@@ -270,11 +267,7 @@ local function setup()
 				if args.event == "BufUnload" or args.event == "BufWipeout" then
 					record.unloading, record.deleted = true, true
 					record.version = (record.version or 0) + 1
-					for owner, callback in pairs(record.owners) do
-						if not owner.closed and owner.worktree == record then
-							callback("unloading", record)
-						end
-					end
+					emit(record, "unloading")
 				elseif args.event == "BufFilePost" then
 					record.retained = true
 				end

@@ -73,17 +73,24 @@ function M.reconcile(s, snapshot, items)
 	end
 end
 
+-- Return to a remembered hunk and cursor lines when the hunk still exists.
+local function restore_index(s, index, positions)
+	if index and index <= #s.navigation.saved then
+		s.navigation.index = index
+		if positions then
+			s.navigation.positions = { [s.leftwin] = positions[1], [s.rightwin] = positions[2] }
+		end
+	end
+end
+
 function M.restore(s, saved, stamp)
 	s.navigation.reviewed = saved.reviewed == true
 	if saved.stamp == stamp and saved.index then
 		if s.navigation.pending then
 			s.navigation.saved_index = saved.index
 			s.navigation.saved_positions = saved.positions
-		elseif saved.index <= #s.navigation.saved then
-			s.navigation.index = saved.index
-			if saved.positions then
-				s.navigation.positions = { [s.leftwin] = saved.positions[1], [s.rightwin] = saved.positions[2] }
-			end
+		else
+			restore_index(s, saved.index, saved.positions)
 		end
 	end
 end
@@ -148,15 +155,7 @@ function M.load(s, result, item, computed)
 				end
 				M.load(s, result, item, diff.text_hunks(raw, result.left_document, result.right_document))
 				s.navigation.reviewed = pending.reviewed
-				if pending.saved_index and pending.saved_index <= #s.navigation.saved then
-					s.navigation.index = pending.saved_index
-					if pending.saved_positions then
-						s.navigation.positions = {
-							[s.leftwin] = pending.saved_positions[1],
-							[s.rightwin] = pending.saved_positions[2],
-						}
-					end
-				end
+				restore_index(s, pending.saved_index, pending.saved_positions)
 				if M.complete(s, s.navigation_intent) and type(s.resize) == "function" then
 					s.resize()
 				end
