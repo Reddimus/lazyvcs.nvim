@@ -117,10 +117,7 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	local task = Task.new(on_done)
 	if not comparison then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, resolve_err)
-		end))
-		return task
+		return task:finish_later(nil, resolve_err)
 	end
 
 	if comparison.kind == "git_staged" and not comparison._staged_entries then

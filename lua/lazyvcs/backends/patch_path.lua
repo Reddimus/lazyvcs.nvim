@@ -1,5 +1,4 @@
 -- Metadata checks shared by native Git additions and SVN's descriptor reader.
-local uv = vim.uv
 local util = require("lazyvcs.util")
 local fs = require("lazyvcs.file_io")
 local M = {}
@@ -17,7 +16,7 @@ function M.parent(task, parent, guard, done)
 	if not task:is_active() then
 		return
 	end
-	uv.fs_realpath(parent, function(err, physical)
+	vim.uv.fs_realpath(parent, function(err, physical)
 		vim.schedule(guard(function()
 			if not physical then
 				return task:finish(nil, err)

@@ -2,7 +2,6 @@ local Task = require("lazyvcs.backends.task")
 local process = require("lazyvcs.backends.process")
 local format = require("lazyvcs.backends.blame_format")
 local comparison = require("lazyvcs.backends.comparison")
-local util = require("lazyvcs.util")
 local M = {}
 local legacy_git = {}
 
@@ -54,9 +53,7 @@ function M.load(target, contents, callback, capture)
 				)
 			end
 			if not document then
-				vim.schedule(util.safe_callback(function()
-					task:finish(nil, lines_err)
-				end))
+				task:finish_later(nil, lines_err)
 				return
 			end
 			-- Keep decoded rows for line-model and clean-filter validation.

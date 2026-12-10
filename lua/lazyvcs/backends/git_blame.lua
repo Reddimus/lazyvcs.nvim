@@ -27,14 +27,9 @@ local function short_revision(revision)
 end
 
 function M.blame_lines(path)
-	local root, err = git().root(path)
+	local root, relpath = process.locate(git().root, path, "Not a Git working tree")
 	if not root then
-		return nil, err or "Not a Git working tree"
-	end
-
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
+		return nil, relpath
 	end
 	if not is_tracked(root, relpath) then
 		return nil, "File is not tracked by Git"

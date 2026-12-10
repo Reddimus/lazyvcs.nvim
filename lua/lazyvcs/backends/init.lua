@@ -202,16 +202,10 @@ function M.resolve_async(path, on_done, opts)
 	local hit = probe_cache[key]
 	if hit ~= nil and not opts.revalidate then
 		if hit.backend then
-			vim.schedule(util.safe_callback(function()
-				task:finish(hit.backend, hit.root, nil)
-			end))
-			return task
+			return task:finish_later(hit.backend, hit.root, nil)
 		end
 		if vim.uv.now() - hit.at < NEGATIVE_TTL_MS then
-			vim.schedule(util.safe_callback(function()
-				task:finish(nil, nil, hit.err)
-			end))
-			return task
+			return task:finish_later(nil, nil, hit.err)
 		end
 		cache_evict(key)
 	end
@@ -390,10 +384,7 @@ end
 function M.validate_editable_base_async(path, base_identity, callback, opts)
 	local task = Task.new(callback)
 	if not base_identity then
-		vim.schedule(util.safe_callback(function()
-			task:finish(true)
-		end))
-		return task
+		return task:finish_later(true)
 	end
 	task:add(M.resolve_async(path, function(backend, root, err)
 		if not backend then
@@ -507,9 +498,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			load(backend)
 		end, opts))
 	else
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, "Diff target requires vcs or path")
-		end))
+		task:finish_later(nil, "Diff target requires vcs or path")
 	end
 	return task
 end

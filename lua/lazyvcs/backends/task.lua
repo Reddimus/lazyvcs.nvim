@@ -137,6 +137,15 @@ function M.new(on_done, opts)
 		return true
 	end
 
+	-- Finish on a later tick, so callers always receive their callback asynchronously.
+	function task:finish_later(...)
+		local count, values = select("#", ...), { ... }
+		vim.schedule(util.safe_callback(function()
+			self:finish(unpack(values, 1, count))
+		end))
+		return self
+	end
+
 	function task:kill(signal)
 		if self.done or self.cancelled then
 			return false

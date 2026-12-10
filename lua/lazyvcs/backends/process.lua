@@ -1,6 +1,7 @@
 local util = require("lazyvcs.util")
 local jobs = require("lazyvcs.source_control.jobs")
 local Task = require("lazyvcs.backends.task")
+local executable = require("lazyvcs.backends.executable")
 local M = {}
 
 function M.root_output(stdout)
@@ -44,6 +45,43 @@ function M.root(args, opts, callback)
 			task:finish(root)
 		end))
 	end)
+	return task
+end
+
+---Root and repository-relative path for `path`, or nil and an error.
+---@param get_root fun(path: string): string?, string?
+---@param absent string? error when `get_root` fails without one
+function M.locate(get_root, path, absent)
+	local root, err = get_root(path)
+	if not root then
+		return nil, err or absent
+	end
+	local relpath, path_err = util.relpath(root, path)
+	if not relpath then
+		return nil, path_err
+	end
+	return root, relpath
+end
+
+---Asynchronous `M.locate` through `backend.probe_async`. On success it calls
+---`fn(task, root, relpath, timeout_ms)`; a failure finishes the task with
+---`failed` (nil unless given) and the error.
+function M.locate_async(backend, path, on_done, opts, absent, fn, failed)
+	opts = opts or {}
+	local task = Task.new(on_done)
+	task:add(backend.probe_async(path, function(info, err, extra)
+		if not task:is_active() then
+			return
+		end
+		if not info then
+			return task:finish(failed, err or absent, extra)
+		end
+		local relpath, path_err = util.relpath(info.root, path)
+		if not relpath then
+			return task:finish(failed, path_err)
+		end
+		fn(task, info.root, relpath, opts.timeout_ms or executable.TIMEOUT_MS)
+	end, opts))
 	return task
 end
 

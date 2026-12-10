@@ -125,10 +125,7 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	local task = Task.new(on_done)
 	if not comparison then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, resolve_err)
-		end))
-		return task
+		return task:finish_later(nil, resolve_err)
 	end
 
 	local needs_remote_url = comparison.section == "remote"
