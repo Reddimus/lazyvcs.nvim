@@ -37,10 +37,24 @@ return {
 }
 ```
 
-Restart Neovim and run `:checkhealth lazyvcs`. See `:help lazyvcs-configuration`
-for options and optional integrations.
+Keep the events: they attach signs when files open and reload Compare buffers.
+With native packages, call `require("lazyvcs").setup()` from your config.
+Restart Neovim and run `:checkhealth lazyvcs`.
 
-## Workflow overview
+## Start here
+
+Start Neovim in your project's working directory and open a file:
+
+| Command                 | Use it to                                  |
+| ----------------------- | ------------------------------------------ |
+| `:LazyVCS`              | Browse repositories, files, and actions    |
+| `:LazyVCS diff open`    | Edit beside the Git index or SVN BASE      |
+| `:LazyVCS compare`      | Review changes across files                |
+| `:LazyVCS patch`        | Copy or save the working directory's patch |
+| `:LazyVCS blame toggle` | See who changed the current line           |
+
+Press `<Tab>` after `:LazyVCS ` for completion. `:help lazyvcs-quickstart` has
+the same list with links to each part of the manual.
 
 ```mermaid
 flowchart LR
@@ -57,72 +71,230 @@ flowchart LR
 
 ![LazyVCS workflow tour across sidebar, live diff, compare, patch, and blame](.github/images/workflow.gif)
 
-## Start here
+## Default keys
 
-Start Neovim in your project's working directory and open a file:
+The `<leader>v` keys come from the install spec above. Everything else is mapped
+only inside LazyVCS windows.
 
-| Command                 | Use it to                                  |
-| ----------------------- | ------------------------------------------ |
-| `:LazyVCS`              | Browse repositories, files, and actions    |
-| `:LazyVCS diff open`    | Edit beside the Git index or SVN BASE      |
-| `:LazyVCS compare`      | Review changes across files                |
-| `:LazyVCS patch`        | Copy or save the working directory's patch |
-| `:LazyVCS blame toggle` | See who changed the current line           |
+| Key                         | Sidebar                 | Live diff   | Compare                      | Patch      |
+| --------------------------- | ----------------------- | ----------- | ---------------------------- | ---------- |
+| `<CR>`                      | open diff or expand     |             | review file                  | open file  |
+| `]v` / `[v`                 |                         | hunk        | hunk                         | hunk       |
+| `]b` / `[b`                 |                         |             | file                         |            |
+| `<leader>vr`                |                         | revert hunk |                              |            |
+| `ga` / `gu` / `gr`          | stage, unstage, discard |             |                              |            |
+| `c` / `e`                   | commit, edit message    |             | `e`: fit width               |            |
+| `gm`                        | generate message        |             |                              |            |
+| `b`                         | switch branch or target |             | choose base                  |            |
+| `s` / `.`                   | sync, repo actions      |             |                              |            |
+| `C`                         | compare repository      |             |                              |            |
+| `P` / `o` / `p`             |                         |             | preview, edit, metadata      |            |
+| `<leader>vf` / `<leader>ve` |                         |             | file list, edit (panes)      |            |
+| `Y`                         |                         |             |                              | copy patch |
+| `R`                         | refresh                 |             | refresh                      | rerun      |
+| `?`                         | help                    |             | help (`<leader>v?` in panes) |            |
+| `q`                         | close                   | close       | close (file list)            | close      |
 
-Press `<Tab>` after `:LazyVCS ` for completion and `?` in the sidebar for keys.
-The sidebar uses `c` to commit, `b` to switch branches or SVN targets, `C` to
-compare the selected repository, `R` to refresh, and `.` for repository actions.
-After a failed action, press `.` and choose **Show Last Error**.
+In the commit message input, `gm` (normal mode) or `<C-g>` (insert mode)
+generates a message. The hunk, file, revert, close, and Compare pane keys can be
+changed or disabled in `keymaps` and `compare.keymaps`; the rest are fixed.
 
-## Review and edit
+## Sidebar
+
+`:LazyVCS` opens a source-control sidebar for the working copy you are in and
+any Git or SVN repositories nested below it. Each repository lists staged,
+unstaged, untracked, and incoming changes, and keeps working while another one
+syncs or commits.
+
+![Sidebar with a Git repository and an SVN working copy](.github/images/sidebar.png)
+
+| Key                | Action                                            |
+| ------------------ | ------------------------------------------------- |
+| `<CR>` / `l`       | Open the file's live diff, or expand a row        |
+| `ga` / `gu` / `gr` | Stage / unstage (Git) or discard a file           |
+| `c`                | Commit the repository                             |
+| `b`                | Switch branch, tag, or SVN target                 |
+| `s`                | Sync, pull, push, or SVN update                   |
+| `.`                | Repository actions, including **Show Last Error** |
+
+More: `:help lazyvcs-source-control`.
+
+## Live diff and hunks
+
+`:LazyVCS diff open` shows the base read-only on the left and your file,
+editable, on the right (top screenshot). Git compares against the index, SVN
+against BASE. Every Git and SVN buffer also gets gutter signs.
+
+![Gutter signs and the diff preview float](.github/images/hunks.png)
+
+| Key or command         | Action                                          |
+| ---------------------- | ----------------------------------------------- |
+| `]v` / `[v`            | Next / previous hunk                            |
+| `<leader>vr`           | Revert the hunk under the cursor                |
+| `q`                    | Close the live diff (`<leader>q` from the base) |
+| `:LazyVCS preview`     | Show the current file's changes in a float      |
+| `:LazyVCS hunk revert` | Revert a hunk in any Git or SVN buffer          |
+| `:LazyVCS files`       | Pick a changed file                             |
+
+More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
+
+## Compare
+
+`:LazyVCS compare` reviews every change against a branch, commit, or SVN
+`URL@revision`. For Git, the base is the common ancestor of HEAD and the branch
+you choose. The right pane edits the real file, so `:write`, undo, and search
+work as usual; the base stays read-only.
 
 ![Compare branch review with base snapshot and editable worktree](.github/images/compare.png)
 
-By default, Compare edits supported real files on the right and keeps the base
-read-only. Normal motions, search, undo, and `:write` work. Edited buffers
-survive closing the view. Press Enter to review a file; first visits start at
-its first hunk when available. Other paths stay read-only or explain why text is
-unavailable.
+| Key          | Action                                             |
+| ------------ | -------------------------------------------------- |
+| `<CR>`       | Review the file under the cursor (file list)       |
+| `]v` / `[v`  | Next / previous hunk                               |
+| `]b` / `[b`  | Next / previous file, keeping your position        |
+| `<leader>vf` | Return to the file list                            |
+| `b`          | Choose another base (file list)                    |
+| `q`          | Close (file list; panes: `:LazyVCS compare close`) |
 
-- `]v` / `[v`: next / previous hunk.
-- `]b` / `[b`: next / previous file in Compare, remembering your position.
-- `<leader>vf`: return to Compare's file list.
-- `q`: close Compare from its file list, or close live diff. From a Compare
-  pane, use `:LazyVCS compare close`. Live diff also has `<leader>vr` to revert
-  a hunk.
+Added and deleted files collapse the missing side to a narrow strip; focus it to
+expand it. Set `compare.editable = false` for a read-only review. More:
+`:help lazyvcs-comparison`.
 
-For Git, the base is the common ancestor of HEAD and the chosen branch. Compare
-prompts when no base is remembered; `:LazyVCS compare base` changes the choice.
-SVN supports repository URLs and revisions. Save and refresh to discover new
-paths.
+## Blame
 
-Confirmed-absent sides of text comparisons collapse to a narrow strip. Focus the
-strip to expand it:
+Inline blame shows the author, date, and revision at the end of the cursor line.
+The split shows the whole file and follows unsaved edits.
 
-![Added file with a collapsed missing side](.github/images/added.png)
+![Blame split beside a file with inline blame](.github/images/blame.png)
 
-## Patches and blame
+| Command                 | Action                                      |
+| ----------------------- | ------------------------------------------- |
+| `:LazyVCS blame toggle` | Turn inline blame on or off (remembered)    |
+| `:LazyVCS blame split`  | Open or close full-file blame               |
+| `:'<,'>LazyVCS blame`   | Report blame for the selected lines         |
+| `:LazyVCS blame log`    | Show the commit or revision behind the line |
+
+More: `:help lazyvcs-inline-signs` and `:help lazyvcs-blame-selection`.
+
+## Patch
+
+`:LazyVCS patch [path]` shows the saved Git or SVN changes under a directory,
+including untracked files that are not ignored. A directory holding several
+repositories gets one section per repository.
 
 ![Working-directory patch review split](.github/images/patch.png)
 
-`:LazyVCS patch [path]` shows saved Git or Subversion changes, including
-untracked files that are not ignored. By default, it uses the current window's
-working directory. Pass a file or directory to choose the scope, including a
-directory containing several repositories. Use `Y` to copy the whole patch, `R`
-to refresh, or Enter to open a file at its hunk. Normal `y` motions still work.
-Apply a copied patch with your VCS tools. Windows SVN patches currently require
-ASCII repository-relative paths; Unicode file content is supported.
+| Key             | Action                                         |
+| --------------- | ---------------------------------------------- |
+| `Y`             | Copy the whole patch (`"+Y` for the clipboard) |
+| `<CR>` / `gf`   | Open the file at the line under the cursor     |
+| `]v` / `[v`     | Next / previous hunk                           |
+| `R`             | Rerun                                          |
+| `:w file.patch` | Save the patch                                 |
 
-Inline blame follows your edits. Use `:LazyVCS blame split` for the whole file,
-or select lines and run `:LazyVCS blame` for their attribution.
+Apply a saved patch with your VCS tools. More: `:help lazyvcs-patch`.
 
-![Inline and selected-line blame](.github/images/blame.png)
+## Subversion
 
-## More
+SVN working copies use the same sidebar, signs, live diff, Compare, blame, and
+patch as Git. Live diff compares against BASE, Compare against any
+`URL@revision`, and the sidebar lists incoming changes after a refresh.
 
-`:help lazyvcs` covers configuration, integrations, safety checks, and limits.
-AI commit messages and Snacks, fzf-lua, gitsigns, and Resession integrations are
-optional.
+![SVN working copy with incoming changes, a BASE diff, and inline blame](.github/images/svn.png)
+
+| Key or command     | Action                                       |
+| ------------------ | -------------------------------------------- |
+| `R` (sidebar)      | Refresh, including incoming changes          |
+| `s` (sidebar)      | Pick **Update** to bring in incoming changes |
+| `b` (sidebar)      | Switch to another branch, tag, or URL        |
+| `:LazyVCS compare` | Compare against a repository `URL@revision`  |
+
+Needs the `svn` command-line client on `PATH`.
+
+## AI commit messages
+
+Press `gm` in the sidebar to draft a commit message from the selected
+repository's changes. The default provider is
+[CopilotChat.nvim](https://github.com/CopilotC-Nvim/CopilotChat.nvim);
+`provider = "auto"` also tries the Claude, Codex, Gemini, and GitHub Copilot
+CLIs. LazyVCS asks once per session before it sends a diff.
+
+![Generated commit message in the sidebar's commit input](.github/images/commit-message.png)
+
+| Key                    | Action                                |
+| ---------------------- | ------------------------------------- |
+| `gm` (sidebar)         | Generate a message for the repository |
+| `e` (message row)      | Edit the commit message               |
+| `gm` / `<C-g>` (input) | Generate in normal / insert mode      |
+| `c` (sidebar)          | Commit                                |
+
+Set `ai.commit_message.provider = "off"` to turn generation off.
+
+## Configuration
+
+`setup()` with no options uses the defaults. Pass only what you change:
+
+```lua
+require("lazyvcs").setup({})
+```
+
+A fuller example, with lazy.nvim's `opts` taking the same table:
+
+```lua
+require("lazyvcs").setup({
+  base_window = { width = 0.4 }, -- live diff base pane: ratio or columns
+  compare = { editable = true }, -- false keeps both Compare panes read-only
+  keymaps = { next_hunk = "]v", prev_hunk = "[v", revert_hunk = "<leader>vr" },
+  signs = { enabled = true },
+  blame = { mode = "inline", format = "{author}, {date} - {revision_label}" },
+  source_control = {
+    width = 38,
+    scan_depth = 3, -- how deep to look for nested repositories
+    changes_view_mode = "tree", -- or "list"
+    remote_refresh = "on_open", -- check remotes when the sidebar opens
+  },
+  patch = { include_untracked = true },
+  ai = { commit_message = { provider = "auto" } },
+})
+```
+
+Unknown keys are reported at startup. `:help lazyvcs-defaults` lists every
+option. Optional integrations (gitsigns.nvim, snacks.nvim, fzf-lua, Resession)
+are detected at runtime; see `:help lazyvcs-configuration`.
+
+## Alternatives
+
+LazyVCS covers everyday Git and SVN work: one sidebar for every repository,
+editable diffs, and branch review. Other plugins go deeper on Git:
+
+- [gitsigns.nvim](https://github.com/lewis6991/gitsigns.nvim) stages and
+  previews single hunks. LazyVCS uses it for Git signs when it is installed, so
+  the two work well together.
+- [diffview.nvim](https://github.com/sindrets/diffview.nvim) adds file history
+  and a three-way merge view, which LazyVCS does not have.
+- [neogit](https://github.com/NeogitOrg/neogit) covers rebase, stash, and log in
+  a Magit-style status buffer.
+- [vim-fugitive](https://github.com/tpope/vim-fugitive) runs any Git command
+  from Neovim.
+
+If you use only Git and want history, merge, or rebase tools, start with one of
+these; they can run alongside LazyVCS. Pick LazyVCS for SVN, many repositories
+in one view, or editable branch review.
+
+## Troubleshooting
+
+- Run `:checkhealth lazyvcs`. It reports the Neovim version, whether `git` and
+  `svn` are found, the sign source, integrations, and the commit-message
+  provider.
+- "svn executable not found": install the Subversion command-line client and
+  make sure Neovim's `PATH` includes it. Git features keep working.
+- A sidebar action failed: press `.` and choose **Show Last Error**.
+- Signs look stale after running Git or SVN outside Neovim: run
+  `:LazyVCS signs refresh`.
+- Live diff and Compare hunk keys refuse `icase` in `'diffopt'`. Run
+  `:set diffopt-=icase`.
+- Windows: Neovim must be a standard LuaJIT build. SVN patches need ASCII
+  repository-relative file names. Unicode file contents are fine.
 
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) ·
 [Security](SECURITY.md)
