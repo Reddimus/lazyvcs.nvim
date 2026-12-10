@@ -120,12 +120,9 @@ return function(ctx)
 			end
 			for _, context in ipairs({ "staged_first", "all" }) do
 				setup(context)
-				local completed, failure
-				ai.generate({ root = f.root, vcs = "git" }, function(_, err)
-					completed, failure = true, err
-				end)
-				wait(function()
-					return completed
+				local failure
+				_, failure = h.await(function(cb)
+					ai.generate({ root = f.root, vcs = "git" }, cb)
 				end, "Git AI context did not finish", 15000)
 				assert(not failure, failure)
 				assert(not vim.uv.fs_stat(marker), "AI context executed a text conversion helper")
@@ -263,7 +260,7 @@ return function(ctx)
 					setup(context)
 					require("lazyvcs.config").get().ai.commit_message.max_context_chars = 16
 					local stdout = "partial context with more changes"
-					local calls, prompt, message, failure, completed = 0, "", nil, nil, false
+					local calls, prompt, message, failure = 0, "", nil, nil
 					---@diagnostic disable-next-line: duplicate-set-field
 					util.system_start = function(args, opts, done)
 						if args[1] == vcs then
@@ -275,11 +272,8 @@ return function(ctx)
 						end
 						return {}
 					end
-					ai.generate({ root = h.tempdir(), vcs = vcs }, function(value, err)
-						message, failure, completed = value, err, true
-					end)
-					wait(function()
-						return completed
+					message, failure = h.await(function(cb)
+						ai.generate({ root = h.tempdir(), vcs = vcs }, cb)
 					end)
 					assert(message == "Summarize partial context", failure or "truncated context blocked provider")
 					assert(calls == 1, "truncated " .. context .. " context fell through to another command")
@@ -293,7 +287,7 @@ return function(ctx)
 			for _, vcs in ipairs({ "git", "svn" }) do
 				for _, truncate_call in ipairs({ 1, 2 }) do
 					setup("all")
-					local failure, calls, completed, providers = nil, 0, false, 0
+					local failure, calls, providers = nil, 0, 0
 					---@diagnostic disable-next-line: duplicate-set-field
 					util.system_start = function(args, _, done)
 						if args[1] == vcs then
@@ -305,11 +299,8 @@ return function(ctx)
 						end
 						return {}
 					end
-					ai.generate({ root = h.tempdir(), vcs = vcs }, function(_, err)
-						failure, completed = err, true
-					end)
-					wait(function()
-						return completed
+					_, failure = h.await(function(cb)
+						ai.generate({ root = h.tempdir(), vcs = vcs }, cb)
 					end)
 					assert(
 						calls == truncate_call and providers == 0 and failure and failure:find("output limit", 1, true),

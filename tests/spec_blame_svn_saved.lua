@@ -38,12 +38,9 @@ return function(ctx)
 				opts.profile, opts.text = captured.profile, captured.text
 			end
 		end
-		local done, rows, err
-		backend.blame_lines_async(f.file, function(value, why)
-			rows, err, done = value, why, true
-		end, opts)
-		t.wait(function()
-			return done
+		local rows, err
+		rows, err = h.await(function(cb)
+			backend.blame_lines_async(f.file, cb, opts)
 		end, "saved SVN blame did not finish", 15000)
 		assert(rows, err)
 		return backend.parse_blame_entries(rows)

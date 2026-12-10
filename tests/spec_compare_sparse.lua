@@ -3,12 +3,9 @@ return function(ctx)
 	local provider = require("lazyvcs.backends.compare_git")
 	local common, util = require("lazyvcs.backends.comparison"), require("lazyvcs.util")
 	local function await(start)
-		local done, value, failure = false, nil, nil
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
+		local value, failure
+		value, failure = h.await(function(cb)
+			start(cb)
 		end, "sparse preview did not complete", 15000)
 		return value, failure
 	end

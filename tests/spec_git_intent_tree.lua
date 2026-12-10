@@ -29,12 +29,9 @@ return function(ctx)
 		if not async then
 			return backend.revert_file(f.path)
 		end
-		local result, failure, finished
-		backend.revert_file_async(f.path, function(value, err)
-			result, failure, finished = value, err, true
-		end, { root = f.root })
-		ctx.wait_for(function()
-			return finished
+		local result, failure
+		result, failure = h.await(function(cb)
+			backend.revert_file_async(f.path, cb, { root = f.root })
 		end, "tree replacement discard did not finish", 15000)
 		return result, failure
 	end

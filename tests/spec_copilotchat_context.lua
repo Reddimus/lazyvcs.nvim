@@ -80,7 +80,7 @@ return function(ctx)
 						.. "TRUNCATED_TAIL\n"
 				)
 				h.exec({ "git", "add", "sample.txt" }, f.root)
-				local captured, unsafe, finished, generated, failure = nil, false, false, nil, nil
+				local captured, unsafe, generated, failure = nil, false, nil, nil
 				chat.ask = function(_, opts)
 					unsafe = true
 					opts.callback({ content = "Unsafe response" })
@@ -90,11 +90,8 @@ return function(ctx)
 					captured = opts
 					return { message = { content = "Update bounded context\nextra" } }
 				end
-				require("lazyvcs.source_control.ai").generate({ root = f.root, vcs = "git" }, function(message, err)
-					generated, failure, finished = message, err, true
-				end)
-				ctx.wait_for(function()
-					return finished
+				generated, failure = h.await(function(cb)
+					require("lazyvcs.source_control.ai").generate({ root = f.root, vcs = "git" }, cb)
 				end, "CopilotChat request did not complete", 15000)
 				assert(not unsafe, "CopilotChat directive parser was called")
 				assert(not failure and generated == "Update bounded context", failure)
@@ -154,12 +151,9 @@ return function(ctx)
 					return { message = { content = "```\n```" } }
 				end
 				local f = h.make_git_fixture()
-				local completed, generated, failure = false, nil, nil
-				require("lazyvcs.source_control.ai").generate({ root = f.root, vcs = "git" }, function(message, err)
-					generated, failure, completed = message, err, true
-				end)
-				ctx.wait_for(function()
-					return completed
+				local generated, failure
+				generated, failure = h.await(function(cb)
+					require("lazyvcs.source_control.ai").generate({ root = f.root, vcs = "git" }, cb)
 				end, "fence-only CopilotChat request did not complete", 15000)
 				assert(
 					(generated == nil or generated == "") and failure and failure:find("empty commit message"),
@@ -177,12 +171,9 @@ return function(ctx)
 				end
 				client.models = nil
 				local f = h.make_git_fixture()
-				local completed, generated, failure = false, nil, nil
-				require("lazyvcs.source_control.ai").generate({ root = f.root, vcs = "git" }, function(message, err)
-					generated, failure, completed = message, err, true
-				end)
-				ctx.wait_for(function()
-					return completed
+				local generated, failure
+				generated, failure = h.await(function(cb)
+					require("lazyvcs.source_control.ai").generate({ root = f.root, vcs = "git" }, cb)
 				end, "unsupported CopilotChat request did not complete", 15000)
 				assert(
 					not generated and failure and failure:find("CopilotChat") and failure:find("requires"),

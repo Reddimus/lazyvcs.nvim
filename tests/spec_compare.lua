@@ -62,7 +62,7 @@ return function(ctx)
 		end),
 		h.case("test_svn_blame_new_unsaved_file_is_ineligible", function()
 			local fixture = ctx.helpers.make_svn_fixture()
-			local done, blame, blame_err = false, nil, nil
+			local blame, blame_err
 			local util = require("lazyvcs.util")
 			local original, calls = util.system_start, 0
 			---@diagnostic disable-next-line: duplicate-set-field
@@ -70,11 +70,12 @@ return function(ctx)
 				calls = calls + 1
 				return original(...)
 			end
-			require("lazyvcs.backends.svn").blame_lines_async(fixture.root .. "/.config", function(lines, err)
-				done, blame, blame_err = true, lines, err
-			end, { root = fixture.root, contents = "unsaved\n" })
-			ctx.wait_for(function()
-				return done
+			blame, blame_err = h.await(function(cb)
+				require("lazyvcs.backends.svn").blame_lines_async(
+					fixture.root .. "/.config",
+					cb,
+					{ root = fixture.root, contents = "unsaved\n" }
+				)
 			end, "new SVN file blame", 15000)
 			util.system_start = original
 			assert(blame == nil and blame_err == nil, tostring(blame_err))

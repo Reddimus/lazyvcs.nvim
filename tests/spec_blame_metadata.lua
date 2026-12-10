@@ -14,12 +14,9 @@ return function(ctx)
 		assert(view.entries[1].backend == backend.name)
 	end
 	local function await(start)
-		local done, result, failure = false, nil, nil
-		start(function(value, err)
-			done, result, failure = true, value, err
-		end)
-		t.wait(function()
-			return done
+		local result, failure
+		result, failure = h.await(function(cb)
+			start(cb)
 		end, "blame metadata request did not finish", 15000)
 		return assert(result, failure)
 	end

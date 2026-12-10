@@ -1,13 +1,10 @@
 return function(ctx)
 	local h = ctx.helpers
 	local function list(f)
-		local value, err, done
+		local value, err
 		local snapshot = { root = f.root, vcs = "svn", url = h.file_url(f.repo), revision = "1", base = "BASE" }
-		require("lazyvcs.backends.compare_svn").list(snapshot, true, function(items, failure)
-			value, err, done = items, failure, true
-		end)
-		ctx.wait_for(function()
-			return done
+		value, err = h.await(function(cb)
+			require("lazyvcs.backends.compare_svn").list(snapshot, true, cb)
 		end, "SVN comparison discovery", 15000)
 		return assert(value, err)
 	end
@@ -18,7 +15,7 @@ return function(ctx)
 			h.keep(common, "command")
 			h.keep(vim.fn, "has")
 			h.keep(vim.uv, "fs_realpath")
-			local result, failure, done, boundaries = nil, nil, false, 0
+			local result, failure, boundaries = nil, nil, 0
 			---@diagnostic disable-next-line: duplicate-set-field
 			vim.fn.has = function(feature)
 				return feature == "win32" and 1 or has(feature)
@@ -48,11 +45,13 @@ return function(ctx)
 </properties>]])
 				end
 			end
-			require("lazyvcs.backends.svn_ignore").load(common.task(), { root = "C:/wc" }, function(value, why)
-				result, failure, done = value, why, true
-			end, { [[C:\wc\sub\nested]] })
-			ctx.wait_for(function()
-				return done
+			result, failure = h.await(function(cb)
+				require("lazyvcs.backends.svn_ignore").load(
+					common.task(),
+					{ root = "C:/wc" },
+					cb,
+					{ [[C:\wc\sub\nested]] }
+				)
 			end, "Windows ignore properties did not load")
 			local ignored = assert(result, failure)
 			assert(boundaries == 1)

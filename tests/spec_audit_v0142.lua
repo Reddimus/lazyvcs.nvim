@@ -127,12 +127,9 @@ return function(ctx)
 			assert(not rows, "dash-prefixed revision produced a log")
 			assert(not vim.uv.fs_stat(target), "dash-prefixed revision was parsed as an option")
 
-			local done, async_rows
-			git.revision_log_async(f.file, revision, function(value)
-				async_rows, done = value, true
-			end)
-			wait_for(function()
-				return done
+			local async_rows
+			async_rows = h.await(function(cb)
+				git.revision_log_async(f.file, revision, cb)
 			end, "async revision log did not finish", 10000)
 			assert(not async_rows, "dash-prefixed revision produced an async log")
 			assert(not vim.uv.fs_stat(target), "async dash-prefixed revision was parsed as an option")
@@ -197,13 +194,10 @@ return function(ctx)
 			assert(vim.uv.fs_mkdir(parent, tonumber("755", 8)))
 			h.write_file(parent .. "/file.txt", "x\n")
 			assert(vim.uv.fs_chmod(parent, 0))
-			local done, kind, err
+			local kind, err
 			local ok, failure = pcall(function()
-				require("lazyvcs.backends.entry").classify_async(parent .. "/file.txt", function(value, why)
-					kind, err, done = value, why, true
-				end)
-				wait_for(function()
-					return done
+				kind, err = h.await(function(cb)
+					require("lazyvcs.backends.entry").classify_async(parent .. "/file.txt", cb)
 				end, "entry classification did not finish", 10000)
 			end)
 			vim.uv.fs_chmod(parent, tonumber("755", 8))
