@@ -348,8 +348,10 @@ return function(ctx)
 				wait_for(function()
 					return #finished == 1
 				end, "modal close path did not finish")
-				-- Give an overlapping close event time to fire before proving it resolved once.
-				vim.wait(20)
+				-- Close events schedule their finish, so a callback queued now runs after them.
+				h.await(function(done)
+					vim.schedule(done)
+				end, "modal close events did not settle")
 				eq(finished, { "cancel" }, "overlapping close events must resolve the modal once")
 				eq(api.nvim_get_current_win(), previous_win)
 				eq(api.nvim_win_get_cursor(previous_win), previous_cursor)
