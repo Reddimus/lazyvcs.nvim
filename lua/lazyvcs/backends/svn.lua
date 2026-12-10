@@ -8,6 +8,10 @@ local wc = require("lazyvcs.backends.svn_wc")
 local diff = require("lazyvcs.backends.svn_diff")
 local blame = require("lazyvcs.backends.svn_blame")
 
+-- LuaLS checks this table against the backend contract in types.lua; the
+-- functions below supply the fields the constructor leaves out.
+---@type lazyvcs.SvnBackend
+---@diagnostic disable-next-line: missing-fields
 local M = {
 	name = "svn",
 }

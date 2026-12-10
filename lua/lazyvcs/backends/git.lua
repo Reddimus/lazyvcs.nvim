@@ -7,6 +7,10 @@ local diff = require("lazyvcs.backends.git_diff")
 local blame = require("lazyvcs.backends.git_blame")
 local executable = require("lazyvcs.backends.executable")
 
+-- LuaLS checks this table against the backend contract in types.lua; the
+-- functions below supply the fields the constructor leaves out.
+---@type lazyvcs.Backend
+---@diagnostic disable-next-line: missing-fields
 local M = {
 	name = "git",
 }
