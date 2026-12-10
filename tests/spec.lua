@@ -954,18 +954,23 @@ function tests.test_source_control_persist_owns_state_serialization_and_apply()
 	eq(state.lazyvcs_changes_sort, "status")
 end
 
+-- A sidebar state over discovered `specs` rooted at `root`, plus `fields`.
+local function sidebar_state(root, specs, fields)
+	return vim.tbl_extend(
+		"force",
+		{ path = root, lazyvcs_commit_drafts = {}, lazyvcs_repo_specs = specs, lazyvcs_repo_cache = {} },
+		fields or {}
+	)
+end
+
 function tests.test_source_control_discovery_error_is_rendered_in_sidebar()
 	require("lazyvcs").setup({ source_control = { remote_refresh = "manual", width = 100 } })
 	local native = require("lazyvcs.source_control.native")
-	local state = {
-		path = "/workspace",
+	local state = sidebar_state("/workspace", {}, {
 		bufnr = vim.api.nvim_create_buf(false, true),
 		lazyvcs_expanded = {},
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = {},
-		lazyvcs_repo_cache = {},
 		lazyvcs_discovery_error = "simulated scan failure",
-	}
+	})
 	native.render(state)
 	local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), "\n")
 	assert(
@@ -1119,12 +1124,7 @@ function tests.test_source_control_collects_dirty_nested_repos()
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
 	end
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs)
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_details(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
 	state.lazyvcs_repo_cache[fixture.svn_wc] = assert(load_repo_details(model, by_root[fixture.svn_wc], {}))
@@ -1161,12 +1161,7 @@ function tests.test_source_control_progressive_collect_shows_unhydrated_repos()
 	local fixture = helpers.make_git_source_control_fixture()
 	local model = require("lazyvcs.source_control.model")
 	local specs = helpers.discover(fixture.root, 3)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs)
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	eq(root.children[1].name, "Repositories (2)")
 	eq(root.children[2].name, "Changes (2)")
@@ -1185,14 +1180,11 @@ function tests.test_source_control_busy_repo_marks_nodes_disabled()
 	local state_mod = require("lazyvcs.state")
 	local fixture = helpers.make_git_fixture()
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
-	}
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
 	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 	state_mod.set_repo_job(fixture.root, {
 		status = "running",
@@ -1242,10 +1234,7 @@ function tests.test_source_control_background_refresh_preserves_cached_badges()
 
 	local model = require("lazyvcs.source_control.model")
 	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
-	local state = {
-		path = "/tmp",
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = { repo },
+	local state = sidebar_state("/tmp", { repo }, {
 		lazyvcs_hydration_active = true,
 		lazyvcs_hydration_pending = 1,
 		lazyvcs_repo_cache = {
@@ -1261,7 +1250,7 @@ function tests.test_source_control_background_refresh_preserves_cached_badges()
 				loading_summary = true,
 			},
 		},
-	}
+	})
 
 	local root = model.collect(state, { root = "/tmp", scan_depth = 1 })
 	local repo_selector = assert(find_first_node(root, "repo_selector"))
@@ -1278,14 +1267,11 @@ function tests.test_source_control_unloaded_repo_still_shows_loading_badge()
 
 	local model = require("lazyvcs.source_control.model")
 	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
-	local state = {
-		path = "/tmp",
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = { repo },
+	local state = sidebar_state("/tmp", { repo }, {
 		lazyvcs_repo_cache = {
 			[repo.root] = vim.tbl_extend("force", model.make_placeholder(repo, {}), { loading_summary = true }),
 		},
-	}
+	})
 
 	local root = model.collect(state, { root = "/tmp", scan_depth = 1 })
 	local repo_selector = assert(find_first_node(root, "repo_selector"))
@@ -1903,12 +1889,7 @@ function tests.test_source_control_single_repo_root_uses_unique_node_ids()
 	local fixture = helpers.make_git_fixture()
 	local model = require("lazyvcs.source_control.model")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs)
 	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_summary(model, specs[1], {}))
 
 	local root = model.collect(state, { root = fixture.root, scan_depth = 1 })
@@ -1958,13 +1939,11 @@ function tests.test_source_control_duplicate_repo_names_use_root_identity()
 	eq(specs[1].path_label, "team-a/service")
 	eq(specs[2].path_label, "team-b/service")
 
-	local state = {
-		path = workspace,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_repo_visibility = { [specs[1].root] = true, [specs[2].root] = true },
-	}
+	local state = sidebar_state(
+		workspace,
+		specs,
+		{ lazyvcs_repo_visibility = { [specs[1].root] = true, [specs[2].root] = true } }
+	)
 	for _, spec in ipairs(specs) do
 		state.lazyvcs_repo_cache[spec.root] = model.make_placeholder(spec, {})
 	end
@@ -2014,13 +1993,7 @@ function tests.test_source_control_can_show_clean_repos()
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
 	end
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_show_clean = true,
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs, { lazyvcs_show_clean = true })
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_summary(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
@@ -2037,12 +2010,7 @@ function tests.test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
 	local specs = helpers.discover(fixture.root, 3)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs)
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local first_repo = root.children[1].children[1]
 
@@ -2068,13 +2036,7 @@ function tests.test_source_control_toggle_repo_visibility_ignores_section_rows()
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
 	local specs = helpers.discover(fixture.root, 3)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_render = function() end,
-	}
+	local state = sidebar_state(fixture.root, specs, { lazyvcs_render = function() end })
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local repositories = assert(find_view_section(root, "repositories"))
 	local changes = assert(find_view_section(root, "changes"))
@@ -2094,13 +2056,7 @@ function tests.test_source_control_repo_actions_ignore_non_repo_rows()
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
 	local specs = helpers.discover(fixture.root, 3)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_render = function() end,
-	}
+	local state = sidebar_state(fixture.root, specs, { lazyvcs_render = function() end })
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local section = assert(find_view_section(root, "repositories"))
 	local actions = {
@@ -2201,7 +2157,7 @@ function tests.test_source_control_tree_view_groups_files_into_folders()
 
 	local model = require("lazyvcs.source_control.model")
 	local specs = helpers.discover(root, 1)
-	local state = { path = root, lazyvcs_commit_drafts = {}, lazyvcs_repo_specs = specs, lazyvcs_repo_cache = {} }
+	local state = sidebar_state(root, specs)
 	state.lazyvcs_repo_cache[root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
 	local tree = model.collect(state, { root = root, scan_depth = 1 })
@@ -2233,12 +2189,7 @@ function tests.test_source_control_hides_clean_repo_after_summary_hydration()
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
 	end
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs)
 
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_summary(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
@@ -2413,16 +2364,13 @@ function tests.test_source_control_native_render_consumes_force_expand()
 	local specs = helpers.discover(fixture.root, 1)
 	local repo = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 	local repo_id = model.repo_changes_id(repo.root)
-	local state = {
-		path = fixture.root,
+	local state = sidebar_state(fixture.root, specs, {
 		bufnr = vim.api.nvim_create_buf(false, true),
 		lazyvcs_expanded = {},
 		lazyvcs_force_expand = { [repo_id] = true },
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = { [repo.root] = repo },
 		lazyvcs_repo_visibility = { [repo.root] = true },
-	}
+	})
 
 	native.render(state)
 
@@ -2625,14 +2573,11 @@ function tests.test_source_control_open_change_reopens_without_base_buffer_colli
 	local state_mod = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
-	}
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
 	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
 	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
@@ -2670,14 +2615,11 @@ function tests.test_source_control_open_change_reuses_active_diff_window()
 	local state_mod = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
-	}
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
 	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
 	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
@@ -4705,14 +4647,11 @@ function tests.test_source_control_git_file_actions_commit_and_sync()
 	local session_state = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
-	}
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
 	state.lazyvcs_render = function() end
 
 	local function reload_tree()
@@ -4777,12 +4716,7 @@ function tests.test_source_control_git_file_actions_commit_and_sync()
 
 	local remote_fixture = helpers.make_git_remote_fixture()
 	local remote_specs = helpers.discover(remote_fixture.root, 1)
-	local remote_state = {
-		path = remote_fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = remote_specs,
-		lazyvcs_repo_cache = {},
-	}
+	local remote_state = sidebar_state(remote_fixture.root, remote_specs)
 	remote_state.lazyvcs_repo_cache[remote_fixture.root] = assert(load_repo_summary(model, remote_specs[1], {
 		remote_refresh = false,
 	}))
@@ -5095,13 +5029,7 @@ function tests.test_source_control_svn_commit_and_update()
 
 	local commit_fixture = helpers.make_svn_fixture()
 	local commit_specs = helpers.discover(commit_fixture.root, 1)
-	local commit_state = {
-		path = commit_fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = commit_specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-	}
+	local commit_state = sidebar_state(commit_fixture.root, commit_specs, { lazyvcs_changes_sort = "path" })
 	commit_state.lazyvcs_render = function() end
 	commit_state.lazyvcs_repo_cache[commit_fixture.root] = assert(load_repo_details(model, commit_specs[1], {
 		changes_sort = "path",
@@ -5123,12 +5051,7 @@ function tests.test_source_control_svn_commit_and_update()
 
 	local update_fixture = helpers.make_svn_update_fixture()
 	local update_specs = helpers.discover(update_fixture.root, 1)
-	local update_state = {
-		path = update_fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = update_specs,
-		lazyvcs_repo_cache = {},
-	}
+	local update_state = sidebar_state(update_fixture.root, update_specs)
 	update_state.lazyvcs_render = function() end
 	update_state.lazyvcs_repo_cache[update_fixture.root] = assert(load_repo_summary(model, update_specs[1], {
 		remote_refresh = false,
@@ -5162,14 +5085,11 @@ function tests.test_source_control_busy_repo_blocks_repo_actions()
 	local state_mod = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
-	}
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
 	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
 	local repo_node = assert(find_first_node(tree, "repo_changes"))
@@ -5486,16 +5406,13 @@ function tests.test_source_control_switch_repo_closes_matching_sessions_and_refr
 	local session_state = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
+	local state = sidebar_state(fixture.root, specs, {
 		lazyvcs_repo_cache = {
 			[fixture.root] = { root = fixture.root, name = "repo" },
 			["/tmp/other"] = { root = "/tmp/other", name = "other" },
 		},
 		lazyvcs_loading_details = {},
-	}
+	})
 	local node = {
 		type = "repo_changes",
 		path = fixture.root,
