@@ -16,14 +16,8 @@ local base_changes = {}
 
 local function stop_timer(bufnr)
 	local timer = timers[bufnr]
-	if not timer then
-		return
-	end
 	timers[bufnr] = nil
-	pcall(timer.stop, timer)
-	if not timer:is_closing() then
-		pcall(timer.close, timer)
-	end
+	util.close_timer(timer)
 end
 
 local function opts()

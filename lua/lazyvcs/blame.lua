@@ -61,16 +61,7 @@ local function supported_blame_buffer(bufnr)
 	return path, backend
 end
 
-local function stop_timer(timer)
-	if not timer then
-		return
-	end
-	local ok, closing = pcall(timer.is_closing, timer)
-	if ok and not closing then
-		pcall(timer.stop, timer)
-		pcall(timer.close, timer)
-	end
-end
+local stop_timer = util.close_timer
 
 local function belongs_to_root(path, root)
 	local _, cached_root = backends.resolve_cached(path)

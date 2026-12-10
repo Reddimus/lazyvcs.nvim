@@ -137,12 +137,7 @@ local function after_gitsigns_refresh(context, state, release, on_ready)
 		if state.gitsigns_waiters then
 			state.gitsigns_waiters[cancel] = nil
 		end
-		if timer then
-			timer:stop()
-			if not timer:is_closing() then
-				timer:close()
-			end
-		end
+		util.close_timer(timer)
 		if autocmd then
 			pcall(vim.api.nvim_del_autocmd, autocmd)
 		end
