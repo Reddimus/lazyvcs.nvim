@@ -35,14 +35,8 @@ end
 
 local function gitsigns_method(method)
 	local gitsigns = gitsigns_api()
-	if not gitsigns then
-		return nil
-	end
-	local fn = gitsigns[method]
-	if type(fn) ~= "function" then
-		return nil
-	end
-	return fn
+	local fn = gitsigns and gitsigns[method]
+	return type(fn) == "function" and fn or nil
 end
 
 local function call_gitsigns(method, ...)
@@ -50,8 +44,7 @@ local function call_gitsigns(method, ...)
 	if not fn then
 		return false
 	end
-	local invoked = pcall(fn, ...)
-	return invoked
+	return (pcall(fn, ...))
 end
 
 local function with_unchanged_buffer(context, callback)
@@ -60,9 +53,7 @@ local function with_unchanged_buffer(context, callback)
 		return false
 	end
 
-	local ok, result = pcall(vim.api.nvim_win_call, context.winid, function()
-		return callback()
-	end)
+	local ok, result = pcall(vim.api.nvim_win_call, context.winid, callback)
 	if not ok then
 		util.notify("Unable to restore the confirmed hunk context", vim.log.levels.WARN)
 		return false
