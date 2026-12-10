@@ -115,6 +115,17 @@ function M.scan(run, wait)
 	assert(ok, err)
 end
 
+-- lazyvcs.setup() starts pruning on a later event-loop turn; run queued callbacks.
+function M.settle(wait)
+	local ran = false
+	vim.schedule(function()
+		ran = true
+	end)
+	wait(function()
+		return ran
+	end, "scheduled callbacks did not run", 1000)
+end
+
 function M.notified(fn)
 	return function()
 		local util = require("lazyvcs.util")

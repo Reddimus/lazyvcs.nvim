@@ -44,11 +44,49 @@ local function restore_unloaded(buf, resource)
 	end
 end
 
+-- Rereading a snapshot (`:edit`, session restore) restores it from memory.
+function M.read(args)
+	local ok, err = pcall(function()
+		local resource = resources[args.buf]
+		locked(args.buf)
+		restore_unloaded(args.buf, resource)
+		if resource and resource.presentation then
+			if resource.presentation == "sidebar" and not resource.session.closed then
+				local view = require("lazyvcs.compare_view")
+				view.render(resource.session)
+				view.marker(resource.session)
+			end
+			return util.notify("Use :LazyVCS compare refresh to refresh this comparison", vim.log.levels.INFO)
+		end
+		if resource and resource.rehydrating then
+			return
+		end
+		if resource and resource.session and not resource.session.closed then
+			return resource.session.reload(resource)
+		end
+		if resource and resource.detached then
+			if not vim.deep_equal(vim.api.nvim_buf_get_lines(args.buf, 0, -1, false), resource.lines) then
+				protected_write(args.buf, function()
+					vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, resource.lines)
+				end)
+			end
+			return util.notify("This comparison is closed; the snapshot is read-only", vim.log.levels.INFO)
+		end
+		protected_write(args.buf, function()
+			vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, { "Snapshot no longer available" })
+		end)
+	end)
+	if not ok then
+		util.notify("Could not reload snapshot: " .. tostring(err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
+	end
+end
+
 function M.setup()
 	if installed then
 		return
 	end
 	installed = true
+	require("lazyvcs.bootstrap").snapshots()
 	local group = vim.api.nvim_create_augroup("lazyvcs_compare_resources", { clear = true })
 	vim.api.nvim_create_autocmd("BufUnload", {
 		group = group,
@@ -76,45 +114,6 @@ function M.setup()
 			end)
 			if not ok then
 				util.notify("Could not preserve snapshot: " .. tostring(err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
-			end
-		end,
-	})
-	vim.api.nvim_create_autocmd("BufReadCmd", {
-		group = group,
-		pattern = "lazyvcs://compare/*",
-		callback = function(args)
-			local ok, err = pcall(function()
-				local resource = resources[args.buf]
-				locked(args.buf)
-				restore_unloaded(args.buf, resource)
-				if resource and resource.presentation then
-					if resource.presentation == "sidebar" and not resource.session.closed then
-						local view = require("lazyvcs.compare_view")
-						view.render(resource.session)
-						view.marker(resource.session)
-					end
-					return util.notify("Use :LazyVCS compare refresh to refresh this comparison", vim.log.levels.INFO)
-				end
-				if resource and resource.rehydrating then
-					return
-				end
-				if resource and resource.session and not resource.session.closed then
-					return resource.session.reload(resource)
-				end
-				if resource and resource.detached then
-					if not vim.deep_equal(vim.api.nvim_buf_get_lines(args.buf, 0, -1, false), resource.lines) then
-						protected_write(args.buf, function()
-							vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, resource.lines)
-						end)
-					end
-					return util.notify("This comparison is closed; the snapshot is read-only", vim.log.levels.INFO)
-				end
-				protected_write(args.buf, function()
-					vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, { "Snapshot no longer available" })
-				end)
-			end)
-			if not ok then
-				util.notify("Could not reload snapshot: " .. tostring(err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
 			end
 		end,
 	})

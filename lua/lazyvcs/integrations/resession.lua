@@ -1,9 +1,15 @@
-local util = require("lazyvcs.util")
+-- setup() runs at startup, so util loads only when a hook or callback runs.
 local M = {}
 local attached, active, group
 
+local function safe(fn)
+	return function(...)
+		return require("lazyvcs.util").safe_callback(fn)(...)
+	end
+end
+
 local function report(err)
-	util.notify("Resession options: " .. tostring(err):gsub("%s+", " "), vim.log.levels.WARN)
+	require("lazyvcs.util").notify("Resession options: " .. tostring(err):gsub("%s+", " "), vim.log.levels.WARN)
 end
 
 local function finish(token)
@@ -29,7 +35,7 @@ local function pre_save(_, _, tab)
 	end
 	local token = {}
 	active = token
-	vim.schedule(util.safe_callback(function()
+	vim.schedule(safe(function()
 		finish(token)
 	end))
 	local ok, err = pcall(function()
@@ -53,7 +59,7 @@ local function post_save()
 	end
 end
 
-pre_save, post_save = util.safe_callback(pre_save), util.safe_callback(post_save)
+pre_save, post_save = safe(pre_save), safe(post_save)
 
 function M.setup(load_plugin)
 	if attached then
@@ -74,7 +80,7 @@ function M.setup(load_plugin)
 			vim.api.nvim_create_autocmd("User", {
 				group = group,
 				pattern = "LazyLoad",
-				callback = util.safe_callback(function()
+				callback = safe(function()
 					if package.loaded.resession then
 						M.setup()
 					end

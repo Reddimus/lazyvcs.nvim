@@ -7475,6 +7475,7 @@ vim.list_extend(cases, require("spec_svn_unicode_roots")({ helpers = helpers, wa
 vim.list_extend(cases, require("spec_svn_copy_origin")({ helpers = helpers, wait_for = wait_for }))
 
 vim.list_extend(cases, require("spec_commands_config")({ helpers = helpers, wait_for = wait_for }))
+vim.list_extend(cases, require("spec_startup")({ helpers = helpers, wait_for = wait_for }))
 
 vim.list_extend(cases, require("spec_live_diff_lifecycle")({ helpers = helpers, wait_for = wait_for }))
 
