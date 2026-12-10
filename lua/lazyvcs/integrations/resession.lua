@@ -1,6 +1,7 @@
--- setup() runs at startup, so util loads only when a hook or callback runs.
+-- Loaded at startup only when Resession is; bootstrap watches for it otherwise.
+-- util loads only when a hook or callback runs.
 local M = {}
-local attached, active, group
+local attached, active
 
 local function safe(fn)
 	return function(...)
@@ -75,19 +76,7 @@ function M.setup(load_plugin)
 		or type(resession.add_hook) ~= "function"
 		or type(resession.remove_hook) ~= "function"
 	then
-		if not group then
-			group = vim.api.nvim_create_augroup("LazyVCSResession", { clear = true })
-			vim.api.nvim_create_autocmd("User", {
-				group = group,
-				pattern = "LazyLoad",
-				callback = function()
-					-- Check before safe() so another plugin's LazyLoad doesn't load util.
-					if package.loaded.resession then
-						safe(M.setup)()
-					end
-				end,
-			})
-		end
+		require("lazyvcs.bootstrap").watch_resession()
 		return false
 	end
 	local added, err = pcall(function()
@@ -103,10 +92,7 @@ function M.setup(load_plugin)
 		return false
 	end
 	attached = resession
-	if group then
-		pcall(vim.api.nvim_del_augroup_by_id, group)
-		group = nil
-	end
+	require("lazyvcs.bootstrap").unwatch_resession()
 	return true
 end
 
@@ -117,10 +103,7 @@ function M.teardown()
 		pcall(attached.remove_hook, "post_save", post_save)
 	end
 	attached = nil
-	if group then
-		vim.api.nvim_del_augroup_by_id(group)
-		group = nil
-	end
+	require("lazyvcs.bootstrap").unwatch_resession()
 end
 
 return M

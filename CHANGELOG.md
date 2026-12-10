@@ -10,7 +10,7 @@ and this project adheres to
 
 ### Changed
 
-- Startup is faster: `setup()` loads 5 lazyvcs modules instead of 30, and each
+- Startup is faster: `setup()` loads 3 lazyvcs modules instead of 30, and each
   feature loads the first time it is used. Without `svn`, repository lookups no
   longer load the SVN backend.
 - The README shows a screenshot and the main keys for each feature, and

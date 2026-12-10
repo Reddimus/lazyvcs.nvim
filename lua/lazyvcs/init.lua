@@ -23,8 +23,14 @@ function M.setup(opts)
 	vim.schedule(function()
 		require("lazyvcs.source_control.commit_files").prune()
 	end)
-	require("lazyvcs.bootstrap").setup()
-	require("lazyvcs.integrations.resession").setup()
+	local bootstrap = require("lazyvcs.bootstrap")
+	bootstrap.setup()
+	-- Until Resession loads, bootstrap watches for it in place of the integration.
+	if package.loaded.resession or package.loaded["lazyvcs.integrations.resession"] then
+		require("lazyvcs.integrations.resession").setup()
+	else
+		bootstrap.watch_resession()
+	end
 	initialized = true
 	return resolved
 end
