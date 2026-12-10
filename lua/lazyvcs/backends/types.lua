@@ -1,0 +1,90 @@
+---@meta
+-- The contract that lazyvcs.backends.git and lazyvcs.backends.svn implement.
+-- lazyvcs.backends dispatches to these functions by name, and blame, Compare
+-- and the sidebar call them on a resolved backend. LuaLS reads this file;
+-- nothing requires it at runtime. tests/spec_backend_contract.lua checks that
+-- both backends export every function listed here.
+
+---Cancellable handle for one asynchronous read (lazyvcs.backends.task).
+---@class lazyvcs.BackendTask
+---@field cancel fun(self: lazyvcs.BackendTask, signal?: integer|string): boolean
+---@field kill fun(self: lazyvcs.BackendTask, signal?: integer): boolean
+---@field is_active fun(self: lazyvcs.BackendTask): boolean
+
+---Options every asynchronous reader accepts. `root` skips root discovery when
+---the caller already resolved the working copy.
+---@class lazyvcs.BackendOptions
+---@field root? string
+---@field timeout_ms? integer
+
+---The base an editable hunk is diffed against.
+---@class lazyvcs.BackendPayload
+---@field name? string Backend name; set on full loads, absent on base-only loads.
+---@field root string
+---@field relpath string
+---@field tracked? boolean
+---@field base_label string `INDEX`, `BASE` or `EMPTY`.
+---@field base_bytes string
+---@field base_encoding? string
+---@field base_identity table Fingerprint a later write must still match.
+---@field presence? table Whether each side exists: `present`, `absent` or `unknown`.
+
+---One changed path from `git status` or `svn status`.
+---@class lazyvcs.BackendChange
+---@field status string Single-letter code.
+---@field label string
+---@field path string Path relative to the root.
+---@field absolute_path string
+
+---Attribution for one line of blame output.
+---@class lazyvcs.BlameEntry
+---@field revision string Short revision, or `-` when uncommitted.
+---@field full_revision? string
+---@field author string
+---@field date string
+---@field backend string
+---@field uncommitted? true
+---@field summary? string Git only, like the `author_*`, `filename` and `previous` fields.
+---@field author_time? integer
+---@field author_mail? string
+---@field author_tz? string
+---@field filename? string
+---@field previous? string
+
+-- Callbacks receive `(value, err, extra)`. Readers often `return task:finish()`
+-- from them, so their return value is unconstrained.
+---@alias lazyvcs.ProbeDone fun(info: { root: string }?, err: string?, extra: table?): any
+---@alias lazyvcs.PayloadDone fun(payload: lazyvcs.BackendPayload?, err: string?, extra: table?): any
+---@alias lazyvcs.ChangesDone fun(changes: lazyvcs.BackendChange[]?, err: string?, extra: table?): any
+---@alias lazyvcs.LinesDone fun(lines: string[]?, err: string?, extra: any): any
+
+---@class lazyvcs.Backend
+---@field name "git"|"svn" Stored on payloads, comparisons and blame entries.
+---@field probe fun(path: string): info: { root: string }?, err: string? Find the working copy owning `path`, blocking.
+---@field probe_async fun(path: string, on_done: lazyvcs.ProbeDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Find the working copy owning `path`.
+---@field root fun(path: string): root: string?, err: string? Root of the working copy owning `path`, blocking.
+---@field load fun(path: string): payload: lazyvcs.BackendPayload?, err: string? Load the live-diff base of a file, blocking.
+---@field load_async fun(path: string, on_done: lazyvcs.PayloadDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Load the live-diff base of a file.
+---@field load_base fun(path: string): payload: lazyvcs.BackendPayload?, err: string? Load only the base content, blocking.
+---@field load_base_async fun(path: string, on_done: lazyvcs.PayloadDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Load only the base content, for signs and previews.
+---@field is_versioned_async fun(path: string, on_done: (fun(versioned: boolean, err: string?, extra: table?): any), opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Report whether a file is tracked.
+---@field validate_editable_base_async fun(path: string, identity: table, callback: (fun(valid: boolean, err: string?): any), opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Check that a hunk's base is unchanged since it was loaded.
+---@field resolve_diff_target fun(target: table): comparison: table?, err: string? Turn a sidebar item into a typed comparison.
+---@field load_diff_target_async fun(target: table, on_done: (fun(comparison: table?, err: string?): any), opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Load the snapshot sides of a comparison.
+---@field parse_status fun(raw: string, root?: string): changes: lazyvcs.BackendChange[]?, err: string? Parse raw status output.
+---@field changed_files fun(root: string): changes: lazyvcs.BackendChange[]?, err: string? List changed files under `root`, blocking.
+---@field changed_files_async fun(path: string, on_done: lazyvcs.ChangesDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask List changed files in the working copy owning `path`.
+---@field revert_file fun(path: string): result: table?, err: string? Discard working-tree changes to a file, blocking.
+---@field revert_file_async fun(path: string, on_done: (fun(result: table?, err: string?): any), opts?: table): lazyvcs.BackendTask Discard working-tree changes to a file.
+---@field blame_lines fun(path: string): lines: string[]?, err: string? Raw blame output for a file, blocking.
+---@field blame_lines_async fun(path: string, on_done: lazyvcs.LinesDone, opts?: table): lazyvcs.BackendTask Raw blame output. `opts` may carry unsaved text and a line range; `extra` is the root on success.
+---@field parse_blame_entries fun(lines: string[]?): lazyvcs.BlameEntry[] Parse raw blame output into one entry per line.
+---@field parse_blame_metadata fun(lines: string[]?, uncommitted_text?: string): string[] Format a short label for each blame line.
+---@field line_revision fun(path: string, line_number: integer): revision: string?, err: string? Revision that last changed a line, blocking.
+---@field line_revision_async fun(path: string, line_number: integer, on_done: (fun(revision: string?, err: string?, extra: any): any), opts?: table): lazyvcs.BackendTask Revision that last changed a line.
+---@field revision_log fun(path: string, revision: string|integer): lines: string[]?, err: string? Log message and changed paths of a revision, blocking.
+---@field revision_log_async fun(path: string, revision: string|integer, on_done: lazyvcs.LinesDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Log message and changed paths of a revision.
+
+---SVN status parsing cannot fail, so its result is never nil.
+---@class lazyvcs.SvnBackend : lazyvcs.Backend
+---@field parse_status fun(raw: string, root?: string): changes: lazyvcs.BackendChange[]
