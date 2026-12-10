@@ -84,49 +84,48 @@ return function(ctx)
 				assert(vim.uv.fs_symlink(f.root .. "/a", other.root .. "/link", { dir = true }))
 				paths[#paths + 1] = other.root .. "/link/.."
 			end
-			local ok, err = xpcall(function()
-				for _, path in ipairs(paths) do
-					local s = native.open({ path = path })
-					ctx.wait_for(function()
-						return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
-					end, "alias sidebar discovery did not finish", 15000)
-					assert(s.path == f.root and s.lazyvcs_repo_specs[1].root == f.root)
-					for _, route in ipairs({ "api", "command", "ops", "jobs" }) do
-						for _, roots in ipairs({ { f.root, path }, { path, f.root } }) do
-							local registered, requested = unpack(roots)
-							local started, cancelled, exit
-							jobs.command({ root = registered, vcs = "git" }, "alias_probe", { "held" }, {
-								owner = s,
-								start = function(_, _, done)
-									started, exit = true, done
-									return {
-										cancel = function()
-											cancelled = true
-										end,
-									}
-								end,
-							}, function() end)
-							ctx.wait_for(function()
-								return started
-							end, "alias job did not start")
-							if route == "api" then
-								assert(require("lazyvcs").source_control_cancel(requested) == 1)
-							elseif route == "command" then
-								vim.cmd("LazyVCS sidebar cancel " .. vim.fn.fnameescape(requested))
-							elseif route == "ops" then
-								assert(ops.cancel(requested, { owner = s }) == 1)
-							else
-								assert(jobs.cancel_repo(requested) == 1)
-							end
-							assert(cancelled, route .. " did not cancel " .. registered .. " via " .. requested)
-							exit({ code = 130, stdout = "", stderr = "cancelled" })
+			h.defer(function()
+				native.close()
+			end)
+			for _, path in ipairs(paths) do
+				local s = native.open({ path = path })
+				ctx.wait_for(function()
+					return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
+				end, "alias sidebar discovery did not finish", 15000)
+				assert(s.path == f.root and s.lazyvcs_repo_specs[1].root == f.root)
+				for _, route in ipairs({ "api", "command", "ops", "jobs" }) do
+					for _, roots in ipairs({ { f.root, path }, { path, f.root } }) do
+						local registered, requested = unpack(roots)
+						local started, cancelled, exit
+						jobs.command({ root = registered, vcs = "git" }, "alias_probe", { "held" }, {
+							owner = s,
+							start = function(_, _, done)
+								started, exit = true, done
+								return {
+									cancel = function()
+										cancelled = true
+									end,
+								}
+							end,
+						}, function() end)
+						ctx.wait_for(function()
+							return started
+						end, "alias job did not start")
+						if route == "api" then
+							assert(require("lazyvcs").source_control_cancel(requested) == 1)
+						elseif route == "command" then
+							vim.cmd("LazyVCS sidebar cancel " .. vim.fn.fnameescape(requested))
+						elseif route == "ops" then
+							assert(ops.cancel(requested, { owner = s }) == 1)
+						else
+							assert(jobs.cancel_repo(requested) == 1)
 						end
+						assert(cancelled, route .. " did not cancel " .. registered .. " via " .. requested)
+						exit({ code = 130, stdout = "", stderr = "cancelled" })
 					end
-					native.close()
 				end
-			end, debug.traceback)
-			native.close()
-			assert(ok, err)
+				native.close()
+			end
 		end),
 		h.case("test_core_editor_restore_cancel_terminates_filter_tree", function()
 			local p = require("process_helpers")

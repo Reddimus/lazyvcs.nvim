@@ -255,20 +255,19 @@ return function(ctx)
 			end
 			assert(require("lazyvcs.backends.svn_url").append_path(url, ".") == url)
 			local s = assert(compare.open({ editable = false, path = f.root, base = base }))
-			local ok, err = xpcall(function()
-				ctx.wait_for(function()
-					return s.preview_result
-				end, "root property rows did not load", 15000)
-				api.nvim_set_current_win(s.sidewin)
-				api.nvim_win_set_cursor(s.sidewin, { assert(s.row_by_path["."]), 0 })
-				s.actions.preview()
-				ctx.wait_for(function()
-					return s.preview_result and s.shown_item.relpath == "."
-				end, "root property preview did not load", 15000)
-				assert(contains(api.nvim_buf_get_lines(s.right, 0, -1, false), "+AFTER"))
-			end, debug.traceback)
-			compare.close(s)
-			assert(ok, err)
+			h.defer(function()
+				compare.close(s)
+			end)
+			ctx.wait_for(function()
+				return s.preview_result
+			end, "root property rows did not load", 15000)
+			api.nvim_set_current_win(s.sidewin)
+			api.nvim_win_set_cursor(s.sidewin, { assert(s.row_by_path["."]), 0 })
+			s.actions.preview()
+			ctx.wait_for(function()
+				return s.preview_result and s.shown_item.relpath == "."
+			end, "root property preview did not load", 15000)
+			assert(contains(api.nvim_buf_get_lines(s.right, 0, -1, false), "+AFTER"))
 		end),
 		h.case("test_svn_compare_cr_property_and_xml_attributes", function()
 			local f = h.make_svn_fixture()
@@ -464,36 +463,34 @@ return function(ctx)
 			h.exec({ "svn", "revert", f.file }, f.root)
 			h.exec({ "svn", "propset", "custom:review", "changed value", f.file }, f.root)
 			local s = assert(compare.open({ editable = false, path = f.root, base = h.file_url(f.repo) .. "@1" }))
-			local ok, err = xpcall(function()
-				ctx.wait_for(function()
-					return s.preview_result
-				end, "property-only preview did not load", 15000)
-				api.nvim_set_current_win(s.sidewin)
-				api.nvim_win_set_cursor(s.sidewin, { assert(s.row_by_path["sample.txt"]), 0 })
-				s.actions.preview()
-				ctx.wait_for(function()
-					return s.preview_result and s.shown_item.relpath == "sample.txt"
-				end, "file property preview did not load", 15000)
-				assert(
-					s.shown_item.property_only
-						and contains(api.nvim_buf_get_lines(s.right, 0, -1, false), "changed value")
-				)
-				api.nvim_set_current_win(s.sidewin)
-				vim.fn.maparg("p", "n", false, true).callback()
-				assert(
-					s.mode == "metadata" and contains(api.nvim_buf_get_lines(s.left, 0, -1, false), "custom:review"),
-					"property-only mapping showed empty metadata"
-				)
-				vim.cmd("LazyVCS compare metadata")
-				assert(s.mode == "text" and contains(api.nvim_buf_get_lines(s.right, 0, -1, false), "changed value"))
-				vim.cmd("LazyVCS compare metadata")
-				assert(
-					s.mode == "metadata" and contains(api.nvim_buf_get_lines(s.left, 0, -1, false), "changed value"),
-					"property-only command showed empty metadata"
-				)
-			end, debug.traceback)
-			compare.close(s)
-			assert(ok, err)
+			h.defer(function()
+				compare.close(s)
+			end)
+			ctx.wait_for(function()
+				return s.preview_result
+			end, "property-only preview did not load", 15000)
+			api.nvim_set_current_win(s.sidewin)
+			api.nvim_win_set_cursor(s.sidewin, { assert(s.row_by_path["sample.txt"]), 0 })
+			s.actions.preview()
+			ctx.wait_for(function()
+				return s.preview_result and s.shown_item.relpath == "sample.txt"
+			end, "file property preview did not load", 15000)
+			assert(
+				s.shown_item.property_only and contains(api.nvim_buf_get_lines(s.right, 0, -1, false), "changed value")
+			)
+			api.nvim_set_current_win(s.sidewin)
+			vim.fn.maparg("p", "n", false, true).callback()
+			assert(
+				s.mode == "metadata" and contains(api.nvim_buf_get_lines(s.left, 0, -1, false), "custom:review"),
+				"property-only mapping showed empty metadata"
+			)
+			vim.cmd("LazyVCS compare metadata")
+			assert(s.mode == "text" and contains(api.nvim_buf_get_lines(s.right, 0, -1, false), "changed value"))
+			vim.cmd("LazyVCS compare metadata")
+			assert(
+				s.mode == "metadata" and contains(api.nvim_buf_get_lines(s.left, 0, -1, false), "changed value"),
+				"property-only command showed empty metadata"
+			)
 		end),
 		h.case("test_svn_compare_property_patch_uses_full_byte_limit", function()
 			local f = h.make_svn_fixture()

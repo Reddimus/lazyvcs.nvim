@@ -141,19 +141,18 @@ return function(ctx)
 				walking = false
 				return root(...)
 			end
-			local ok, err = pcall(function()
-				for _, start in ipairs({ git.probe_async, git.load_async, git.load_base_async }) do
-					walking = true
-					local value = await(function(done)
-						start(path, done)
-					end)
-					assert(value.root == f.root)
-				end
-				assert(sync_calls == 0, "async discovery made " .. sync_calls .. " synchronous filesystem calls")
-				assert(async_calls >= 12, "missing ancestors were not discovered asynchronously")
+			h.defer(function()
+				uv.fs_stat, uv.fs_lstat, process.root = stat, lstat, root
 			end)
-			uv.fs_stat, uv.fs_lstat, process.root = stat, lstat, root
-			assert(ok, err)
+			for _, start in ipairs({ git.probe_async, git.load_async, git.load_base_async }) do
+				walking = true
+				local value = await(function(done)
+					start(path, done)
+				end)
+				assert(value.root == f.root)
+			end
+			assert(sync_calls == 0, "async discovery made " .. sync_calls .. " synchronous filesystem calls")
+			assert(async_calls >= 12, "missing ancestors were not discovered asynchronously")
 		end),
 		h.case("test_live_diff_git_async_ancestor_discovery_cancellation", function()
 			local f = h.make_git_fixture()
@@ -161,41 +160,40 @@ return function(ctx)
 			local git, process = require("lazyvcs.backends.git"), require("lazyvcs.backends.process")
 			local uv = vim.uv
 			local stat, lstat, root = uv.fs_stat, uv.fs_lstat, process.root
-			local ok, err = pcall(function()
-				for _, held in ipairs({ "fs_stat", "fs_lstat" }) do
-					local pending, calls, published, spawned = nil, 0, false, false
-					for name, original in pairs({ fs_stat = stat, fs_lstat = lstat }) do
-						uv[name] = function(candidate, cb)
-							calls = calls + 1
-							if name == held and cb then
-								pending = cb
-								return
-							end
-							return original(candidate, cb)
-						end
-					end
-					---@diagnostic disable-next-line: duplicate-set-field
-					process.root = function(...)
-						spawned = true
-						return root(...)
-					end
-					local task = git.probe_async(path, function()
-						published = true
-					end)
-					ctx.wait_for(function()
-						return pending
-					end, "async ancestor request was not issued")
-					task:kill()
-					local before = calls
-					assert(pending)("ENOENT: missing path")
-					vim.wait(50, function()
-						return false
-					end)
-					assert(calls == before and not spawned and not published, "cancelled discovery continued")
-				end
+			h.defer(function()
+				uv.fs_stat, uv.fs_lstat, process.root = stat, lstat, root
 			end)
-			uv.fs_stat, uv.fs_lstat, process.root = stat, lstat, root
-			assert(ok, err)
+			for _, held in ipairs({ "fs_stat", "fs_lstat" }) do
+				local pending, calls, published, spawned = nil, 0, false, false
+				for name, original in pairs({ fs_stat = stat, fs_lstat = lstat }) do
+					uv[name] = function(candidate, cb)
+						calls = calls + 1
+						if name == held and cb then
+							pending = cb
+							return
+						end
+						return original(candidate, cb)
+					end
+				end
+				---@diagnostic disable-next-line: duplicate-set-field
+				process.root = function(...)
+					spawned = true
+					return root(...)
+				end
+				local task = git.probe_async(path, function()
+					published = true
+				end)
+				ctx.wait_for(function()
+					return pending
+				end, "async ancestor request was not issued")
+				task:kill()
+				local before = calls
+				assert(pending)("ENOENT: missing path")
+				vim.wait(50, function()
+					return false
+				end)
+				assert(calls == before and not spawned and not published, "cancelled discovery continued")
+			end
 		end),
 		h.case("test_core_completion_abbreviated_commands_keep_argument_context", function()
 			local dir = h.tempdir()
@@ -255,28 +253,27 @@ return function(ctx)
 		end),
 		h.case("test_core_completion_unicode_case_folding", function()
 			local fic, wic, ignore = vim.o.fileignorecase, vim.o.wildignorecase, vim.o.wildignore
-			local ok, err = pcall(function()
-				local dir = h.tempdir()
-				vim.fn.mkdir(dir .. "/Éclair")
-				vim.fn.mkdir(dir .. "/Kelvin")
-				vim.o.wildignore = ""
-				for _, options in ipairs({ { true, false }, { false, true }, { false, false } }) do
-					vim.o.fileignorecase, vim.o.wildignorecase = unpack(options)
-					for _, pair in ipairs({ { "é", "Éclair" }, { "k", "Kelvin" } }) do
-						local found = require("lazyvcs.commands")._complete(
-							dir .. "/" .. pair[1],
-							"LazyVCS sidebar open " .. dir .. "/" .. pair[1]
-						)
-						local expected = options[1] or options[2]
-						assert((#found == 1) == expected, "Unicode case matching failed: " .. pair[2])
-						if expected then
-							assert(found[1] == dir .. "/" .. pair[2] .. "/")
-						end
+			h.defer(function()
+				vim.o.fileignorecase, vim.o.wildignorecase, vim.o.wildignore = fic, wic, ignore
+			end)
+			local dir = h.tempdir()
+			vim.fn.mkdir(dir .. "/Éclair")
+			vim.fn.mkdir(dir .. "/Kelvin")
+			vim.o.wildignore = ""
+			for _, options in ipairs({ { true, false }, { false, true }, { false, false } }) do
+				vim.o.fileignorecase, vim.o.wildignorecase = unpack(options)
+				for _, pair in ipairs({ { "é", "Éclair" }, { "k", "Kelvin" } }) do
+					local found = require("lazyvcs.commands")._complete(
+						dir .. "/" .. pair[1],
+						"LazyVCS sidebar open " .. dir .. "/" .. pair[1]
+					)
+					local expected = options[1] or options[2]
+					assert((#found == 1) == expected, "Unicode case matching failed: " .. pair[2])
+					if expected then
+						assert(found[1] == dir .. "/" .. pair[2] .. "/")
 					end
 				end
-			end)
-			vim.o.fileignorecase, vim.o.wildignorecase, vim.o.wildignore = fic, wic, ignore
-			assert(ok, err)
+			end
 		end),
 		h.case("test_core_keymap_literal_less_than_alias_collision", function()
 			for _, pair in ipairs({ { "<lt>", "<" }, { "<", "<lt>" } }) do
@@ -319,23 +316,22 @@ return function(ctx)
 				end
 				return canonical(path)
 			end
-			local ok, err = pcall(function()
-				local revision = vim.trim(h.exec({ "git", "rev-parse", "HEAD" }, f.root))
-				local value = await(function(done)
-					require("lazyvcs.backends.compare_git").preview(
-						{ root = f.root, vcs = "git", base = "HEAD", revision = revision },
-						{ relpath = "sample.txt", status = "M" },
-						done
-					)
-				end)
-				assert(value.right[2] == "changed")
-				assert(calls == 0, "canonicalized unloaded buffers " .. calls .. " times")
+			h.defer(function()
+				util.canonical_path = canonical
+				for _, buf in ipairs(bufs) do
+					vim.api.nvim_buf_delete(buf, { force = true })
+				end
 			end)
-			util.canonical_path = canonical
-			for _, buf in ipairs(bufs) do
-				vim.api.nvim_buf_delete(buf, { force = true })
-			end
-			assert(ok, err)
+			local revision = vim.trim(h.exec({ "git", "rev-parse", "HEAD" }, f.root))
+			local value = await(function(done)
+				require("lazyvcs.backends.compare_git").preview(
+					{ root = f.root, vcs = "git", base = "HEAD", revision = revision },
+					{ relpath = "sample.txt", status = "M" },
+					done
+				)
+			end)
+			assert(value.right[2] == "changed")
+			assert(calls == 0, "canonicalized unloaded buffers " .. calls .. " times")
 		end),
 		h.case("test_live_diff_git_deleted_parent_directories_resolve", function()
 			local f = h.make_git_fixture()
@@ -502,19 +498,15 @@ return function(ctx)
 				end
 				return start(args, ...)
 			end
-			local ok, err = pcall(function()
-				for _, configured in ipairs({ "%(missing)s", "%(known)s %(missing)s" }) do
-					bytes(
-						config_dir .. "/config",
-						"[miscellany]\nknown = *.known\nglobal-ignores = " .. configured .. "\n"
-					)
-					local found = paths(list(f))
-					assert(found["new/visible.txt"] and not found["new/%(missing)s"])
-					assert((found["new/hidden.known"] == true) == (configured == "%(missing)s"))
-				end
+			h.defer(function()
+				uv.fs_realpath, require("lazyvcs.util").system_start = realpath, start
 			end)
-			uv.fs_realpath, require("lazyvcs.util").system_start = realpath, start
-			assert(ok, err)
+			for _, configured in ipairs({ "%(missing)s", "%(known)s %(missing)s" }) do
+				bytes(config_dir .. "/config", "[miscellany]\nknown = *.known\nglobal-ignores = " .. configured .. "\n")
+				local found = paths(list(f))
+				assert(found["new/visible.txt"] and not found["new/%(missing)s"])
+				assert((found["new/hidden.known"] == true) == (configured == "%(missing)s"))
+			end
 		end),
 		h.case("test_svn_files_picker_expands_unversioned_directories", function()
 			local f = h.make_svn_fixture()

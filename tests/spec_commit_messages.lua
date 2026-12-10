@@ -120,56 +120,55 @@ return function(ctx)
 		case("test_source_control_commit_falls_back_when_cache_is_not_private", function()
 			local mkdir, chmod, stat, start = vim.fn.mkdir, vim.uv.fs_chmod, vim.uv.fs_stat, util.system_start
 			local dir = vim.fn.stdpath("cache") .. "/lazyvcs/commit"
-			local ok, err = xpcall(function()
-				local failures = { "mkdir", "chmod" }
-				if vim.fn.has("win32") ~= 1 then
-					failures[#failures + 1] = "mode"
+			h.defer(function()
+				vim.fn.mkdir, vim.uv.fs_chmod, vim.uv.fs_stat, util.system_start = mkdir, chmod, stat, start
+			end)
+			local failures = { "mkdir", "chmod" }
+			if vim.fn.has("win32") ~= 1 then
+				failures[#failures + 1] = "mode"
+			end
+			for _, failure in ipairs(failures) do
+				local f = h.make_git_fixture()
+				h.exec({ "git", "add", "sample.txt" }, f.root)
+				local message = "Fallback " .. failure
+				local state, node = state_for(f.root, "git", message)
+				---@diagnostic disable-next-line: duplicate-set-field
+				vim.fn.mkdir = function(path, ...)
+					if path == dir and failure == "mkdir" then
+						error("cache unavailable")
+					end
+					return mkdir(path, ...)
 				end
-				for _, failure in ipairs(failures) do
-					local f = h.make_git_fixture()
-					h.exec({ "git", "add", "sample.txt" }, f.root)
-					local message = "Fallback " .. failure
-					local state, node = state_for(f.root, "git", message)
-					---@diagnostic disable-next-line: duplicate-set-field
-					vim.fn.mkdir = function(path, ...)
-						if path == dir and failure == "mkdir" then
-							error("cache unavailable")
-						end
-						return mkdir(path, ...)
+				---@diagnostic disable-next-line: duplicate-set-field
+				vim.uv.fs_chmod = function(path, ...)
+					if path == dir and failure == "chmod" then
+						return nil, "EPERM"
 					end
-					---@diagnostic disable-next-line: duplicate-set-field
-					vim.uv.fs_chmod = function(path, ...)
-						if path == dir and failure == "chmod" then
-							return nil, "EPERM"
-						end
-						return chmod(path, ...)
-					end
-					---@diagnostic disable-next-line: duplicate-set-field
-					vim.uv.fs_stat = function(path, ...)
-						local value, err, code = stat(path, ...)
-						if path == dir and failure == "mode" and value then
-							value.mode = 511
-						end
-						return value, err, code
-					end
-					local path
-					---@diagnostic disable-next-line: duplicate-set-field
-					util.system_start = function(args, opts, done)
-						path = args[vim.fn.index(args, "-F") + 2]
-						assert(path and not vim.startswith(path, dir .. "/"), "commit used unavailable cache")
-						assert(opts.preserve_on_shutdown == false, "temporary commit can outlive editor")
-						return start(args, opts, done)
-					end
-					ops.commit_repo(state, node)
-					finished(f.root)
-					assert(path, "cache failure prevented commit spawn")
-					assert(not session.get_repo_job(f.root), "fallback commit failed")
-					assert(util.trim(h.exec({ "git", "log", "-1", "--format=%B" }, f.root)) == message)
-					assert(not vim.uv.fs_stat(path), "temporary message leaked")
+					return chmod(path, ...)
 				end
-			end, debug.traceback)
-			vim.fn.mkdir, vim.uv.fs_chmod, vim.uv.fs_stat, util.system_start = mkdir, chmod, stat, start
-			assert(ok, err)
+				---@diagnostic disable-next-line: duplicate-set-field
+				vim.uv.fs_stat = function(path, ...)
+					local value, err, code = stat(path, ...)
+					if path == dir and failure == "mode" and value then
+						value.mode = 511
+					end
+					return value, err, code
+				end
+				local path
+				---@diagnostic disable-next-line: duplicate-set-field
+				util.system_start = function(args, opts, done)
+					path = args[vim.fn.index(args, "-F") + 2]
+					assert(path and not vim.startswith(path, dir .. "/"), "commit used unavailable cache")
+					assert(opts.preserve_on_shutdown == false, "temporary commit can outlive editor")
+					return start(args, opts, done)
+				end
+				ops.commit_repo(state, node)
+				finished(f.root)
+				assert(path, "cache failure prevented commit spawn")
+				assert(not session.get_repo_job(f.root), "fallback commit failed")
+				assert(util.trim(h.exec({ "git", "log", "-1", "--format=%B" }, f.root)) == message)
+				assert(not vim.uv.fs_stat(path), "temporary message leaked")
+			end
 		end),
 		h.case(
 			"test_source_control_setup_prunes_legacy_commit_files_with_one_day_margin_asynchronously",

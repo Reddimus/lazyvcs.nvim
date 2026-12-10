@@ -242,37 +242,36 @@ return function(ctx)
 		vim.uv.now = function()
 			return clock
 		end
-		local ok, err = xpcall(function()
-			actions.refresh_current()
-			requests[1](nil, "persistent failure")
-			for i = 1, 3 do
-				api.nvim_buf_set_lines(buf, 0, -1, false, { "edit " .. i })
-				vim.wait(30, function()
-					return false
-				end, 5)
-			end
-			print("failed reload: requests=" .. #requests .. " warnings=" .. #messages)
-			assert(#requests == 1 and #messages == 1, "edits retried within backoff")
-			clock = clock + 4000
-			api.nvim_buf_set_lines(buf, 0, -1, false, { "retry" })
-			ctx.wait_for(function()
-				return #requests == 2
-			end, "backoff retry")
-			requests[2](nil, "persistent failure")
-			assert(#messages == 1, "same failure warned again")
-			actions.refresh_current()
-			assert(#requests == 3, "explicit refresh was delayed")
-			requests[3](nil, "different failure")
-			assert(#messages == 2, "changed failure did not warn")
-			actions.refresh_current()
-			requests[4]({ root = f.root, relpath = "sample.txt", base_label = "INDEX", base_bytes = "alpha\n" })
-			assert(not s.base_invalid and not s.refresh_job, "success did not recover")
-			actions.refresh_current()
-			requests[5](nil, "different failure")
-			assert(#messages == 3, "success did not clear last error")
-		end, debug.traceback)
-		backend.load_base_async, util.notify, vim.uv.now = load, notify, now
-		assert(ok, err)
+		h.defer(function()
+			backend.load_base_async, util.notify, vim.uv.now = load, notify, now
+		end)
+		actions.refresh_current()
+		requests[1](nil, "persistent failure")
+		for i = 1, 3 do
+			api.nvim_buf_set_lines(buf, 0, -1, false, { "edit " .. i })
+			vim.wait(30, function()
+				return false
+			end, 5)
+		end
+		print("failed reload: requests=" .. #requests .. " warnings=" .. #messages)
+		assert(#requests == 1 and #messages == 1, "edits retried within backoff")
+		clock = clock + 4000
+		api.nvim_buf_set_lines(buf, 0, -1, false, { "retry" })
+		ctx.wait_for(function()
+			return #requests == 2
+		end, "backoff retry")
+		requests[2](nil, "persistent failure")
+		assert(#messages == 1, "same failure warned again")
+		actions.refresh_current()
+		assert(#requests == 3, "explicit refresh was delayed")
+		requests[3](nil, "different failure")
+		assert(#messages == 2, "changed failure did not warn")
+		actions.refresh_current()
+		requests[4]({ root = f.root, relpath = "sample.txt", base_label = "INDEX", base_bytes = "alpha\n" })
+		assert(not s.base_invalid and not s.refresh_job, "success did not recover")
+		actions.refresh_current()
+		requests[5](nil, "different failure")
+		assert(#messages == 3, "success did not clear last error")
 	end)
 	cases[#cases + 1] = h.case("test_svn_property_patch_normalizes_crlf_headers", function()
 		h.stub(vim, "system", function(_, opts, cb)
@@ -338,19 +337,18 @@ return function(ctx)
 		util.notify = function()
 			warnings = warnings + 1
 		end
-		local ok, err = xpcall(function()
-			for _ = 1, 3 do
-				actions.refresh_current()
-				assert(deliver)(nil, "persistent failure")
-			end
-			print("repeated backend error warnings=" .. warnings)
-			assert(warnings == 1, "unchanged reload error warned repeatedly")
+		h.defer(function()
+			backend.load_base_async, util.notify = load, notify
+		end)
+		for _ = 1, 3 do
 			actions.refresh_current()
-			assert(deliver)(nil, "different failure")
-			assert(warnings == 2, "a changed reload error did not warn")
-		end, debug.traceback)
-		backend.load_base_async, util.notify = load, notify
-		assert(ok, err)
+			assert(deliver)(nil, "persistent failure")
+		end
+		print("repeated backend error warnings=" .. warnings)
+		assert(warnings == 1, "unchanged reload error warned repeatedly")
+		actions.refresh_current()
+		assert(deliver)(nil, "different failure")
+		assert(warnings == 2, "a changed reload error did not warn")
 	end)
 	cases[#cases + 1] = h.case("test_live_diff_eof_only_revert_with_fixendofline_needs_a_write", function()
 		-- Committed with a final newline; the worktree file lacks it and the buffer is clean.

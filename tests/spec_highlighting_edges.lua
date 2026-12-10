@@ -165,40 +165,36 @@ return function(ctx)
 				end
 				return set_option(target, name, value)
 			end
-			local ok, err = pcall(function()
-				assert(
-					before:find("@lsp.type.lazyvcsBurstKnown:LazyVcsSemanticHidden", 1, true),
-					"native overlay missing"
-				)
-				local function token(kind)
-					api.nvim_exec_autocmds("LspTokenUpdate", { buffer = buf, data = { token = { type = kind } } })
+			h.defer(function()
+				util.get_win_option, util.set_win_option = get_option, set_option
+				guard.release(win)
+				api.nvim_win_close(win, true)
+				for _, name in ipairs({ "lazyvcsBurstKnown", "lazyvcsBurstKnown.lua", "lazyvcsBurstNew.lua" }) do
+					api.nvim_set_hl(0, "@lsp.type." .. name, {})
 				end
-				for _ = 1, 2000 do
-					token("lazyvcsBurstKnown")
-				end
-				assert(writes <= 1, "repeated tokens wrote winhighlight " .. writes .. " times")
-				-- Identical writes were already avoided; reads catch the expensive rebuild itself.
-				assert(reads <= 1, "repeated tokens rebuilt native overlay " .. reads .. " times")
-				assert(vim.wo[win].winhighlight == before, "repeated tokens changed native mappings")
-				reads, writes = 0, 0
-				token("lazyvcsBurstNew")
-				local after = vim.wo[win].winhighlight
-				local added = "@lsp.type.lazyvcsBurstNew:LazyVcsSemanticHidden"
-				local _, entries_before = before:gsub(":LazyVcsSemanticHidden", "")
-				local _, entries_after = after:gsub(":LazyVcsSemanticHidden", "")
-				assert(entries_after == entries_before + 1, "new token did not add exactly one mapping")
-				assert(after:find(added, 1, true), "new token mapping missing")
-				assert(writes == 1, "new token did not write winhighlight exactly once")
-				token("lazyvcsBurstNew")
-				assert(reads == 1 and writes == 1, "duplicate new token rebuilt native overlay")
 			end)
-			util.get_win_option, util.set_win_option = get_option, set_option
-			guard.release(win)
-			api.nvim_win_close(win, true)
-			for _, name in ipairs({ "lazyvcsBurstKnown", "lazyvcsBurstKnown.lua", "lazyvcsBurstNew.lua" }) do
-				api.nvim_set_hl(0, "@lsp.type." .. name, {})
+			assert(before:find("@lsp.type.lazyvcsBurstKnown:LazyVcsSemanticHidden", 1, true), "native overlay missing")
+			local function token(kind)
+				api.nvim_exec_autocmds("LspTokenUpdate", { buffer = buf, data = { token = { type = kind } } })
 			end
-			assert(ok, err)
+			for _ = 1, 2000 do
+				token("lazyvcsBurstKnown")
+			end
+			assert(writes <= 1, "repeated tokens wrote winhighlight " .. writes .. " times")
+			-- Identical writes were already avoided; reads catch the expensive rebuild itself.
+			assert(reads <= 1, "repeated tokens rebuilt native overlay " .. reads .. " times")
+			assert(vim.wo[win].winhighlight == before, "repeated tokens changed native mappings")
+			reads, writes = 0, 0
+			token("lazyvcsBurstNew")
+			local after = vim.wo[win].winhighlight
+			local added = "@lsp.type.lazyvcsBurstNew:LazyVcsSemanticHidden"
+			local _, entries_before = before:gsub(":LazyVcsSemanticHidden", "")
+			local _, entries_after = after:gsub(":LazyVcsSemanticHidden", "")
+			assert(entries_after == entries_before + 1, "new token did not add exactly one mapping")
+			assert(after:find(added, 1, true), "new token mapping missing")
+			assert(writes == 1, "new token did not write winhighlight exactly once")
+			token("lazyvcsBurstNew")
+			assert(reads == 1 and writes == 1, "duplicate new token rebuilt native overlay")
 		end),
 		h.case("test_core_highlighting_reused_pool_resolves_source_parent_links", function()
 			local colors = vim.o.termguicolors

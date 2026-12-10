@@ -233,38 +233,33 @@ return function(ctx)
 			-- Discovery has no synchronous runtime entry point to block the open path.
 			assert(model.discover == nil, "model.discover must not be part of the runtime API")
 
-			local ok, err = pcall(function()
-				require("lazyvcs").source_control_open({ path = fixture.root })
-				local state = assert(native._state(), "missing native state")
+			require("lazyvcs").source_control_open({ path = fixture.root })
+			local state = assert(native._state(), "missing native state")
 
-				-- Open returns before discovery finishes, and the first frame says so.
-				local first_frame = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), "\n")
-				assert(
-					state.lazyvcs_discovering == true,
-					"sidebar open should leave discovery in flight, got discovering="
-						.. tostring(state.lazyvcs_discovering)
-				)
-				assert(
-					first_frame:match("Discovering repositories"),
-					"first frame should show a discovering state:\n" .. first_frame
-				)
+			-- Open returns before discovery finishes, and the first frame says so.
+			local first_frame = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), "\n")
+			assert(
+				state.lazyvcs_discovering == true,
+				"sidebar open should leave discovery in flight, got discovering=" .. tostring(state.lazyvcs_discovering)
+			)
+			assert(
+				first_frame:match("Discovering repositories"),
+				"first frame should show a discovering state:\n" .. first_frame
+			)
 
-				-- Render while discovery is pending. Navigation would consume remote-refresh intent
-				-- before repositories arrive.
-				assert(
-					state.lazyvcs_remote_refresh ~= nil,
-					"remote-refresh intent must survive the pending-discovery render"
-				)
+			-- Render while discovery is pending. Navigation would consume remote-refresh intent
+			-- before repositories arrive.
+			assert(
+				state.lazyvcs_remote_refresh ~= nil,
+				"remote-refresh intent must survive the pending-discovery render"
+			)
 
-				wait_for_discovery(state)
-				assert(state.lazyvcs_repo_specs[1], "discovery should populate repo specs")
-				assert(
-					state.lazyvcs_remote_refresh == nil,
-					"the discovery callback should navigate, consuming the remote-refresh intent"
-				)
-			end)
-
-			assert(ok, err)
+			wait_for_discovery(state)
+			assert(state.lazyvcs_repo_specs[1], "discovery should populate repo specs")
+			assert(
+				state.lazyvcs_remote_refresh == nil,
+				"the discovery callback should navigate, consuming the remote-refresh intent"
+			)
 		end),
 		helpers.case("test_source_control_native_refresh_rediscovers_new_repositories", function()
 			require("lazyvcs").setup({ source_control = { ui = "native", scan_depth = 2, remote_refresh = "manual" } })

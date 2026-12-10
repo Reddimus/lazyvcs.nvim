@@ -45,36 +45,35 @@ return function(ctx)
 			api.nvim_set_hl(theme, "DiffText", { fg = 0xffffff, bg = 0xaf0000 })
 			api.nvim_set_hl(theme, "DiffChange", { bg = 0x5f0000 })
 			api.nvim_set_hl_ns(theme)
-			local ok, err = xpcall(function()
-				-- A fresh window, without a namespace from earlier tests.
-				vim.cmd("tabnew")
-				vim.cmd("silent! tabonly!")
-				local _, s, origin = private_fixture({ diff_highlighting = mode })
-				local before = api.nvim_get_hl_ns({ winid = origin })
-				assert(before == -1, "the editor window was already namespaced")
-				local function effective(win, name)
-					local ns = api.nvim_get_hl_ns({ winid = win })
-					if ns == -1 then
-						ns = api.nvim_get_hl_ns({})
-					end
-					return api.nvim_get_hl(ns, { name = name, link = false }).bg
+			h.defer(function()
+				api.nvim_set_hl_ns(0)
+			end)
+			-- A fresh window, without a namespace from earlier tests.
+			vim.cmd("tabnew")
+			vim.cmd("silent! tabonly!")
+			local _, s, origin = private_fixture({ diff_highlighting = mode })
+			local before = api.nvim_get_hl_ns({ winid = origin })
+			assert(before == -1, "the editor window was already namespaced")
+			local function effective(win, name)
+				local ns = api.nvim_get_hl_ns({ winid = win })
+				if ns == -1 then
+					ns = api.nvim_get_hl_ns({})
 				end
-				for _, win in ipairs({ s.leftwin, s.rightwin }) do
-					assert(effective(win, "DiffText") == 0xaf0000, mode .. " pane lost the theme's DiffText")
-					assert(effective(win, "Normal") == 0x102030, mode .. " pane lost the theme's Normal")
-				end
-				-- A split of a pane ends with the namespace an editor window has.
-				api.nvim_set_current_win(s.rightwin)
-				vim.cmd("split")
-				local copy = api.nvim_get_current_win()
-				assert(api.nvim_get_hl_ns({ winid = copy }) == before, "the copy changed highlight namespace")
-				assert(effective(copy, "Normal") == 0x102030, "the copy lost the theme")
-				api.nvim_win_close(copy, true)
-				compare.close(s)
-				assert(api.nvim_get_hl_ns({ winid = origin }) == before, "Compare changed the editor's namespace")
-			end, debug.traceback)
-			api.nvim_set_hl_ns(0)
-			assert(ok, err)
+				return api.nvim_get_hl(ns, { name = name, link = false }).bg
+			end
+			for _, win in ipairs({ s.leftwin, s.rightwin }) do
+				assert(effective(win, "DiffText") == 0xaf0000, mode .. " pane lost the theme's DiffText")
+				assert(effective(win, "Normal") == 0x102030, mode .. " pane lost the theme's Normal")
+			end
+			-- A split of a pane ends with the namespace an editor window has.
+			api.nvim_set_current_win(s.rightwin)
+			vim.cmd("split")
+			local copy = api.nvim_get_current_win()
+			assert(api.nvim_get_hl_ns({ winid = copy }) == before, "the copy changed highlight namespace")
+			assert(effective(copy, "Normal") == 0x102030, "the copy lost the theme")
+			api.nvim_win_close(copy, true)
+			compare.close(s)
+			assert(api.nvim_get_hl_ns({ winid = origin }) == before, "Compare changed the editor's namespace")
 		end)
 	end
 
@@ -199,37 +198,33 @@ return function(ctx)
 		api.nvim_set_current_win(s.rightwin)
 		local sessionoptions = vim.o.sessionoptions
 		local session = vim.fs.normalize(vim.fn.tempname()) .. ".vim"
-		local ok, err = xpcall(function()
-			-- Save only the Compare tab, with window-local options.
-			vim.o.sessionoptions = "options,winsize"
-			vim.cmd("mksession! " .. vim.fn.fnameescape(session))
-			compare.close(s)
-			-- A fresh window for the session to reuse.
-			vim.cmd("tabnew")
-			vim.cmd("silent! tabonly!")
-			vim.cmd("source " .. vim.fn.fnameescape(session))
-			local restored
-			for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-				if
-					util.canonical_path(api.nvim_buf_get_name(api.nvim_win_get_buf(win)))
-					== util.canonical_path(path)
-				then
-					restored = win
-				end
+		h.defer(function()
+			vim.o.sessionoptions = sessionoptions
+			vim.fn.delete(session)
+		end)
+		-- Save only the Compare tab, with window-local options.
+		vim.o.sessionoptions = "options,winsize"
+		vim.cmd("mksession! " .. vim.fn.fnameescape(session))
+		compare.close(s)
+		-- A fresh window for the session to reuse.
+		vim.cmd("tabnew")
+		vim.cmd("silent! tabonly!")
+		vim.cmd("source " .. vim.fn.fnameescape(session))
+		local restored
+		for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+			if util.canonical_path(api.nvim_buf_get_name(api.nvim_win_get_buf(win))) == util.canonical_path(path) then
+				restored = win
 			end
-			assert(restored, "the session did not restore the pane window")
-			assert(not vim.w[restored].lazyvcs_compare)
-			-- The user replaces the restored state with a diff of their own, then reloads.
-			api.nvim_set_current_win(restored)
-			vim.cmd("diffoff")
-			vim.cmd("diffthis")
-			vim.cmd.edit()
-			assert(vim.wo[restored].diff, "reloading turned off the user's diff")
-			vim.cmd("diffoff!")
-		end, debug.traceback)
-		vim.o.sessionoptions = sessionoptions
-		vim.fn.delete(session)
-		assert(ok, err)
+		end
+		assert(restored, "the session did not restore the pane window")
+		assert(not vim.w[restored].lazyvcs_compare)
+		-- The user replaces the restored state with a diff of their own, then reloads.
+		api.nvim_set_current_win(restored)
+		vim.cmd("diffoff")
+		vim.cmd("diffthis")
+		vim.cmd.edit()
+		assert(vim.wo[restored].diff, "reloading turned off the user's diff")
+		vim.cmd("diffoff!")
 	end)
 	-- Writing part of the buffer, or appending it, over its own file is editing it.
 	for _, variant in ipairs({ "range", "append" }) do
@@ -380,37 +375,36 @@ return function(ctx)
 		local path = api.nvim_buf_get_name(s.right)
 		local sessionoptions = vim.o.sessionoptions
 		local session = vim.fs.normalize(vim.fn.tempname()) .. ".vim"
-		local ok, err = xpcall(function()
-			vim.o.sessionoptions = "options,winsize"
-			api.nvim_set_current_win(s.rightwin)
-			vim.cmd("mksession! " .. vim.fn.fnameescape(session))
-			vim.cmd("source " .. vim.fn.fnameescape(session))
-			local restored
-			ctx.wait_for(function()
-				restored = nil
-				for _, win in ipairs(api.nvim_list_wins()) do
-					if
-						util.canonical_path(api.nvim_buf_get_name(api.nvim_win_get_buf(win)))
-						== util.canonical_path(path)
-					then
-						restored = win
-					end
+		h.defer(function()
+			vim.o.sessionoptions = sessionoptions
+			vim.fn.delete(session)
+			pcall(compare.close, s)
+			vim.cmd("silent! tabonly!")
+		end)
+		vim.o.sessionoptions = "options,winsize"
+		api.nvim_set_current_win(s.rightwin)
+		vim.cmd("mksession! " .. vim.fn.fnameescape(session))
+		vim.cmd("source " .. vim.fn.fnameescape(session))
+		local restored
+		ctx.wait_for(function()
+			restored = nil
+			for _, win in ipairs(api.nvim_list_wins()) do
+				if
+					util.canonical_path(api.nvim_buf_get_name(api.nvim_win_get_buf(win)))
+					== util.canonical_path(path)
+				then
+					restored = win
 				end
-				return restored ~= nil
-			end, "the session did not restore the pane's file")
-			assert(restored, "the session did not restore the pane's file")
-			api.nvim_set_current_win(restored)
-			vim.cmd("diffoff")
-			vim.cmd("diffthis")
-			vim.cmd.edit()
-			assert(vim.wo[restored].diff, "reloading turned off the user's diff")
-			vim.cmd("diffoff!")
-		end, debug.traceback)
-		vim.o.sessionoptions = sessionoptions
-		vim.fn.delete(session)
-		pcall(compare.close, s)
-		vim.cmd("silent! tabonly!")
-		assert(ok, err)
+			end
+			return restored ~= nil
+		end, "the session did not restore the pane's file")
+		assert(restored, "the session did not restore the pane's file")
+		api.nvim_set_current_win(restored)
+		vim.cmd("diffoff")
+		vim.cmd("diffthis")
+		vim.cmd.edit()
+		assert(vim.wo[restored].diff, "reloading turned off the user's diff")
+		vim.cmd("diffoff!")
 	end)
 	return cases
 end

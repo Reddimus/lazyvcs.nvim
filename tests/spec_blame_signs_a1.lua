@@ -483,51 +483,50 @@ return function(ctx)
 			end
 			return delete(b, ns, id)
 		end
-		local ok, err = xpcall(function()
-			s.edit(buf, lines)
-			s.refresh(buf, false)
-			s.wait(function()
-				return calls >= #lines
-			end, "large signs did not finish", 15000)
-			assert(maximum <= 1000, "sign rendering monopolized one turn: " .. maximum)
-			assert(heartbeat > 1, "rendering did not yield to timers")
-			print(
-				string.format(
-					"SIGN_RENDER heartbeat=%d max_gap_ms=%.1f max_marks_per_turn=%d",
-					heartbeat,
-					largest_gap,
-					maximum
-				)
+		h.defer(function()
+			active = false
+			timer:stop()
+			timer:close()
+			api.nvim_buf_set_extmark, api.nvim_buf_del_extmark = set, delete
+		end)
+		s.edit(buf, lines)
+		s.refresh(buf, false)
+		s.wait(function()
+			return calls >= #lines
+		end, "large signs did not finish", 15000)
+		assert(maximum <= 1000, "sign rendering monopolized one turn: " .. maximum)
+		assert(heartbeat > 1, "rendering did not yield to timers")
+		print(
+			string.format(
+				"SIGN_RENDER heartbeat=%d max_gap_ms=%.1f max_marks_per_turn=%d",
+				heartbeat,
+				largest_gap,
+				maximum
 			)
-			-- A changed buffer must cancel its pending decorations.
-			s.edit(buf, { "one", "changed", "three" })
-			s.refresh(buf, false)
-			s.wait(function()
-				return s.signs.current_state(buf).sign_render == nil
-			end, "obsolete decorations survived replacement", 15000)
-			assert(#s.marks(buf) == 1, "replacement retained obsolete signs")
-			local before = calls
-			s.edit(buf, lines)
-			s.signs.refresh(buf, false)
-			s.wait(function()
-				return calls > before
-			end, "replacement batch did not start", 15000)
-			assert(calls < before + #lines, "replacement batch did not yield")
-			s.edit(buf, { "one", "changed", "three" })
-			s.signs.refresh(buf, false)
-			s.wait(function()
-				return not s.signs.current_state(buf).sign_render and #s.signs.current_state(buf).hunks == 1
-			end, "superseded batch did not retire", 15000)
-			assert(#s.marks(buf) == 1, "superseded batch restored old signs")
-			assert(maximum <= 1000, "sign deletion monopolized one turn: " .. maximum)
-			api.nvim_buf_delete(buf, { force = true })
-			vim.wait(30)
-		end, debug.traceback)
-		active = false
-		timer:stop()
-		timer:close()
-		api.nvim_buf_set_extmark, api.nvim_buf_del_extmark = set, delete
-		assert(ok, err)
+		)
+		-- A changed buffer must cancel its pending decorations.
+		s.edit(buf, { "one", "changed", "three" })
+		s.refresh(buf, false)
+		s.wait(function()
+			return s.signs.current_state(buf).sign_render == nil
+		end, "obsolete decorations survived replacement", 15000)
+		assert(#s.marks(buf) == 1, "replacement retained obsolete signs")
+		local before = calls
+		s.edit(buf, lines)
+		s.signs.refresh(buf, false)
+		s.wait(function()
+			return calls > before
+		end, "replacement batch did not start", 15000)
+		assert(calls < before + #lines, "replacement batch did not yield")
+		s.edit(buf, { "one", "changed", "three" })
+		s.signs.refresh(buf, false)
+		s.wait(function()
+			return not s.signs.current_state(buf).sign_render and #s.signs.current_state(buf).hunks == 1
+		end, "superseded batch did not retire", 15000)
+		assert(#s.marks(buf) == 1, "superseded batch restored old signs")
+		assert(maximum <= 1000, "sign deletion monopolized one turn: " .. maximum)
+		api.nvim_buf_delete(buf, { force = true })
+		vim.wait(30)
 	end)
 	return cases
 end

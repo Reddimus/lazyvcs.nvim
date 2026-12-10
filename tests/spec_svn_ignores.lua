@@ -45,26 +45,25 @@ return function(ctx)
 </properties>]])
 				end
 			end
-			local ok, err = pcall(function()
-				require("lazyvcs.backends.svn_ignore").load(common.task(), { root = "C:/wc" }, function(value, why)
-					result, failure, done = value, why, true
-				end, { [[C:\wc\sub\nested]] })
-				ctx.wait_for(function()
-					return done
-				end, "Windows ignore properties did not load")
-				local ignored = assert(result, failure)
-				assert(boundaries == 1)
-				assert(ignored("C:/wc/sub/nested/new/hidden.branch", "hidden.branch"))
-				assert(ignored("C:/wc/sub/nested/new/hidden.local", "hidden.local"))
-				assert(not ignored("C:/wc/sub/nested/new/visible.root", "visible.root"))
-				assert(not ignored("C:/wc/sub/nested-other/visible.branch", "visible.branch"))
-				assert(not ignored("C:/wc/outside/visible.branch", "visible.branch"))
-				assert(ignored("C:/wc/outside/hidden.root", "hidden.root"))
-				assert(ignored("C:/wc/ordinary/new/hidden.ordinary", "hidden.ordinary"))
-				assert(not ignored("C:/wc/outside/visible.ordinary", "visible.ordinary"))
+			h.defer(function()
+				common.command, vim.fn.has, vim.uv.fs_realpath = command, has, realpath
 			end)
-			common.command, vim.fn.has, vim.uv.fs_realpath = command, has, realpath
-			assert(ok, err)
+			require("lazyvcs.backends.svn_ignore").load(common.task(), { root = "C:/wc" }, function(value, why)
+				result, failure, done = value, why, true
+			end, { [[C:\wc\sub\nested]] })
+			ctx.wait_for(function()
+				return done
+			end, "Windows ignore properties did not load")
+			local ignored = assert(result, failure)
+			assert(boundaries == 1)
+			assert(ignored("C:/wc/sub/nested/new/hidden.branch", "hidden.branch"))
+			assert(ignored("C:/wc/sub/nested/new/hidden.local", "hidden.local"))
+			assert(not ignored("C:/wc/sub/nested/new/visible.root", "visible.root"))
+			assert(not ignored("C:/wc/sub/nested-other/visible.branch", "visible.branch"))
+			assert(not ignored("C:/wc/outside/visible.branch", "visible.branch"))
+			assert(ignored("C:/wc/outside/hidden.root", "hidden.root"))
+			assert(ignored("C:/wc/ordinary/new/hidden.ordinary", "hidden.ordinary"))
+			assert(not ignored("C:/wc/outside/visible.ordinary", "visible.ordinary"))
 		end),
 		h.case("test_svn_untracked_discovery_reuses_status_switch_boundaries", function()
 			local f = h.make_svn_fixture()
@@ -101,37 +100,36 @@ return function(ctx)
 				end
 				return start(args, ...)
 			end
-			local ok, err = pcall(function()
-				local paths = {}
-				for _, item in ipairs(list(f)) do
-					paths[item.relpath] = true
-				end
-				assert(paths["c++/new/visible.txt"], "untracked descendant missing")
-				assert(
-					#infos == 0 and inherited_queries == 0,
-					"discovery queries: info=" .. #infos .. ", ordinary c++ inherited=" .. inherited_queries
-				)
-				h.exec({ "svn", "switch", url .. "/branch/sub/nested", "trunk/sub/nested" }, f.root)
-				for _, dir in ipairs({ "trunk/sub/nested/new", "trunk/sub/outside" }) do
-					vim.fn.mkdir(f.root .. "/" .. dir, "p")
-					h.write_file(f.root .. "/" .. dir .. "/visible.txt", "visible")
-					h.write_file(f.root .. "/" .. dir .. "/pattern.branch", "branch pattern")
-					h.write_file(f.root .. "/" .. dir .. "/pattern.trunk", "trunk pattern")
-				end
-				paths = {}
-				for _, item in ipairs(list(f)) do
-					paths[item.relpath] = true
-				end
-				assert(#infos == 0 and inherited_queries == 1, "switched discovery must query inheritance once")
-				assert(not paths["trunk/sub/nested/new/pattern.branch"], "branch pattern did not apply inside switch")
-				assert(paths["trunk/sub/nested/new/pattern.trunk"], "switch retained trunk inheritance")
-				assert(paths["trunk/sub/outside/pattern.branch"], "branch pattern escaped switched subtree")
-				assert(not paths["trunk/sub/outside/pattern.trunk"], "outside lost trunk inheritance")
-				assert(paths["trunk/sub/nested/new/visible.txt"] and paths["trunk/sub/outside/visible.txt"])
-				assert(paths["c++/new/visible.txt"], "ordinary directory lost its untracked descendant")
+			h.defer(function()
+				util.system_start = start
 			end)
-			util.system_start = start
-			assert(ok, err)
+			local paths = {}
+			for _, item in ipairs(list(f)) do
+				paths[item.relpath] = true
+			end
+			assert(paths["c++/new/visible.txt"], "untracked descendant missing")
+			assert(
+				#infos == 0 and inherited_queries == 0,
+				"discovery queries: info=" .. #infos .. ", ordinary c++ inherited=" .. inherited_queries
+			)
+			h.exec({ "svn", "switch", url .. "/branch/sub/nested", "trunk/sub/nested" }, f.root)
+			for _, dir in ipairs({ "trunk/sub/nested/new", "trunk/sub/outside" }) do
+				vim.fn.mkdir(f.root .. "/" .. dir, "p")
+				h.write_file(f.root .. "/" .. dir .. "/visible.txt", "visible")
+				h.write_file(f.root .. "/" .. dir .. "/pattern.branch", "branch pattern")
+				h.write_file(f.root .. "/" .. dir .. "/pattern.trunk", "trunk pattern")
+			end
+			paths = {}
+			for _, item in ipairs(list(f)) do
+				paths[item.relpath] = true
+			end
+			assert(#infos == 0 and inherited_queries == 1, "switched discovery must query inheritance once")
+			assert(not paths["trunk/sub/nested/new/pattern.branch"], "branch pattern did not apply inside switch")
+			assert(paths["trunk/sub/nested/new/pattern.trunk"], "switch retained trunk inheritance")
+			assert(paths["trunk/sub/outside/pattern.branch"], "branch pattern escaped switched subtree")
+			assert(not paths["trunk/sub/outside/pattern.trunk"], "outside lost trunk inheritance")
+			assert(paths["trunk/sub/nested/new/visible.txt"] and paths["trunk/sub/outside/visible.txt"])
+			assert(paths["c++/new/visible.txt"], "ordinary directory lost its untracked descendant")
 		end),
 		h.case("test_svn_untracked_traversal_matches_ignore_semantics", function()
 			local f = h.make_svn_fixture()

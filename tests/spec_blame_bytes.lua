@@ -172,22 +172,21 @@ return function(ctx)
 		end),
 		h.case("test_blame_file_capture_preserves_eof_and_buffer_state", function()
 			local buf = api.nvim_create_buf(false, false)
-			local ok, err = xpcall(function()
-				api.nvim_buf_set_lines(buf, 0, -1, false, { "café", "last" })
-				vim.bo[buf].fileencoding, vim.bo[buf].fileformat = "latin1", "dos"
-				vim.bo[buf].endofline, vim.bo[buf].modified = false, false
-				local tick, undo = api.nvim_buf_get_changedtick(buf), api.nvim_buf_call(buf, vim.fn.undotree)
-				assert(assert(text.capture_file(buf, 1024)).bytes == "caf\233\r\nlast")
-				assert(not vim.bo[buf].modified and not vim.bo[buf].endofline)
-				assert(tick == api.nvim_buf_get_changedtick(buf))
-				assert(vim.deep_equal(undo, api.nvim_buf_call(buf, vim.fn.undotree)))
-				vim.bo[buf].modified = true
-				assert(assert(text.capture_file(buf, 1024)).bytes == "caf\233\r\nlast\r\n")
-				vim.bo[buf].fixendofline = false
-				assert(assert(text.capture_file(buf, 1024)).bytes == "caf\233\r\nlast")
-			end, debug.traceback)
-			api.nvim_buf_delete(buf, { force = true })
-			assert(ok, err)
+			h.defer(function()
+				api.nvim_buf_delete(buf, { force = true })
+			end)
+			api.nvim_buf_set_lines(buf, 0, -1, false, { "café", "last" })
+			vim.bo[buf].fileencoding, vim.bo[buf].fileformat = "latin1", "dos"
+			vim.bo[buf].endofline, vim.bo[buf].modified = false, false
+			local tick, undo = api.nvim_buf_get_changedtick(buf), api.nvim_buf_call(buf, vim.fn.undotree)
+			assert(assert(text.capture_file(buf, 1024)).bytes == "caf\233\r\nlast")
+			assert(not vim.bo[buf].modified and not vim.bo[buf].endofline)
+			assert(tick == api.nvim_buf_get_changedtick(buf))
+			assert(vim.deep_equal(undo, api.nvim_buf_call(buf, vim.fn.undotree)))
+			vim.bo[buf].modified = true
+			assert(assert(text.capture_file(buf, 1024)).bytes == "caf\233\r\nlast\r\n")
+			vim.bo[buf].fixendofline = false
+			assert(assert(text.capture_file(buf, 1024)).bytes == "caf\233\r\nlast")
 		end),
 		h.case("test_blame_file_encoder_rejects_loss_and_limits", function()
 			local doc = assert(text.decode("€\n", profile("utf-8"), 1024))

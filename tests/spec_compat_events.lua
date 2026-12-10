@@ -26,36 +26,35 @@ return function(ctx)
 					filtered[#filtered + 1] = args.buf
 				end,
 			})
-			local ok, err = pcall(function()
-				-- Every runtime: the helper's event reaches only matching buffer autocmds.
-				compat.exec_modified_autocmds(other)
-				compat.exec_modified_autocmds(edited)
-				assert(
-					vim.deep_equal(seen, { other, edited }) and vim.deep_equal(filtered, { edited }),
-					"modified events reported " .. vim.inspect({ seen = seen, filtered = filtered })
-				)
-				if compat.buf_modified_set then
-					return
+			h.defer(function()
+				pcall(api.nvim_del_augroup_by_id, group)
+				for _, buf in ipairs({ edited, other }) do
+					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
-				-- Neovim 0.13+: a real edit of a hidden buffer reports that buffer on the next tick.
-				seen, filtered = {}, {}
-				local current = api.nvim_get_current_buf()
-				assert(current ~= edited and current ~= other)
-				api.nvim_buf_set_lines(edited, 0, -1, false, { "changed" })
-				ctx.wait_for(function()
-					return #filtered > 0
-				end, "editing a hidden buffer did not report its 'modified' change", 2000)
-				assert(
-					vim.deep_equal(seen, { edited }) and vim.deep_equal(filtered, { edited }),
-					"real edit reported " .. vim.inspect({ seen = seen, filtered = filtered })
-				)
-				assert(api.nvim_get_current_buf() == current, "the event changed the current buffer")
 			end)
-			pcall(api.nvim_del_augroup_by_id, group)
-			for _, buf in ipairs({ edited, other }) do
-				pcall(api.nvim_buf_delete, buf, { force = true })
+			-- Every runtime: the helper's event reaches only matching buffer autocmds.
+			compat.exec_modified_autocmds(other)
+			compat.exec_modified_autocmds(edited)
+			assert(
+				vim.deep_equal(seen, { other, edited }) and vim.deep_equal(filtered, { edited }),
+				"modified events reported " .. vim.inspect({ seen = seen, filtered = filtered })
+			)
+			if compat.buf_modified_set then
+				return
 			end
-			assert(ok, err)
+			-- Neovim 0.13+: a real edit of a hidden buffer reports that buffer on the next tick.
+			seen, filtered = {}, {}
+			local current = api.nvim_get_current_buf()
+			assert(current ~= edited and current ~= other)
+			api.nvim_buf_set_lines(edited, 0, -1, false, { "changed" })
+			ctx.wait_for(function()
+				return #filtered > 0
+			end, "editing a hidden buffer did not report its 'modified' change", 2000)
+			assert(
+				vim.deep_equal(seen, { edited }) and vim.deep_equal(filtered, { edited }),
+				"real edit reported " .. vim.inspect({ seen = seen, filtered = filtered })
+			)
+			assert(api.nvim_get_current_buf() == current, "the event changed the current buffer")
 		end),
 	}
 end

@@ -207,31 +207,30 @@ return function(ctx)
 				loads = loads + 1
 				return load(...)
 			end
-			local ok, err = xpcall(function()
-				vim.bo[s.editable_bufnr].binary = true
-				for i = 1, 3 do
-					api.nvim_buf_set_lines(s.editable_bufnr, 1, 2, false, { "EDIT " .. i })
-					api.nvim_exec_autocmds("TextChanged", { buffer = s.editable_bufnr })
-					ctx.wait_for(function()
-						return loads >= 1
-					end, "profile reload started")
-					vim.wait(20, function()
-						return false
-					end)
-					ctx.wait_for(function()
-						return not s.refresh_job
-					end, "profile reload")
-				end
-				assert(loads == 1 and warnings == 1, "loads=" .. loads .. " notifications=" .. warnings)
-				vim.bo[s.editable_bufnr].binary = false
-				actions.next_hunk()
+			h.defer(function()
+				util.notify, backends.load_base_async = original, load
+			end)
+			vim.bo[s.editable_bufnr].binary = true
+			for i = 1, 3 do
+				api.nvim_buf_set_lines(s.editable_bufnr, 1, 2, false, { "EDIT " .. i })
+				api.nvim_exec_autocmds("TextChanged", { buffer = s.editable_bufnr })
+				ctx.wait_for(function()
+					return loads >= 1
+				end, "profile reload started")
+				vim.wait(20, function()
+					return false
+				end)
 				ctx.wait_for(function()
 					return not s.refresh_job
-				end, "profile recovery")
-				assert(not s.base_invalid and #s.hunks > 0, "restored profile stayed invalid")
-			end, debug.traceback)
-			util.notify, backends.load_base_async = original, load
-			assert(ok, err)
+				end, "profile reload")
+			end
+			assert(loads == 1 and warnings == 1, "loads=" .. loads .. " notifications=" .. warnings)
+			vim.bo[s.editable_bufnr].binary = false
+			actions.next_hunk()
+			ctx.wait_for(function()
+				return not s.refresh_job
+			end, "profile recovery")
+			assert(not s.base_invalid and #s.hunks > 0, "restored profile stayed invalid")
 		end)
 		cases[#cases + 1] = h.case("test_live_diff_rejects_unsupported_target_before_open_and_transfer", function()
 			for _, input in ipairs({
@@ -397,19 +396,18 @@ return function(ctx)
 					warnings = warnings + 1
 				end
 			end
-			local ok, err = xpcall(function()
-				vim.cmd.edit(vim.fn.fnameescape(f.file2))
-				ctx.wait_for(function()
-					return warnings > 0
-				end, "late capture")
-				local live = state.get(api.nvim_get_current_buf())
-				assert(live and live.phase == "active" and #live.hunks == 0, "capture failure closed replacement")
-				actions.next_hunk()
-				actions.next_hunk()
-				assert(warnings == 1, "late capture warnings=" .. warnings)
-			end, debug.traceback)
-			text.capture, util.notify = capture, notify
-			assert(ok, err)
+			h.defer(function()
+				text.capture, util.notify = capture, notify
+			end)
+			vim.cmd.edit(vim.fn.fnameescape(f.file2))
+			ctx.wait_for(function()
+				return warnings > 0
+			end, "late capture")
+			local live = state.get(api.nvim_get_current_buf())
+			assert(live and live.phase == "active" and #live.hunks == 0, "capture failure closed replacement")
+			actions.next_hunk()
+			actions.next_hunk()
+			assert(warnings == 1, "late capture warnings=" .. warnings)
 		end)
 	end
 	return cases

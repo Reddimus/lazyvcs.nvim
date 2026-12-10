@@ -176,25 +176,24 @@ return function(ctx)
 				"lua vim.fn.writefile({'ready'}," .. vim.inspect(marker) .. ")",
 			})
 			assert(child > 0)
-			local ok, err = xpcall(function()
-				ctx.wait_for(function()
-					return vim.uv.fs_stat(marker) ~= nil
-				end, "swap owner did not start", 15000)
-				assert(vim.fn.jobwait({ child }, 0)[1] == -1)
-				local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-				sessions[#sessions + 1] = s
-				ready(s)
-				assert(not s.worktree and not vim.bo[s.right].modifiable, "swap conflict did not choose snapshot")
-				api.nvim_set_current_win(s.sidewin)
-				local edited, edit_error = pcall(compare.action, "edit")
-				assert(edited, edit_error)
-				assert(api.nvim_buf_get_name(0) == path and api.nvim_buf_line_count(0) == 100)
-				assert(vim.bo.modifiable and not vim.bo.readonly, "real file was not editable")
-			end, debug.traceback)
-			vim.fn.jobstop(child)
-			vim.fn.jobwait({ child }, 5000)
-			vim.o.directory, vim.o.updatecount, vim.o.swapfile = directory, updatecount, swapfile
-			assert(ok, err)
+			h.defer(function()
+				vim.fn.jobstop(child)
+				vim.fn.jobwait({ child }, 5000)
+				vim.o.directory, vim.o.updatecount, vim.o.swapfile = directory, updatecount, swapfile
+			end)
+			ctx.wait_for(function()
+				return vim.uv.fs_stat(marker) ~= nil
+			end, "swap owner did not start", 15000)
+			assert(vim.fn.jobwait({ child }, 0)[1] == -1)
+			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
+			sessions[#sessions + 1] = s
+			ready(s)
+			assert(not s.worktree and not vim.bo[s.right].modifiable, "swap conflict did not choose snapshot")
+			api.nvim_set_current_win(s.sidewin)
+			local edited, edit_error = pcall(compare.action, "edit")
+			assert(edited, edit_error)
+			assert(api.nvim_buf_get_name(0) == path and api.nvim_buf_line_count(0) == 100)
+			assert(vim.bo.modifiable and not vim.bo.readonly, "real file was not editable")
 		end),
 	}
 end

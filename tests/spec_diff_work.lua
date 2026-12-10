@@ -23,35 +23,34 @@ return function()
 		h.case("test_core_diff_work_worker_prefers_text_diff_without_upvalues", function()
 			assert(debug.getinfo(M._worker, "u").nups == 0, "libuv workers cannot capture upvalues")
 			local text, calls = vim.text, 0
-			local ok, err = xpcall(function()
-				if type(text) == "table" and type(text.diff) == "function" then
-					vim.text = setmetatable({
-						diff = function(...)
-							calls = calls + 1
-							return text.diff(...)
-						end,
-					}, { __index = text })
-					local available, raw = M._worker(left, right, "indices")
-					assert(available and calls == 1, "worker did not use vim.text.diff")
-					---@cast raw string
-					assert(
-						vim.deep_equal(
-							vim.mpack.decode(raw),
-							text.diff(left, right, vim.tbl_extend("force", opts, { result_type = "indices" }))
-						)
+			h.defer(function()
+				vim.text = text
+			end)
+			if type(text) == "table" and type(text.diff) == "function" then
+				vim.text = setmetatable({
+					diff = function(...)
+						calls = calls + 1
+						return text.diff(...)
+					end,
+				}, { __index = text })
+				local available, raw = M._worker(left, right, "indices")
+				assert(available and calls == 1, "worker did not use vim.text.diff")
+				---@cast raw string
+				assert(
+					vim.deep_equal(
+						vim.mpack.decode(raw),
+						text.diff(left, right, vim.tbl_extend("force", opts, { result_type = "indices" }))
 					)
-				end
+				)
+			end
+			---@diagnostic disable-next-line: deprecated
+			if type(vim.diff) == "function" then
+				vim.text = nil
+				local available, raw = M._worker(left, right, "unified")
 				---@diagnostic disable-next-line: deprecated
-				if type(vim.diff) == "function" then
-					vim.text = nil
-					local available, raw = M._worker(left, right, "unified")
-					---@diagnostic disable-next-line: deprecated
-					local expected = vim.diff(left, right, vim.tbl_extend("force", opts, { result_type = "unified" }))
-					assert(available and raw == expected, "worker did not fall back to vim.diff")
-				end
-			end, debug.traceback)
-			vim.text = text
-			assert(ok, err)
+				local expected = vim.diff(left, right, vim.tbl_extend("force", opts, { result_type = "unified" }))
+				assert(available and raw == expected, "worker did not fall back to vim.diff")
+			end
 		end),
 		h.case("test_core_diff_work_thread_matches_editor_diff", function()
 			local compat = require("lazyvcs.compat")

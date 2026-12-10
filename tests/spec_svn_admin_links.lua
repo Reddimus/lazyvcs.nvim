@@ -112,25 +112,24 @@ return function(ctx)
 			return scan(path, callback)
 		end
 		local task = require("lazyvcs.backends.comparison").task()
-		local ok, err = pcall(function()
-			require("lazyvcs.backends.svn_untracked").expand(task, { root = f.root }, {
-				{ path = nested, wc_item = "unversioned" },
-			}, function()
-				completed = true
-			end)
-			ctx.wait_for(function()
-				return held
-			end, "administrative marker stat did not start", 15000)
+		h.defer(function()
+			uv.fs_stat, uv.fs_scandir = stat, scan
 			task:kill()
-			assert(held)(nil, { type = "directory" })
-			vim.wait(30, function()
-				return false
-			end, 5)
-			assert(not completed and scans == 0, "canceled administrative lookup continued discovery")
 		end)
-		uv.fs_stat, uv.fs_scandir = stat, scan
+		require("lazyvcs.backends.svn_untracked").expand(task, { root = f.root }, {
+			{ path = nested, wc_item = "unversioned" },
+		}, function()
+			completed = true
+		end)
+		ctx.wait_for(function()
+			return held
+		end, "administrative marker stat did not start", 15000)
 		task:kill()
-		assert(ok, err)
+		assert(held)(nil, { type = "directory" })
+		vim.wait(30, function()
+			return false
+		end, 5)
+		assert(not completed and scans == 0, "canceled administrative lookup continued discovery")
 	end)
 	return cases
 end

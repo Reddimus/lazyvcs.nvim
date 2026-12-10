@@ -62,67 +62,63 @@ return function(ctx)
 				end, "recreated file discovery", 15000)
 				return assert(value, err)
 			end
-			local ok, err = pcall(function()
-				local items = discover()
-				assert(#items == 0, "identical retained files remained in comparison")
-				assert(count <= 6, "recreated files launched " .. count .. " discovery commands; expected at most six")
-				h.write_file(f.root .. "/one.txt", "changed")
-				if vim.fn.has("win32") == 0 then
-					assert(vim.uv.fs_chmod(f.root .. "/three.txt", 493))
-				end
-				items = discover()
-				local paths = {}
-				for _, item in ipairs(items) do
-					paths[item.relpath] = true
-				end
-				assert(paths["one.txt"], "changed retained content disappeared")
-				if vim.fn.has("win32") == 0 then
-					assert(paths["three.txt"], "executable change disappeared")
-				end
-				local paths_to_remove = { "git", "rm", "--cached", "--" }
-				for index = 1, 129 do
-					local name = "batch-" .. index .. ".txt"
-					h.write_file(f.root .. "/" .. name, "batch")
-					paths_to_remove[#paths_to_remove + 1] = name
-				end
-				h.exec({ "git", "add", "." }, f.root)
-				h.exec({ "git", "commit", "-m", "batch cancellation bases" }, f.root)
-				h.exec(paths_to_remove, f.root)
-				local trees, hashes, cancelled, delivered = 0, 0, false, false
-				---@diagnostic disable-next-line: duplicate-set-field
-				common.command = function(task, repo, args, cb, opts)
-					if vim.tbl_contains(args, "ls-tree") then
-						trees = trees + 1
-					end
-					return command(task, repo, args, function(raw, failure, result)
-						if vim.tbl_contains(args, "hash-object") then
-							hashes = hashes + 1
-							task:kill()
-							cancelled = true
-						end
-						cb(raw, failure, result)
-					end, opts)
-				end
-				require("lazyvcs.backends.compare_git").list(
-					{ root = f.root, vcs = "git", revision = "HEAD" },
-					true,
-					function()
-						delivered = true
-					end
-				)
-				ctx.wait_for(function()
-					return cancelled
-				end, "hash batch cancellation", 15000)
-				vim.wait(100, function()
-					return false
-				end, 10)
-				assert(
-					trees == 1 and hashes == 1 and not delivered,
-					"cancellation started another reconciliation chunk"
-				)
+			h.defer(function()
+				common.command = command
 			end)
-			common.command = command
-			assert(ok, err)
+			local items = discover()
+			assert(#items == 0, "identical retained files remained in comparison")
+			assert(count <= 6, "recreated files launched " .. count .. " discovery commands; expected at most six")
+			h.write_file(f.root .. "/one.txt", "changed")
+			if vim.fn.has("win32") == 0 then
+				assert(vim.uv.fs_chmod(f.root .. "/three.txt", 493))
+			end
+			items = discover()
+			local paths = {}
+			for _, item in ipairs(items) do
+				paths[item.relpath] = true
+			end
+			assert(paths["one.txt"], "changed retained content disappeared")
+			if vim.fn.has("win32") == 0 then
+				assert(paths["three.txt"], "executable change disappeared")
+			end
+			local paths_to_remove = { "git", "rm", "--cached", "--" }
+			for index = 1, 129 do
+				local name = "batch-" .. index .. ".txt"
+				h.write_file(f.root .. "/" .. name, "batch")
+				paths_to_remove[#paths_to_remove + 1] = name
+			end
+			h.exec({ "git", "add", "." }, f.root)
+			h.exec({ "git", "commit", "-m", "batch cancellation bases" }, f.root)
+			h.exec(paths_to_remove, f.root)
+			local trees, hashes, cancelled, delivered = 0, 0, false, false
+			---@diagnostic disable-next-line: duplicate-set-field
+			common.command = function(task, repo, args, cb, opts)
+				if vim.tbl_contains(args, "ls-tree") then
+					trees = trees + 1
+				end
+				return command(task, repo, args, function(raw, failure, result)
+					if vim.tbl_contains(args, "hash-object") then
+						hashes = hashes + 1
+						task:kill()
+						cancelled = true
+					end
+					cb(raw, failure, result)
+				end, opts)
+			end
+			require("lazyvcs.backends.compare_git").list(
+				{ root = f.root, vcs = "git", revision = "HEAD" },
+				true,
+				function()
+					delivered = true
+				end
+			)
+			ctx.wait_for(function()
+				return cancelled
+			end, "hash batch cancellation", 15000)
+			vim.wait(100, function()
+				return false
+			end, 10)
+			assert(trees == 1 and hashes == 1 and not delivered, "cancellation started another reconciliation chunk")
 		end),
 	}
 end

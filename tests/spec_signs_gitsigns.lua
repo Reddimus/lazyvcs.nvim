@@ -370,49 +370,47 @@ return function(ctx)
 				end
 				return start(args, opts, cb)
 			end
-			local ok, err = xpcall(function()
-				local repo =
-					{ root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
-				require("lazyvcs.source_control.ops").stage_file({
-					path = f.root,
-					lazyvcs_repo_cache = { [f.root] = repo },
-					lazyvcs_render = function() end,
-				}, {
-					type = "file",
-					path = f.file,
-					extra = { repo_root = f.root, relpath = "sample.txt", section = "unstaged", status = " M" },
-				})
-				-- Stage runs an asynchronous obstruction preflight before spawning.
-				vim.wait(1000, function()
-					return exit ~= nil
-				end, 5)
-				assert(exit, "stage process did not start")
-				vim.cmd("LazyVCS hunk revert")
-				-- Backend discovery can outlast a fixed wait; a refresh before the revert holds would cancel it.
-				s.wait(function()
-					local state = s.signs.current_state(buf)
-					return state and (state.native_holds or 0) == 1 and #(state.base_waiters or {}) == 1
-				end, "large-file revert did not wait for staging", 15000)
-				assert(
-					resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed",
-					"large-file delegated revert consumed unsettled index"
-				)
-				-- Refreshes while waiting must retain the command's settlement waiter.
-				s.signs.refresh(buf, false)
-				s.h.write_file(f.file, "one\nstaged\nthree\n")
-				s.h.exec({ "git", "add", "sample.txt" }, f.root)
-				exit({ code = 0, stdout = "", stderr = "" }, nil, { code = 0 })
-				s.wait(function()
-					return s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] ~= "changed"
-				end, "large-file revert did not resume after staging")
-				assert(
-					resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "staged",
-					"waited revert reset against stale pre-stage gitsigns hunks"
-				)
-				assert((s.signs.current_state(buf).native_holds or 0) == 0)
-			end, debug.traceback)
-			util.system_start = start
-			assert(ok, err)
+			h.defer(function()
+				util.system_start = start
+			end)
+			local repo = { root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
+			require("lazyvcs.source_control.ops").stage_file({
+				path = f.root,
+				lazyvcs_repo_cache = { [f.root] = repo },
+				lazyvcs_render = function() end,
+			}, {
+				type = "file",
+				path = f.file,
+				extra = { repo_root = f.root, relpath = "sample.txt", section = "unstaged", status = " M" },
+			})
+			-- Stage runs an asynchronous obstruction preflight before spawning.
+			vim.wait(1000, function()
+				return exit ~= nil
+			end, 5)
+			assert(exit, "stage process did not start")
+			vim.cmd("LazyVCS hunk revert")
+			-- Backend discovery can outlast a fixed wait; a refresh before the revert holds would cancel it.
+			s.wait(function()
+				local state = s.signs.current_state(buf)
+				return state and (state.native_holds or 0) == 1 and #(state.base_waiters or {}) == 1
+			end, "large-file revert did not wait for staging", 15000)
+			assert(
+				resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed",
+				"large-file delegated revert consumed unsettled index"
+			)
+			-- Refreshes while waiting must retain the command's settlement waiter.
+			s.signs.refresh(buf, false)
+			s.h.write_file(f.file, "one\nstaged\nthree\n")
+			s.h.exec({ "git", "add", "sample.txt" }, f.root)
+			exit({ code = 0, stdout = "", stderr = "" }, nil, { code = 0 })
+			s.wait(function()
+				return s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] ~= "changed"
+			end, "large-file revert did not resume after staging")
+			assert(
+				resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "staged",
+				"waited revert reset against stale pre-stage gitsigns hunks"
+			)
+			assert((s.signs.current_state(buf).native_holds or 0) == 0)
 		end),
 		case("test_signs_large_file_refresh_timeout_reverts_nothing", function()
 			local notices = {}
@@ -640,28 +638,27 @@ return function(ctx)
 				loads = loads + 1
 				return load(...)
 			end
-			local ok, err = xpcall(function()
-				for _, event in ipairs({ "TextChanged", "TextChangedI" }) do
-					attach(buf, function() end)
-					loads = 0
-					s.edit(buf, { "one", "attached edit", "three" })
-					vim.wait(30)
-					assert(loads == 0 and #s.marks(buf) == 0, "attached gitsigns loaded native signs")
-					s.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = buf } })
-					---@diagnostic disable-next-line: duplicate-set-field
-					package.loaded.gitsigns.get_hunks = function()
-						return nil
-					end
-					s.api.nvim_buf_set_lines(buf, 1, 2, false, { "detached edit" })
-					s.api.nvim_exec_autocmds(event, { buffer = buf })
-					s.wait(function()
-						return #s.marks(buf) > 0
-					end, "detached gitsigns suppressed native signs", 15000)
-					assert(not s.signs.current_state(buf).delegated and loads > 0)
+			h.defer(function()
+				backend.load_base_async = load
+			end)
+			for _, event in ipairs({ "TextChanged", "TextChangedI" }) do
+				attach(buf, function() end)
+				loads = 0
+				s.edit(buf, { "one", "attached edit", "three" })
+				vim.wait(30)
+				assert(loads == 0 and #s.marks(buf) == 0, "attached gitsigns loaded native signs")
+				s.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = buf } })
+				---@diagnostic disable-next-line: duplicate-set-field
+				package.loaded.gitsigns.get_hunks = function()
+					return nil
 				end
-			end, debug.traceback)
-			backend.load_base_async = load
-			assert(ok, err)
+				s.api.nvim_buf_set_lines(buf, 1, 2, false, { "detached edit" })
+				s.api.nvim_exec_autocmds(event, { buffer = buf })
+				s.wait(function()
+					return #s.marks(buf) > 0
+				end, "detached gitsigns suppressed native signs", 15000)
+				assert(not s.signs.current_state(buf).delegated and loads > 0)
+			end
 		end),
 		case("test_signs_delegated_revert_waits_for_base_settlement", function()
 			local f, buf = s.fixture(false, { use_gitsigns = true })
@@ -685,42 +682,40 @@ return function(ctx)
 				end
 				return start(args, opts, cb)
 			end
-			local ok, err = xpcall(function()
-				local repo =
-					{ root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
-				require("lazyvcs.source_control.ops").stage_file({
-					path = f.root,
-					lazyvcs_repo_cache = { [f.root] = repo },
-					lazyvcs_render = function() end,
-				}, {
-					type = "file",
-					path = f.file,
-					extra = { repo_root = f.root, relpath = "sample.txt", section = "unstaged", status = " M" },
-				})
-				-- Stage runs an asynchronous obstruction preflight before spawning.
-				vim.wait(1000, function()
-					return exit ~= nil
-				end, 5)
-				assert(exit, "stage process did not start")
-				vim.cmd("LazyVCS hunk revert")
-				vim.wait(30)
-				assert(
-					resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed",
-					"delegated revert consumed unsettled base"
-				)
-				assert(options).on_terminate(nil, "Cancelled", { code = 130, cancelled = true })
-				vim.wait(30)
-				assert(resets == 0 and not s.signs.current_state(buf).loaded)
-				s.h.exec({ "git", "add", "sample.txt" }, f.root)
-				exit({ code = 0, stdout = "", stderr = "" }, nil, { code = 0 })
-				s.wait(function()
-					return (s.signs.current_state(buf).native_holds or 0) == 0
-				end, "revert did not settle", 15000)
-				assert(resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed")
-				assert(s.h.exec({ "git", "show", ":sample.txt" }, f.root) == "one\nchanged\nthree\n")
-			end, debug.traceback)
-			util.system_start = start
-			assert(ok, err)
+			h.defer(function()
+				util.system_start = start
+			end)
+			local repo = { root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
+			require("lazyvcs.source_control.ops").stage_file({
+				path = f.root,
+				lazyvcs_repo_cache = { [f.root] = repo },
+				lazyvcs_render = function() end,
+			}, {
+				type = "file",
+				path = f.file,
+				extra = { repo_root = f.root, relpath = "sample.txt", section = "unstaged", status = " M" },
+			})
+			-- Stage runs an asynchronous obstruction preflight before spawning.
+			vim.wait(1000, function()
+				return exit ~= nil
+			end, 5)
+			assert(exit, "stage process did not start")
+			vim.cmd("LazyVCS hunk revert")
+			vim.wait(30)
+			assert(
+				resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed",
+				"delegated revert consumed unsettled base"
+			)
+			assert(options).on_terminate(nil, "Cancelled", { code = 130, cancelled = true })
+			vim.wait(30)
+			assert(resets == 0 and not s.signs.current_state(buf).loaded)
+			s.h.exec({ "git", "add", "sample.txt" }, f.root)
+			exit({ code = 0, stdout = "", stderr = "" }, nil, { code = 0 })
+			s.wait(function()
+				return (s.signs.current_state(buf).native_holds or 0) == 0
+			end, "revert did not settle", 15000)
+			assert(resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed")
+			assert(s.h.exec({ "git", "show", ":sample.txt" }, f.root) == "one\nchanged\nthree\n")
 		end),
 		case("test_signs_delegated_confirmation_rejects_changed_base_generation", function()
 			for _, stage in ipairs({ true, false }) do

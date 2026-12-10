@@ -54,56 +54,52 @@ return function(ctx)
 					return task
 				end
 			end
-			local ok, err = pcall(function()
-				for _, reason in ipairs({
-					"Timed out after 30000ms",
-					"spawn failed: EAGAIN",
-					"fatal: cannot change to '/repo': Permission denied",
-				}) do
-					git.probe_async = fail(reason)
-					local backend, root = resolve({ revalidate = true })
-					assert(backend == git and root == inner, "transient Git probe replaced nested ownership")
-					assert(select(2, backends.resolve_cached(path)) == inner)
-				end
-				svn.probe_async = fail("Timed out after 30000ms")
-				assert(select(2, resolve({ revalidate = true })) == inner, "transient failures erased positive cache")
-				git.probe_async = fail("fatal: not a git repository")
-				assert(
-					resolve({ revalidate = true }) == nil,
-					"another backend's timeout kept a definitively rejected Git owner"
-				)
-				assert(backends.resolve_cached(path) == nil, "rejected Git owner remained cached")
-				git.probe_async = probe
-				assert(select(2, resolve({ revalidate = true })) == inner)
-				svn.probe_async = svn_probe
-				git.probe_async = fail("fatal: not a git repository")
-				assert(
-					select(2, resolve({ revalidate = true })) == f.root,
-					"definitive failure kept stale nested owner"
-				)
-				git.probe_async = fail("fatal: not a git repository")
-				svn.probe_async = fail("E155007: not a working copy")
-				assert(resolve({ revalidate = true }) == nil, "definitive failures retained a stale repository")
-				git.probe_async = probe
-				svn.probe_async = fail("Timed out after 30000ms")
-				local outer, nested_path = nested()
-				backends.invalidate(nested_path)
-				assert(select(
-					2,
-					await(function(cb)
-						backends.resolve_async(nested_path, cb)
-					end)
-				) == outer.root .. "/inner")
-				assert(vim.uv.fs_rename(outer.root .. "/inner/.git", outer.root .. "/inner/.held-git"))
-				assert(select(
-					2,
-					await(function(cb)
-						backends.resolve_async(nested_path, cb, { revalidate = true })
-					end)
-				) == outer.root, "successful root change was hidden by another backend's timeout")
+			h.defer(function()
+				git.probe_async, svn.probe_async = probe, svn_probe
 			end)
-			git.probe_async, svn.probe_async = probe, svn_probe
-			assert(ok, err)
+			for _, reason in ipairs({
+				"Timed out after 30000ms",
+				"spawn failed: EAGAIN",
+				"fatal: cannot change to '/repo': Permission denied",
+			}) do
+				git.probe_async = fail(reason)
+				local backend, root = resolve({ revalidate = true })
+				assert(backend == git and root == inner, "transient Git probe replaced nested ownership")
+				assert(select(2, backends.resolve_cached(path)) == inner)
+			end
+			svn.probe_async = fail("Timed out after 30000ms")
+			assert(select(2, resolve({ revalidate = true })) == inner, "transient failures erased positive cache")
+			git.probe_async = fail("fatal: not a git repository")
+			assert(
+				resolve({ revalidate = true }) == nil,
+				"another backend's timeout kept a definitively rejected Git owner"
+			)
+			assert(backends.resolve_cached(path) == nil, "rejected Git owner remained cached")
+			git.probe_async = probe
+			assert(select(2, resolve({ revalidate = true })) == inner)
+			svn.probe_async = svn_probe
+			git.probe_async = fail("fatal: not a git repository")
+			assert(select(2, resolve({ revalidate = true })) == f.root, "definitive failure kept stale nested owner")
+			git.probe_async = fail("fatal: not a git repository")
+			svn.probe_async = fail("E155007: not a working copy")
+			assert(resolve({ revalidate = true }) == nil, "definitive failures retained a stale repository")
+			git.probe_async = probe
+			svn.probe_async = fail("Timed out after 30000ms")
+			local outer, nested_path = nested()
+			backends.invalidate(nested_path)
+			assert(select(
+				2,
+				await(function(cb)
+					backends.resolve_async(nested_path, cb)
+				end)
+			) == outer.root .. "/inner")
+			assert(vim.uv.fs_rename(outer.root .. "/inner/.git", outer.root .. "/inner/.held-git"))
+			assert(select(
+				2,
+				await(function(cb)
+					backends.resolve_async(nested_path, cb, { revalidate = true })
+				end)
+			) == outer.root, "successful root change was hidden by another backend's timeout")
 		end),
 		h.case("test_svn_repository_failure_does_not_classify_path_words", function()
 			for _, name in ipairs({ "timeout-service", "cancel-service", "truncated-service" }) do
@@ -254,24 +250,23 @@ return function(ctx)
 				end))
 				return {}
 			end
-			local ok, err = pcall(function()
+			h.defer(function()
+				git.load_base_async = load
+			end)
+			assert(await(function(cb)
+				backends.load_base_async(f.file, cb)
+			end))
+			assert(calls == 2, "repository read did not retry exactly once")
+			for _, reason in ipairs({ "Cancelled", "Timed out after 1ms", "Command output was truncated" }) do
+				calls, failure = 0, reason
 				assert(await(function(cb)
 					backends.load_base_async(f.file, cb)
-				end))
-				assert(calls == 2, "repository read did not retry exactly once")
-				for _, reason in ipairs({ "Cancelled", "Timed out after 1ms", "Command output was truncated" }) do
-					calls, failure = 0, reason
-					assert(await(function(cb)
-						backends.load_base_async(f.file, cb)
-					end) == nil)
-					assert(
-						calls == 1 and backends.resolve_cached(f.file),
-						"bounded command failure invalidated or retried resolution"
-					)
-				end
-			end)
-			git.load_base_async = load
-			assert(ok, err)
+				end) == nil)
+				assert(
+					calls == 1 and backends.resolve_cached(f.file),
+					"bounded command failure invalidated or retried resolution"
+				)
+			end
 		end),
 		h.case("test_svn_resolution_finds_working_copy_above_unversioned_directory", function()
 			local f = h.make_svn_fixture()

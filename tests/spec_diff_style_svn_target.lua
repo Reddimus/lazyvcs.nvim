@@ -179,39 +179,38 @@ return function(ctx)
 				end
 				return original(path, callback)
 			end
-			local ok, err = xpcall(function()
-				local result, failure
-				task = require("lazyvcs.backends").load_diff_target_async(target(f), function(value, why)
-					result, failure, calls = value, why, calls + 1
-				end, { timeout_ms = 15000 })
-				ctx.wait_for(function()
-					return held ~= nil
-				end, "typed deletion must inspect disk", 15000)
-				if mode == "cancel" then
+			h.defer(function()
+				vim.uv.fs_lstat = original
+				if task then
 					task:kill()
-				elseif mode == "deadline" then
-					ctx.wait_for(function()
-						return calls == 1
-					end, "filesystem deadline failed", 17000)
-					assert(not result and failure:lower():find("timed out", 1, true))
 				end
-				assert(held)(mode == "error" and "EACCES: permission denied" or "ENOENT: missing")
-				vim.wait(80, function()
-					return false
-				end, 10)
-				if mode == "error" then
-					snapshot(assert(result, failure), "unknown")
-				elseif mode == "cancel" then
-					assert(calls == 0, "cancelled read published")
-				else
-					assert(calls == 1 and not result, "late read replaced deadline")
-				end
-			end, debug.traceback)
-			vim.uv.fs_lstat = original
-			if task then
+			end)
+			local result, failure
+			task = require("lazyvcs.backends").load_diff_target_async(target(f), function(value, why)
+				result, failure, calls = value, why, calls + 1
+			end, { timeout_ms = 15000 })
+			ctx.wait_for(function()
+				return held ~= nil
+			end, "typed deletion must inspect disk", 15000)
+			if mode == "cancel" then
 				task:kill()
+			elseif mode == "deadline" then
+				ctx.wait_for(function()
+					return calls == 1
+				end, "filesystem deadline failed", 17000)
+				assert(not result and failure:lower():find("timed out", 1, true))
 			end
-			assert(ok, err)
+			assert(held)(mode == "error" and "EACCES: permission denied" or "ENOENT: missing")
+			vim.wait(80, function()
+				return false
+			end, 10)
+			if mode == "error" then
+				snapshot(assert(result, failure), "unknown")
+			elseif mode == "cancel" then
+				assert(calls == 0, "cancelled read published")
+			else
+				assert(calls == 1 and not result, "late read replaced deadline")
+			end
 		end)
 	end
 	return cases

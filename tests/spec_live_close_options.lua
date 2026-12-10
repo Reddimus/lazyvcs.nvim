@@ -104,24 +104,23 @@ return function(ctx)
 					end
 				end,
 			})
-			local ok, err = xpcall(function()
-				require("lazyvcs").close()
-				assert(fired, "native close callback did not run")
-				assert(
-					vim.deep_equal(
-						options(win),
-						{ signcolumn = "yes:2", statuscolumn = "LATER", winfixheight = true, winfixwidth = true }
-					)
+			h.defer(function()
+				api.nvim_del_autocmd(id)
+				h.cleanup()
+			end)
+			require("lazyvcs").close()
+			assert(fired, "native close callback did not run")
+			assert(
+				vim.deep_equal(
+					options(win),
+					{ signcolumn = "yes:2", statuscolumn = "LATER", winfixheight = true, winfixwidth = true }
 				)
-				assert(vim.deep_equal(original, api.nvim_buf_get_lines(buf, 0, -1, false)))
-				if replacement then
-					assert(api.nvim_win_get_buf(win) == replacement)
-					assert(api.nvim_buf_get_lines(replacement, 0, -1, false)[1] == "new editor owner")
-				end
-			end, debug.traceback)
-			api.nvim_del_autocmd(id)
-			h.cleanup()
-			assert(ok, err)
+			)
+			assert(vim.deep_equal(original, api.nvim_buf_get_lines(buf, 0, -1, false)))
+			if replacement then
+				assert(api.nvim_win_get_buf(win) == replacement)
+				assert(api.nvim_buf_get_lines(replacement, 0, -1, false)[1] == "new editor owner")
+			end
 		end)
 	end
 	return cases

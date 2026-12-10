@@ -154,20 +154,19 @@ return function(ctx)
 				loads = loads + 1
 				return stub
 			end
-			local ok, err = xpcall(function()
-				h.setup()
-				assert(loads == 0 and package.loaded.resession == nil, "setup loaded lazy Resession")
-				package.loaded.resession = stub
-				api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "neo-tree.nvim" })
-				assert(#hooks.pre_save == 1, "LazyLoad did not attach already-loaded Resession")
-				api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "resession.nvim" })
-				assert(#hooks.pre_save == 1, "Resession LazyLoad did not attach")
-				integration.teardown()
-				open(false)
-				assert(#hooks.pre_save == 1, "live diff open did not attach loaded Resession")
-			end, debug.traceback)
-			package.preload.resession, package.loaded.resession = preload, stub
-			assert(ok, err)
+			h.defer(function()
+				package.preload.resession, package.loaded.resession = preload, stub
+			end)
+			h.setup()
+			assert(loads == 0 and package.loaded.resession == nil, "setup loaded lazy Resession")
+			package.loaded.resession = stub
+			api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "neo-tree.nvim" })
+			assert(#hooks.pre_save == 1, "LazyLoad did not attach already-loaded Resession")
+			api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "resession.nvim" })
+			assert(#hooks.pre_save == 1, "Resession LazyLoad did not attach")
+			integration.teardown()
+			open(false)
+			assert(#hooks.pre_save == 1, "live diff open did not attach loaded Resession")
 		end),
 		h.case("test_live_diff_resession_open_loads_known_lazy_spec", function()
 			for _, spec in ipairs({

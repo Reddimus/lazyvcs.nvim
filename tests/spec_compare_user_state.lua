@@ -442,31 +442,30 @@ return function(ctx)
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		local editor = api.nvim_get_current_win()
 		local group = api.nvim_create_augroup("lazyvcs_test_foldignore_append", { clear = true })
-		local ok, err = xpcall(function()
-			local s = copying_editor(f, function()
-				api.nvim_create_autocmd("BufEnter", { group = group, command = "set foldignore+=!" })
-			end)
-			assert(api.nvim_get_current_win() == editor)
-			-- A later, unrelated buffer in the editor folds by indent.
-			vim.cmd.enew()
-			api.nvim_buf_set_lines(0, 0, -1, false, { "x", "  a1", "    s2", "  a3", "x" })
-			vim.bo.shiftwidth = 2
-			-- Earlier specs may leave other fold limits in this window.
-			util.set_win_options(0, { foldmethod = "indent", foldnestmax = 20, foldminlines = 1 })
-			for _, scope in ipairs({ "local", "global" }) do
-				local value = api.nvim_get_option_value("foldignore", { win = editor, scope = scope })
-				assert(not value:find("\28", 1, true), scope .. " foldignore kept the token: " .. vim.inspect(value))
-			end
-			local levels = {}
-			for line = 1, 5 do
-				levels[line] = vim.fn.foldlevel(line)
-			end
-			assert(table.concat(levels, "") == "01210", "the token changed indent folds: " .. table.concat(levels, ""))
-			compare.close(s)
-		end, debug.traceback)
-		api.nvim_del_augroup_by_id(group)
-		vim.cmd("set foldignore&")
-		assert(ok, err)
+		h.defer(function()
+			api.nvim_del_augroup_by_id(group)
+			vim.cmd("set foldignore&")
+		end)
+		local s = copying_editor(f, function()
+			api.nvim_create_autocmd("BufEnter", { group = group, command = "set foldignore+=!" })
+		end)
+		assert(api.nvim_get_current_win() == editor)
+		-- A later, unrelated buffer in the editor folds by indent.
+		vim.cmd.enew()
+		api.nvim_buf_set_lines(0, 0, -1, false, { "x", "  a1", "    s2", "  a3", "x" })
+		vim.bo.shiftwidth = 2
+		-- Earlier specs may leave other fold limits in this window.
+		util.set_win_options(0, { foldmethod = "indent", foldnestmax = 20, foldminlines = 1 })
+		for _, scope in ipairs({ "local", "global" }) do
+			local value = api.nvim_get_option_value("foldignore", { win = editor, scope = scope })
+			assert(not value:find("\28", 1, true), scope .. " foldignore kept the token: " .. vim.inspect(value))
+		end
+		local levels = {}
+		for line = 1, 5 do
+			levels[line] = vim.fn.foldlevel(line)
+		end
+		assert(table.concat(levels, "") == "01210", "the token changed indent folds: " .. table.concat(levels, ""))
+		compare.close(s)
 	end)
 	cases[#cases + 1] = h.case("test_core_compare_edit_keeps_view_of_left_file", function()
 		local f = fixture()
@@ -491,18 +490,14 @@ return function(ctx)
 				end
 			end,
 		})
-		local ok, err = xpcall(function()
-			local s = copying_editor(f, function() end)
-			assert(api.nvim_get_current_win() == editor)
-			assert(saved, "the recorder saw no view")
-			assert(
-				saved.lnum == 40 and saved.topline == 35,
-				"the edit moved the left file's view: " .. vim.inspect(saved)
-			)
-			compare.close(s)
-		end, debug.traceback)
-		api.nvim_del_augroup_by_id(group)
-		assert(ok, err)
+		h.defer(function()
+			api.nvim_del_augroup_by_id(group)
+		end)
+		local s = copying_editor(f, function() end)
+		assert(api.nvim_get_current_win() == editor)
+		assert(saved, "the recorder saw no view")
+		assert(saved.lnum == 40 and saved.topline == 35, "the edit moved the left file's view: " .. vim.inspect(saved))
+		compare.close(s)
 	end)
 	-- The trial switch returns to the left file without applying
 	-- 'foldlevelstart', so its fold level and open folds stay.
@@ -541,18 +536,14 @@ return function(ctx)
 				end
 			end,
 		})
-		local ok, err = xpcall(function()
-			local s = copying_editor(f, function() end)
-			assert(api.nvim_get_current_win() == editor)
-			assert(
-				saved == expected,
-				"the edit changed the left file's folds: " .. tostring(saved) .. " ~= " .. expected
-			)
-			compare.close(s)
-		end, debug.traceback)
-		api.nvim_del_augroup_by_id(group)
-		vim.o.foldlevelstart = foldlevelstart
-		assert(ok, err)
+		h.defer(function()
+			api.nvim_del_augroup_by_id(group)
+			vim.o.foldlevelstart = foldlevelstart
+		end)
+		local s = copying_editor(f, function() end)
+		assert(api.nvim_get_current_win() == editor)
+		assert(saved == expected, "the edit changed the left file's folds: " .. tostring(saved) .. " ~= " .. expected)
+		compare.close(s)
 	end)
 	-- The edit resets only the buffer it opened, not one an autocommand showed.
 	cases[#cases + 1] = h.case("test_core_compare_edit_keeps_diff_of_redirected_buffer", function()
@@ -564,25 +555,24 @@ return function(ctx)
 		vim.cmd("diffthis")
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		local group = api.nvim_create_augroup("lazyvcs_test_redirect", { clear = true })
-		local ok, err = xpcall(function()
-			local s = copying_editor(f, function()
-				api.nvim_create_autocmd("BufEnter", {
-					group = group,
-					callback = function(args)
-						if args.buf == vim.fn.bufnr(f.a) and api.nvim_get_current_win() == editor then
-							api.nvim_del_augroup_by_id(group)
-							vim.cmd.buffer(redirected)
-						end
-					end,
-				})
-			end)
-			assert(api.nvim_win_get_buf(editor) == redirected, "the autocommand did not redirect the edit")
-			assert(vim.wo[editor].diff and vim.wo[editor].scrollbind, "the edit turned off the other buffer's diff")
-			compare.close(s)
-		end, debug.traceback)
-		pcall(api.nvim_del_augroup_by_id, group)
-		vim.cmd("diffoff!")
-		assert(ok, err)
+		h.defer(function()
+			pcall(api.nvim_del_augroup_by_id, group)
+			vim.cmd("diffoff!")
+		end)
+		local s = copying_editor(f, function()
+			api.nvim_create_autocmd("BufEnter", {
+				group = group,
+				callback = function(args)
+					if args.buf == vim.fn.bufnr(f.a) and api.nvim_get_current_win() == editor then
+						api.nvim_del_augroup_by_id(group)
+						vim.cmd.buffer(redirected)
+					end
+				end,
+			})
+		end)
+		assert(api.nvim_win_get_buf(editor) == redirected, "the autocommand did not redirect the edit")
+		assert(vim.wo[editor].diff and vim.wo[editor].scrollbind, "the edit turned off the other buffer's diff")
+		compare.close(s)
 	end)
 	-- Another Compare session's live pane is a source too.
 	cases[#cases + 1] = h.case("test_core_compare_edit_resets_copy_from_another_session", function()
@@ -686,30 +676,29 @@ return function(ctx)
 		vim.cmd("vsplit " .. vim.fn.fnameescape(f.b))
 		local session = h.tempdir() .. "/session.vim"
 		local options = vim.o.sessionoptions
-		local ok, err = xpcall(function()
-			vim.o.sessionoptions = "blank,curdir,folds,help,winsize"
-			vim.cmd("mksession! " .. vim.fn.fnameescape(session))
-			local s = open(f)
-			local target = s.right
-			vim.bo[target].buflisted = true
-			api.nvim_set_current_win(s.rightwin)
-			vim.cmd("source " .. vim.fn.fnameescape(session))
-			ctx.wait_for(function()
-				return s.closed
-			end, "Compare did not end", 15000)
-			vim.cmd("split")
-			api.nvim_set_current_buf(target)
-			local values = util.capture_win_options(0, { "diff", "scrollbind", "cursorbind", "winbar" })
-			assert(
-				not values.diff
-					and not values.scrollbind
-					and not values.cursorbind
-					and not tostring(values.winbar):find("WORKTREE", 1, true),
-				"session kept hidden pane state: " .. vim.inspect(values)
-			)
-		end, debug.traceback)
-		vim.o.sessionoptions = options
-		assert(ok, err)
+		h.defer(function()
+			vim.o.sessionoptions = options
+		end)
+		vim.o.sessionoptions = "blank,curdir,folds,help,winsize"
+		vim.cmd("mksession! " .. vim.fn.fnameescape(session))
+		local s = open(f)
+		local target = s.right
+		vim.bo[target].buflisted = true
+		api.nvim_set_current_win(s.rightwin)
+		vim.cmd("source " .. vim.fn.fnameescape(session))
+		ctx.wait_for(function()
+			return s.closed
+		end, "Compare did not end", 15000)
+		vim.cmd("split")
+		api.nvim_set_current_buf(target)
+		local values = util.capture_win_options(0, { "diff", "scrollbind", "cursorbind", "winbar" })
+		assert(
+			not values.diff
+				and not values.scrollbind
+				and not values.cursorbind
+				and not tostring(values.winbar):find("WORKTREE", 1, true),
+			"session kept hidden pane state: " .. vim.inspect(values)
+		)
 	end)
 	return cases
 end

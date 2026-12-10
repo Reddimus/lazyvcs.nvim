@@ -142,23 +142,22 @@ return function(ctx)
 				return original(path, callback)
 			end
 			local task
-			local ok, err = xpcall(function()
-				task = provider.preview(snapshot, { status = "D", relpath = "sample.txt", kind = "file" }, function()
-					completed = true
-				end)
-				ctx.wait_for(function()
-					return held
-				end, "existence check was not held", 15000)
-				task:kill()
-				assert(held)("ENOENT: no such file")
-				settle()
-				assert(not completed, "cancelled endpoint read published a late result")
-			end, debug.traceback)
-			if task then
-				task:kill()
-			end
-			vim.uv.fs_lstat = original
-			assert(ok, err)
+			h.defer(function()
+				if task then
+					task:kill()
+				end
+				vim.uv.fs_lstat = original
+			end)
+			task = provider.preview(snapshot, { status = "D", relpath = "sample.txt", kind = "file" }, function()
+				completed = true
+			end)
+			ctx.wait_for(function()
+				return held
+			end, "existence check was not held", 15000)
+			task:kill()
+			assert(held)("ENOENT: no such file")
+			settle()
+			assert(not completed, "cancelled endpoint read published a late result")
 		end),
 		h.case("test_svn_diff_style_failed_existence_check_keeps_unknown_presence", function()
 			local f = h.make_svn_fixture()
@@ -178,14 +177,13 @@ return function(ctx)
 				end
 				return original(path, callback)
 			end
-			local ok, err = xpcall(function()
-				local result = await(function(done)
-					return provider.preview(snapshot, { status = "D", relpath = "sample.txt", kind = "file" }, done)
-				end)
-				assert(inspected and result.presence.right == "unknown", "failed evidence claimed absence")
-			end, debug.traceback)
-			vim.uv.fs_lstat = original
-			assert(ok, err)
+			h.defer(function()
+				vim.uv.fs_lstat = original
+			end)
+			local result = await(function(done)
+				return provider.preview(snapshot, { status = "D", relpath = "sample.txt", kind = "file" }, done)
+			end)
+			assert(inspected and result.presence.right == "unknown", "failed evidence claimed absence")
 		end),
 	}
 	for _, mode in ipairs({ "syntax", "editor" }) do

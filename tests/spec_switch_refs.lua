@@ -186,26 +186,25 @@ return function(ctx)
 					end,
 				}
 			end
-			local ok, err = xpcall(function()
-				ops.switch_repo(state, { path = f.root })
-				state.lazyvcs_tearing_down = true
+			h.defer(function()
+				util.system_start = start
 				jobs.cancel_owner(state)
-				assert(not session.get_repo_job(f.root), "closed enumeration left repository busy")
-				assert(enumerations == 1 and killed == 1, "sidebar close did not stop ref enumeration")
-				state.lazyvcs_tearing_down = false
-				local task = assert(ops.switch_repo(state, { path = f.root }))
-				local newer = { status = "running", action = "newer" }
-				session.set_repo_job(f.root, newer)
-				newer = session.get_repo_job(f.root)
-				task:cancel()
-				assert(session.get_repo_job(f.root) == newer, "old enumeration cleared newer marker")
-				assert(enumerations == 2 and killed == 2, "task cancellation did not stop ref enumeration")
-				assert(jobs.cancel_owner(state) == 0, "cancelled enumeration retained a scheduler job")
-			end, debug.traceback)
-			util.system_start = start
+				session.clear_repo_job(f.root)
+			end)
+			ops.switch_repo(state, { path = f.root })
+			state.lazyvcs_tearing_down = true
 			jobs.cancel_owner(state)
-			session.clear_repo_job(f.root)
-			assert(ok, err)
+			assert(not session.get_repo_job(f.root), "closed enumeration left repository busy")
+			assert(enumerations == 1 and killed == 1, "sidebar close did not stop ref enumeration")
+			state.lazyvcs_tearing_down = false
+			local task = assert(ops.switch_repo(state, { path = f.root }))
+			local newer = { status = "running", action = "newer" }
+			session.set_repo_job(f.root, newer)
+			newer = session.get_repo_job(f.root)
+			task:cancel()
+			assert(session.get_repo_job(f.root) == newer, "old enumeration cleared newer marker")
+			assert(enumerations == 2 and killed == 2, "task cancellation did not stop ref enumeration")
+			assert(jobs.cancel_owner(state) == 0, "cancelled enumeration retained a scheduler job")
 		end),
 		case("test_svn_switch_literal_at_targets_and_manual_pegs", function()
 			local f = h.make_svn_switch_fixture()

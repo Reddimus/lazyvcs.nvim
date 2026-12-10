@@ -98,20 +98,19 @@ return function()
 			starts = starts + 1
 			language = lang
 		end
-		local ok, err = xpcall(function()
-			local a, c = editor.guard_markdown_buffer(b), editor.guard_markdown_buffer(b)
-			assert(active[b] == nil)
-			editor.restore_buffer(c)
-			assert(starts == 0)
-			editor.restore_buffer(a)
-			assert(starts == 1 and language == "markdown")
-			editor.restore_buffer(a)
-			assert(starts == 1)
-		end, debug.traceback)
-		vim.treesitter.start, vim.treesitter.stop = start, stop
-		active[b] = original
-		vim.api.nvim_buf_delete(b, { force = true })
-		assert(ok, err)
+		h.defer(function()
+			vim.treesitter.start, vim.treesitter.stop = start, stop
+			active[b] = original
+			vim.api.nvim_buf_delete(b, { force = true })
+		end)
+		local a, c = editor.guard_markdown_buffer(b), editor.guard_markdown_buffer(b)
+		assert(active[b] == nil)
+		editor.restore_buffer(c)
+		assert(starts == 0)
+		editor.restore_buffer(a)
+		assert(starts == 1 and language == "markdown")
+		editor.restore_buffer(a)
+		assert(starts == 1)
 	end)
 	cases[#cases + 1] = h.case("test_config_a3_sidebar_path_shorthand_opens", function()
 		local api = require("lazyvcs")

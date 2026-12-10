@@ -56,44 +56,43 @@ return function(ctx)
 					gap, last, beats = math.max(gap, (now - last) / 1e6), now, beats + 1
 				end)
 			)
-			local ok, err = pcall(function()
-				s.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-				s.wait(function()
-					local state = s.signs.current_state(buf)
-					return state
-						and state.rendered_identity
-						and state.rendered_identity.changedtick == s.api.nvim_buf_get_changedtick(buf)
-				end, "costly refresh did not finish", 20000)
-				vim.wait(40)
-				assert(
-					queued > 0 and completed == queued and applied == completed,
-					"worker work was not queued and applied"
-				)
-				local limit_ms = synchronous_ms * 0.5 + 30
-				assert(
-					gap < limit_ms,
-					string.format("sign refresh gap %.1f ms exceeded measured budget %.1f ms", gap, limit_ms)
-				)
-				s.wait(function()
-					return beats >= 10
-				end, "heartbeat did not advance", 2000)
-				local state = s.signs.current_state(buf)
-				assert(#state.hunks == 5000, "worker changed histogram hunk boundaries")
-				print(
-					string.format(
-						"sign heartbeat: %d beats, maximum gap %.1f ms, synchronous %.1f ms, workers %d queued/%d applied",
-						beats,
-						gap,
-						synchronous_ms,
-						queued,
-						applied
-					)
-				)
+			h.defer(function()
+				timer:stop()
+				timer:close()
+				vim.uv.new_work = original
 			end)
-			timer:stop()
-			timer:close()
-			vim.uv.new_work = original
-			assert(ok, err)
+			s.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+			s.wait(function()
+				local state = s.signs.current_state(buf)
+				return state
+					and state.rendered_identity
+					and state.rendered_identity.changedtick == s.api.nvim_buf_get_changedtick(buf)
+			end, "costly refresh did not finish", 20000)
+			vim.wait(40)
+			assert(
+				queued > 0 and completed == queued and applied == completed,
+				"worker work was not queued and applied"
+			)
+			local limit_ms = synchronous_ms * 0.5 + 30
+			assert(
+				gap < limit_ms,
+				string.format("sign refresh gap %.1f ms exceeded measured budget %.1f ms", gap, limit_ms)
+			)
+			s.wait(function()
+				return beats >= 10
+			end, "heartbeat did not advance", 2000)
+			local state = s.signs.current_state(buf)
+			assert(#state.hunks == 5000, "worker changed histogram hunk boundaries")
+			print(
+				string.format(
+					"sign heartbeat: %d beats, maximum gap %.1f ms, synchronous %.1f ms, workers %d queued/%d applied",
+					beats,
+					gap,
+					synchronous_ms,
+					queued,
+					applied
+				)
+			)
 		end),
 		case("test_signs_gitsigns_attach_before_worker_result_releases_compute_waiters", function()
 			local _, buf, _, changed = fixture(4000)
@@ -142,33 +141,32 @@ return function(ctx)
 				work[#work + 1] = worker
 				return worker
 			end
-			local ok, err = pcall(function()
-				s.edit(buf, changed)
-				s.signs.refresh(buf, false)
-				assert(#work == 1, "large refresh did not queue a diff worker")
-				s.edit(buf, base)
-				work[1].done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
-				vim.wait(30)
-				assert(#s.signs.current_state(buf).hunks == 0, "stale changedtick diff was applied")
-				s.edit(buf, changed)
-				s.signs.refresh(buf, false)
-				assert(#work == 2)
-				local change = s.signs.begin_base_change(f.root)
-				work[2].done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
-				vim.wait(30)
-				assert(not s.signs.current_state(buf).loaded and #s.marks(buf) == 0, "obsolete base diff was published")
-				s.signs.finish_base_change(change)
-				s.wait(function()
-					return #work == 3
-				end, "new base did not queue replacement work", 15000)
-				vim.cmd("enew!")
-				s.api.nvim_buf_delete(buf, { unload = true, force = true })
-				work[3].done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
-				vim.wait(30)
-				assert(s.signs.current_state(buf) == nil, "worker resurrected unloaded state")
+			h.defer(function()
+				vim.uv.new_work = original
 			end)
-			vim.uv.new_work = original
-			assert(ok, err)
+			s.edit(buf, changed)
+			s.signs.refresh(buf, false)
+			assert(#work == 1, "large refresh did not queue a diff worker")
+			s.edit(buf, base)
+			work[1].done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
+			vim.wait(30)
+			assert(#s.signs.current_state(buf).hunks == 0, "stale changedtick diff was applied")
+			s.edit(buf, changed)
+			s.signs.refresh(buf, false)
+			assert(#work == 2)
+			local change = s.signs.begin_base_change(f.root)
+			work[2].done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
+			vim.wait(30)
+			assert(not s.signs.current_state(buf).loaded and #s.marks(buf) == 0, "obsolete base diff was published")
+			s.signs.finish_base_change(change)
+			s.wait(function()
+				return #work == 3
+			end, "new base did not queue replacement work", 15000)
+			vim.cmd("enew!")
+			s.api.nvim_buf_delete(buf, { unload = true, force = true })
+			work[3].done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
+			vim.wait(30)
+			assert(s.signs.current_state(buf) == nil, "worker resurrected unloaded state")
 		end),
 	}
 end

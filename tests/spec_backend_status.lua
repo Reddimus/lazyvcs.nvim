@@ -86,21 +86,20 @@ return function(ctx)
 				cb('<info><entry kind="dir"><wc-info><wcroot-abspath>C:\\wc</wcroot-abspath></wc-info></entry></info>')
 				return {}
 			end
-			local ok, err = pcall(function()
-				assert(process.root_output(native) == "C:/wc")
-				assert(svn.root("C:/wc/file.txt") == "C:/wc", "sync SVN root was not normalized")
-				local result, failure, done
-				svn.probe_async("C:/wc/file.txt", function(value, why)
-					result, failure, done = value, why, true
-				end)
-				ctx.wait_for(function()
-					return done
-				end, "native SVN root probe did not complete")
-				assert(result and result.root == "C:/wc", failure or "async SVN root was not normalized")
+			h.defer(function()
+				vim.fn.has, vim.fs.normalize, vim.uv.fs_realpath = has, normalize, realpath
+				util.system_result, process.bytes = system, bytes
 			end)
-			vim.fn.has, vim.fs.normalize, vim.uv.fs_realpath = has, normalize, realpath
-			util.system_result, process.bytes = system, bytes
-			assert(ok, err)
+			assert(process.root_output(native) == "C:/wc")
+			assert(svn.root("C:/wc/file.txt") == "C:/wc", "sync SVN root was not normalized")
+			local result, failure, done
+			svn.probe_async("C:/wc/file.txt", function(value, why)
+				result, failure, done = value, why, true
+			end)
+			ctx.wait_for(function()
+				return done
+			end, "native SVN root probe did not complete")
+			assert(result and result.root == "C:/wc", failure or "async SVN root was not normalized")
 		end),
 		h.case("test_svn_windows_status_paths_use_forward_slashes", function()
 			local has = vim.fn.has
@@ -110,64 +109,63 @@ return function(ctx)
 			vim.fn.has = function(feature)
 				return feature == "win32" and 1 or has(feature)
 			end
-			local ok, err = pcall(function()
-				local raw = [[<status>
+			h.defer(function()
+				vim.fn.has, common.command = has, command
+			end)
+			local raw = [[<status>
 <entry path="external"><wc-status item="external"/></entry>
 <entry path="external\file.txt"><wc-status item="modified"/></entry>
 <entry path="sub\nested"><wc-status item="normal" switched="true"/></entry>
 </status>]]
-				local entries = require("lazyvcs.backends.xml").parse_status(raw)
-				assert(entries[2].path == "external/file.txt", "Windows status separator leaked")
-				assert(entries[3].path == "sub/nested" and entries[3].switched)
-				local items = require("lazyvcs.backends.svn").parse_status(raw, "C:/wc")
-				assert(#items == 1 and items[1].path == "external/file.txt")
-				assert(items[1].absolute_path == "C:/wc/external/file.txt")
-				local info = require("lazyvcs.backends.xml").parse_info(
-					[[<info><entry path="sub\file.txt" kind="file" revision="1"><url>file:///C:/repo/sub/file.txt</url></entry></info>]]
-				)
-				assert(info and info.path == "sub/file.txt" and info.url == "file:///C:/repo/sub/file.txt")
-				for _, root in ipairs({ "C:/wc", "c:/wc", [[c:\wc]] }) do
-					for _, path in ipairs({ [[C:\wc\sub\File.txt]], [[c:\wc\sub\File.txt]] }) do
-						---@diagnostic disable-next-line: duplicate-set-field
-						common.command = function(_, _, _, cb)
-							cb(
-								'<diff><paths><path item="modified" kind="file" props="none">'
-									.. path
-									.. "</path></paths></diff>"
-							)
-						end
-						local comparison, failure
-						require("lazyvcs.backends.compare_svn").list(
-							{ root = root, url = "file:///C:/repo", revision = "1" },
-							false,
-							function(value, why)
-								comparison, failure = value, why
-							end
-						)
-						ctx.wait_for(function()
-							return comparison ~= nil or failure ~= nil
-						end, "Windows comparison paths did not settle")
-						assert(comparison and #comparison == 1 and comparison[1].relpath == "sub/File.txt", failure)
-					end
-				end
-				for _, path in ipairs({ "C:/wc-other/File.txt", "file:///c:/repo/File.txt" }) do
+			local entries = require("lazyvcs.backends.xml").parse_status(raw)
+			assert(entries[2].path == "external/file.txt", "Windows status separator leaked")
+			assert(entries[3].path == "sub/nested" and entries[3].switched)
+			local items = require("lazyvcs.backends.svn").parse_status(raw, "C:/wc")
+			assert(#items == 1 and items[1].path == "external/file.txt")
+			assert(items[1].absolute_path == "C:/wc/external/file.txt")
+			local info = require("lazyvcs.backends.xml").parse_info(
+				[[<info><entry path="sub\file.txt" kind="file" revision="1"><url>file:///C:/repo/sub/file.txt</url></entry></info>]]
+			)
+			assert(info and info.path == "sub/file.txt" and info.url == "file:///C:/repo/sub/file.txt")
+			for _, root in ipairs({ "C:/wc", "c:/wc", [[c:\wc]] }) do
+				for _, path in ipairs({ [[C:\wc\sub\File.txt]], [[c:\wc\sub\File.txt]] }) do
 					---@diagnostic disable-next-line: duplicate-set-field
 					common.command = function(_, _, _, cb)
-						cb('<diff><paths><path item="modified" kind="file">' .. path .. "</path></paths></diff>")
+						cb(
+							'<diff><paths><path item="modified" kind="file" props="none">'
+								.. path
+								.. "</path></paths></diff>"
+						)
 					end
 					local comparison, failure
 					require("lazyvcs.backends.compare_svn").list(
-						{ root = "c:/wc", url = "file:///C:/repo", revision = "1" },
+						{ root = root, url = "file:///C:/repo", revision = "1" },
 						false,
 						function(value, why)
 							comparison, failure = value, why
 						end
 					)
-					assert(not comparison and failure == "SVN returned a path outside the comparison")
+					ctx.wait_for(function()
+						return comparison ~= nil or failure ~= nil
+					end, "Windows comparison paths did not settle")
+					assert(comparison and #comparison == 1 and comparison[1].relpath == "sub/File.txt", failure)
 				end
-			end)
-			vim.fn.has, common.command = has, command
-			assert(ok, err)
+			end
+			for _, path in ipairs({ "C:/wc-other/File.txt", "file:///c:/repo/File.txt" }) do
+				---@diagnostic disable-next-line: duplicate-set-field
+				common.command = function(_, _, _, cb)
+					cb('<diff><paths><path item="modified" kind="file">' .. path .. "</path></paths></diff>")
+				end
+				local comparison, failure
+				require("lazyvcs.backends.compare_svn").list(
+					{ root = "c:/wc", url = "file:///C:/repo", revision = "1" },
+					false,
+					function(value, why)
+						comparison, failure = value, why
+					end
+				)
+				assert(not comparison and failure == "SVN returned a path outside the comparison")
+			end
 		end),
 		h.case("test_core_git_picker_preserves_rename_paths", function()
 			local f = h.make_git_fixture()

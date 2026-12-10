@@ -167,14 +167,13 @@ return function(ctx)
 			end
 			local capability = api.nvim_create_namespace("lazyvcs-test-link-capability")
 			local supported = pcall(api.nvim_set_hl, capability, "LazyVCSLinkProbe", { link_global = "Normal" })
-			local ok, err = xpcall(function()
-				exercise(supported)
-			end, debug.traceback)
-			for _, win in ipairs(api.nvim_list_wins()) do
-				require("lazyvcs.highlighting").release(win)
-			end
-			h.cleanup()
-			assert(ok, err)
+			h.defer(function()
+				for _, win in ipairs(api.nvim_list_wins()) do
+					require("lazyvcs.highlighting").release(win)
+				end
+				h.cleanup()
+			end)
+			exercise(supported)
 		end),
 	}
 end

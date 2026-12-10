@@ -167,23 +167,22 @@ return function(ctx)
 			util.notify = function(message)
 				messages[#messages + 1] = message
 			end
-			local ok, err = xpcall(function()
-				-- This earlier open finishes in EW before the new transfer can commit.
-				complete()
-				assert(not state.get(target) and state.for_window(s.editable_win) == s)
-				assert(#state.list() == 1 and #api.nvim_tabpage_list_wins(0) == 2)
-				assert(obsolete_open.cancelled, "navigating away must cancel the obsolete initial owner")
-				assert(#messages == 0, "cancelled initial completion should stay silent")
-				finish_transfer()()
-				ctx.wait_for(function()
-					local live = state.get(target)
-					return live and live.phase == "active"
-				end, "refused open stranded the window transfer")
-				assert(state.get(target).base_win == s.base_win)
-			end, debug.traceback)
-			util.notify = notify
-			pcall(actions.close, target)
-			assert(ok, err)
+			h.defer(function()
+				util.notify = notify
+				pcall(actions.close, target)
+			end)
+			-- This earlier open finishes in EW before the new transfer can commit.
+			complete()
+			assert(not state.get(target) and state.for_window(s.editable_win) == s)
+			assert(#state.list() == 1 and #api.nvim_tabpage_list_wins(0) == 2)
+			assert(obsolete_open.cancelled, "navigating away must cancel the obsolete initial owner")
+			assert(#messages == 0, "cancelled initial completion should stay silent")
+			finish_transfer()()
+			ctx.wait_for(function()
+				local live = state.get(target)
+				return live and live.phase == "active"
+			end, "refused open stranded the window transfer")
+			assert(state.get(target).base_win == s.base_win)
 		end),
 		h.case("test_live_diff_immediate_open_keeps_pending_transfer_owner", function()
 			local f = setup()
@@ -200,31 +199,30 @@ return function(ctx)
 				return load(...)
 			end
 			local target
-			local ok, err = xpcall(function()
-				vim.cmd.edit(vim.fn.fnameescape(other))
-				target = api.nvim_get_current_buf()
-				assert(state.for_window(s.editable_win) == s and not state.get(target))
-				local before = builds
-				assert(actions.open() == s, "open did not return the pending window owner")
-				vim.cmd("LazyVCS diff open")
-				assert(builds == before, "immediate open started a competing backend build")
-				local complete = release()
-				assert(builds == 1, "transfer did not own the only build")
-				assert(actions.open() == s, "loading transfer lost its window owner")
-				complete()
-				ctx.wait_for(function()
-					local live = state.get(target)
-					return live and live.phase == "active"
-				end, "pending transfer did not finish")
-				local live = assert(state.get(target))
-				assert(live.base_win == s.base_win and live.base_bufnr == s.base_bufnr)
-				assert(#state.list() == 1 and #api.nvim_tabpage_list_wins(0) == 2)
-			end, debug.traceback)
-			backends.load_async = load
-			if target then
-				pcall(actions.close, target)
-			end
-			assert(ok, err)
+			h.defer(function()
+				backends.load_async = load
+				if target then
+					pcall(actions.close, target)
+				end
+			end)
+			vim.cmd.edit(vim.fn.fnameescape(other))
+			target = api.nvim_get_current_buf()
+			assert(state.for_window(s.editable_win) == s and not state.get(target))
+			local before = builds
+			assert(actions.open() == s, "open did not return the pending window owner")
+			vim.cmd("LazyVCS diff open")
+			assert(builds == before, "immediate open started a competing backend build")
+			local complete = release()
+			assert(builds == 1, "transfer did not own the only build")
+			assert(actions.open() == s, "loading transfer lost its window owner")
+			complete()
+			ctx.wait_for(function()
+				local live = state.get(target)
+				return live and live.phase == "active"
+			end, "pending transfer did not finish")
+			local live = assert(state.get(target))
+			assert(live.base_win == s.base_win and live.base_bufnr == s.base_bufnr)
+			assert(#state.list() == 1 and #api.nvim_tabpage_list_wins(0) == 2)
 		end),
 		h.case("test_live_diff_open_from_base_pane_focuses_editable_pane", function()
 			setup()
@@ -257,17 +255,16 @@ return function(ctx)
 			setup()
 			local s = opened()
 			local replacement = { editable_bufnr = -1 }
-			local ok, err = xpcall(function()
-				state.window_index[s.editable_win], state.window_index[s.base_win] = replacement, replacement
-				state.unregister(s)
-				assert(not state.get(s.editable_bufnr) and not state.get(s.base_bufnr))
-				assert(state.for_window(s.editable_win) == replacement)
-				assert(state.for_window(s.base_win) == replacement)
-			end, debug.traceback)
-			state.window_index[s.editable_win], state.window_index[s.base_win] = nil, nil
-			assert(state.register(s))
-			actions.close(s.editable_bufnr)
-			assert(ok, err)
+			h.defer(function()
+				state.window_index[s.editable_win], state.window_index[s.base_win] = nil, nil
+				assert(state.register(s))
+				actions.close(s.editable_bufnr)
+			end)
+			state.window_index[s.editable_win], state.window_index[s.base_win] = replacement, replacement
+			state.unregister(s)
+			assert(not state.get(s.editable_bufnr) and not state.get(s.base_bufnr))
+			assert(state.for_window(s.editable_win) == replacement)
+			assert(state.for_window(s.base_win) == replacement)
 		end),
 		h.case("test_live_diff_queued_automatic_closes_skip_failed_closing_owner", function()
 			for _, event in ipairs({ "base_window", "editable_window", "base_buffer", "rename" }) do

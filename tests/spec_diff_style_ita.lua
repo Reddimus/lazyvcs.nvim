@@ -77,95 +77,88 @@ return function(ctx)
 			local root, path = fixture("sha1", false, true)
 			local held, reads, following, completed = nil, 0, 0, false
 			local task
-			local ok, err = xpcall(function()
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, opts, done)
-					if vim.tbl_contains(args, "--ita-visible-in-index") then
-						reads = reads + 1
-						if reads == 1 then
-							held = done
-							return {
-								cancel = function()
-									done(nil, "Cancelled", { code = 130, stdout = "", cancelled = true })
-								end,
-							}
-						end
-					end
-					if held then
-						following = following + 1
-					end
-					return original(args, opts, done)
+			h.defer(function()
+				if task then
+					task:kill()
 				end
-				task = require("lazyvcs.backends.git").load_base_async(path, function()
-					completed = true
-				end, { root = root })
-				ctx.wait_for(function()
-					return held
-				end, "index intent read was not held", 15000)
-				task:kill()
-				assert(held)({ code = 0, signal = 0, stdout = "" })
-				vim.wait(40)
-				assert(reads == 1 and following == 0 and not completed, "canceled presence read continued")
-			end, debug.traceback)
-			if task then
-				task:kill()
+				util.system_start = original
+			end)
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, opts, done)
+				if vim.tbl_contains(args, "--ita-visible-in-index") then
+					reads = reads + 1
+					if reads == 1 then
+						held = done
+						return {
+							cancel = function()
+								done(nil, "Cancelled", { code = 130, stdout = "", cancelled = true })
+							end,
+						}
+					end
+				end
+				if held then
+					following = following + 1
+				end
+				return original(args, opts, done)
 			end
-			util.system_start = original
-			assert(ok, err)
+			task = require("lazyvcs.backends.git").load_base_async(path, function()
+				completed = true
+			end, { root = root })
+			ctx.wait_for(function()
+				return held
+			end, "index intent read was not held", 15000)
+			task:kill()
+			assert(held)({ code = 0, signal = 0, stdout = "" })
+			vim.wait(40)
+			assert(reads == 1 and following == 0 and not completed, "canceled presence read continued")
 		end),
 		h.case("test_core_diff_style_intent_failure_stays_unknown_and_nonempty_skips_reads", function()
 			local util = require("lazyvcs.util")
 			local original = util.system_start
-			local ok, err = xpcall(function()
-				for _, failure in ipairs({ "error", "truncated", "malformed", "invisible_truncated" }) do
-					local root, path = fixture("sha1", false, true)
-					local inspected = false
-					---@diagnostic disable-next-line: duplicate-set-field
-					util.system_start = function(args, opts, done)
-						if
-							vim.tbl_contains(args, "--ita-visible-in-index") and failure ~= "invisible_truncated"
-							or vim.tbl_contains(args, "--ita-invisible-in-index")
-								and failure == "invisible_truncated"
-						then
-							inspected = true
-							vim.schedule(function()
-								local raw = {
-									code = failure == "error" and 1 or 0,
-									signal = 0,
-									stdout = failure == "malformed" and "invalid\0" or "",
-									stdout_truncated = failure:find("truncated", 1, true) ~= nil,
-								}
-								done(
-									failure ~= "error" and raw or nil,
-									failure == "error" and "read failed" or nil,
-									raw
-								)
-							end)
-							return { cancel = function() end }
-						end
-						return original(args, opts, done)
-					end
-					local loaded = await(function(done)
-						return require("lazyvcs.backends.git").load_base_async(path, done, { root = root })
-					end)
-					assert(inspected and loaded.presence.left == "unknown" and not loaded.presence.intent_to_add)
-				end
-				local f = h.make_git_fixture()
+			h.defer(function()
+				util.system_start = original
+			end)
+			for _, failure in ipairs({ "error", "truncated", "malformed", "invisible_truncated" }) do
+				local root, path = fixture("sha1", false, true)
+				local inspected = false
 				---@diagnostic disable-next-line: duplicate-set-field
 				util.system_start = function(args, opts, done)
-					assert(
-						not vim.tbl_contains(args, "--ita-visible-in-index")
-							and not vim.tbl_contains(args, "--ita-invisible-in-index"),
-						"nonempty base launched unnecessary intent reads"
-					)
+					if
+						vim.tbl_contains(args, "--ita-visible-in-index") and failure ~= "invisible_truncated"
+						or vim.tbl_contains(args, "--ita-invisible-in-index") and failure == "invisible_truncated"
+					then
+						inspected = true
+						vim.schedule(function()
+							local raw = {
+								code = failure == "error" and 1 or 0,
+								signal = 0,
+								stdout = failure == "malformed" and "invalid\0" or "",
+								stdout_truncated = failure:find("truncated", 1, true) ~= nil,
+							}
+							done(failure ~= "error" and raw or nil, failure == "error" and "read failed" or nil, raw)
+						end)
+						return { cancel = function() end }
+					end
 					return original(args, opts, done)
 				end
-				assert(await(function(done)
-					return require("lazyvcs.backends.git").load_base_async(f.file, done, { root = f.root })
-				end).presence.left == "present")
-			end, debug.traceback)
-			util.system_start = original
-			assert(ok, err)
+				local loaded = await(function(done)
+					return require("lazyvcs.backends.git").load_base_async(path, done, { root = root })
+				end)
+				assert(inspected and loaded.presence.left == "unknown" and not loaded.presence.intent_to_add)
+			end
+			local f = h.make_git_fixture()
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, opts, done)
+				assert(
+					not vim.tbl_contains(args, "--ita-visible-in-index")
+						and not vim.tbl_contains(args, "--ita-invisible-in-index"),
+					"nonempty base launched unnecessary intent reads"
+				)
+				return original(args, opts, done)
+			end
+			assert(await(function(done)
+				return require("lazyvcs.backends.git").load_base_async(f.file, done, { root = f.root })
+			end).presence.left == "present")
 		end),
 	}
 end

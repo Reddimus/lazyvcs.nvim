@@ -68,63 +68,62 @@ return function(ctx)
 			h.write_file(f.root .. "/collision", "LOCAL ONLY")
 			local native = require("lazyvcs.source_control.native")
 			local s = native.open({ path = f.root })
-			local ok, err = xpcall(function()
-				ctx.wait_for(function()
-					local status = s.lazyvcs_repo_cache[f.root]
-					return status and not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
-				end, "incoming rows did not load", 15000)
-				local model = require("lazyvcs.source_control.model")
-				for line, node in ipairs(s.lazyvcs_line_nodes) do
-					if node.type == "repo_changes" then
-						vim.api.nvim_win_set_cursor(s.winid, { line, 0 })
-						native.dispatch("open")
+			h.defer(function()
+				native.close()
+			end)
+			ctx.wait_for(function()
+				local status = s.lazyvcs_repo_cache[f.root]
+				return status and not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
+			end, "incoming rows did not load", 15000)
+			local model = require("lazyvcs.source_control.model")
+			for line, node in ipairs(s.lazyvcs_line_nodes) do
+				if node.type == "repo_changes" then
+					vim.api.nvim_win_set_cursor(s.winid, { line, 0 })
+					native.dispatch("open")
+					break
+				end
+			end
+			ctx.wait_for(function()
+				return s.lazyvcs_repo_cache[f.root].details_loaded
+			end, "incoming details did not load", 15000)
+			s.lazyvcs_force_expand = { [model.repo_changes_id(f.root)] = true }
+			native.render(s)
+			local additions = 0
+			for _, name in ipairs({ "collision", "incoming" }) do
+				local line, row
+				for lnum, node in ipairs(s.lazyvcs_line_nodes) do
+					if node.type == "file" and node.extra.section == "remote" and node.extra.relpath == name then
+						line, row = lnum, node
 						break
 					end
 				end
+				assert(row and row.extra.repos_item == "added", "incoming sidebar row is missing")
+				additions = additions + 1
+				vim.api.nvim_set_current_win(s.winid)
+				vim.api.nvim_win_set_cursor(s.winid, { line, 0 })
+				vim.fn.maparg("<CR>", "n", false, true).callback()
 				ctx.wait_for(function()
-					return s.lazyvcs_repo_cache[f.root].details_loaded
-				end, "incoming details did not load", 15000)
-				s.lazyvcs_force_expand = { [model.repo_changes_id(f.root)] = true }
-				native.render(s)
-				local additions = 0
-				for _, name in ipairs({ "collision", "incoming" }) do
-					local line, row
-					for lnum, node in ipairs(s.lazyvcs_line_nodes) do
-						if node.type == "file" and node.extra.section == "remote" and node.extra.relpath == name then
-							line, row = lnum, node
-							break
-						end
-					end
-					assert(row and row.extra.repos_item == "added", "incoming sidebar row is missing")
-					additions = additions + 1
-					vim.api.nvim_set_current_win(s.winid)
-					vim.api.nvim_win_set_cursor(s.winid, { line, 0 })
-					vim.fn.maparg("<CR>", "n", false, true).callback()
-					ctx.wait_for(function()
-						return require("lazyvcs.state").current()
-					end, "incoming sidebar comparison did not open", 15000)
-					local session = assert(require("lazyvcs.state").current())
-					local target = session.comparison
-					assert(target.relpath == row.extra.relpath, "comparison opened a different remote row")
-					assert(
-						target.kind == "svn_remote" and not target.editable_side,
-						"incoming collision opened as editable local content"
-					)
-					assert(#target.left.lines == 0 and table.concat(target.right.lines, "\n") == "REMOTE ONLY")
-					assert(
-						table.concat(vim.api.nvim_buf_get_lines(session.editable_bufnr, 0, -1, false), "\n")
-							== "REMOTE ONLY"
-					)
-					assert(not vim.bo[session.editable_bufnr].modifiable, "incoming preview is editable")
-					require("lazyvcs.actions").close(session.editable_bufnr)
-				end
-				assert(additions == 2)
-				local local_target = load(f, "collision", { section = "untracked", wc_item = "unversioned" })
-				assert(local_target.kind == "svn_untracked" and local_target.editable_side == "right")
-				assert(vim.deep_equal(vim.fn.readfile(f.root .. "/collision"), { "LOCAL ONLY" }))
-			end, debug.traceback)
-			native.close()
-			assert(ok, err)
+					return require("lazyvcs.state").current()
+				end, "incoming sidebar comparison did not open", 15000)
+				local session = assert(require("lazyvcs.state").current())
+				local target = session.comparison
+				assert(target.relpath == row.extra.relpath, "comparison opened a different remote row")
+				assert(
+					target.kind == "svn_remote" and not target.editable_side,
+					"incoming collision opened as editable local content"
+				)
+				assert(#target.left.lines == 0 and table.concat(target.right.lines, "\n") == "REMOTE ONLY")
+				assert(
+					table.concat(vim.api.nvim_buf_get_lines(session.editable_bufnr, 0, -1, false), "\n")
+						== "REMOTE ONLY"
+				)
+				assert(not vim.bo[session.editable_bufnr].modifiable, "incoming preview is editable")
+				require("lazyvcs.actions").close(session.editable_bufnr)
+			end
+			assert(additions == 2)
+			local local_target = load(f, "collision", { section = "untracked", wc_item = "unversioned" })
+			assert(local_target.kind == "svn_untracked" and local_target.editable_side == "right")
+			assert(vim.deep_equal(vim.fn.readfile(f.root .. "/collision"), { "LOCAL ONLY" }))
 		end),
 		h.case("test_svn_windows_remote_url_uses_path_segments", function()
 			local has = vim.fn.has
@@ -134,36 +133,35 @@ return function(ctx)
 			vim.fn.has = function(feature)
 				return feature == "win32" and 1 or has(feature)
 			end
-			local ok, err = pcall(function()
-				local append = require("lazyvcs.backends.svn_url").append_path
-				assert(
-					append("file:///C:/escaped%20root", [[sub\a%20b\café#%.txt]])
-						== "file:///C:/escaped%20root/sub/a%2520b/caf%C3%A9%23%25.txt",
-					"Windows path separators were percent-encoded into a URL"
-				)
-				local called = false
-				---@diagnostic disable-next-line: duplicate-set-field
-				common.command = function(_, _, args, cb, opts)
-					called = true
-					assert(vim.tbl_contains(args, "--properties-only"))
-					assert(
-						args[#args - 2] == "file:///C:/escaped%20root/sub/a%2520b/caf%C3%A9%23%25.txt@1",
-						"property loader bypassed normalized URL encoding"
-					)
-					assert(opts.output_limit_bytes == 2 * 1024 * 1024, "property patch lost its 1 MiB bound")
-					cb("property patch\n")
-				end
-				local result = await(function(cb)
-					require("lazyvcs.backends.compare_svn").preview(
-						{ root = "C:/wc", url = "file:///C:/escaped%20root", revision = "1" },
-						{ relpath = [[sub\a%20b\café#%.txt]], kind = "file", property_only = true },
-						cb
-					)
-				end)
-				assert(called and result.right[1] == "property patch")
+			h.defer(function()
+				vim.fn.has, common.command = has, command
 			end)
-			vim.fn.has, common.command = has, command
-			assert(ok, err)
+			local append = require("lazyvcs.backends.svn_url").append_path
+			assert(
+				append("file:///C:/escaped%20root", [[sub\a%20b\café#%.txt]])
+					== "file:///C:/escaped%20root/sub/a%2520b/caf%C3%A9%23%25.txt",
+				"Windows path separators were percent-encoded into a URL"
+			)
+			local called = false
+			---@diagnostic disable-next-line: duplicate-set-field
+			common.command = function(_, _, args, cb, opts)
+				called = true
+				assert(vim.tbl_contains(args, "--properties-only"))
+				assert(
+					args[#args - 2] == "file:///C:/escaped%20root/sub/a%2520b/caf%C3%A9%23%25.txt@1",
+					"property loader bypassed normalized URL encoding"
+				)
+				assert(opts.output_limit_bytes == 2 * 1024 * 1024, "property patch lost its 1 MiB bound")
+				cb("property patch\n")
+			end
+			local result = await(function(cb)
+				require("lazyvcs.backends.compare_svn").preview(
+					{ root = "C:/wc", url = "file:///C:/escaped%20root", revision = "1" },
+					{ relpath = [[sub\a%20b\café#%.txt]], kind = "file", property_only = true },
+					cb
+				)
+			end)
+			assert(called and result.right[1] == "property patch")
 		end),
 		h.case("test_core_git_index_stage_zero_is_unambiguous", function()
 			local f = h.make_git_fixture()

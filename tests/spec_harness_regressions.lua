@@ -133,29 +133,28 @@ return function(ctx)
 				end
 				return exec(args, cwd)
 			end
-			local ok, err = pcall(function()
-				local checked = 0
-				for _, case in ipairs(require("spec_literal_paths")(ctx)) do
-					if
-						case[1] == "test_source_control_literal_paths_open_selected_file"
-						or case[1] == "test_svn_source_control_literal_paths_open_selected_file"
-					then
-						checked = checked + 1
-						local passed, reason = pcall(case[2])
-						if case[1]:find("svn", 1, true) then
-							assert(
-								not passed and type(reason) == "table" and reason.lazyvcs_skip,
-								"missing SVN did not skip"
-							)
-						else
-							assert(passed, reason)
-						end
+			h.defer(function()
+				vim.fn.executable, h.exec, vim.env.LAZYVCS_REQUIRE_SVN = executable, exec, require_svn
+			end)
+			local checked = 0
+			for _, case in ipairs(require("spec_literal_paths")(ctx)) do
+				if
+					case[1] == "test_source_control_literal_paths_open_selected_file"
+					or case[1] == "test_svn_source_control_literal_paths_open_selected_file"
+				then
+					checked = checked + 1
+					local passed, reason = pcall(case[2])
+					if case[1]:find("svn", 1, true) then
+						assert(
+							not passed and type(reason) == "table" and reason.lazyvcs_skip,
+							"missing SVN did not skip"
+						)
+					else
+						assert(passed, reason)
 					end
 				end
-				assert(checked == 2, "literal-path fixture cases were not found")
-			end)
-			vim.fn.executable, h.exec, vim.env.LAZYVCS_REQUIRE_SVN = executable, exec, require_svn
-			assert(ok, err)
+			end
+			assert(checked == 2, "literal-path fixture cases were not found")
 		end),
 		h.case("test_core_security_supports_current_plugin_minor", function()
 			local minor = assert(read("CHANGELOG.md"):match("\n## %[(%d+%.%d+)%.%d+%]"), "no release heading")

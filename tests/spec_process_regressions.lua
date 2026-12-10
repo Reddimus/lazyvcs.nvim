@@ -76,43 +76,42 @@ return function(ctx)
 					end,
 				}
 			end
-			local ok, err = xpcall(function()
-				with_environment({ GIT_DIR = f.git_dir, GIT_WORK_TREE = raw_tree }, function()
-					local function probe(opts, keep)
-						local started = #child_envs
-						util.system_result({ "git", "status" }, opts)
-						assert(#child_envs == started + 1, "git command did not start exactly once")
-						local env = child_envs[#child_envs]
-						assert((env.GIT_DIR ~= nil) == keep, "incorrect GIT_DIR selection")
-						assert((env.GIT_WORK_TREE ~= nil) == keep, "incorrect GIT_WORK_TREE selection")
-					end
-					probe({ cwd = cwd }, true)
-					probe({ cwd = cwd, env = { CUSTOM = "changed" } }, true)
-					assert(resolutions[raw_tree] == 1, "work tree was canonicalized per command")
-					probe({ cwd = cwd, env = { GIT_DIR = f.git_dir .. "/." } }, true)
-					assert(resolutions[raw_tree] == 2, "GIT_DIR change did not invalidate the cache")
-					probe({ cwd = cwd, env = { GIT_WORK_TREE = f.parent } }, true)
-					assert(resolutions[f.parent] == 1, "GIT_WORK_TREE change did not invalidate the cache")
-					probe({ cwd = cwd }, true)
-					probe({}, false)
-					probe({ cwd = "" }, false)
-					probe({ cwd = cwd, clear_env = true }, false)
-					probe({ cwd = cwd, env = { GIT_WORK_TREE = "" } }, false)
-					probe({ cwd = cwd, env = { GIT_DIR = "" } }, false)
-					with_environment({ GIT_WORK_TREE = false }, function()
-						probe({ cwd = cwd }, false)
-					end)
-					with_environment({ GIT_DIR = false }, function()
-						probe({ cwd = cwd }, false)
-					end)
-					vim.fn.has = function(name)
-						return name == "win32" and 1 or has(name)
-					end
-					probe({ cwd = cwd:upper() }, true)
+			h.defer(function()
+				util.canonical_path, vim.fn.has = canonical, has
+			end)
+			with_environment({ GIT_DIR = f.git_dir, GIT_WORK_TREE = raw_tree }, function()
+				local function probe(opts, keep)
+					local started = #child_envs
+					util.system_result({ "git", "status" }, opts)
+					assert(#child_envs == started + 1, "git command did not start exactly once")
+					local env = child_envs[#child_envs]
+					assert((env.GIT_DIR ~= nil) == keep, "incorrect GIT_DIR selection")
+					assert((env.GIT_WORK_TREE ~= nil) == keep, "incorrect GIT_WORK_TREE selection")
+				end
+				probe({ cwd = cwd }, true)
+				probe({ cwd = cwd, env = { CUSTOM = "changed" } }, true)
+				assert(resolutions[raw_tree] == 1, "work tree was canonicalized per command")
+				probe({ cwd = cwd, env = { GIT_DIR = f.git_dir .. "/." } }, true)
+				assert(resolutions[raw_tree] == 2, "GIT_DIR change did not invalidate the cache")
+				probe({ cwd = cwd, env = { GIT_WORK_TREE = f.parent } }, true)
+				assert(resolutions[f.parent] == 1, "GIT_WORK_TREE change did not invalidate the cache")
+				probe({ cwd = cwd }, true)
+				probe({}, false)
+				probe({ cwd = "" }, false)
+				probe({ cwd = cwd, clear_env = true }, false)
+				probe({ cwd = cwd, env = { GIT_WORK_TREE = "" } }, false)
+				probe({ cwd = cwd, env = { GIT_DIR = "" } }, false)
+				with_environment({ GIT_WORK_TREE = false }, function()
+					probe({ cwd = cwd }, false)
 				end)
-			end, debug.traceback)
-			util.canonical_path, vim.fn.has = canonical, has
-			assert(ok, err)
+				with_environment({ GIT_DIR = false }, function()
+					probe({ cwd = cwd }, false)
+				end)
+				vim.fn.has = function(name)
+					return name == "win32" and 1 or has(name)
+				end
+				probe({ cwd = cwd:upper() }, true)
+			end)
 		end),
 		case("test_core_git_dotfiles_environment_discovery_and_status", function()
 			local f = dotfiles_fixture()
@@ -248,31 +247,30 @@ return function(ctx)
 			vim.uv.now = function()
 				return clock
 			end
-			local ok, err = xpcall(function()
-				with_environment({ GIT_DIR = f.git_dir, GIT_WORK_TREE = f.root }, function()
-					local function probe(cwd)
-						kept = nil
-						util.system_result({ "git", "status" }, { cwd = cwd })
-						return kept
-					end
-					assert(probe(deep) == false, "a closer .git file kept the inherited repository")
-					assert(checked("/nested/deep/.git") == 1 and checked("/config/nested/.git") == 1)
-					assert(probe(f.root .. "/config") == true, "dotfiles subdirectory lost the inherited repository")
-					assert(probe(f.root) == true, "dotfiles root lost the inherited repository")
-					assert(checked("/home/.git") == 0, "walk checked the work tree root")
-					assert(probe(deep) == false)
-					assert(checked("/nested/deep/.git") == 1 and checked("/config/nested/.git") == 1, "no cache")
-					assert(vim.uv.fs_unlink(marker))
-					assert(probe(deep) == false, "cached entry expired early")
-					clock = clock + 5000
-					assert(probe(deep) == true, "removed nested repository stayed cached")
-					h.write_file(marker, "gitdir: " .. f.parent .. "/absent\n")
-					require("lazyvcs.backends").invalidate()
-					assert(probe(deep) == false, "backend invalidation kept a stale entry")
-				end)
-			end, debug.traceback)
-			vim.uv.fs_stat, vim.uv.now = fs_stat, now
-			assert(ok, err)
+			h.defer(function()
+				vim.uv.fs_stat, vim.uv.now = fs_stat, now
+			end)
+			with_environment({ GIT_DIR = f.git_dir, GIT_WORK_TREE = f.root }, function()
+				local function probe(cwd)
+					kept = nil
+					util.system_result({ "git", "status" }, { cwd = cwd })
+					return kept
+				end
+				assert(probe(deep) == false, "a closer .git file kept the inherited repository")
+				assert(checked("/nested/deep/.git") == 1 and checked("/config/nested/.git") == 1)
+				assert(probe(f.root .. "/config") == true, "dotfiles subdirectory lost the inherited repository")
+				assert(probe(f.root) == true, "dotfiles root lost the inherited repository")
+				assert(checked("/home/.git") == 0, "walk checked the work tree root")
+				assert(probe(deep) == false)
+				assert(checked("/nested/deep/.git") == 1 and checked("/config/nested/.git") == 1, "no cache")
+				assert(vim.uv.fs_unlink(marker))
+				assert(probe(deep) == false, "cached entry expired early")
+				clock = clock + 5000
+				assert(probe(deep) == true, "removed nested repository stayed cached")
+				h.write_file(marker, "gitdir: " .. f.parent .. "/absent\n")
+				require("lazyvcs.backends").invalidate()
+				assert(probe(deep) == false, "backend invalidation kept a stale entry")
+			end)
 		end),
 		case("test_core_git_dotfiles_environment_unrelated_repository", function()
 			local f = dotfiles_fixture()
@@ -339,41 +337,40 @@ return function(ctx)
 			for key, value in pairs(overrides) do
 				saved[key], vim.env[key] = vim.env[key], value
 			end
-			local ok, err = xpcall(function()
-				for _, supplied in ipairs({ false, true }) do
-					local opts = { cwd = b.root, env = supplied and overrides or nil }
-					local args = { "git", "rev-parse", "--show-toplevel" }
-					local result, failure = util.system(args, opts)
-					assert(result, failure)
-					assert(util.canonical_path(util.trim(result.stdout)) == b.root, "synchronous Git escaped its cwd")
-					local done, value, command_err
-					util.system_start(args, opts, function(v, e)
-						done, value, command_err = true, v, e
-					end)
-					wait(function()
-						return done
-					end, "environment probe did not settle", 15000)
-					assert(value, command_err)
-					assert(util.canonical_path(util.trim(value.stdout)) == b.root, "asynchronous Git escaped its cwd")
+			h.defer(function()
+				for key in pairs(overrides) do
+					vim.env[key] = saved[key]
 				end
-				for key, value in pairs(overrides) do
-					assert(vim.env[key] == value, "editor environment changed")
-				end
-				local args = { "git", "config", "user.name" }
-				local result = assert(util.system(args, {
-					cwd = b.root,
-					env = {
-						GIT_CONFIG_COUNT = "1",
-						GIT_CONFIG_KEY_0 = "user.name",
-						GIT_CONFIG_VALUE_0 = "ordinary configuration",
-					},
-				}))
-				assert(util.trim(result.stdout) == "ordinary configuration", "ordinary configuration was lost")
-			end, debug.traceback)
-			for key in pairs(overrides) do
-				vim.env[key] = saved[key]
+			end)
+			for _, supplied in ipairs({ false, true }) do
+				local opts = { cwd = b.root, env = supplied and overrides or nil }
+				local args = { "git", "rev-parse", "--show-toplevel" }
+				local result, failure = util.system(args, opts)
+				assert(result, failure)
+				assert(util.canonical_path(util.trim(result.stdout)) == b.root, "synchronous Git escaped its cwd")
+				local done, value, command_err
+				util.system_start(args, opts, function(v, e)
+					done, value, command_err = true, v, e
+				end)
+				wait(function()
+					return done
+				end, "environment probe did not settle", 15000)
+				assert(value, command_err)
+				assert(util.canonical_path(util.trim(value.stdout)) == b.root, "asynchronous Git escaped its cwd")
 			end
-			assert(ok, err)
+			for key, value in pairs(overrides) do
+				assert(vim.env[key] == value, "editor environment changed")
+			end
+			local args = { "git", "config", "user.name" }
+			local result = assert(util.system(args, {
+				cwd = b.root,
+				env = {
+					GIT_CONFIG_COUNT = "1",
+					GIT_CONFIG_KEY_0 = "user.name",
+					GIT_CONFIG_VALUE_0 = "ordinary configuration",
+				},
+			}))
+			assert(util.trim(result.stdout) == "ordinary configuration", "ordinary configuration was lost")
 		end),
 		case("test_core_process_termination_is_failure", function()
 			local system = vim.system
@@ -501,28 +498,27 @@ return function(ctx)
 			for _, key in ipairs(keys) do
 				saved[key] = vim.env[key]
 			end
-			local ok, err = xpcall(function()
+			h.defer(function()
 				for _, key in ipairs(keys) do
-					vim.env[key] = "1"
-					local args = { "git", "ls-files", "--", "sample.txt" }
-					local value, failure = util.system(args, { cwd = f.root })
-					assert(value and value.stdout == "sample.txt\n", failure)
-					local done, result, error_message
-					util.system_start(args, { cwd = f.root }, function(v, e)
-						done, result, error_message = true, v, e
-					end)
-					wait(function()
-						return done
-					end)
-					assert(result and result.stdout == "sample.txt\n", error_message)
-					assert(vim.env[key] == "1", "editor environment changed")
-					vim.env[key] = nil
+					vim.env[key] = saved[key]
 				end
-			end, debug.traceback)
+			end)
 			for _, key in ipairs(keys) do
-				vim.env[key] = saved[key]
+				vim.env[key] = "1"
+				local args = { "git", "ls-files", "--", "sample.txt" }
+				local value, failure = util.system(args, { cwd = f.root })
+				assert(value and value.stdout == "sample.txt\n", failure)
+				local done, result, error_message
+				util.system_start(args, { cwd = f.root }, function(v, e)
+					done, result, error_message = true, v, e
+				end)
+				wait(function()
+					return done
+				end)
+				assert(result and result.stdout == "sample.txt\n", error_message)
+				assert(vim.env[key] == "1", "editor environment changed")
+				vim.env[key] = nil
 			end
-			assert(ok, err)
 		end),
 		case("test_core_ai_discovers_native_copilotchat_without_loading", function()
 			setup("staged")

@@ -239,119 +239,117 @@ return function(ctx)
 			local kill = vim.uv.kill
 			local restore = pruning.scope(h, variant.platform, variant)
 			local file
-			local ok, err = xpcall(function()
-				-- Prove that the machine-side boot ID failure affects recording too.
-				file = assert(files.create("previous boot message"))
-				assert(file.record.platform == variant.platform, "platform simulation was bypassed")
-				assert((file.record.boot_id ~= nil) == (variant.name == "Linux_boot_id"))
-				-- A distinct consumer PID shows which process each rule probes.
-				local consumer = vim.fn.getpid() + 100000
-				for _, mode in ipairs({ "attached", "old_pidless", "recent_pidless", "editor_gone_pidless" }) do
-					local record = vim.deepcopy(file.record)
-					local boot = os.time() - vim.uv.uptime()
-					record.boot = boot - 172800
-					-- First use no boot ID pair, so ESRCH and age must each work alone.
-					record.boot_id, record.pid = nil, nil
-					if mode == "attached" then
-						record.pid = consumer
+			h.defer(function()
+				restore()
+				vim.uv.kill = kill
+				if file then
+					files.release(file)
+				end
+			end)
+			-- Prove that the machine-side boot ID failure affects recording too.
+			file = assert(files.create("previous boot message"))
+			assert(file.record.platform == variant.platform, "platform simulation was bypassed")
+			assert((file.record.boot_id ~= nil) == (variant.name == "Linux_boot_id"))
+			-- A distinct consumer PID shows which process each rule probes.
+			local consumer = vim.fn.getpid() + 100000
+			for _, mode in ipairs({ "attached", "old_pidless", "recent_pidless", "editor_gone_pidless" }) do
+				local record = vim.deepcopy(file.record)
+				local boot = os.time() - vim.uv.uptime()
+				record.boot = boot - 172800
+				-- First use no boot ID pair, so ESRCH and age must each work alone.
+				record.boot_id, record.pid = nil, nil
+				if mode == "attached" then
+					record.pid = consumer
+				end
+				h.write_file(file.path, "previous boot message")
+				h.write_file(file.path .. ".owner", vim.json.encode(record))
+				local mtime = boot - (mode == "old_pidless" and 86410 or 10)
+				assert(vim.uv.fs_utime(file.path, mtime, mtime))
+				local probed = {}
+				rawset(vim.uv, "kill", function(pid, signal)
+					assert(signal == 0)
+					probed[#probed + 1] = pid
+					if pid == consumer or mode == "editor_gone_pidless" then
+						return nil, "ESRCH: previous boot process", "ESRCH"
 					end
-					h.write_file(file.path, "previous boot message")
+					return true -- The creating editor is still running.
+				end)
+				prune_scan()
+				local released = mode == "attached" or mode == "old_pidless"
+				assert(
+					(vim.uv.fs_stat(file.path) == nil) == released,
+					variant.name .. "/" .. mode .. ": wrong previous-boot release"
+				)
+				local expected = mode == "attached" and { consumer } or {}
+				assert(
+					vim.deep_equal(probed, expected),
+					variant.name .. "/" .. mode .. ": probed " .. vim.inspect(probed)
+				)
+				if variant.name == "Linux_boot_id" then
+					-- Restore the real boot ID pair: the changed ID releases even
+					-- the recent PID-less record, without any liveness probe.
+					record.boot_id = "previous-boot"
+					if not vim.uv.fs_stat(file.path) then
+						h.write_file(file.path, "previous boot message")
+						assert(vim.uv.fs_utime(file.path, mtime, mtime))
+					end
 					h.write_file(file.path .. ".owner", vim.json.encode(record))
-					local mtime = boot - (mode == "old_pidless" and 86410 or 10)
-					assert(vim.uv.fs_utime(file.path, mtime, mtime))
-					local probed = {}
-					rawset(vim.uv, "kill", function(pid, signal)
-						assert(signal == 0)
-						probed[#probed + 1] = pid
-						if pid == consumer or mode == "editor_gone_pidless" then
-							return nil, "ESRCH: previous boot process", "ESRCH"
-						end
-						return true -- The creating editor is still running.
+					rawset(vim.uv, "kill", function()
+						error("changed boot ID reached liveness probe")
 					end)
 					prune_scan()
-					local released = mode == "attached" or mode == "old_pidless"
-					assert(
-						(vim.uv.fs_stat(file.path) == nil) == released,
-						variant.name .. "/" .. mode .. ": wrong previous-boot release"
-					)
-					local expected = mode == "attached" and { consumer } or {}
-					assert(
-						vim.deep_equal(probed, expected),
-						variant.name .. "/" .. mode .. ": probed " .. vim.inspect(probed)
-					)
-					if variant.name == "Linux_boot_id" then
-						-- Restore the real boot ID pair: the changed ID releases even
-						-- the recent PID-less record, without any liveness probe.
-						record.boot_id = "previous-boot"
-						if not vim.uv.fs_stat(file.path) then
-							h.write_file(file.path, "previous boot message")
-							assert(vim.uv.fs_utime(file.path, mtime, mtime))
-						end
-						h.write_file(file.path .. ".owner", vim.json.encode(record))
-						rawset(vim.uv, "kill", function()
-							error("changed boot ID reached liveness probe")
-						end)
-						prune_scan()
-						assert(not vim.uv.fs_stat(file.path), "changed boot ID did not release previous-boot record")
-					end
+					assert(not vim.uv.fs_stat(file.path), "changed boot ID did not release previous-boot record")
 				end
-				assert(#notices == 0, "previous-boot pruning reported an error")
-			end, debug.traceback)
-			restore()
-			vim.uv.kill = kill
-			if file then
-				files.release(file)
 			end
-			assert(ok, err)
+			assert(#notices == 0, "previous-boot pruning reported an error")
 		end)
 	end
 	for _, mode in ipairs({ "missing", "unreadable", "malformed", "token", "platform", "version" }) do
 		extra[#extra + 1] = h.case("test_source_control_commit_prunes_previous_boot_" .. mode .. "_owner", function()
 			local files = require("lazyvcs.source_control.commit_files")
 			local open = vim.uv.fs_open
-			local ok, err = xpcall(function()
-				for _, age in ipairs({ 0, 10, 86390, 86410 }) do
-					local file = assert(files.create("private"))
-					local owner = file.path .. ".owner"
-					if mode == "missing" then
-						assert(vim.uv.fs_unlink(owner))
-					elseif mode == "malformed" then
-						h.write_file(owner, "")
-					elseif mode == "unreadable" then
-						vim.uv.fs_open = function(path, flags, permissions, cb)
-							if path == owner and cb then
-								vim.schedule(function()
-									cb("EACCES: unreadable")
-								end)
-								return {}
-							end
-							return open(path, flags, permissions, cb)
+			h.defer(function()
+				vim.uv.fs_open = open
+			end)
+			for _, age in ipairs({ 0, 10, 86390, 86410 }) do
+				local file = assert(files.create("private"))
+				local owner = file.path .. ".owner"
+				if mode == "missing" then
+					assert(vim.uv.fs_unlink(owner))
+				elseif mode == "malformed" then
+					h.write_file(owner, "")
+				elseif mode == "unreadable" then
+					vim.uv.fs_open = function(path, flags, permissions, cb)
+						if path == owner and cb then
+							vim.schedule(function()
+								cb("EACCES: unreadable")
+							end)
+							return {}
 						end
-					else
-						local record = vim.deepcopy(file.record)
-						if mode == "token" then
-							record.token = "another message"
-						end
-						if mode == "platform" then
-							record.platform = "another platform"
-						end
-						if mode == "version" then
-							record.version = 999
-						end
-						h.write_file(owner, vim.json.encode(record))
+						return open(path, flags, permissions, cb)
 					end
-					if age > 0 then
-						local before_boot = os.time() - vim.uv.uptime() - age
-						assert(vim.uv.fs_utime(file.path, before_boot, before_boot))
+				else
+					local record = vim.deepcopy(file.record)
+					if mode == "token" then
+						record.token = "another message"
 					end
-					prune_scan()
-					assert((vim.uv.fs_stat(file.path) == nil) == (age > 86400), mode .. ": wrong legacy age release")
-					vim.uv.fs_open = open
-					files.release(file)
+					if mode == "platform" then
+						record.platform = "another platform"
+					end
+					if mode == "version" then
+						record.version = 999
+					end
+					h.write_file(owner, vim.json.encode(record))
 				end
-			end, debug.traceback)
-			vim.uv.fs_open = open
-			assert(ok, err)
+				if age > 0 then
+					local before_boot = os.time() - vim.uv.uptime() - age
+					assert(vim.uv.fs_utime(file.path, before_boot, before_boot))
+				end
+				prune_scan()
+				assert((vim.uv.fs_stat(file.path) == nil) == (age > 86400), mode .. ": wrong legacy age release")
+				vim.uv.fs_open = open
+				files.release(file)
+			end
 		end)
 	end
 	for _, suffix in ipairs({ ".owner", ".settled", ".owner.tmp", ".settled.tmp" }) do
@@ -379,40 +377,39 @@ return function(ctx)
 		local files = require("lazyvcs.source_control.commit_files")
 		local uname, kill = vim.uv.os_uname, vim.uv.kill
 		local restore_scope = linux_scope()
-		local ok, err = xpcall(function()
-			for _, platform in ipairs({ "Linux", "Darwin", "Windows_NT" }) do
-				vim.uv.os_uname = function()
-					return { sysname = platform }
-				end
-				for _, result in ipairs({ "alive", "EPERM", "ESRCH" }) do
-					local file = assert(files.create("live message"))
-					files.attach(file, { process = { pid = vim.fn.getpid() } })
-					local record = vim.deepcopy(file.record)
-					record.boot, record.boot_id = record.boot - 100, nil
-					h.write_file(file.path .. ".owner", vim.json.encode(record))
-					local probes = 0
-					rawset(vim.uv, "kill", function(pid, signal)
-						assert(pid == record.pid and signal == 0)
-						probes = probes + 1
-						if result == "alive" then
-							return true
-						end
-						return nil, result, result
-					end)
-					prune_scan()
-					assert(
-						(vim.uv.fs_stat(file.path) == nil) == (result == "ESRCH"),
-						platform .. "/" .. result .. ": estimate change alone released consumer message"
-					)
-					assert(probes == 1, "consumer was not probed after estimate change")
-					files.release(file)
-				end
-				vim.uv.os_uname = uname
+		h.defer(function()
+			restore_scope()
+			vim.uv.os_uname, vim.uv.kill = uname, kill
+		end)
+		for _, platform in ipairs({ "Linux", "Darwin", "Windows_NT" }) do
+			vim.uv.os_uname = function()
+				return { sysname = platform }
 			end
-		end, debug.traceback)
-		restore_scope()
-		vim.uv.os_uname, vim.uv.kill = uname, kill
-		assert(ok, err)
+			for _, result in ipairs({ "alive", "EPERM", "ESRCH" }) do
+				local file = assert(files.create("live message"))
+				files.attach(file, { process = { pid = vim.fn.getpid() } })
+				local record = vim.deepcopy(file.record)
+				record.boot, record.boot_id = record.boot - 100, nil
+				h.write_file(file.path .. ".owner", vim.json.encode(record))
+				local probes = 0
+				rawset(vim.uv, "kill", function(pid, signal)
+					assert(pid == record.pid and signal == 0)
+					probes = probes + 1
+					if result == "alive" then
+						return true
+					end
+					return nil, result, result
+				end)
+				prune_scan()
+				assert(
+					(vim.uv.fs_stat(file.path) == nil) == (result == "ESRCH"),
+					platform .. "/" .. result .. ": estimate change alone released consumer message"
+				)
+				assert(probes == 1, "consumer was not probed after estimate change")
+				files.release(file)
+			end
+			vim.uv.os_uname = uname
+		end
 	end)
 	extra[#extra + 1] = h.case("test_source_control_commit_matching_boot_id_keeps_old_live_message", function()
 		-- Issue #107 on Linux: an active commit's day-old message survives another editor's setup.
@@ -420,64 +417,62 @@ return function(ctx)
 		local uname, kill = vim.uv.os_uname, vim.uv.kill
 		local restore_scope = linux_scope()
 		local file
-		local ok, err = xpcall(function()
-			vim.uv.os_uname = function()
-				return { sysname = "Linux" }
+		h.defer(function()
+			restore_scope()
+			vim.uv.os_uname, vim.uv.kill = uname, kill
+			if file then
+				files.release(file)
 			end
-			file = assert(files.create("live message"))
-			files.attach(file, { process = { pid = vim.fn.getpid() } })
-			assert(file.record.boot_id, "fixture boot ID was not recorded")
-			local aged = os.time() - vim.uv.uptime() - 86410
-			assert(vim.uv.fs_utime(file.path, aged, aged))
-			local probes = 0
-			rawset(vim.uv, "kill", function(pid, signal)
-				assert(pid == file.record.pid and signal == 0)
-				probes = probes + 1
-				return true
-			end)
-			prune_scan()
-			assert(vim.uv.fs_stat(file.path), "matching boot ID released a live consumer's old message")
-			assert(probes == 1, "live consumer was not probed")
-		end, debug.traceback)
-		restore_scope()
-		vim.uv.os_uname, vim.uv.kill = uname, kill
-		if file then
-			files.release(file)
+		end)
+		vim.uv.os_uname = function()
+			return { sysname = "Linux" }
 		end
-		assert(ok, err)
+		file = assert(files.create("live message"))
+		files.attach(file, { process = { pid = vim.fn.getpid() } })
+		assert(file.record.boot_id, "fixture boot ID was not recorded")
+		local aged = os.time() - vim.uv.uptime() - 86410
+		assert(vim.uv.fs_utime(file.path, aged, aged))
+		local probes = 0
+		rawset(vim.uv, "kill", function(pid, signal)
+			assert(pid == file.record.pid and signal == 0)
+			probes = probes + 1
+			return true
+		end)
+		prune_scan()
+		assert(vim.uv.fs_stat(file.path), "matching boot ID released a live consumer's old message")
+		assert(probes == 1, "live consumer was not probed")
 	end)
 	extra[#extra + 1] = h.case("test_source_control_commit_records_sync_before_rename", function()
 		local files = require("lazyvcs.source_control.commit_files")
 		local sync, rename, unlink = vim.uv.fs_fsync, vim.uv.fs_rename, vim.uv.fs_unlink
 		local synced, renamed, file = false, 0, nil
-		local ok, err = xpcall(function()
-			vim.uv.fs_fsync = function(fd)
-				synced = true
-				return sync(fd)
+		h.defer(function()
+			vim.uv.fs_fsync, vim.uv.fs_rename, vim.uv.fs_unlink = sync, rename, unlink
+			if file then
+				unlink(file.path)
+				unlink(file.path .. ".owner")
+				unlink(file.path .. ".settled")
 			end
-			vim.uv.fs_rename = function(from, to)
-				assert(synced, "ownership record renamed without fsync")
-				synced, renamed = false, renamed + 1
-				return rename(from, to)
-			end
-			file = assert(files.create("private"))
-			files.attach(file, { process = { pid = vim.fn.getpid() } })
-			vim.uv.fs_unlink = function(path, ...)
-				if path == file.path then
-					return nil, "EPERM", "EPERM"
-				end
-				return unlink(path, ...)
-			end
-			files.release(file)
-			assert(renamed == 3, "owner, attached PID and settlement must all sync")
-		end, debug.traceback)
-		vim.uv.fs_fsync, vim.uv.fs_rename, vim.uv.fs_unlink = sync, rename, unlink
-		if file then
-			unlink(file.path)
-			unlink(file.path .. ".owner")
-			unlink(file.path .. ".settled")
+		end)
+		vim.uv.fs_fsync = function(fd)
+			synced = true
+			return sync(fd)
 		end
-		assert(ok, err)
+		vim.uv.fs_rename = function(from, to)
+			assert(synced, "ownership record renamed without fsync")
+			synced, renamed = false, renamed + 1
+			return rename(from, to)
+		end
+		file = assert(files.create("private"))
+		files.attach(file, { process = { pid = vim.fn.getpid() } })
+		vim.uv.fs_unlink = function(path, ...)
+			if path == file.path then
+				return nil, "EPERM", "EPERM"
+			end
+			return unlink(path, ...)
+		end
+		files.release(file)
+		assert(renamed == 3, "owner, attached PID and settlement must all sync")
 	end)
 
 	for _, platform in ipairs({ "Darwin", "Linux", "Windows_NT" }) do
@@ -614,48 +609,47 @@ return function(ctx)
 		local files = require("lazyvcs.source_control.commit_files")
 		local uname, kill = vim.uv.os_uname, vim.uv.kill
 		local restore_scope = linux_scope()
-		local ok, err = xpcall(function()
-			vim.uv.os_uname = function()
-				return { sysname = "Linux" }
-			end
-			rawset(vim.uv, "kill", function()
-				error("foreign namespace PID was probed")
-			end)
-			for _, mode in ipairs({ "attached", "pending", "legacy" }) do
-				for _, changed in ipairs({ false, true }) do
-					for _, age in ipairs({ 0, 10, 86390, 86410 }) do
-						local file = assert(files.create("foreign message"))
-						local record = vim.deepcopy(file.record)
-						record.pid = vim.fn.getpid()
-						if mode ~= "attached" then
-							record.pid = nil
-						end
-						if mode == "legacy" then
-							record.editor_pid = nil
-						end
-						record.namespace = { dev = -1, ino = -1 }
-						record.boot_id = nil
-						if changed then
-							record.boot = record.boot - 100
-						end
-						h.write_file(file.path .. ".owner", vim.json.encode(record))
-						if age > 0 then
-							local mtime = os.time() - vim.uv.uptime() - age
-							assert(vim.uv.fs_utime(file.path, mtime, mtime))
-						end
-						prune_scan()
-						assert(
-							(vim.uv.fs_stat(file.path) == nil) == (age > 86400),
-							"foreign namespace did not apply one-day margin"
-						)
-						files.release(file)
+		h.defer(function()
+			restore_scope()
+			vim.uv.os_uname, vim.uv.kill = uname, kill
+		end)
+		vim.uv.os_uname = function()
+			return { sysname = "Linux" }
+		end
+		rawset(vim.uv, "kill", function()
+			error("foreign namespace PID was probed")
+		end)
+		for _, mode in ipairs({ "attached", "pending", "legacy" }) do
+			for _, changed in ipairs({ false, true }) do
+				for _, age in ipairs({ 0, 10, 86390, 86410 }) do
+					local file = assert(files.create("foreign message"))
+					local record = vim.deepcopy(file.record)
+					record.pid = vim.fn.getpid()
+					if mode ~= "attached" then
+						record.pid = nil
 					end
+					if mode == "legacy" then
+						record.editor_pid = nil
+					end
+					record.namespace = { dev = -1, ino = -1 }
+					record.boot_id = nil
+					if changed then
+						record.boot = record.boot - 100
+					end
+					h.write_file(file.path .. ".owner", vim.json.encode(record))
+					if age > 0 then
+						local mtime = os.time() - vim.uv.uptime() - age
+						assert(vim.uv.fs_utime(file.path, mtime, mtime))
+					end
+					prune_scan()
+					assert(
+						(vim.uv.fs_stat(file.path) == nil) == (age > 86400),
+						"foreign namespace did not apply one-day margin"
+					)
+					files.release(file)
 				end
 			end
-		end, debug.traceback)
-		restore_scope()
-		vim.uv.os_uname, vim.uv.kill = uname, kill
-		assert(ok, err)
+		end
 	end)
 
 	for _, platform in ipairs({ "Darwin", "Linux", "Windows_NT" }) do
@@ -663,34 +657,33 @@ return function(ctx)
 			local files = require("lazyvcs.source_control.commit_files")
 			local uname, kill = vim.uv.os_uname, vim.uv.kill
 			local restore_scope = linux_scope()
-			local ok, err = xpcall(function()
-				vim.uv.os_uname = function()
-					return { sysname = platform }
-				end
-				for _, result in ipairs({ "alive", "EPERM" }) do
-					local file = assert(files.create("attached message"))
-					files.attach(file, { process = { pid = vim.fn.getpid() } })
-					local record = vim.deepcopy(file.record)
-					record.boot_id = nil
-					h.write_file(file.path .. ".owner", vim.json.encode(record))
-					rawset(vim.uv, "kill", function()
-						if result == "alive" then
-							return true
-						end
-						return nil, result, result
-					end)
-					for _, age in ipairs({ 10, 86390, 86410 }) do
-						local mtime = os.time() - vim.uv.uptime() - age
-						assert(vim.uv.fs_utime(file.path, mtime, mtime))
-						prune_scan()
-						assert((vim.uv.fs_stat(file.path) == nil) == (age > 86400), "wrong attached age release")
+			h.defer(function()
+				restore_scope()
+				vim.uv.os_uname, vim.uv.kill = uname, kill
+			end)
+			vim.uv.os_uname = function()
+				return { sysname = platform }
+			end
+			for _, result in ipairs({ "alive", "EPERM" }) do
+				local file = assert(files.create("attached message"))
+				files.attach(file, { process = { pid = vim.fn.getpid() } })
+				local record = vim.deepcopy(file.record)
+				record.boot_id = nil
+				h.write_file(file.path .. ".owner", vim.json.encode(record))
+				rawset(vim.uv, "kill", function()
+					if result == "alive" then
+						return true
 					end
-					files.release(file)
+					return nil, result, result
+				end)
+				for _, age in ipairs({ 10, 86390, 86410 }) do
+					local mtime = os.time() - vim.uv.uptime() - age
+					assert(vim.uv.fs_utime(file.path, mtime, mtime))
+					prune_scan()
+					assert((vim.uv.fs_stat(file.path) == nil) == (age > 86400), "wrong attached age release")
 				end
-			end, debug.traceback)
-			restore_scope()
-			vim.uv.os_uname, vim.uv.kill = uname, kill
-			assert(ok, err)
+				files.release(file)
+			end
 		end)
 	end
 

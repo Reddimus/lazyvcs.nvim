@@ -420,32 +420,31 @@ return function(ctx)
 				requests[#requests + 1] = request
 				return request
 			end
-			local ok, err = xpcall(function()
-				for _ = 1, 12 do
-					ops.generate_commit_message(state, node)
+			h.defer(function()
+				if ops.cancel_commit_generations then
+					ops.cancel_commit_generations(state)
 				end
-				assert(peak == 1 and active == 1, "repeated generation fanned out context requests")
-				requests[#requests]:complete("current staged context")
-				assert(providers == 1 and active == 1)
+				for _, request in ipairs(requests) do
+					request:kill()
+				end
+				util.notify = notify
+			end)
+			for _ = 1, 12 do
 				ops.generate_commit_message(state, node)
-				assert(active == 1, "supersession retained provider")
-				requests[#requests]:complete("new staged context")
-				assert(providers == 2)
-				ops.cancel_repo(state, node)
-				assert(
-					active == 0 and not state.lazyvcs_commit_drafts[root],
-					"repository cancellation retained provider work"
-				)
-				assert(#notices == 1, "obsolete cancellation reported errors")
-			end, debug.traceback)
-			if ops.cancel_commit_generations then
-				ops.cancel_commit_generations(state)
 			end
-			for _, request in ipairs(requests) do
-				request:kill()
-			end
-			util.notify = notify
-			assert(ok, err)
+			assert(peak == 1 and active == 1, "repeated generation fanned out context requests")
+			requests[#requests]:complete("current staged context")
+			assert(providers == 1 and active == 1)
+			ops.generate_commit_message(state, node)
+			assert(active == 1, "supersession retained provider")
+			requests[#requests]:complete("new staged context")
+			assert(providers == 2)
+			ops.cancel_repo(state, node)
+			assert(
+				active == 0 and not state.lazyvcs_commit_drafts[root],
+				"repository cancellation retained provider work"
+			)
+			assert(#notices == 1, "obsolete cancellation reported errors")
 		end),
 	}
 end

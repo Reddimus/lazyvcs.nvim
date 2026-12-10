@@ -802,26 +802,25 @@ vim.cmd("qa!")
 					end,
 				}
 			end
-			local ok, err = xpcall(function()
-				handle = util.system_start({ "git", "status" }, {})
-				shutdown = true
-				handle:shutdown()
-				assert(helper_exit and not killed, "shutdown did not allow initial tree walk")
-				handle:force()
-				assert(killed == 9, "shutdown waited for taskkill past its global deadline")
-				assert(helpers == 1, "shutdown started a second tree walk")
-			end, debug.traceback)
-			vim.system, vim.fn.has, runtime.is_shutting_down = original, has, is_shutdown
-			if exit then
-				exit({ code = 1, stdout = "", stderr = "" })
-			end
-			if helper_exit then
-				helper_exit({ code = 124 })
-			end
-			if handle then
-				handle:close_timers()
-			end
-			assert(ok, err)
+			h.defer(function()
+				vim.system, vim.fn.has, runtime.is_shutting_down = original, has, is_shutdown
+				if exit then
+					exit({ code = 1, stdout = "", stderr = "" })
+				end
+				if helper_exit then
+					helper_exit({ code = 124 })
+				end
+				if handle then
+					handle:close_timers()
+				end
+			end)
+			handle = util.system_start({ "git", "status" }, {})
+			shutdown = true
+			handle:shutdown()
+			assert(helper_exit and not killed, "shutdown did not allow initial tree walk")
+			handle:force()
+			assert(killed == 9, "shutdown waited for taskkill past its global deadline")
+			assert(helpers == 1, "shutdown started a second tree walk")
 		end),
 		h.case("test_core_process_windows_reap_tolerates_invalid_pipe_handles", function()
 			local exit, handle
@@ -907,31 +906,24 @@ vim.cmd("qa!")
 					kill = function() end,
 				}
 			end
-			local ok, err = pcall(function()
-				local args = { "svn", "commit", "-F", "private-message", "--", "file@" }
-				util.system_result(args)
-				assert(captured[1].args[2] == "--non-interactive", "SVN prompts remain enabled")
-				assert(captured[1].args[5] == "private-message", "SVN -F value shifted incorrectly")
-				assert(args[2] == "commit", "caller argv mutated")
-				util.system_result({ "svn", "info", "--non-interactive", "file@" })
-				assert(#captured[2].args == 4, "duplicate non-interactive flag")
-				util.system_start({ "git", "status" }, { env = { CUSTOM = "yes" } }, function() end)
-				assert(
-					env_value(captured[3].opts.env, "GIT_TERMINAL_PROMPT") == "0",
-					"Git terminal prompts remain enabled"
-				)
-				assert(env_value(captured[3].opts.env, "CUSTOM") == "yes")
-				assert(env_value(captured[3].opts.env, "GIT_OPTIONAL_LOCKS") == "0")
-				util.system_result(
-					{ "git", "status" },
-					{ env = { GIT_TERMINAL_PROMPT = "1", GIT_OPTIONAL_LOCKS = "1" } }
-				)
-				assert(env_value(captured[4].opts.env, "GIT_TERMINAL_PROMPT") == "1", "explicit environment overridden")
-				assert(env_value(captured[4].opts.env, "GIT_OPTIONAL_LOCKS") == "1")
+			h.defer(function()
+				vim.system = original
+				vim.wait(20)
 			end)
-			vim.system = original
-			vim.wait(20)
-			assert(ok, err)
+			local args = { "svn", "commit", "-F", "private-message", "--", "file@" }
+			util.system_result(args)
+			assert(captured[1].args[2] == "--non-interactive", "SVN prompts remain enabled")
+			assert(captured[1].args[5] == "private-message", "SVN -F value shifted incorrectly")
+			assert(args[2] == "commit", "caller argv mutated")
+			util.system_result({ "svn", "info", "--non-interactive", "file@" })
+			assert(#captured[2].args == 4, "duplicate non-interactive flag")
+			util.system_start({ "git", "status" }, { env = { CUSTOM = "yes" } }, function() end)
+			assert(env_value(captured[3].opts.env, "GIT_TERMINAL_PROMPT") == "0", "Git terminal prompts remain enabled")
+			assert(env_value(captured[3].opts.env, "CUSTOM") == "yes")
+			assert(env_value(captured[3].opts.env, "GIT_OPTIONAL_LOCKS") == "0")
+			util.system_result({ "git", "status" }, { env = { GIT_TERMINAL_PROMPT = "1", GIT_OPTIONAL_LOCKS = "1" } })
+			assert(env_value(captured[4].opts.env, "GIT_TERMINAL_PROMPT") == "1", "explicit environment overridden")
+			assert(env_value(captured[4].opts.env, "GIT_OPTIONAL_LOCKS") == "1")
 		end),
 	}
 end

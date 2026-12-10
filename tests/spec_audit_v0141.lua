@@ -19,47 +19,43 @@ return function(ctx)
 			local buf = api.nvim_create_buf(false, true)
 			local owner = {}
 			local hits = {}
-			local ok, err = xpcall(function()
-				api.nvim_win_set_buf(0, buf)
-				vim.g.mapleader = "<Space>"
-				vim.g.maplocalleader = "<Tab>"
-				local function old_q()
-					hits[#hits + 1] = "old_q"
+			h.defer(function()
+				pcall(controls.unregister, owner)
+				vim.g.mapleader = saved_leader
+				vim.g.maplocalleader = saved_local
+				if api.nvim_buf_is_valid(buf) then
+					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
-				local function leased_q()
-					hits[#hits + 1] = "leased_q"
-				end
-				local function leased_w()
-					hits[#hits + 1] = "leased_w"
-				end
-				compat.keymap_set("n", "<leader>q", old_q, { buffer = buf, silent = true })
-				controls.register(owner, function(_, cur_buf)
-					if cur_buf ~= buf then
-						return nil
-					end
-					return {
-						{ key = "<leader>q", callback = leased_q },
-						{ key = "<localleader>w", callback = leased_w },
-					}
-				end, 100)
-				keys("<leader>q")
-				keys("<localleader>w")
-				eq(hits, { "leased_q", "leased_w" })
-				controls.unregister(owner)
-				keys("<leader>q")
-				eq(hits, { "leased_q", "leased_w", "old_q" })
-				assert(
-					vim.tbl_isempty(vim.fn.maparg("<localleader>w", "n", false, true)),
-					"<localleader>w remained mapped"
-				)
-			end, debug.traceback)
-			pcall(controls.unregister, owner)
-			vim.g.mapleader = saved_leader
-			vim.g.maplocalleader = saved_local
-			if api.nvim_buf_is_valid(buf) then
-				pcall(api.nvim_buf_delete, buf, { force = true })
+			end)
+			api.nvim_win_set_buf(0, buf)
+			vim.g.mapleader = "<Space>"
+			vim.g.maplocalleader = "<Tab>"
+			local function old_q()
+				hits[#hits + 1] = "old_q"
 			end
-			assert(ok, err)
+			local function leased_q()
+				hits[#hits + 1] = "leased_q"
+			end
+			local function leased_w()
+				hits[#hits + 1] = "leased_w"
+			end
+			compat.keymap_set("n", "<leader>q", old_q, { buffer = buf, silent = true })
+			controls.register(owner, function(_, cur_buf)
+				if cur_buf ~= buf then
+					return nil
+				end
+				return {
+					{ key = "<leader>q", callback = leased_q },
+					{ key = "<localleader>w", callback = leased_w },
+				}
+			end, 100)
+			keys("<leader>q")
+			keys("<localleader>w")
+			eq(hits, { "leased_q", "leased_w" })
+			controls.unregister(owner)
+			keys("<leader>q")
+			eq(hits, { "leased_q", "leased_w", "old_q" })
+			assert(vim.tbl_isempty(vim.fn.maparg("<localleader>w", "n", false, true)), "<localleader>w remained mapped")
 		end),
 		h.case("test_core_align_contiguous_runs_and_cache_clear", function()
 			local align = require("lazyvcs.align")
@@ -74,48 +70,47 @@ return function(ctx)
 			local edit_win = api.nvim_get_current_win()
 			api.nvim_win_set_buf(edit_win, edit_buf)
 			local session
-			local ok, err = xpcall(function()
-				local base_lines, edit_lines = {}, {}
-				for i = 1, 20 do
-					base_lines[i] = i == 3 and string.rep("base ", 25) or ("same " .. i)
-					edit_lines[i] = i == 3 and "edit short" or ("same " .. i)
+			h.defer(function()
+				if session then
+					pcall(align.clear, session)
 				end
-				api.nvim_buf_set_lines(base_buf, 0, -1, false, base_lines)
-				api.nvim_buf_set_lines(edit_buf, 0, -1, false, edit_lines)
-				vim.wo[base_win].wrap = true
-				vim.wo[edit_win].wrap = true
-				session = {
-					phase = "active",
-					base_win = base_win,
-					editable_win = edit_win,
-					base_bufnr = base_buf,
-					editable_bufnr = edit_buf,
-					opts = { base_window = { align_wrapped = "auto" } },
-					hunks = {
-						{ base_start = 3, base_count = 1, current_start = 3, current_count = 1 },
-						{ base_start = 4, base_count = 1, current_start = 4, current_count = 1 },
-					},
-				}
-				assert(align.apply(session) == true, "align.apply should succeed with wrapped panes")
-				assert(type(session._align_hunks) == "table" and #session._align_hunks == 1)
-				assert(#api.nvim_buf_get_extmarks(edit_buf, align.namespace(), 0, -1, {}) > 0)
-				align.clear(session)
-				assert(session._align_hunks == nil and session._align_hunks_src == nil)
-				assert(#api.nvim_buf_get_extmarks(edit_buf, align.namespace(), 0, -1, {}) == 0)
-			end, debug.traceback)
-			if session then
-				pcall(align.clear, session)
-			end
-			if api.nvim_win_is_valid(edit_win) and #api.nvim_list_wins() > 1 then
-				pcall(api.nvim_win_close, edit_win, true)
-			end
-			for _, b in ipairs({ base_buf, edit_buf }) do
-				if api.nvim_buf_is_valid(b) then
-					pcall(api.nvim_buf_delete, b, { force = true })
+				if api.nvim_win_is_valid(edit_win) and #api.nvim_list_wins() > 1 then
+					pcall(api.nvim_win_close, edit_win, true)
 				end
+				for _, b in ipairs({ base_buf, edit_buf }) do
+					if api.nvim_buf_is_valid(b) then
+						pcall(api.nvim_buf_delete, b, { force = true })
+					end
+				end
+				vim.o.columns, vim.o.lines = saved_cols, saved_lines
+			end)
+			local base_lines, edit_lines = {}, {}
+			for i = 1, 20 do
+				base_lines[i] = i == 3 and string.rep("base ", 25) or ("same " .. i)
+				edit_lines[i] = i == 3 and "edit short" or ("same " .. i)
 			end
-			vim.o.columns, vim.o.lines = saved_cols, saved_lines
-			assert(ok, err)
+			api.nvim_buf_set_lines(base_buf, 0, -1, false, base_lines)
+			api.nvim_buf_set_lines(edit_buf, 0, -1, false, edit_lines)
+			vim.wo[base_win].wrap = true
+			vim.wo[edit_win].wrap = true
+			session = {
+				phase = "active",
+				base_win = base_win,
+				editable_win = edit_win,
+				base_bufnr = base_buf,
+				editable_bufnr = edit_buf,
+				opts = { base_window = { align_wrapped = "auto" } },
+				hunks = {
+					{ base_start = 3, base_count = 1, current_start = 3, current_count = 1 },
+					{ base_start = 4, base_count = 1, current_start = 4, current_count = 1 },
+				},
+			}
+			assert(align.apply(session) == true, "align.apply should succeed with wrapped panes")
+			assert(type(session._align_hunks) == "table" and #session._align_hunks == 1)
+			assert(#api.nvim_buf_get_extmarks(edit_buf, align.namespace(), 0, -1, {}) > 0)
+			align.clear(session)
+			assert(session._align_hunks == nil and session._align_hunks_src == nil)
+			assert(#api.nvim_buf_get_extmarks(edit_buf, align.namespace(), 0, -1, {}) == 0)
 		end),
 		h.case("test_live_diff_close_keeps_editor_win_placeholder_and_detaches_on_lines", function()
 			local actions = require("lazyvcs.actions")
@@ -284,43 +279,42 @@ return function(ctx)
 			local tilde_file = tilde_dir .. "/tilde.txt"
 			h.write_file(tilde_file, "one\ntwo\nthree\n")
 
-			local ok, err = xpcall(function()
-				vim.cmd.edit(vim.fn.fnameescape(tilde_file))
-				local tbuf = api.nvim_get_current_buf()
-				vim.bo[tbuf].fixendofline = true
-				vim.bo[tbuf].binary = false
-				vim.bo[tbuf].endoffile = true
-				vim.bo[tbuf].endofline = false
-				vim.cmd("write!")
-				assert(vim.v.errmsg == "", "literal tilde write caused error: " .. vim.v.errmsg)
-				assert(vim.bo[tbuf].endofline == true and vim.bo[tbuf].endoffile == false)
+			h.defer(function()
+				vim.o.diffopt = saved_diffopt
+			end)
+			vim.cmd.edit(vim.fn.fnameescape(tilde_file))
+			local tbuf = api.nvim_get_current_buf()
+			vim.bo[tbuf].fixendofline = true
+			vim.bo[tbuf].binary = false
+			vim.bo[tbuf].endoffile = true
+			vim.bo[tbuf].endofline = false
+			vim.cmd("write!")
+			assert(vim.v.errmsg == "", "literal tilde write caused error: " .. vim.v.errmsg)
+			assert(vim.bo[tbuf].endofline == true and vim.bo[tbuf].endoffile == false)
 
-				local f = h.make_git_fixture()
-				h.write_file(f.file, "one\n   two\nthree\n")
-				h.exec({ "git", "add", "sample.txt" }, f.root)
-				h.exec({ "git", "commit", "-m", "spaces" }, f.root)
-				h.write_file(f.file, "one\ntwo\nthree\n")
-				vim.cmd.edit(vim.fn.fnameescape(f.file))
-				local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-				wait_for(function()
-					return s.preview_result ~= nil
-						and s.worktree ~= nil
-						and s.navigation ~= nil
-						and not s.navigation.pending
-				end, "compare worktree did not initialize", 15000)
-				local initial_count = s.navigation and s.navigation.saved and #s.navigation.saved or 0
-				assert(initial_count == 1, "expected 1 whitespace hunk initially: " .. initial_count)
-				vim.cmd("set diffopt=internal,filler,closeoff,iwhiteall")
-				wait_for(function()
-					return s.navigation ~= nil
-						and not s.navigation.pending
-						and s.navigation.saved ~= nil
-						and #s.navigation.saved == 0
-				end, "diffopt=iwhiteall did not recompute live worktree navigation", 5000)
-				compare.close(s)
-			end, debug.traceback)
-			vim.o.diffopt = saved_diffopt
-			assert(ok, err)
+			local f = h.make_git_fixture()
+			h.write_file(f.file, "one\n   two\nthree\n")
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			h.exec({ "git", "commit", "-m", "spaces" }, f.root)
+			h.write_file(f.file, "one\ntwo\nthree\n")
+			vim.cmd.edit(vim.fn.fnameescape(f.file))
+			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
+			wait_for(function()
+				return s.preview_result ~= nil
+					and s.worktree ~= nil
+					and s.navigation ~= nil
+					and not s.navigation.pending
+			end, "compare worktree did not initialize", 15000)
+			local initial_count = s.navigation and s.navigation.saved and #s.navigation.saved or 0
+			assert(initial_count == 1, "expected 1 whitespace hunk initially: " .. initial_count)
+			vim.cmd("set diffopt=internal,filler,closeoff,iwhiteall")
+			wait_for(function()
+				return s.navigation ~= nil
+					and not s.navigation.pending
+					and s.navigation.saved ~= nil
+					and #s.navigation.saved == 0
+			end, "diffopt=iwhiteall did not recompute live worktree navigation", 5000)
+			compare.close(s)
 		end),
 		h.case("test_signs_changed_buffer_path_flushes_waiters_and_non_size_reason", function()
 			local signs = require("lazyvcs.signs")
@@ -595,40 +589,39 @@ return function(ctx)
 			local repo_b = make_repo("repo-b")
 			local calls = {}
 			local orig_load = model.load_repo_summary_async
-			local ok, err = xpcall(function()
-				---@diagnostic disable-next-line: duplicate-set-field
-				model.load_repo_summary_async = function(repo, opts, run, done)
-					calls[#calls + 1] = { root = repo.root, remote = opts and opts.remote_refresh == true or false }
-					return orig_load(repo, opts, run, done)
+			h.defer(function()
+				model.load_repo_summary_async = orig_load
+				pcall(native.close)
+			end)
+			---@diagnostic disable-next-line: duplicate-set-field
+			model.load_repo_summary_async = function(repo, opts, run, done)
+				calls[#calls + 1] = { root = repo.root, remote = opts and opts.remote_refresh == true or false }
+				return orig_load(repo, opts, run, done)
+			end
+			native.open({ path = parent })
+			local s = native._state()
+			wait_for(function()
+				return s
+					and s.lazyvcs_repo_cache[repo_a]
+					and s.lazyvcs_repo_cache[repo_a].summary_loaded
+					and s.lazyvcs_repo_cache[repo_b]
+					and s.lazyvcs_repo_cache[repo_b].summary_loaded
+			end, "both repos did not load initial summaries", 15000)
+			calls = {}
+			ops.run_primary_action(s, { path = repo_a, extra = { repo_root = repo_a, action = "refresh" } })
+			wait_for(function()
+				return s.lazyvcs_repo_cache[repo_a] and s.lazyvcs_repo_cache[repo_a].summary_loaded
+			end, "single-repo refresh did not complete", 15000)
+			local saw_a, saw_b = false, false
+			for _, call in ipairs(calls) do
+				if call.root == repo_a and call.remote then
+					saw_a = true
+				elseif call.root == repo_b then
+					saw_b = true
 				end
-				native.open({ path = parent })
-				local s = native._state()
-				wait_for(function()
-					return s
-						and s.lazyvcs_repo_cache[repo_a]
-						and s.lazyvcs_repo_cache[repo_a].summary_loaded
-						and s.lazyvcs_repo_cache[repo_b]
-						and s.lazyvcs_repo_cache[repo_b].summary_loaded
-				end, "both repos did not load initial summaries", 15000)
-				calls = {}
-				ops.run_primary_action(s, { path = repo_a, extra = { repo_root = repo_a, action = "refresh" } })
-				wait_for(function()
-					return s.lazyvcs_repo_cache[repo_a] and s.lazyvcs_repo_cache[repo_a].summary_loaded
-				end, "single-repo refresh did not complete", 15000)
-				local saw_a, saw_b = false, false
-				for _, call in ipairs(calls) do
-					if call.root == repo_a and call.remote then
-						saw_a = true
-					elseif call.root == repo_b then
-						saw_b = true
-					end
-				end
-				assert(saw_a, "expected remote_refresh on refreshed repo A")
-				assert(not saw_b, "single-repo refresh spilled over to sibling repo B")
-			end, debug.traceback)
-			model.load_repo_summary_async = orig_load
-			pcall(native.close)
-			assert(ok, err)
+			end
+			assert(saw_a, "expected remote_refresh on refreshed repo A")
+			assert(not saw_b, "single-repo refresh spilled over to sibling repo B")
 		end),
 		h.case("test_source_control_unstage_git_intent_to_add_on_unborn_branch", function()
 			local ops = require("lazyvcs.source_control.ops")
@@ -642,35 +635,34 @@ return function(ctx)
 			h.exec({ "git", "add", "-N", "ita.txt" }, root)
 
 			local saved_confirm = confirm.mutation
-			local ok, err = xpcall(function()
-				---@diagnostic disable-next-line: duplicate-set-field
-				confirm.mutation = function(_, on_yes)
-					on_yes()
-				end
-				local can_root = util.canonical_path(root)
-				local state = {
-					lazyvcs_repo_cache = { [can_root] = { root = can_root, vcs = "git", name = "unborn" } },
-				}
-				ops.unstage_file(state, {
-					type = "file",
-					path = can_root .. "/ita.txt",
-					extra = {
-						repo_root = can_root,
-						relpath = "ita.txt",
-						section = "unstaged",
-						status = " A",
-						index_status = " ",
-						intent_to_add = true,
-					},
-				})
-				wait_for(function()
-					return not jobs.has_active_repo(can_root)
-				end, "intent-to-add unstage job did not settle", 10000)
-				local porcelain = h.exec({ "git", "status", "--porcelain=v1" }, root)
-				assert(porcelain:find("?? ita.txt", 1, true), "expected ita.txt to return to untracked: " .. porcelain)
-			end, debug.traceback)
-			confirm.mutation = saved_confirm
-			assert(ok, err)
+			h.defer(function()
+				confirm.mutation = saved_confirm
+			end)
+			---@diagnostic disable-next-line: duplicate-set-field
+			confirm.mutation = function(_, on_yes)
+				on_yes()
+			end
+			local can_root = util.canonical_path(root)
+			local state = {
+				lazyvcs_repo_cache = { [can_root] = { root = can_root, vcs = "git", name = "unborn" } },
+			}
+			ops.unstage_file(state, {
+				type = "file",
+				path = can_root .. "/ita.txt",
+				extra = {
+					repo_root = can_root,
+					relpath = "ita.txt",
+					section = "unstaged",
+					status = " A",
+					index_status = " ",
+					intent_to_add = true,
+				},
+			})
+			wait_for(function()
+				return not jobs.has_active_repo(can_root)
+			end, "intent-to-add unstage job did not settle", 10000)
+			local porcelain = h.exec({ "git", "status", "--porcelain=v1" }, root)
+			assert(porcelain:find("?? ita.txt", 1, true), "expected ita.txt to return to untracked: " .. porcelain)
 		end),
 		h.case("test_source_control_sync_fast_forward_guard_cancels_cleanly", function()
 			h.setup({
@@ -699,30 +691,26 @@ return function(ctx)
 			local live_session = open_diff()
 			local orig_check = buffer_guard.check
 			local guard_called = false
-			local ok, err = xpcall(function()
-				---@diagnostic disable-next-line: duplicate-set-field
-				buffer_guard.check = function()
-					guard_called = true
-					return false
-				end
-				local can_root = util.canonical_path(f.root)
-				local state = {
-					lazyvcs_repo_cache = {
-						[can_root] = { root = can_root, vcs = "git", name = "repo", has_remotes = true },
-					},
-				}
-				ops.sync_repo(state, { path = can_root })
-				wait_for(function()
-					return guard_called and not jobs.has_active_repo(can_root)
-				end, "fast-forward guard did not cancel sync cleanly", 15000)
-				assert(
-					require("lazyvcs.state").get(live_session.editable_bufnr) ~= nil,
-					"refused sync closed live diff"
-				)
-			end, debug.traceback)
-			buffer_guard.check = orig_check
-			pcall(actions.close, live_session)
-			assert(ok, err)
+			h.defer(function()
+				buffer_guard.check = orig_check
+				pcall(actions.close, live_session)
+			end)
+			---@diagnostic disable-next-line: duplicate-set-field
+			buffer_guard.check = function()
+				guard_called = true
+				return false
+			end
+			local can_root = util.canonical_path(f.root)
+			local state = {
+				lazyvcs_repo_cache = {
+					[can_root] = { root = can_root, vcs = "git", name = "repo", has_remotes = true },
+				},
+			}
+			ops.sync_repo(state, { path = can_root })
+			wait_for(function()
+				return guard_called and not jobs.has_active_repo(can_root)
+			end, "fast-forward guard did not cancel sync cleanly", 15000)
+			assert(require("lazyvcs.state").get(live_session.editable_bufnr) ~= nil, "refused sync closed live diff")
 		end),
 		h.case("test_source_control_switch_cancel_colorscheme_and_write_pending", function()
 			local switch = require("lazyvcs.source_control.switch")
@@ -759,74 +747,71 @@ return function(ctx)
 			local captured_help
 			local orig_show = util.show_text
 			local orig_load = require("lazyvcs.source_control.model").load_repo_summary_async
-			local ok, err = xpcall(function()
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.show_text = function(_, body)
-					captured_help = table.concat(body, "\n")
+			h.defer(function()
+				util.show_text = orig_show
+				require("lazyvcs.source_control.model").load_repo_summary_async = orig_load
+				if #api.nvim_list_tabpages() > 1 then
+					pcall(native.close)
+					pcall(vim.cmd.tabclose, "!")
 				end
-				api.nvim_set_current_win(state.winid)
-				keys("?")
-				assert(
-					captured_help
-						and captured_help:find("q: close", 1, true)
-						and not captured_help:find("q/Esc", 1, true)
-				)
-
-				-- Hold tab 1's summary refresh in flight, trigger write_pending, and verify it reloads tab 1 only.
-				local can_root = util.canonical_path(f.root)
-				local model = require("lazyvcs.source_control.model")
-				vim.cmd("tabnew")
-				native.open({ path = f.root })
-				local state2 = native._state()
-				wait_for(function()
-					return state2
-						and state2.lazyvcs_repo_cache[can_root]
-						and state2.lazyvcs_repo_cache[can_root].summary_loaded
-				end, "second tab sidebar did not load", 15000)
-
-				local release_tab1
-				local reload_calls = {}
-				---@diagnostic disable-next-line: duplicate-set-field
-				model.load_repo_summary_async = function(repo, opts, run, done)
-					reload_calls[#reload_calls + 1] = repo.root
-					if #reload_calls == 1 then
-						return orig_load(repo, opts, run, function(val, lerr)
-							release_tab1 = function()
-								done(val, lerr)
-							end
-						end)
-					end
-					return orig_load(repo, opts, run, done)
-				end
-				api.nvim_set_current_win(state.winid)
-				state.lazyvcs_repo_cache[can_root].loading_summary = false
-				native.refresh(false)
-				wait_for(function()
-					return release_tab1 ~= nil and state.lazyvcs_repo_cache[can_root].loading_summary == true
-				end, "held summary did not finish fetching", 15000)
-				native.local_repository_changed(can_root)
-				assert(state.lazyvcs_write_pending and state.lazyvcs_write_pending[can_root] == true)
-				wait_for(function()
-					return state2.lazyvcs_repo_cache[can_root] and state2.lazyvcs_repo_cache[can_root].summary_loaded
-				end, "tab 2 initial local reload did not settle", 15000)
-				state2.lazyvcs_write_pending = { [can_root] = true }
-				local before_release = #reload_calls
-				release_tab1()
-				wait_for(function()
-					return #reload_calls > before_release
-						and state.lazyvcs_repo_cache[can_root].summary_loaded
-						and not (state.lazyvcs_write_pending and state.lazyvcs_write_pending[can_root])
-				end, "write_pending reload did not settle for active tab", 15000)
-				assert(state2.lazyvcs_write_pending[can_root] == true, "tab 1 completion cleared tab 2 pending flag")
-			end, debug.traceback)
-			util.show_text = orig_show
-			require("lazyvcs.source_control.model").load_repo_summary_async = orig_load
-			if #api.nvim_list_tabpages() > 1 then
 				pcall(native.close)
-				pcall(vim.cmd.tabclose, "!")
+			end)
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.show_text = function(_, body)
+				captured_help = table.concat(body, "\n")
 			end
-			pcall(native.close)
-			assert(ok, err)
+			api.nvim_set_current_win(state.winid)
+			keys("?")
+			assert(
+				captured_help and captured_help:find("q: close", 1, true) and not captured_help:find("q/Esc", 1, true)
+			)
+
+			-- Hold tab 1's summary refresh in flight, trigger write_pending, and verify it reloads tab 1 only.
+			local can_root = util.canonical_path(f.root)
+			local model = require("lazyvcs.source_control.model")
+			vim.cmd("tabnew")
+			native.open({ path = f.root })
+			local state2 = native._state()
+			wait_for(function()
+				return state2
+					and state2.lazyvcs_repo_cache[can_root]
+					and state2.lazyvcs_repo_cache[can_root].summary_loaded
+			end, "second tab sidebar did not load", 15000)
+
+			local release_tab1
+			local reload_calls = {}
+			---@diagnostic disable-next-line: duplicate-set-field
+			model.load_repo_summary_async = function(repo, opts, run, done)
+				reload_calls[#reload_calls + 1] = repo.root
+				if #reload_calls == 1 then
+					return orig_load(repo, opts, run, function(val, lerr)
+						release_tab1 = function()
+							done(val, lerr)
+						end
+					end)
+				end
+				return orig_load(repo, opts, run, done)
+			end
+			api.nvim_set_current_win(state.winid)
+			state.lazyvcs_repo_cache[can_root].loading_summary = false
+			native.refresh(false)
+			wait_for(function()
+				return release_tab1 ~= nil and state.lazyvcs_repo_cache[can_root].loading_summary == true
+			end, "held summary did not finish fetching", 15000)
+			native.local_repository_changed(can_root)
+			assert(state.lazyvcs_write_pending and state.lazyvcs_write_pending[can_root] == true)
+			wait_for(function()
+				return state2.lazyvcs_repo_cache[can_root] and state2.lazyvcs_repo_cache[can_root].summary_loaded
+			end, "tab 2 initial local reload did not settle", 15000)
+			state2.lazyvcs_write_pending = { [can_root] = true }
+			local before_release = #reload_calls
+			release_tab1()
+			wait_for(function()
+				return #reload_calls > before_release
+					and state.lazyvcs_repo_cache[can_root].summary_loaded
+					and not (state.lazyvcs_write_pending and state.lazyvcs_write_pending[can_root])
+			end, "write_pending reload did not settle for active tab", 15000)
+			assert(state2.lazyvcs_write_pending[can_root] == true, "tab 1 completion cleared tab 2 pending flag")
 		end),
 	}
 end

@@ -175,19 +175,18 @@ return function(ctx)
 			vim.uv.fs_stat = function()
 				return { type = "directory" }
 			end
-			local ok, err = pcall(function()
-				for path, expected in pairs({
-					[ [[C:\repo\junction\..]] ] = "C:/repo",
-					["C:/repo/junction/.."] = "C:/repo",
-					["C:/repo/junction/."] = "C:/other/child",
-				}) do
-					assert(util.canonical_path(path) == expected)
-					assert(util.canonical_entry_path(path, true) == expected, "entry disagreed for " .. path)
-				end
+			h.defer(function()
+				vim.fn.has, vim.fs.normalize = has, normalize
+				vim.uv.fs_realpath, vim.uv.fs_stat = realpath, stat
 			end)
-			vim.fn.has, vim.fs.normalize = has, normalize
-			vim.uv.fs_realpath, vim.uv.fs_stat = realpath, stat
-			assert(ok, err)
+			for path, expected in pairs({
+				[ [[C:\repo\junction\..]] ] = "C:/repo",
+				["C:/repo/junction/.."] = "C:/repo",
+				["C:/repo/junction/."] = "C:/other/child",
+			}) do
+				assert(util.canonical_path(path) == expected)
+				assert(util.canonical_entry_path(path, true) == expected, "entry disagreed for " .. path)
+			end
 		end),
 		h.case("test_core_sidebar_symlink_parent_selects_filesystem_repository", function()
 			h.setup({ source_control = { remote_refresh = "manual" } })
@@ -205,66 +204,65 @@ return function(ctx)
 			local native = require("lazyvcs.source_control.native")
 			local previous, cwd = vim.env.LAZYVCS_CANONICAL_ROOT, vim.fn.getcwd()
 			vim.env.LAZYVCS_CANONICAL_ROOT = first.root
-			local ok, err = xpcall(function()
-				assert(util.canonical_path(first.root .. "/link") == second.root .. "/child")
-				assert(util.canonical_entry_path(requested, true) == util.canonical_path(requested))
-				if not windows then
-					for _, command in ipairs({ false, true }) do
-						local state
-						if command then
-							vim.cmd("LazyVCS sidebar open " .. "$LAZYVCS_CANONICAL_ROOT/link/..")
-							state = native._state()
-						else
-							state = require("lazyvcs").source_control_open({ path = requested })
-						end
-						ctx.wait_for(function()
-							return not state.lazyvcs_discovering and state.lazyvcs_repo_specs
-						end, "symlink sidebar discovery did not finish", 15000)
-						assert(
-							state.path == second.root and state.lazyvcs_repo_specs[1].root == second.root,
-							"sidebar selected the lexical repository instead of the filesystem repository"
-						)
-						native.close()
+			h.defer(function()
+				vim.env.LAZYVCS_CANONICAL_ROOT = previous
+				vim.cmd.cd(vim.fn.fnameescape(cwd))
+				native.close()
+			end)
+			assert(util.canonical_path(first.root .. "/link") == second.root .. "/child")
+			assert(util.canonical_entry_path(requested, true) == util.canonical_path(requested))
+			if not windows then
+				for _, command in ipairs({ false, true }) do
+					local state
+					if command then
+						vim.cmd("LazyVCS sidebar open " .. "$LAZYVCS_CANONICAL_ROOT/link/..")
+						state = native._state()
+					else
+						state = require("lazyvcs").source_control_open({ path = requested })
 					end
-					assert(util.canonical_path(requested) == second.root)
-					assert(util.canonical_entry_path(requested .. "/sample.txt", true) == second.file)
-					assert(util.relpath(requested, requested .. "/sample.txt") == "sample.txt")
-					assert(util.relpath(first.root, requested .. "/sample.txt") == nil)
-					assert(util.relpath(second.root, requested .. "/missing/..") == nil)
-					assert(util.relpath(second.root, requested .. "/missing/deep/file") == "missing/deep/file")
+					ctx.wait_for(function()
+						return not state.lazyvcs_discovering and state.lazyvcs_repo_specs
+					end, "symlink sidebar discovery did not finish", 15000)
 					assert(
-						util.relpath(second.root, requested .. "/missing/../sample.txt") == nil,
-						"unresolved traversal authorized an entry"
+						state.path == second.root and state.lazyvcs_repo_specs[1].root == second.root,
+						"sidebar selected the lexical repository instead of the filesystem repository"
 					)
-					assert(vim.uv.fs_symlink(first.file, second.root .. "/final-link"))
-					assert(util.canonical_entry_path(requested .. "/final-link", true) == second.root .. "/final-link")
-					assert(util.relpath(second.root, requested .. "/final-link") == "final-link")
-					assert(vim.uv.fs_symlink(second.root .. "/absent", second.root .. "/dangling", { dir = true }))
-					assert(util.relpath(second.root, requested .. "/dangling/file") == nil)
+					native.close()
 				end
-				vim.fn.mkdir(second.root .. "/~literal/$LAZYVCS_CANONICAL_ROOT", "p")
-				vim.cmd.cd(vim.fn.fnameescape(second.root))
+				assert(util.canonical_path(requested) == second.root)
+				assert(util.canonical_entry_path(requested .. "/sample.txt", true) == second.file)
+				assert(util.relpath(requested, requested .. "/sample.txt") == "sample.txt")
+				assert(util.relpath(first.root, requested .. "/sample.txt") == nil)
+				assert(util.relpath(second.root, requested .. "/missing/..") == nil)
+				assert(util.relpath(second.root, requested .. "/missing/deep/file") == "missing/deep/file")
 				assert(
-					util.canonical_path("~literal/$LAZYVCS_CANONICAL_ROOT")
-						== second.root .. "/~literal/$LAZYVCS_CANONICAL_ROOT",
-					"Lua paths expanded literal tilde or dollar bytes"
+					util.relpath(second.root, requested .. "/missing/../sample.txt") == nil,
+					"unresolved traversal authorized an entry"
 				)
-				assert(util.expand_user_path("$LAZYVCS_CANONICAL_ROOT/link/..") == requested)
-				assert(util.expand_user_path("~/link/..") == vim.uv.os_homedir() .. "/link/..")
-				assert(util.expand_user_path("%/#/*.txt") == "%/#/*.txt")
-				if windows then
-					local drive = second.root:sub(1, 2)
-					assert(
-						util.canonical_path(drive .. "child/..") == second.root,
-						"drive-relative traversal changed roots"
-					)
-					assert(util.canonical_path((second.root .. "/child/.."):gsub("/", "\\")) == second.root)
-				end
-			end, debug.traceback)
-			vim.env.LAZYVCS_CANONICAL_ROOT = previous
-			vim.cmd.cd(vim.fn.fnameescape(cwd))
-			native.close()
-			assert(ok, err)
+				assert(vim.uv.fs_symlink(first.file, second.root .. "/final-link"))
+				assert(util.canonical_entry_path(requested .. "/final-link", true) == second.root .. "/final-link")
+				assert(util.relpath(second.root, requested .. "/final-link") == "final-link")
+				assert(vim.uv.fs_symlink(second.root .. "/absent", second.root .. "/dangling", { dir = true }))
+				assert(util.relpath(second.root, requested .. "/dangling/file") == nil)
+			end
+			vim.fn.mkdir(second.root .. "/~literal/$LAZYVCS_CANONICAL_ROOT", "p")
+			vim.cmd.cd(vim.fn.fnameescape(second.root))
+			assert(
+				util.canonical_path("~literal/$LAZYVCS_CANONICAL_ROOT")
+					== second.root .. "/~literal/$LAZYVCS_CANONICAL_ROOT",
+				"Lua paths expanded literal tilde or dollar bytes"
+			)
+			assert(util.expand_user_path("$LAZYVCS_CANONICAL_ROOT/link/..") == requested)
+			assert(util.expand_user_path("~/link/..") == vim.uv.os_homedir() .. "/link/..")
+			assert(util.expand_user_path("%/#/*.txt") == "%/#/*.txt")
+			if windows then
+				local drive = second.root:sub(1, 2)
+				assert(
+					util.canonical_path(drive .. "child/..") == second.root,
+					"drive-relative traversal changed roots"
+				)
+				assert(util.canonical_path((second.root .. "/child/.."):gsub("/", "\\")) == second.root)
+			end
 		end),
 		h.case("test_source_control_literal_paths_open_selected_file", function()
 			literal_scenarios("git")

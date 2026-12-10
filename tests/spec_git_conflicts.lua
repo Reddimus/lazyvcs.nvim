@@ -42,16 +42,15 @@ return function(ctx)
 				picked = values
 				callback(nil)
 			end
-			local ok, err = pcall(function()
-				require("lazyvcs").files()
-				ctx.wait_for(function()
-					return picked
-				end, "files picker", 15000)
-				local item = assert(picked)[1]
-				assert(item.status == "U" and item.label == "conflicted")
+			h.defer(function()
+				vim.ui.select = select
 			end)
-			vim.ui.select = select
-			assert(ok, err)
+			require("lazyvcs").files()
+			ctx.wait_for(function()
+				return picked
+			end, "files picker", 15000)
+			local item = assert(picked)[1]
+			assert(item.status == "U" and item.label == "conflicted")
 		end),
 	}
 end

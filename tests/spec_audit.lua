@@ -117,25 +117,24 @@ return function(ctx)
 				end
 				return original(target, callback)
 			end
-			local ok, err = pcall(function()
-				local done, items, failure
-				require("lazyvcs.backends.comparison").provider("svn").list(
-					{ root = fixture.root, vcs = "svn", url = url, revision = "1", base = url .. "@1" },
-					true,
-					function(value, list_err)
-						items, failure, done = value, list_err, true
-					end
-				)
-				wait_for(function()
-					return done
-				end)
-				assert(vanished and items, failure or "vanished path was not exercised")
-				for _, item in ipairs(items) do
-					assert(item.relpath ~= "vanishes.txt")
-				end
+			h.defer(function()
+				vim.uv.fs_lstat = original
 			end)
-			vim.uv.fs_lstat = original
-			assert(ok, err)
+			local done, items, failure
+			require("lazyvcs.backends.comparison").provider("svn").list(
+				{ root = fixture.root, vcs = "svn", url = url, revision = "1", base = url .. "@1" },
+				true,
+				function(value, list_err)
+					items, failure, done = value, list_err, true
+				end
+			)
+			wait_for(function()
+				return done
+			end)
+			assert(vanished and items, failure or "vanished path was not exercised")
+			for _, item in ipairs(items) do
+				assert(item.relpath ~= "vanishes.txt")
+			end
 		end),
 		h.case("test_git_comparison_remote_default_suggestion", function()
 			local fixture = ctx.helpers.make_git_fixture()
@@ -192,20 +191,19 @@ return function(ctx)
 			vim.cmd.cd(vim.fn.fnameescape(fixture.root))
 			local compare = require("lazyvcs.compare")
 			local session = assert(compare.open({ editable = false, base = "HEAD" }))
-			local ok, err = pcall(function()
-				wait_for(function()
-					return session.snapshot ~= nil
-				end)
-				assert(session.root == fixture.root)
-				session.context, session.snapshot, session.explicit_base = nil, nil, true
-				compare.refresh(session)
-				wait_for(function()
-					return session.snapshot ~= nil
-				end)
+			h.defer(function()
+				compare.close(session)
+				vim.cmd.cd(vim.fn.fnameescape(cwd))
 			end)
-			compare.close(session)
-			vim.cmd.cd(vim.fn.fnameescape(cwd))
-			assert(ok, err)
+			wait_for(function()
+				return session.snapshot ~= nil
+			end)
+			assert(session.root == fixture.root)
+			session.context, session.snapshot, session.explicit_base = nil, nil, true
+			compare.refresh(session)
+			wait_for(function()
+				return session.snapshot ~= nil
+			end)
 		end),
 		h.case("test_alignment_hunk_lookup_skips_offscreen_prefix", function()
 			local reads, hunks = 0, {}
@@ -420,19 +418,18 @@ return function(ctx)
 			backends.load_base_async = function()
 				error("delegated signs loaded content")
 			end
-			local ok, err = pcall(function()
-				require("lazyvcs").setup({ use_gitsigns = true, blame = { persist = false } })
-				vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-				local done
-				require("lazyvcs.signs").refresh(0, true, function()
-					done = true
-				end)
-				wait_for(function()
-					return done
-				end)
+			h.defer(function()
+				backends.load_base_async, package.loaded.gitsigns = old, old_gitsigns
 			end)
-			backends.load_base_async, package.loaded.gitsigns = old, old_gitsigns
-			assert(ok, err)
+			require("lazyvcs").setup({ use_gitsigns = true, blame = { persist = false } })
+			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+			local done
+			require("lazyvcs.signs").refresh(0, true, function()
+				done = true
+			end)
+			wait_for(function()
+				return done
+			end)
 		end),
 		h.case("test_git_comparison_saved_net_changes_and_readonly_ui", function()
 			local fixture = ctx.helpers.make_git_fixture()

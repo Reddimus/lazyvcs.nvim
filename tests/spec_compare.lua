@@ -145,21 +145,20 @@ return function(ctx)
 					end,
 				}
 			end
-			local ok, err = pcall(function()
-				local request = require("lazyvcs").blame_selection(1, 2)
-				vim.api.nvim_buf_set_lines(source, 0, 1, false, { "new content" })
-				assert(callback)({ { author = "stale" } })
-				assert(vim.api.nvim_buf_get_lines(request.buf, 0, 1, false)[1]:find("Source changed", 1, true))
-				vim.api.nvim_feedkeys("q", "x", false)
-				request = require("lazyvcs").blame_selection(1, 2)
-				vim.api.nvim_win_close(request.win, true)
-				assert(killed and request.closed)
-				assert(callback)({ { author = "late" } })
-				assert(not vim.api.nvim_buf_is_valid(request.buf))
+			h.defer(function()
+				loader.load = original
+				vim.bo[source].modified = false
 			end)
-			loader.load = original
-			vim.bo[source].modified = false
-			assert(ok, err)
+			local request = require("lazyvcs").blame_selection(1, 2)
+			vim.api.nvim_buf_set_lines(source, 0, 1, false, { "new content" })
+			assert(callback)({ { author = "stale" } })
+			assert(vim.api.nvim_buf_get_lines(request.buf, 0, 1, false)[1]:find("Source changed", 1, true))
+			vim.api.nvim_feedkeys("q", "x", false)
+			request = require("lazyvcs").blame_selection(1, 2)
+			vim.api.nvim_win_close(request.win, true)
+			assert(killed and request.closed)
+			assert(callback)({ { author = "late" } })
+			assert(not vim.api.nvim_buf_is_valid(request.buf))
 		end),
 		h.case("test_comparison_resolved_reopen_honors_untracked_option", function()
 			local fixture = ctx.helpers.make_git_fixture()

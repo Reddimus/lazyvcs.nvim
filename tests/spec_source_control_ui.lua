@@ -185,34 +185,33 @@ return function(ctx)
 			vim.notify = function(message)
 				notice = message
 			end
-			local ok, err = xpcall(function()
-				ops.commit_repo(s, { path = f.root })
-				ctx.wait_for(function()
-					return notice ~= nil
-				end, "commit did not fail", 15000)
-				assert(
-					vim.fn.strdisplaywidth(notice) <= vim.o.columns - 1,
-					"long failure notification wraps across screen rows"
-				)
-				assert(s.lazyvcs_commit_drafts[f.root] == "Keep draft")
-				---@diagnostic disable-next-line: duplicate-set-field
-				require("lazyvcs.picker").select = function(items, _, done)
-					for _, item in ipairs(items) do
-						if item.action == "show_error" then
-							report_action = true
-							return done(item)
-						end
+			h.defer(function()
+				util.system_start, vim.notify, require("lazyvcs.picker").select = start, notify, select
+				require("lazyvcs.state").clear_repo_job(f.root)
+			end)
+			ops.commit_repo(s, { path = f.root })
+			ctx.wait_for(function()
+				return notice ~= nil
+			end, "commit did not fail", 15000)
+			assert(
+				vim.fn.strdisplaywidth(notice) <= vim.o.columns - 1,
+				"long failure notification wraps across screen rows"
+			)
+			assert(s.lazyvcs_commit_drafts[f.root] == "Keep draft")
+			---@diagnostic disable-next-line: duplicate-set-field
+			require("lazyvcs.picker").select = function(items, _, done)
+				for _, item in ipairs(items) do
+					if item.action == "show_error" then
+						report_action = true
+						return done(item)
 					end
 				end
-				ops.repo_action_picker(s, { path = f.root })
-				assert(report_action, "failed operation has no diagnostics report action")
-				local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-				api.nvim_win_close(api.nvim_get_current_win(), true)
-				assert(text == diagnostics:gsub("\n$", ""), "report lost multiline diagnostics")
-			end, debug.traceback)
-			util.system_start, vim.notify, require("lazyvcs.picker").select = start, notify, select
-			require("lazyvcs.state").clear_repo_job(f.root)
-			assert(ok, err)
+			end
+			ops.repo_action_picker(s, { path = f.root })
+			assert(report_action, "failed operation has no diagnostics report action")
+			local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+			api.nvim_win_close(api.nvim_get_current_win(), true)
+			assert(text == diagnostics:gsub("\n$", ""), "report lost multiline diagnostics")
 		end),
 		h.case("test_source_control_failure_hint_opens_actions_under_direct_sync", function()
 			local f = h.make_git_fixture()
@@ -249,36 +248,35 @@ return function(ctx)
 				end
 				done(nil)
 			end
-			local ok, err = xpcall(function()
-				ops.commit_repo(s, { path = f.root })
-				ctx.wait_for(function()
-					return notice ~= nil
-				end, "commit did not fail", 15000)
-				local lhs = notice:match("; (%S+): Show Last Error$")
-				assert(lhs, "failure notice omits the Show Last Error key: " .. notice)
-				select_node(s, function(n)
-					return n.type == "repo" or n.type == "repo_changes"
-				end)
-				key(s.bufnr, lhs)
-				vim.wait(50, function()
-					return false
-				end)
-				assert(offered, "hinted key did not open repository actions with Show Last Error")
-				assert(not mutated, "hinted key started Sync under direct sync_button_behavior")
-				local job = session.get_repo_job(f.root)
-				assert(job and job.error == "hook rejected the commit", "hinted key replaced the stored error")
-				local readme, paragraph = table.concat(checkout_lines("README.md"), "\n") .. "\n\n", nil
-				for block in readme:gmatch("(.-)\n\n") do
-					paragraph = block:find("Show Last Error", 1, true) and block or paragraph
-				end
-				assert(
-					paragraph and paragraph:find("`.`", 1, true) and not paragraph:find("`s`", 1, true),
-					"README must send users to ., because s synchronizes under direct sync_button_behavior"
-				)
-			end, debug.traceback)
-			util.system_start, vim.notify, picker.select = start, notify, select
-			session.clear_repo_job(f.root)
-			assert(ok, err)
+			h.defer(function()
+				util.system_start, vim.notify, picker.select = start, notify, select
+				session.clear_repo_job(f.root)
+			end)
+			ops.commit_repo(s, { path = f.root })
+			ctx.wait_for(function()
+				return notice ~= nil
+			end, "commit did not fail", 15000)
+			local lhs = notice:match("; (%S+): Show Last Error$")
+			assert(lhs, "failure notice omits the Show Last Error key: " .. notice)
+			select_node(s, function(n)
+				return n.type == "repo" or n.type == "repo_changes"
+			end)
+			key(s.bufnr, lhs)
+			vim.wait(50, function()
+				return false
+			end)
+			assert(offered, "hinted key did not open repository actions with Show Last Error")
+			assert(not mutated, "hinted key started Sync under direct sync_button_behavior")
+			local job = session.get_repo_job(f.root)
+			assert(job and job.error == "hook rejected the commit", "hinted key replaced the stored error")
+			local readme, paragraph = table.concat(checkout_lines("README.md"), "\n") .. "\n\n", nil
+			for block in readme:gmatch("(.-)\n\n") do
+				paragraph = block:find("Show Last Error", 1, true) and block or paragraph
+			end
+			assert(
+				paragraph and paragraph:find("`.`", 1, true) and not paragraph:find("`s`", 1, true),
+				"README must send users to ., because s synchronizes under direct sync_button_behavior"
+			)
 		end),
 		h.case("test_source_control_branch_picker_fzf_fallback_matches_help", function()
 			local f = h.make_git_fixture()
@@ -299,22 +297,21 @@ return function(ctx)
 					called = opts.prompt
 				end,
 			}
-			local ok, err = xpcall(function()
-				key(s.bufnr, "b")
-				ctx.wait_for(function()
-					return called ~= nil
-				end, "branch picker did not use fzf-lua", 15000)
-				assert(called:find("Checkout branch", 1, true))
-				local help = table.concat(checkout_lines("doc/lazyvcs.txt"), "\n")
-				assert(
-					help:find("Snacks, fzf-lua, then vim.ui.select", 1, true),
-					"help omits actual branch picker fallback"
-				)
-			end, debug.traceback)
-			for _, name in ipairs(names) do
-				package.loaded[name] = saved[name]
-			end
-			assert(ok, err)
+			h.defer(function()
+				for _, name in ipairs(names) do
+					package.loaded[name] = saved[name]
+				end
+			end)
+			key(s.bufnr, "b")
+			ctx.wait_for(function()
+				return called ~= nil
+			end, "branch picker did not use fzf-lua", 15000)
+			assert(called:find("Checkout branch", 1, true))
+			local help = table.concat(checkout_lines("doc/lazyvcs.txt"), "\n")
+			assert(
+				help:find("Snacks, fzf-lua, then vim.ui.select", 1, true),
+				"help omits actual branch picker fallback"
+			)
 		end),
 		h.case("test_source_control_repeated_refresh_preserves_selection", function()
 			refresh_selection("git", false, true)
@@ -472,31 +469,30 @@ return function(ctx)
 			for _, name in ipairs(names) do
 				defaults[name] = api.nvim_get_option_value(name, { scope = "global" })
 			end
-			local ok, err = xpcall(function()
-				vim.wo[origin].foldmethod = "expr"
-				vim.wo[origin].foldexpr = "1"
-				vim.wo[origin].foldlevel = 0
-				vim.wo[origin].foldenable = true
-				local result
-				local popup = confirm.open({}, function(value)
-					result = value
-				end)
-				api.nvim_win_call(popup.winid, function()
-					vim.cmd("redraw!")
-					assert(vim.fn.foldclosed(1) == -1, "confirmation choices are folded")
-				end)
-				key(popup.bufnr, "j")
-				key(popup.bufnr, "<CR>")
-				assert(result == "confirm_session")
-				assert(util.get_win_option(origin, "foldenable"), "origin folding changed")
-			end, debug.traceback)
-			for name, value in pairs(defaults) do
-				api.nvim_set_option_value(name, value, { scope = "global" })
-			end
-			for name, value in pairs(saved) do
-				util.set_win_option(origin, name, value)
-			end
-			assert(ok, err)
+			h.defer(function()
+				for name, value in pairs(defaults) do
+					api.nvim_set_option_value(name, value, { scope = "global" })
+				end
+				for name, value in pairs(saved) do
+					util.set_win_option(origin, name, value)
+				end
+			end)
+			vim.wo[origin].foldmethod = "expr"
+			vim.wo[origin].foldexpr = "1"
+			vim.wo[origin].foldlevel = 0
+			vim.wo[origin].foldenable = true
+			local result
+			local popup = confirm.open({}, function(value)
+				result = value
+			end)
+			api.nvim_win_call(popup.winid, function()
+				vim.cmd("redraw!")
+				assert(vim.fn.foldclosed(1) == -1, "confirmation choices are folded")
+			end)
+			key(popup.bufnr, "j")
+			key(popup.bufnr, "<CR>")
+			assert(result == "confirm_session")
+			assert(util.get_win_option(origin, "foldenable"), "origin folding changed")
 		end),
 		h.case("test_source_control_refresh_restores_selected_file", function()
 			refresh_selection("git")
@@ -549,43 +545,42 @@ return function(ctx)
 				label = "Committing...",
 				error = "commit hook rejected the message",
 			})
-			local ok, err = xpcall(function()
-				-- Successful real status/detail reads cannot resolve a failed commit.
-				for _ = 1, 2 do
-					ops.retry_repo(s, node)
-					settled(s)
-					ctx.wait_for(function()
-						return s.lazyvcs_repo_cache[f.root].details_loaded
-					end, "status reload did not restore details", 15000)
-					s.lazyvcs_expanded[f.root .. "::section::changes"] = true
-					native.render(s)
-					local text = table.concat(api.nvim_buf_get_lines(s.bufnr, 0, -1, false), "\n")
-					assert(not text:find("Retry <CR>:", 1, true), "failed commit was labelled a status failure")
-					assert(text:find("sample.txt", 1, true), "mutation error hid loaded changes")
-					for _, row in ipairs(s.lazyvcs_line_nodes) do
-						assert(
-							not (row.extra and row.extra.action == "retry_repo"),
-							"mutation error offered a status retry"
-						)
-						if row.type == "repo_changes" then
-							assert(row.extra.sync.status == "error", "mutation failure lost its error badge")
-						end
+			h.defer(function()
+				runtime.clear_repo_job(f.root)
+			end)
+			-- Successful real status/detail reads cannot resolve a failed commit.
+			for _ = 1, 2 do
+				ops.retry_repo(s, node)
+				settled(s)
+				ctx.wait_for(function()
+					return s.lazyvcs_repo_cache[f.root].details_loaded
+				end, "status reload did not restore details", 15000)
+				s.lazyvcs_expanded[f.root .. "::section::changes"] = true
+				native.render(s)
+				local text = table.concat(api.nvim_buf_get_lines(s.bufnr, 0, -1, false), "\n")
+				assert(not text:find("Retry <CR>:", 1, true), "failed commit was labelled a status failure")
+				assert(text:find("sample.txt", 1, true), "mutation error hid loaded changes")
+				for _, row in ipairs(s.lazyvcs_line_nodes) do
+					assert(
+						not (row.extra and row.extra.action == "retry_repo"),
+						"mutation error offered a status retry"
+					)
+					if row.type == "repo_changes" then
+						assert(row.extra.sync.status == "error", "mutation failure lost its error badge")
 					end
-					assert(runtime.get_repo_job(f.root).error == "commit hook rejected the message")
 				end
-				-- A simultaneous read failure must still offer its own retry.
-				for _, field in ipairs({ "error", "detail_error" }) do
-					s.lazyvcs_repo_cache[f.root][field] = "status read failed"
-					native.render(s)
-					local retry = select_node(s, function(n)
-						return n.extra and n.extra.action == "retry_repo"
-					end)
-					assert(retry.name:find("status read failed", 1, true), "mutation error masked the read failure")
-					s.lazyvcs_repo_cache[f.root][field] = nil
-				end
-			end, debug.traceback)
-			runtime.clear_repo_job(f.root)
-			assert(ok, err)
+				assert(runtime.get_repo_job(f.root).error == "commit hook rejected the message")
+			end
+			-- A simultaneous read failure must still offer its own retry.
+			for _, field in ipairs({ "error", "detail_error" }) do
+				s.lazyvcs_repo_cache[f.root][field] = "status read failed"
+				native.render(s)
+				local retry = select_node(s, function(n)
+					return n.extra and n.extra.action == "retry_repo"
+				end)
+				assert(retry.name:find("status read failed", 1, true), "mutation error masked the read failure")
+				s.lazyvcs_repo_cache[f.root][field] = nil
+			end
 		end),
 		h.case("test_source_control_status_errors_preserve_cached_rows", function()
 			local f = h.make_git_fixture()

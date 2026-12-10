@@ -398,82 +398,81 @@ return function(ctx)
 		local pending = {}
 		local released = false
 		local completed = 0
-		local ok, err = xpcall(function()
-			-- A slow VCS: hold base load completions until after returning to outside.txt.
-			---@diagnostic disable-next-line: duplicate-set-field
-			backends.load_async = function(path, callback, opts)
-				return load(path, function(...)
-					local values = { n = select("#", ...), ... }
-					local function deliver()
-						completed = completed + 1
-						callback(unpack(values, 1, values.n))
-					end
-					if released then
-						vim.schedule(deliver)
-					else
-						pending[#pending + 1] = deliver
-					end
-				end, opts)
-			end
-			-- The paused file becomes supported, and the user retries it on line 5.
-			h.exec({ "git", "init" }, root)
-			h.exec({ "git", "config", "user.email", "test@example.com" }, root)
-			h.exec({ "git", "config", "user.name", "Test" }, root)
-			h.exec({ "git", "add", "outside.txt" }, root)
-			h.exec({ "git", "commit", "-m", "outside" }, root)
-			api.nvim_win_set_cursor(win, { 5, 0 })
-			actions.refresh_current()
-			assert(
-				vim.wait(1000, function()
-					local p = state.peek_pending_transfer(win)
-					return p and p.phase == "loading" and p.target_bufnr == api.nvim_win_get_buf(win)
-				end, 1),
-				"the retry did not start loading"
-			)
-			assert(
-				vim.wait(5000, function()
-					return #pending >= 1
-				end, 1),
-				"outside load never reached hold gate"
-			)
-			api.nvim_win_set_cursor(win, { 40, 0 })
-			vim.cmd.edit(vim.fn.fnameescape(f.file2))
-			local next_buf = api.nvim_get_current_buf()
-			assert(
-				vim.wait(1000, function()
-					local p = state.peek_pending_transfer(win)
-					return p and p.phase == "loading" and p.target_bufnr == next_buf
-				end, 1),
-				"the next file did not start loading"
-			)
-			vim.cmd.edit(vim.fn.fnameescape(outside))
-			released = true
-			for _, deliver in ipairs(pending) do
-				vim.schedule(deliver)
-			end
-			pending = {}
-			assert(
-				vim.wait(5000, function()
-					return completed >= 1
-				end, 5),
-				"delayed load callback never completed"
-			)
-			local drained = false
-			vim.schedule(function()
-				drained = true
-			end)
-			assert(
-				vim.wait(1000, function()
-					return drained
-				end, 1),
-				"scheduled load completion did not drain"
-			)
-			local cursor = api.nvim_win_get_cursor(win)
-			assert(cursor[1] == 40, "returning moved the cursor to the retry's start: " .. vim.inspect(cursor))
-		end, debug.traceback)
-		backends.load_async = load
-		actions.close(state.for_window(win) or paused)
-		assert(ok, err)
+		h.defer(function()
+			backends.load_async = load
+			actions.close(state.for_window(win) or paused)
+		end)
+		-- A slow VCS: hold base load completions until after returning to outside.txt.
+		---@diagnostic disable-next-line: duplicate-set-field
+		backends.load_async = function(path, callback, opts)
+			return load(path, function(...)
+				local values = { n = select("#", ...), ... }
+				local function deliver()
+					completed = completed + 1
+					callback(unpack(values, 1, values.n))
+				end
+				if released then
+					vim.schedule(deliver)
+				else
+					pending[#pending + 1] = deliver
+				end
+			end, opts)
+		end
+		-- The paused file becomes supported, and the user retries it on line 5.
+		h.exec({ "git", "init" }, root)
+		h.exec({ "git", "config", "user.email", "test@example.com" }, root)
+		h.exec({ "git", "config", "user.name", "Test" }, root)
+		h.exec({ "git", "add", "outside.txt" }, root)
+		h.exec({ "git", "commit", "-m", "outside" }, root)
+		api.nvim_win_set_cursor(win, { 5, 0 })
+		actions.refresh_current()
+		assert(
+			vim.wait(1000, function()
+				local p = state.peek_pending_transfer(win)
+				return p and p.phase == "loading" and p.target_bufnr == api.nvim_win_get_buf(win)
+			end, 1),
+			"the retry did not start loading"
+		)
+		assert(
+			vim.wait(5000, function()
+				return #pending >= 1
+			end, 1),
+			"outside load never reached hold gate"
+		)
+		api.nvim_win_set_cursor(win, { 40, 0 })
+		vim.cmd.edit(vim.fn.fnameescape(f.file2))
+		local next_buf = api.nvim_get_current_buf()
+		assert(
+			vim.wait(1000, function()
+				local p = state.peek_pending_transfer(win)
+				return p and p.phase == "loading" and p.target_bufnr == next_buf
+			end, 1),
+			"the next file did not start loading"
+		)
+		vim.cmd.edit(vim.fn.fnameescape(outside))
+		released = true
+		for _, deliver in ipairs(pending) do
+			vim.schedule(deliver)
+		end
+		pending = {}
+		assert(
+			vim.wait(5000, function()
+				return completed >= 1
+			end, 5),
+			"delayed load callback never completed"
+		)
+		local drained = false
+		vim.schedule(function()
+			drained = true
+		end)
+		assert(
+			vim.wait(1000, function()
+				return drained
+			end, 1),
+			"scheduled load completion did not drain"
+		)
+		local cursor = api.nvim_win_get_cursor(win)
+		assert(cursor[1] == 40, "returning moved the cursor to the retry's start: " .. vim.inspect(cursor))
 	end)
 	return cases
 end

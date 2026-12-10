@@ -10,20 +10,19 @@ return function(ctx)
 	return {
 		h.case("test_source_control_commit_scan_ignores_unrelated_exhaustion", function()
 			local restore = pruning.scope(h, "Linux")
-			local ok, err = xpcall(function()
-				local path = dir() .. "/unrelated-handle.txt"
-				h.write_file(path, "stale")
-				local old = os.time() - vim.uv.uptime() - 86410
-				assert(vim.uv.fs_utime(path, old, old))
-				local unrelated = assert(vim.uv.fs_scandir(h.tempdir()))
-				pruning.scan(function()
-					files.prune()
-					assert(not vim.uv.fs_scandir_next(unrelated))
-				end, wait)
-				assert(not vim.uv.fs_stat(path), "barrier finished before its scan removed the file")
-			end, debug.traceback)
-			restore()
-			assert(ok, err)
+			h.defer(function()
+				restore()
+			end)
+			local path = dir() .. "/unrelated-handle.txt"
+			h.write_file(path, "stale")
+			local old = os.time() - vim.uv.uptime() - 86410
+			assert(vim.uv.fs_utime(path, old, old))
+			local unrelated = assert(vim.uv.fs_scandir(h.tempdir()))
+			pruning.scan(function()
+				files.prune()
+				assert(not vim.uv.fs_scandir_next(unrelated))
+			end, wait)
+			assert(not vim.uv.fs_stat(path), "barrier finished before its scan removed the file")
 		end),
 		h.case("test_source_control_commit_scan_rejects_skipped_prune", function()
 			for _, platform in ipairs({ "Linux", "Darwin" }) do
@@ -90,44 +89,43 @@ return function(ctx)
 			local originals, pending, calls = {}, 0, 0
 			local next_entry = vim.uv.fs_scandir_next
 			local file
-			local ok, err = xpcall(function()
-				file = assert(files.create("expired message"))
-				local old = os.time() - vim.uv.uptime() - 86410
-				assert(vim.uv.fs_utime(file.path, old, old))
-				for _, name in ipairs({ "fs_lstat", "fs_open", "fs_fstat", "fs_read", "fs_close", "fs_unlink" }) do
-					local original = vim.uv[name]
-					originals[name] = original
-					rawset(vim.uv, name, function(...)
-						local args = { ... }
-						local cb = args[#args]
-						if type(cb) == "function" then
-							pending, calls = pending + 1, calls + 1
-							args[#args] = function(...)
-								pending = pending - 1
-								cb(...)
-							end
-						end
-						return original(unpack(args))
-					end)
+			h.defer(function()
+				for name, original in pairs(originals) do
+					rawset(vim.uv, name, original)
 				end
-				rawset(vim.uv, "fs_scandir_next", function(entries)
-					assert(pending == 0, "prune advanced with an entry's async work pending")
-					return next_entry(entries)
+				vim.uv.fs_scandir_next = next_entry
+				restore()
+				if file then
+					files.release(file)
+				end
+			end)
+			file = assert(files.create("expired message"))
+			local old = os.time() - vim.uv.uptime() - 86410
+			assert(vim.uv.fs_utime(file.path, old, old))
+			for _, name in ipairs({ "fs_lstat", "fs_open", "fs_fstat", "fs_read", "fs_close", "fs_unlink" }) do
+				local original = vim.uv[name]
+				originals[name] = original
+				rawset(vim.uv, name, function(...)
+					local args = { ... }
+					local cb = args[#args]
+					if type(cb) == "function" then
+						pending, calls = pending + 1, calls + 1
+						args[#args] = function(...)
+							pending = pending - 1
+							cb(...)
+						end
+					end
+					return original(unpack(args))
 				end)
-				pruning.scan(files.prune, wait)
-				assert(calls > 0 and pending == 0, "async entry checks were vacuous")
-				assert(not vim.uv.fs_stat(file.path), "entry work did not finish")
-				assert(not vim.uv.fs_stat(file.path .. ".owner"), "sidecar removal did not finish")
-			end, debug.traceback)
-			for name, original in pairs(originals) do
-				rawset(vim.uv, name, original)
 			end
-			vim.uv.fs_scandir_next = next_entry
-			restore()
-			if file then
-				files.release(file)
-			end
-			assert(ok, err)
+			rawset(vim.uv, "fs_scandir_next", function(entries)
+				assert(pending == 0, "prune advanced with an entry's async work pending")
+				return next_entry(entries)
+			end)
+			pruning.scan(files.prune, wait)
+			assert(calls > 0 and pending == 0, "async entry checks were vacuous")
+			assert(not vim.uv.fs_stat(file.path), "entry work did not finish")
+			assert(not vim.uv.fs_stat(file.path .. ".owner"), "sidecar removal did not finish")
 		end),
 	}
 end

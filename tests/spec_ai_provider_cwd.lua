@@ -180,32 +180,31 @@ return function(ctx)
 					label .. ": expected a working directory error: " .. vim.inspect(outcome)
 				)
 			end
-			local ok, err = xpcall(function()
-				setup("auto")
+			h.defer(function()
+				vim.env.XDG_CACHE_HOME = cache_home
+			end)
+			setup("auto")
 
+			repo = hostile_repo()
+			vim.env.XDG_CACHE_HOME = repo.root .. "/.cache"
+			assert_refused("cache directory inside the repository")
+			assert(not vim.uv.fs_lstat(repo.root .. "/.cache"), "created a directory inside the repository")
+
+			if vim.fn.has("win32") == 0 then
 				repo = hostile_repo()
-				vim.env.XDG_CACHE_HOME = repo.root .. "/.cache"
-				assert_refused("cache directory inside the repository")
-				assert(not vim.uv.fs_lstat(repo.root .. "/.cache"), "created a directory inside the repository")
+				vim.env.XDG_CACHE_HOME = h.tempdir()
+				vim.fn.mkdir(repo.root .. "/linked", "p")
+				vim.fn.mkdir(vim.fn.stdpath("cache") .. "/lazyvcs", "p")
+				assert(vim.uv.fs_symlink(repo.root .. "/linked", vim.fn.stdpath("cache") .. "/lazyvcs/ai-cwd"))
+				assert_refused("cache directory linked into the repository")
+				assert(#vim.fn.readdir(repo.root .. "/linked") == 0, "created a directory through the link")
+			end
 
-				if vim.fn.has("win32") == 0 then
-					repo = hostile_repo()
-					vim.env.XDG_CACHE_HOME = h.tempdir()
-					vim.fn.mkdir(repo.root .. "/linked", "p")
-					vim.fn.mkdir(vim.fn.stdpath("cache") .. "/lazyvcs", "p")
-					assert(vim.uv.fs_symlink(repo.root .. "/linked", vim.fn.stdpath("cache") .. "/lazyvcs/ai-cwd"))
-					assert_refused("cache directory linked into the repository")
-					assert(#vim.fn.readdir(repo.root .. "/linked") == 0, "created a directory through the link")
-				end
-
-				repo = hostile_repo()
-				local blocked = h.tempdir() .. "/file"
-				h.write_file(blocked, "not a directory\n")
-				vim.env.XDG_CACHE_HOME = blocked
-				assert_refused("cache directory cannot be created")
-			end, debug.traceback)
-			vim.env.XDG_CACHE_HOME = cache_home
-			assert(ok, err)
+			repo = hostile_repo()
+			local blocked = h.tempdir() .. "/file"
+			h.write_file(blocked, "not a directory\n")
+			vim.env.XDG_CACHE_HOME = blocked
+			assert_refused("cache directory cannot be created")
 		end),
 		case("test_source_control_ai_provider_cwd_removed_after_cancel_and_failures", function()
 			local repo = hostile_repo()

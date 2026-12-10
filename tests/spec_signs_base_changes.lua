@@ -146,57 +146,56 @@ return function(ctx)
 				end
 				return start(args, options, cb)
 			end
-			local ok, err = pcall(function()
-				local state, node = sidebar(f)
-				ops.stage_file(state, node)
-				-- Stage runs an asynchronous obstruction preflight before spawning.
-				vim.wait(1000, function()
-					return exit ~= nil
-				end, 5)
-				assert(exit, "mutation did not start")
-				assert(not s.signs.current_state(buf).loaded, "mutation start left base available")
-				local raw = { code = 130, stdout = "", stderr = "Cancelled", cancelled = true }
-				assert(process_opts).on_terminate(nil, "Cancelled", raw)
-				assert(not s.signs.current_state(buf).loaded, "logical cancellation released base ownership")
-				local source = s.api.nvim_get_current_win()
-				vim.cmd("LazyVCS preview")
-				vim.wait(30)
-				assert(s.api.nvim_get_current_win() == source, "command consumed an unsettled base")
-				assert(exit)(nil, "Cancelled", raw)
-				s.wait(function()
-					return s.api.nvim_get_current_win() ~= source
-				end, "waiting preview did not resume", 15000)
-				s.api.nvim_win_close(0, true)
-				assert(s.signs.current_state(buf).loaded)
-				require("lazyvcs.config").get().signs.enabled = false
-				vim.cmd.write()
-				local backends, held = require("lazyvcs.backends"), nil
-				local load = backends.load_base_async
-				---@diagnostic disable-next-line: duplicate-set-field
-				backends.load_base_async = function(_, cb)
-					held = cb
-					return { kill = function() end }
-				end
-				vim.cmd("LazyVCS preview")
-				s.wait(function()
-					return held ~= nil
-				end, "explicit load did not start", 15000)
-				state, node = sidebar(f)
-				exit = nil
-				ops.stage_file(state, node)
-				backends.load_base_async = load
-				vim.wait(1000, function()
-					return exit ~= nil
-				end, 5)
-				assert(exit, "second mutation did not start")(nil, "Cancelled", raw)
-				s.wait(function()
-					return s.api.nvim_get_current_win() ~= source
-				end, "disabled-sign command lost its pending load at mutation", 15000)
-				s.api.nvim_win_close(0, true)
-				assert(#s.marks(buf) == 0)
+			h.defer(function()
+				util.system_start = start
 			end)
-			util.system_start = start
-			assert(ok, err)
+			local state, node = sidebar(f)
+			ops.stage_file(state, node)
+			-- Stage runs an asynchronous obstruction preflight before spawning.
+			vim.wait(1000, function()
+				return exit ~= nil
+			end, 5)
+			assert(exit, "mutation did not start")
+			assert(not s.signs.current_state(buf).loaded, "mutation start left base available")
+			local raw = { code = 130, stdout = "", stderr = "Cancelled", cancelled = true }
+			assert(process_opts).on_terminate(nil, "Cancelled", raw)
+			assert(not s.signs.current_state(buf).loaded, "logical cancellation released base ownership")
+			local source = s.api.nvim_get_current_win()
+			vim.cmd("LazyVCS preview")
+			vim.wait(30)
+			assert(s.api.nvim_get_current_win() == source, "command consumed an unsettled base")
+			assert(exit)(nil, "Cancelled", raw)
+			s.wait(function()
+				return s.api.nvim_get_current_win() ~= source
+			end, "waiting preview did not resume", 15000)
+			s.api.nvim_win_close(0, true)
+			assert(s.signs.current_state(buf).loaded)
+			require("lazyvcs.config").get().signs.enabled = false
+			vim.cmd.write()
+			local backends, held = require("lazyvcs.backends"), nil
+			local load = backends.load_base_async
+			---@diagnostic disable-next-line: duplicate-set-field
+			backends.load_base_async = function(_, cb)
+				held = cb
+				return { kill = function() end }
+			end
+			vim.cmd("LazyVCS preview")
+			s.wait(function()
+				return held ~= nil
+			end, "explicit load did not start", 15000)
+			state, node = sidebar(f)
+			exit = nil
+			ops.stage_file(state, node)
+			backends.load_base_async = load
+			vim.wait(1000, function()
+				return exit ~= nil
+			end, 5)
+			assert(exit, "second mutation did not start")(nil, "Cancelled", raw)
+			s.wait(function()
+				return s.api.nvim_get_current_win() ~= source
+			end, "disabled-sign command lost its pending load at mutation", 15000)
+			s.api.nvim_win_close(0, true)
+			assert(#s.marks(buf) == 0)
 		end),
 		case("test_svn_signs_commit_reloads_base", function()
 			local f, buf = s.fixture(true)
@@ -217,27 +216,26 @@ return function(ctx)
 		backends.validate_editable_base_async = function(_, _, cb)
 			held = cb
 		end
-		local ok, err = pcall(function()
-			s.api.nvim_win_set_cursor(0, { 2, 0 })
-			vim.cmd("LazyVCS hunk revert")
-			local accept = vim.fn.maparg("1", "n", false, true).callback
-			assert(type(accept) == "function")
-			accept()
-			assert(held, "confirmed revert did not validate base")
-			local messages = {}
-			vim.notify = function(message, level)
-				messages[#messages + 1] = { message, level }
-			end
-			local change = s.signs.begin_base_change(f.root)
-			held(true)
-			assert(s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed")
-			assert(#messages == 1, "stale confirmed revert returned silently")
-			assert(messages[1][1] == "Hunk base changed while confirmation was open; nothing was reverted")
-			assert(messages[1][2] == vim.log.levels.WARN)
-			s.signs.finish_base_change(change)
+		h.defer(function()
+			backends.validate_editable_base_async = validate
 		end)
-		backends.validate_editable_base_async = validate
-		assert(ok, err)
+		s.api.nvim_win_set_cursor(0, { 2, 0 })
+		vim.cmd("LazyVCS hunk revert")
+		local accept = vim.fn.maparg("1", "n", false, true).callback
+		assert(type(accept) == "function")
+		accept()
+		assert(held, "confirmed revert did not validate base")
+		local messages = {}
+		vim.notify = function(message, level)
+			messages[#messages + 1] = { message, level }
+		end
+		local change = s.signs.begin_base_change(f.root)
+		held(true)
+		assert(s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed")
+		assert(#messages == 1, "stale confirmed revert returned silently")
+		assert(messages[1][1] == "Hunk base changed while confirmation was open; nothing was reverted")
+		assert(messages[1][2] == vim.log.levels.WARN)
+		s.signs.finish_base_change(change)
 	end)
 	cases[#cases + 1] = case("test_signs_spawn_failure_releases_base_change_and_waiting_command", function()
 		local f, buf = s.fixture(false)
@@ -254,19 +252,18 @@ return function(ctx)
 			end
 			return start(args, opts, done)
 		end
-		local ok, err = pcall(function()
-			local state, node = sidebar(f)
-			ops.stage_file(state, node)
-			finished(f)
-			assert(attempted, "mutation spawn was not attempted")
-			s.wait(function()
-				return s.api.nvim_get_current_win() ~= source
-			end, "spawn failure stranded waiting preview", 15000)
-			s.api.nvim_win_close(0, true)
-			hunk_count(buf, 1, "spawn failure stranded sign base")
+		h.defer(function()
+			util.system_start = start
 		end)
-		util.system_start = start
-		assert(ok, err)
+		local state, node = sidebar(f)
+		ops.stage_file(state, node)
+		finished(f)
+		assert(attempted, "mutation spawn was not attempted")
+		s.wait(function()
+			return s.api.nvim_get_current_win() ~= source
+		end, "spawn failure stranded waiting preview", 15000)
+		s.api.nvim_win_close(0, true)
+		hunk_count(buf, 1, "spawn failure stranded sign base")
 	end)
 	for _, svn in ipairs({ false, true }) do
 		cases[#cases + 1] = case(
@@ -292,17 +289,16 @@ return function(ctx)
 		s.refresh(buf, true)
 		local state = s.signs.current_state(buf)
 		local path, root, ignorecase = state.path, state.root, vim.o.fileignorecase
-		local ok, err = pcall(function()
-			vim.o.fileignorecase = true
-			state.path, state.root = "C:/repo/sample.txt", "C:/repo"
-			local change = s.signs.begin_base_change("c:/repo", { "c:/repo/sample.txt" })
-			local invalidated = not state.loaded
-			state.path, state.root = path, root
-			s.signs.finish_base_change(change)
-			assert(invalidated, "Windows drive case prevented per-file invalidation")
+		h.defer(function()
+			state.path, state.root, vim.o.fileignorecase = path, root, ignorecase
 		end)
-		state.path, state.root, vim.o.fileignorecase = path, root, ignorecase
-		assert(ok, err)
+		vim.o.fileignorecase = true
+		state.path, state.root = "C:/repo/sample.txt", "C:/repo"
+		local change = s.signs.begin_base_change("c:/repo", { "c:/repo/sample.txt" })
+		local invalidated = not state.loaded
+		state.path, state.root = path, root
+		s.signs.finish_base_change(change)
+		assert(invalidated, "Windows drive case prevented per-file invalidation")
 	end)
 	return cases
 end

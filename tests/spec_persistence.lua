@@ -211,34 +211,31 @@ vim.cmd("qa!")
 			local store, util = require("lazyvcs.store"), require("lazyvcs.util")
 			local old_notify = util.notify
 			local warnings = {}
-			local ok, err = xpcall(function()
-				local f = h.make_git_fixture()
-				local dir = h.tempdir()
-				h.write_file(dir .. "/blocked", "file\n")
-				store._test_set_dir(dir .. "/blocked/state")
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.notify = function(msg)
-					warnings[#warnings + 1] = msg
-				end
-				h.setup({ blame = { persist = true } })
-				vim.cmd.edit(vim.fn.fnameescape(f.file))
-				local blame = require("lazyvcs.blame")
-				blame.blame_clear()
-				local called, result = pcall(blame.blame)
-				assert(called and result, "blame enable must finish after persistence failure: " .. tostring(result))
-				ctx.wait_for(function()
-					local state = blame._test_inline_state()
-					return #api.nvim_buf_get_extmarks(0, state.namespace, 0, -1, {}) > 0
-				end, "blame must render without a recovery event", 15000)
-				assert(blame.blame())
-				assert(#api.nvim_buf_get_extmarks(0, blame._test_inline_state().namespace, 0, -1, {}) == 0)
-				assert(#warnings == 1, "persistence should warn once")
-			end, debug.traceback)
-			util.notify = old_notify
-			store._test_set_dir(h.tempdir())
-			if not ok then
-				error(err, 0)
+			h.defer(function()
+				util.notify = old_notify
+				store._test_set_dir(h.tempdir())
+			end)
+			local f = h.make_git_fixture()
+			local dir = h.tempdir()
+			h.write_file(dir .. "/blocked", "file\n")
+			store._test_set_dir(dir .. "/blocked/state")
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.notify = function(msg)
+				warnings[#warnings + 1] = msg
 			end
+			h.setup({ blame = { persist = true } })
+			vim.cmd.edit(vim.fn.fnameescape(f.file))
+			local blame = require("lazyvcs.blame")
+			blame.blame_clear()
+			local called, result = pcall(blame.blame)
+			assert(called and result, "blame enable must finish after persistence failure: " .. tostring(result))
+			ctx.wait_for(function()
+				local state = blame._test_inline_state()
+				return #api.nvim_buf_get_extmarks(0, state.namespace, 0, -1, {}) > 0
+			end, "blame must render without a recovery event", 15000)
+			assert(blame.blame())
+			assert(#api.nvim_buf_get_extmarks(0, blame._test_inline_state().namespace, 0, -1, {}) == 0)
+			assert(#warnings == 1, "persistence should warn once")
 		end),
 	}
 end

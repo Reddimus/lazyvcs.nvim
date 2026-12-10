@@ -179,19 +179,15 @@ return function(ctx)
 				end
 				return original(args, opts, done)
 			end
-			local ok, err = xpcall(function()
-				ops.commit_repo(state, { path = f.root })
-				ctx.wait_for(function()
-					return state.lazyvcs_repo_cache[f.root] == nil
-				end, "translated commit did not finish", 15000)
-				assert(commits == 1, "translated SVN commit result was not exercised")
-				assert(
-					state.lazyvcs_commit_drafts[f.root] == "",
-					"successful translated SVN commit must clear the draft"
-				)
-			end, debug.traceback)
-			util.system_start = original
-			assert(ok, err)
+			h.defer(function()
+				util.system_start = original
+			end)
+			ops.commit_repo(state, { path = f.root })
+			ctx.wait_for(function()
+				return state.lazyvcs_repo_cache[f.root] == nil
+			end, "translated commit did not finish", 15000)
+			assert(commits == 1, "translated SVN commit result was not exercised")
+			assert(state.lazyvcs_commit_drafts[f.root] == "", "successful translated SVN commit must clear the draft")
 		end),
 		h.case("test_source_control_gone_upstream_remains_visible", function()
 			local f = h.make_git_fixture()
@@ -282,32 +278,29 @@ return function(ctx)
 				end
 				return original(args, opts, done)
 			end
-			local ok, err = xpcall(function()
-				setup({ remote_refresh = "on_open", remote_refresh_interval_ms = 60000 })
-				open(f.root)
-				native.close()
-				local s = open(f.root)
-				assert(calls == 1, "reopening must not bypass automatic fetch interval")
-				native.toggle()
-				s = open(f.root)
-				assert(calls == 1)
-				vim.cmd.tabnew()
-				open(f.root .. "/.")
-				assert(calls == 1, "tabs must share automatic refresh admission")
-				native.close()
-				api.nvim_set_current_tabpage(s.tabid)
-				native.refresh(true)
-				settled(s)
-				assert(calls == 2, "explicit refresh must bypass automatic admission")
-				native.close()
-				setup({ remote_refresh = "manual" })
-				open(f.root)
-				assert(calls == 2, "manual mode must not fetch automatically")
-			end, debug.traceback)
-			util.system_start = original
-			if not ok then
-				error(err, 0)
-			end
+			h.defer(function()
+				util.system_start = original
+			end)
+			setup({ remote_refresh = "on_open", remote_refresh_interval_ms = 60000 })
+			open(f.root)
+			native.close()
+			local s = open(f.root)
+			assert(calls == 1, "reopening must not bypass automatic fetch interval")
+			native.toggle()
+			s = open(f.root)
+			assert(calls == 1)
+			vim.cmd.tabnew()
+			open(f.root .. "/.")
+			assert(calls == 1, "tabs must share automatic refresh admission")
+			native.close()
+			api.nvim_set_current_tabpage(s.tabid)
+			native.refresh(true)
+			settled(s)
+			assert(calls == 2, "explicit refresh must bypass automatic admission")
+			native.close()
+			setup({ remote_refresh = "manual" })
+			open(f.root)
+			assert(calls == 2, "manual mode must not fetch automatically")
 		end),
 		h.case("test_svn_source_control_auto_refresh_survives_sidebar_lifetimes", function()
 			local f = h.make_svn_fixture()
@@ -320,29 +313,26 @@ return function(ctx)
 				end
 				return original(args, opts, done)
 			end
-			local ok, err = xpcall(function()
-				setup({ remote_refresh = "on_open", remote_refresh_interval_ms = 60000 })
-				open(f.root)
-				native.close()
-				local s = open(f.root)
-				assert(calls == 1, "reopening must not bypass automatic SVN refresh interval")
-				vim.cmd.tabnew()
-				open(f.root .. "/.")
-				assert(calls == 1)
-				native.close()
-				api.nvim_set_current_tabpage(s.tabid)
-				native.refresh(true)
-				settled(s)
-				assert(calls == 2)
-				native.close()
-				setup({ remote_refresh = "manual" })
-				open(f.root)
-				assert(calls == 2)
-			end, debug.traceback)
-			util.system_start = original
-			if not ok then
-				error(err, 0)
-			end
+			h.defer(function()
+				util.system_start = original
+			end)
+			setup({ remote_refresh = "on_open", remote_refresh_interval_ms = 60000 })
+			open(f.root)
+			native.close()
+			local s = open(f.root)
+			assert(calls == 1, "reopening must not bypass automatic SVN refresh interval")
+			vim.cmd.tabnew()
+			open(f.root .. "/.")
+			assert(calls == 1)
+			native.close()
+			api.nvim_set_current_tabpage(s.tabid)
+			native.refresh(true)
+			settled(s)
+			assert(calls == 2)
+			native.close()
+			setup({ remote_refresh = "manual" })
+			open(f.root)
+			assert(calls == 2)
 		end),
 
 		h.case("test_svn_source_control_presentation_preserves_incoming", function()
@@ -370,189 +360,174 @@ return function(ctx)
 				calls = calls + 1
 				return original(...)
 			end
-			local ok, err = xpcall(function()
-				for _, lhs in ipairs({ "S", "S", "S", "H", "H" }) do
-					key(s, lhs)
-					local paths = {}
-					for _, node in ipairs(s.lazyvcs_line_nodes) do
-						if node.type == "file" and node.extra.section == "untracked" then
-							paths[#paths + 1] = node.extra.relpath
-						end
+			h.defer(function()
+				util.system_start = original
+			end)
+			for _, lhs in ipairs({ "S", "S", "S", "H", "H" }) do
+				key(s, lhs)
+				local paths = {}
+				for _, node in ipairs(s.lazyvcs_line_nodes) do
+					if node.type == "file" and node.extra.section == "untracked" then
+						paths[#paths + 1] = node.extra.relpath
 					end
-					assert(
-						vim.deep_equal(
-							paths,
-							s.lazyvcs_changes_sort == "name" and { "z.txt", "nested/zz.txt" }
-								or { "nested/zz.txt", "z.txt" }
-						),
-						"sort did not update rendered order"
-					)
-					assert(
-						s.lazyvcs_repo_cache[f.root] == status and status.counts.remote == 1,
-						"presentation changes must retain SVN incoming status"
-					)
-					assert(
-						s.lazyvcs_repo_visibility[f.root] and remote_section(status),
-						"presentation hid incoming repository"
-					)
-					assert(
-						s.lazyvcs_repo_generations[f.root] == generation
-							and vim.deep_equal(s.lazyvcs_expanded, expanded)
-							and vim.deep_equal(s.lazyvcs_repo_visibility_overrides, overrides),
-						"presentation invalidated repository state"
-					)
 				end
-				vim.wait(30)
-				assert(calls == 0, "presentation must not start VCS commands")
-			end, debug.traceback)
-			util.system_start = original
-			if not ok then
-				error(err, 0)
+				assert(
+					vim.deep_equal(
+						paths,
+						s.lazyvcs_changes_sort == "name" and { "z.txt", "nested/zz.txt" }
+							or { "nested/zz.txt", "z.txt" }
+					),
+					"sort did not update rendered order"
+				)
+				assert(
+					s.lazyvcs_repo_cache[f.root] == status and status.counts.remote == 1,
+					"presentation changes must retain SVN incoming status"
+				)
+				assert(
+					s.lazyvcs_repo_visibility[f.root] and remote_section(status),
+					"presentation hid incoming repository"
+				)
+				assert(
+					s.lazyvcs_repo_generations[f.root] == generation
+						and vim.deep_equal(s.lazyvcs_expanded, expanded)
+						and vim.deep_equal(s.lazyvcs_repo_visibility_overrides, overrides),
+					"presentation invalidated repository state"
+				)
 			end
+			vim.wait(30)
+			assert(calls == 0, "presentation must not start VCS commands")
 		end),
 
 		h.case("test_source_control_details_survive_later_summary_refresh", function()
 			local summary_loader, detail_loader = model.load_repo_summary_async, model.load_repo_details_async
-			local ok, err = xpcall(function()
-				for _, first in ipairs({ "detail", "summary" }) do
-					local f = h.make_git_source_control_fixture()
-					local s = open(f.root)
-					local summary_done, detail_done
-					---@diagnostic disable-next-line: duplicate-set-field
-					model.load_repo_details_async = function(repo, opts, run, done)
-						return detail_loader(repo, opts, run, function(value, load_err)
-							detail_done = function()
-								done(value, load_err)
-							end
-						end)
-					end
-					ops.open_repo(s, {
-						type = "repo_changes",
-						path = f.git_dirty,
-						extra = { repo_root = f.git_dirty },
-					}, function() end)
-					ctx.wait_for(function()
-						return detail_done ~= nil
-					end, "B detail status not ready", 15000)
-					assert(s.lazyvcs_repo_cache[f.git_dirty].loading_details)
-					---@diagnostic disable-next-line: duplicate-set-field
-					model.load_repo_summary_async = function(repo, opts, run, done)
-						return summary_loader(repo, opts, run, function(value, load_err)
-							if repo.root == f.git_dirty then
-								summary_done = function()
-									done(value, load_err)
-								end
-							else
-								done(value, load_err)
-							end
-						end)
-					end
-					-- Trigger a full concurrent summary refresh on both repos without leaking single-repo refresh across repos.
-					s.lazyvcs_remote_refresh = true
-					native.navigate(s)
-					ctx.wait_for(function()
-						return summary_done ~= nil
-					end, "B refresh summary not ready", 15000)
-					if first == "detail" then
-						detail_done()
-						summary_done()
-					else
-						summary_done()
-						detail_done()
-					end
-					local status = s.lazyvcs_repo_cache[f.git_dirty]
-					assert(
-						not status.loading_details and not s.lazyvcs_loading_details[f.git_dirty],
-						"B stayed at Loading changes after A refreshed (" .. first .. " completed first)"
-					)
-					assert(status.details_loaded and #status.sections > 0 and status.counts.local_changes == 1)
-					native.render(s)
-					local text = table.concat(api.nvim_buf_get_lines(s.bufnr, 0, -1, false), "\n")
-					assert(not text:find("Loading changes", 1, true), "B still renders Loading changes")
-					model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
-					native.close()
+			h.defer(function()
+				model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
+			end)
+			for _, first in ipairs({ "detail", "summary" }) do
+				local f = h.make_git_source_control_fixture()
+				local s = open(f.root)
+				local summary_done, detail_done
+				---@diagnostic disable-next-line: duplicate-set-field
+				model.load_repo_details_async = function(repo, opts, run, done)
+					return detail_loader(repo, opts, run, function(value, load_err)
+						detail_done = function()
+							done(value, load_err)
+						end
+					end)
 				end
-			end, debug.traceback)
-			model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
-			if not ok then
-				error(err, 0)
+				ops.open_repo(s, {
+					type = "repo_changes",
+					path = f.git_dirty,
+					extra = { repo_root = f.git_dirty },
+				}, function() end)
+				ctx.wait_for(function()
+					return detail_done ~= nil
+				end, "B detail status not ready", 15000)
+				assert(s.lazyvcs_repo_cache[f.git_dirty].loading_details)
+				---@diagnostic disable-next-line: duplicate-set-field
+				model.load_repo_summary_async = function(repo, opts, run, done)
+					return summary_loader(repo, opts, run, function(value, load_err)
+						if repo.root == f.git_dirty then
+							summary_done = function()
+								done(value, load_err)
+							end
+						else
+							done(value, load_err)
+						end
+					end)
+				end
+				-- Trigger a full concurrent summary refresh on both repos without leaking single-repo refresh across repos.
+				s.lazyvcs_remote_refresh = true
+				native.navigate(s)
+				ctx.wait_for(function()
+					return summary_done ~= nil
+				end, "B refresh summary not ready", 15000)
+				if first == "detail" then
+					detail_done()
+					summary_done()
+				else
+					summary_done()
+					detail_done()
+				end
+				local status = s.lazyvcs_repo_cache[f.git_dirty]
+				assert(
+					not status.loading_details and not s.lazyvcs_loading_details[f.git_dirty],
+					"B stayed at Loading changes after A refreshed (" .. first .. " completed first)"
+				)
+				assert(status.details_loaded and #status.sections > 0 and status.counts.local_changes == 1)
+				native.render(s)
+				local text = table.concat(api.nvim_buf_get_lines(s.bufnr, 0, -1, false), "\n")
+				assert(not text:find("Loading changes", 1, true), "B still renders Loading changes")
+				model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
+				native.close()
 			end
 		end),
 		h.case("test_source_control_summary_preserves_completed_and_pending_details", function()
 			local summary_loader, detail_loader = model.load_repo_summary_async, model.load_repo_details_async
-			local ok, err = xpcall(function()
-				for _, first in ipairs({ "detail", "summary" }) do
-					local f = h.make_git_fixture()
-					local s = open(f.root)
-					local summary_done, detail_done
-					---@diagnostic disable-next-line: duplicate-set-field
-					model.load_repo_summary_async = function(repo, opts, run, done)
-						return summary_loader(repo, opts, run, function(value, load_err)
-							summary_done = function()
-								done(value, load_err)
-							end
-						end)
-					end
-					---@diagnostic disable-next-line: duplicate-set-field
-					model.load_repo_details_async = function(repo, opts, run, done)
-						return detail_loader(repo, opts, run, function(value, load_err)
-							detail_done = function()
-								done(value, load_err)
-							end
-						end)
-					end
-					native.refresh(true)
-					ctx.wait_for(function()
-						return summary_done ~= nil
-					end, "summary not ready", 15000)
-					ops.open_repo(
-						s,
-						{ type = "repo_changes", path = f.root, extra = { repo_root = f.root } },
-						function() end
-					)
-					ctx.wait_for(function()
-						return detail_done ~= nil
-					end, "details not ready", 15000)
-					if first == "detail" then
-						detail_done()
-						assert(
-							s.lazyvcs_repo_cache[f.root].loading_summary,
-							"details must preserve pending summary flag"
-						)
-						summary_done()
-					else
-						summary_done()
-						assert(
-							s.lazyvcs_repo_cache[f.root].loading_details,
-							"summary must preserve pending detail flag"
-						)
-						detail_done()
-					end
-					local status = s.lazyvcs_repo_cache[f.root]
-					assert(
-						status.details_loaded and #status.sections > 0 and status.counts.local_changes == 1,
-						"summary discarded completed details"
-					)
-					assert(not status.loading_summary and not status.loading_details)
-					local failure = model.merge_details(status, model.make_error(status, status, "detail failure"))
-					assert(failure.detail_error == "detail failure" and failure.sync.status == "error")
-					local recovered = model.merge_details(failure, status)
-					assert(
-						not recovered.error and not recovered.detail_error and recovered.sync.status ~= "error",
-						"successful local details must clear only their own error"
-					)
-
-					native._test_invalidate_hydration(s, f.root)
-					summary_done()
-					detail_done()
-					assert(s.lazyvcs_repo_cache[f.root] == status, "invalidated callbacks replaced current cache")
-					model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
-					native.close()
+			h.defer(function()
+				model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
+			end)
+			for _, first in ipairs({ "detail", "summary" }) do
+				local f = h.make_git_fixture()
+				local s = open(f.root)
+				local summary_done, detail_done
+				---@diagnostic disable-next-line: duplicate-set-field
+				model.load_repo_summary_async = function(repo, opts, run, done)
+					return summary_loader(repo, opts, run, function(value, load_err)
+						summary_done = function()
+							done(value, load_err)
+						end
+					end)
 				end
-			end, debug.traceback)
-			model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
-			if not ok then
-				error(err, 0)
+				---@diagnostic disable-next-line: duplicate-set-field
+				model.load_repo_details_async = function(repo, opts, run, done)
+					return detail_loader(repo, opts, run, function(value, load_err)
+						detail_done = function()
+							done(value, load_err)
+						end
+					end)
+				end
+				native.refresh(true)
+				ctx.wait_for(function()
+					return summary_done ~= nil
+				end, "summary not ready", 15000)
+				ops.open_repo(
+					s,
+					{ type = "repo_changes", path = f.root, extra = { repo_root = f.root } },
+					function() end
+				)
+				ctx.wait_for(function()
+					return detail_done ~= nil
+				end, "details not ready", 15000)
+				if first == "detail" then
+					detail_done()
+					assert(s.lazyvcs_repo_cache[f.root].loading_summary, "details must preserve pending summary flag")
+					summary_done()
+				else
+					summary_done()
+					assert(s.lazyvcs_repo_cache[f.root].loading_details, "summary must preserve pending detail flag")
+					detail_done()
+				end
+				local status = s.lazyvcs_repo_cache[f.root]
+				assert(
+					status.details_loaded and #status.sections > 0 and status.counts.local_changes == 1,
+					"summary discarded completed details"
+				)
+				assert(not status.loading_summary and not status.loading_details)
+				local failure = model.merge_details(status, model.make_error(status, status, "detail failure"))
+				assert(failure.detail_error == "detail failure" and failure.sync.status == "error")
+				local recovered = model.merge_details(failure, status)
+				assert(
+					not recovered.error and not recovered.detail_error and recovered.sync.status ~= "error",
+					"successful local details must clear only their own error"
+				)
+
+				native._test_invalidate_hydration(s, f.root)
+				summary_done()
+				detail_done()
+				assert(s.lazyvcs_repo_cache[f.root] == status, "invalidated callbacks replaced current cache")
+				model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
+				native.close()
 			end
 		end),
 		h.case("test_svn_source_control_remote_rows_survive_local_details", function()

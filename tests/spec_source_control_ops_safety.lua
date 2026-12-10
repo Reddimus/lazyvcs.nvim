@@ -999,53 +999,52 @@ return function(ctx)
 		h.case("test_source_control_discard_checks_loaded_buffer_timestamps", function()
 			setup()
 			local autoread, start = vim.o.autoread, util.system_start
-			local ok, err = xpcall(function()
-				vim.o.autoread = true
-				for _, edited in ipairs({ false, true }) do
-					local f = h.make_git_fixture()
-					vim.cmd.edit(vim.fn.fnameescape(f.file))
-					local buf = vim.api.nvim_get_current_buf()
-					local state, _, node = node_for(f, "changes", "sample.txt")
-					local compare = require("lazyvcs.compare")
-					local review = assert(compare.open({ editable = false, path = f.root, base = "HEAD" }))
-					ctx.wait_for(function()
-						return review.preview_result ~= nil
-					end, "Compare snapshots did not load", 15000)
-					local base = vim.api.nvim_buf_get_lines(review.left, 0, -1, false)
-					local saved = vim.api.nvim_buf_get_lines(review.right, 0, -1, false)
-					---@diagnostic disable-next-line: duplicate-set-field
-					util.system_start = function(args, opts, cb)
-						if edited and args[2] == "restore" then
-							return start(args, opts, function(...)
-								vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved during discard" })
-								cb(...)
-							end)
-						end
-						return start(args, opts, cb)
+			h.defer(function()
+				vim.o.autoread, util.system_start = autoread, start
+			end)
+			vim.o.autoread = true
+			for _, edited in ipairs({ false, true }) do
+				local f = h.make_git_fixture()
+				vim.cmd.edit(vim.fn.fnameescape(f.file))
+				local buf = vim.api.nvim_get_current_buf()
+				local state, _, node = node_for(f, "changes", "sample.txt")
+				local compare = require("lazyvcs.compare")
+				local review = assert(compare.open({ editable = false, path = f.root, base = "HEAD" }))
+				ctx.wait_for(function()
+					return review.preview_result ~= nil
+				end, "Compare snapshots did not load", 15000)
+				local base = vim.api.nvim_buf_get_lines(review.left, 0, -1, false)
+				local saved = vim.api.nvim_buf_get_lines(review.right, 0, -1, false)
+				---@diagnostic disable-next-line: duplicate-set-field
+				util.system_start = function(args, opts, cb)
+					if edited and args[2] == "restore" then
+						return start(args, opts, function(...)
+							vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved during discard" })
+							cb(...)
+						end)
 					end
-					ops.revert_file(state, node)
-					success(f.root)
-					assert(vim.deep_equal(vim.fn.readfile(f.file), { "one", "two", "three" }))
-					local expected = edited and { "unsaved during discard" } or { "one", "two", "three" }
-					assert(
-						vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), expected),
-						"Discard left stale buffer contents"
-					)
-					assert(vim.bo[buf].modified == edited, "Discard changed the modified flag")
-					assert(
-						vim.deep_equal(vim.api.nvim_buf_get_lines(review.left, 0, -1, false), base),
-						"Discard rewrote the base snapshot"
-					)
-					assert(
-						vim.deep_equal(vim.api.nvim_buf_get_lines(review.right, 0, -1, false), saved),
-						"Discard rewrote the saved snapshot"
-					)
-					compare.close(review)
-					vim.api.nvim_buf_delete(buf, { force = true })
+					return start(args, opts, cb)
 				end
-			end, debug.traceback)
-			vim.o.autoread, util.system_start = autoread, start
-			assert(ok, err)
+				ops.revert_file(state, node)
+				success(f.root)
+				assert(vim.deep_equal(vim.fn.readfile(f.file), { "one", "two", "three" }))
+				local expected = edited and { "unsaved during discard" } or { "one", "two", "three" }
+				assert(
+					vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), expected),
+					"Discard left stale buffer contents"
+				)
+				assert(vim.bo[buf].modified == edited, "Discard changed the modified flag")
+				assert(
+					vim.deep_equal(vim.api.nvim_buf_get_lines(review.left, 0, -1, false), base),
+					"Discard rewrote the base snapshot"
+				)
+				assert(
+					vim.deep_equal(vim.api.nvim_buf_get_lines(review.right, 0, -1, false), saved),
+					"Discard rewrote the saved snapshot"
+				)
+				compare.close(review)
+				vim.api.nvim_buf_delete(buf, { force = true })
+			end
 		end),
 
 		h.case("test_source_control_sync_rechecks_branch_after_fetch_and_queue", function()
@@ -1200,13 +1199,12 @@ return function(ctx)
 				pushed = pushed or args[2] == "push"
 				return start(args, opts, cb)
 			end
-			local ok, err = xpcall(function()
-				action(state, repo, "push")
-				local job = finished(f.root)
-				assert(job and job.error and not pushed, "incomplete upstream metadata must stop Push")
-			end, debug.traceback)
-			util.system_start = start
-			assert(ok, err)
+			h.defer(function()
+				util.system_start = start
+			end)
+			action(state, repo, "push")
+			local job = finished(f.root)
+			assert(job and job.error and not pushed, "incomplete upstream metadata must stop Push")
 		end),
 	}
 	return cases

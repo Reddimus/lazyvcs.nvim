@@ -285,31 +285,30 @@ return function(ctx)
 			picker.select = function(_, _, done)
 				choose = done
 			end
-			local ok, err = xpcall(function()
-				for _, choice in ipairs({ "Replace", "Keep", "dismiss", "cancel" }) do
-					local root = h.tempdir()
-					local state = {
-						lazyvcs_repo_cache = { [root] = { root = root, vcs = "git", name = "repo" } },
-						lazyvcs_commit_drafts = { [root] = "draft" },
-						lazyvcs_repaint = function() end,
-					}
-					ops.generate_commit_message(state, { path = root })
-					assert(state.lazyvcs_commit_pending[root])
-					completed("generated")
-					assert(state.lazyvcs_commit_drafts[root] == "draft" and choose)
-					if choice == "cancel" then
-						ops.cancel_commit_generations(state, root)
-					end
-					if choice == "dismiss" then
-						choose(nil)
-					else
-						choose(choice == "cancel" and "Replace" or choice)
-					end
-					assert(state.lazyvcs_commit_drafts[root] == (choice == "Replace" and "generated" or "draft"))
+			h.defer(function()
+				ai.generate, picker.select = generate, select
+			end)
+			for _, choice in ipairs({ "Replace", "Keep", "dismiss", "cancel" }) do
+				local root = h.tempdir()
+				local state = {
+					lazyvcs_repo_cache = { [root] = { root = root, vcs = "git", name = "repo" } },
+					lazyvcs_commit_drafts = { [root] = "draft" },
+					lazyvcs_repaint = function() end,
+				}
+				ops.generate_commit_message(state, { path = root })
+				assert(state.lazyvcs_commit_pending[root])
+				completed("generated")
+				assert(state.lazyvcs_commit_drafts[root] == "draft" and choose)
+				if choice == "cancel" then
+					ops.cancel_commit_generations(state, root)
 				end
-			end, debug.traceback)
-			ai.generate, picker.select = generate, select
-			assert(ok, err)
+				if choice == "dismiss" then
+					choose(nil)
+				else
+					choose(choice == "cancel" and "Replace" or choice)
+				end
+				assert(state.lazyvcs_commit_drafts[root] == (choice == "Replace" and "generated" or "draft"))
+			end
 		end),
 		h.case("test_source_control_a3_file_save_refreshes_local_rows", function()
 			h.setup({ source_control = { remote_refresh = "manual", show_clean = true } })

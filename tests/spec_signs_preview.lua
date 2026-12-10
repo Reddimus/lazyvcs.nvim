@@ -121,33 +121,32 @@ return function(ctx)
 				gap, last, beats = math.max(gap, (now - last) / 1e6), now, beats + 1
 			end)
 		)
-		local ok, err = pcall(function()
-			local started = vim.uv.hrtime()
-			vim.cmd("LazyVCS preview")
-			local call_ms = (vim.uv.hrtime() - started) / 1e6
-			assert(state.preview_work, "large preview ran synchronously")
-			s.wait(function()
-				return s.api.nvim_get_current_win() ~= source
-			end, "real worker preview did not open", 20000)
-			s.wait(function()
-				return beats >= 10
-			end, "preview heartbeat did not advance", 2000)
-			local budget = synchronous_ms * 0.5 + 30
-			assert(gap < budget and call_ms < budget, "preview exceeded measured event-loop budget")
-			preview_text(expected)
-			print(
-				string.format(
-					"preview heartbeat: %d beats, maximum gap %.1f ms, call %.1f ms, synchronous %.1f ms",
-					beats,
-					gap,
-					call_ms,
-					synchronous_ms
-				)
-			)
+		h.defer(function()
+			timer:stop()
+			timer:close()
 		end)
-		timer:stop()
-		timer:close()
-		assert(ok, err)
+		local started = vim.uv.hrtime()
+		vim.cmd("LazyVCS preview")
+		local call_ms = (vim.uv.hrtime() - started) / 1e6
+		assert(state.preview_work, "large preview ran synchronously")
+		s.wait(function()
+			return s.api.nvim_get_current_win() ~= source
+		end, "real worker preview did not open", 20000)
+		s.wait(function()
+			return beats >= 10
+		end, "preview heartbeat did not advance", 2000)
+		local budget = synchronous_ms * 0.5 + 30
+		assert(gap < budget and call_ms < budget, "preview exceeded measured event-loop budget")
+		preview_text(expected)
+		print(
+			string.format(
+				"preview heartbeat: %d beats, maximum gap %.1f ms, call %.1f ms, synchronous %.1f ms",
+				beats,
+				gap,
+				call_ms,
+				synchronous_ms
+			)
+		)
 	end)
 	cases[#cases + 1] = case("test_signs_preview_rejects_stale_completion", function()
 		local original = vim.uv.new_work

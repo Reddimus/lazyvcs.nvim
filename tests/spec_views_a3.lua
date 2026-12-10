@@ -138,29 +138,28 @@ return function(ctx)
 			compat.diff = function()
 				error("large live diff ran on the editor thread")
 			end
-			local ok, err = xpcall(function()
-				require("lazyvcs.actions").open()
-				local state = require("lazyvcs.state")
-				ctx.wait_for(function()
-					local live = state.get(buf)
-					return live and live.hunk_cache and #live.hunks == 2
-				end, "large initial hunks missing", 15000)
-				local live = assert(state.get(buf))
-				local previous = starts
-				api.nvim_buf_set_lines(buf, 399, 400, false, { "third change" })
-				ctx.wait_for(function()
-					return starts > previous and live.hunk_cache and #live.hunks == 3
-				end, "large edited hunks missing", 15000)
-				assert(live.hunk_cache.identity.changedtick == api.nvim_buf_get_changedtick(buf))
-				api.nvim_buf_set_lines(buf, 399, 400, false, { "  " .. rows[400] })
-				require("lazyvcs.actions").jump_to_hunk("next")
-				vim.opt.diffopt:append("iwhiteall")
-				ctx.wait_for(function()
-					return live.hunk_cache and live.hunk_cache.diffopt == vim.o.diffopt and #live.hunks == 2
-				end, "old diffopt worker result published", 15000)
-			end, debug.traceback)
-			worker.start, compat.diff = start, compute
-			assert(ok, err)
+			h.defer(function()
+				worker.start, compat.diff = start, compute
+			end)
+			require("lazyvcs.actions").open()
+			local state = require("lazyvcs.state")
+			ctx.wait_for(function()
+				local live = state.get(buf)
+				return live and live.hunk_cache and #live.hunks == 2
+			end, "large initial hunks missing", 15000)
+			local live = assert(state.get(buf))
+			local previous = starts
+			api.nvim_buf_set_lines(buf, 399, 400, false, { "third change" })
+			ctx.wait_for(function()
+				return starts > previous and live.hunk_cache and #live.hunks == 3
+			end, "large edited hunks missing", 15000)
+			assert(live.hunk_cache.identity.changedtick == api.nvim_buf_get_changedtick(buf))
+			api.nvim_buf_set_lines(buf, 399, 400, false, { "  " .. rows[400] })
+			require("lazyvcs.actions").jump_to_hunk("next")
+			vim.opt.diffopt:append("iwhiteall")
+			ctx.wait_for(function()
+				return live.hunk_cache and live.hunk_cache.diffopt == vim.o.diffopt and #live.hunks == 2
+			end, "old diffopt worker result published", 15000)
 		end),
 		case("test_core_views_a3_highlight_mapping_survives_late_tokens", function()
 			vim.cmd("tabnew")
@@ -289,19 +288,18 @@ return function(ctx)
 				calls = calls + 1
 				return false
 			end
-			local ok, err = xpcall(function()
-				assert(not actions.revert_hunk())
-				assert(calls == 0, "foreign base selected a source hunk")
-				api.nvim_win_set_cursor(0, { 3, 0 })
-				actions.jump_to_hunk("next")
-				assert(
-					api.nvim_get_current_buf() == foreign and api.nvim_win_get_cursor(0)[1] == 3,
-					"foreign base received hunk navigation"
-				)
-			end, debug.traceback)
-			confirm.mutation = mutation
-			pcall(api.nvim_buf_delete, foreign, { force = true })
-			assert(ok, err)
+			h.defer(function()
+				confirm.mutation = mutation
+				pcall(api.nvim_buf_delete, foreign, { force = true })
+			end)
+			assert(not actions.revert_hunk())
+			assert(calls == 0, "foreign base selected a source hunk")
+			api.nvim_win_set_cursor(0, { 3, 0 })
+			actions.jump_to_hunk("next")
+			assert(
+				api.nvim_get_current_buf() == foreign and api.nvim_win_get_cursor(0)[1] == 3,
+				"foreign base received hunk navigation"
+			)
 		end),
 		case("test_core_views_a3_initial_worker_does_not_focus_borrowed_pane", function()
 			h.setup({ blame = { persist = false } })
@@ -325,33 +323,32 @@ return function(ctx)
 			end
 			local compare = require("lazyvcs.compare")
 			local session, foreign
-			local ok, err = xpcall(function()
-				session = assert(compare.open({ path = f.root, base = "HEAD", editable = false }))
-				ctx.wait_for(function()
-					return request ~= nil and session.navigation and session.navigation.pending
-				end, "initial worker absent", 15000)
-				api.nvim_set_current_win(session.sidewin)
-				session.actions.review()
-				foreign = api.nvim_create_buf(true, false)
-				local temporary = {}
-				for i = 1, 300 do
-					temporary[i] = "picker " .. i
+			h.defer(function()
+				worker.start = start
+				if session then
+					pcall(compare.close, session, false)
 				end
-				api.nvim_buf_set_lines(foreign, 0, -1, false, temporary)
-				api.nvim_win_set_buf(session.rightwin, foreign)
-				api.nvim_win_set_cursor(session.rightwin, { 10, 0 })
-				assert(request)(true, vim.mpack.encode({ { 200, 1, 200, 1 } }))
-				assert(api.nvim_get_current_win() == session.sidewin, "worker stole focus during picker ownership")
-				assert(api.nvim_win_get_cursor(session.rightwin)[1] == 10, "worker moved borrowed buffer cursor")
-			end, debug.traceback)
-			worker.start = start
-			if session then
-				pcall(compare.close, session, false)
+				if foreign then
+					pcall(api.nvim_buf_delete, foreign, { force = true })
+				end
+			end)
+			session = assert(compare.open({ path = f.root, base = "HEAD", editable = false }))
+			ctx.wait_for(function()
+				return request ~= nil and session.navigation and session.navigation.pending
+			end, "initial worker absent", 15000)
+			api.nvim_set_current_win(session.sidewin)
+			session.actions.review()
+			foreign = api.nvim_create_buf(true, false)
+			local temporary = {}
+			for i = 1, 300 do
+				temporary[i] = "picker " .. i
 			end
-			if foreign then
-				pcall(api.nvim_buf_delete, foreign, { force = true })
-			end
-			assert(ok, err)
+			api.nvim_buf_set_lines(foreign, 0, -1, false, temporary)
+			api.nvim_win_set_buf(session.rightwin, foreign)
+			api.nvim_win_set_cursor(session.rightwin, { 10, 0 })
+			assert(request)(true, vim.mpack.encode({ { 200, 1, 200, 1 } }))
+			assert(api.nvim_get_current_win() == session.sidewin, "worker stole focus during picker ownership")
+			assert(api.nvim_win_get_cursor(session.rightwin)[1] == 10, "worker moved borrowed buffer cursor")
 		end),
 		case("test_live_diff_a3_isolated_copy_does_not_retain_native_diff_on_close", function()
 			h.setup({ blame = { persist = false } })
@@ -373,23 +370,22 @@ return function(ctx)
 			end, "isolated native session absent", 15000)
 			local live = assert(state.get(buf))
 			local copied = live.editable_win
-			local ok, err = xpcall(function()
-				assert(live.tabpage ~= api.nvim_win_get_tabpage(source), "native pair was not isolated")
-				actions.close(live)
-				assert(
-					api.nvim_win_is_valid(copied) and not vim.wo[copied].diff,
-					"owned clone retained copied native diff mode"
-				)
-				assert(vim.wo[source].diff and vim.wo[peer].diff, "original native peers changed")
-			end, debug.traceback)
-			for _, win in ipairs({ source, peer, copied }) do
-				if api.nvim_win_is_valid(win) then
-					api.nvim_win_call(win, function()
-						vim.cmd.diffoff()
-					end)
+			h.defer(function()
+				for _, win in ipairs({ source, peer, copied }) do
+					if api.nvim_win_is_valid(win) then
+						api.nvim_win_call(win, function()
+							vim.cmd.diffoff()
+						end)
+					end
 				end
-			end
-			assert(ok, err)
+			end)
+			assert(live.tabpage ~= api.nvim_win_get_tabpage(source), "native pair was not isolated")
+			actions.close(live)
+			assert(
+				api.nvim_win_is_valid(copied) and not vim.wo[copied].diff,
+				"owned clone retained copied native diff mode"
+			)
+			assert(vim.wo[source].diff and vim.wo[peer].diff, "original native peers changed")
 		end),
 	}
 end

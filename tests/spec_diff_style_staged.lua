@@ -165,66 +165,61 @@ return function(ctx)
 		write(f.file, "captured index\n")
 		h.exec({ "git", "add", "sample.txt" }, f.root)
 		local util, start, changed = require("lazyvcs.util"), require("lazyvcs.util").system_start, false
-		local ok, err = xpcall(function()
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, done)
-				if args[2] == "show" and not changed then
-					changed = true
-					write(f.file, "later index and HEAD\n")
-					h.exec({ "git", "add", "sample.txt" }, f.root)
-					h.exec({ "git", "commit", "-m", "later" }, f.root)
-				end
-				return start(args, opts, done)
+		h.defer(function()
+			util.system_start = start
+		end)
+		---@diagnostic disable-next-line: duplicate-set-field
+		util.system_start = function(args, opts, done)
+			if args[2] == "show" and not changed then
+				changed = true
+				write(f.file, "later index and HEAD\n")
+				h.exec({ "git", "add", "sample.txt" }, f.root)
+				h.exec({ "git", "commit", "-m", "later" }, f.root)
 			end
-			local value = load(target(f, "sample.txt", "modified", "M "))
-			assert(
-				changed and value.left.bytes == left and value.right.bytes == "captured index\n",
-				"snapshot read mutable refs after metadata"
-			)
-		end, debug.traceback)
-		util.system_start = start
-		assert(ok, err)
+			return start(args, opts, done)
+		end
+		local value = load(target(f, "sample.txt", "modified", "M "))
+		assert(
+			changed and value.left.bytes == left and value.right.bytes == "captured index\n",
+			"snapshot read mutable refs after metadata"
+		)
 	end)
 	cases[#cases + 1] = h.case("test_core_diff_style_staged_metadata_cancel_stops_late_result", function()
 		local f = h.make_git_fixture()
 		local util, start = require("lazyvcs.util"), require("lazyvcs.util").system_start
 		local held, captured, following, finished, killed = nil, nil, 0, false, false
 		local task
-		local ok, err = xpcall(function()
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, done)
-				if args[2] == "ls-files" then
-					return start(args, opts, function(result, why)
-						captured = { result, why }
-						held = done
-					end)
-				end
-				if held then
-					following = following + 1
-				end
-				return start(args, opts, done)
+		h.defer(function()
+			if task then
+				task:kill()
 			end
-			task = require("lazyvcs.backends").load_diff_target_async(
-				target(f, "sample.txt", "modified", "M "),
-				function()
-					finished = true
-				end
-			)
-			ctx.wait_for(function()
-				return held ~= nil
-			end, "index metadata was not held")
-			killed = task:kill()
-			assert(held)(unpack(assert(captured)))
-			vim.wait(50, function()
-				return false
-			end)
-			assert(killed and not finished and following == 0, "cancelled metadata started blob reads or completed")
-		end, debug.traceback)
-		if task then
-			task:kill()
+			util.system_start = start
+		end)
+		---@diagnostic disable-next-line: duplicate-set-field
+		util.system_start = function(args, opts, done)
+			if args[2] == "ls-files" then
+				return start(args, opts, function(result, why)
+					captured = { result, why }
+					held = done
+				end)
+			end
+			if held then
+				following = following + 1
+			end
+			return start(args, opts, done)
 		end
-		util.system_start = start
-		assert(ok, err)
+		task = require("lazyvcs.backends").load_diff_target_async(target(f, "sample.txt", "modified", "M "), function()
+			finished = true
+		end)
+		ctx.wait_for(function()
+			return held ~= nil
+		end, "index metadata was not held")
+		killed = task:kill()
+		assert(held)(unpack(assert(captured)))
+		vim.wait(50, function()
+			return false
+		end)
+		assert(killed and not finished and following == 0, "cancelled metadata started blob reads or completed")
 	end)
 	cases[#cases + 1] = h.case("test_core_diff_style_staged_refresh_rechecks_loaded_endpoints", function()
 		local f = h.make_git_fixture()
@@ -247,37 +242,33 @@ return function(ctx)
 			local f = h.make_git_fixture()
 			local util, start = require("lazyvcs.util"), require("lazyvcs.util").system_start
 			local done, value, why
-			local ok, err = xpcall(function()
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, opts, callback)
-					if args[2] == "ls-files" then
-						return start(args, opts, function(raw)
-							assert(raw and raw.code == 0)
-							if failure == "error" then
-								raw.code, raw.stderr = 128, "metadata unavailable"
-							elseif failure == "truncated" then
-								raw.stdout_truncated = true
-							else
-								raw.stdout = "malformed\0"
-							end
-							callback(raw)
-						end)
-					end
-					return start(args, opts, callback)
+			h.defer(function()
+				util.system_start = start
+			end)
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, opts, callback)
+				if args[2] == "ls-files" then
+					return start(args, opts, function(raw)
+						assert(raw and raw.code == 0)
+						if failure == "error" then
+							raw.code, raw.stderr = 128, "metadata unavailable"
+						elseif failure == "truncated" then
+							raw.stdout_truncated = true
+						else
+							raw.stdout = "malformed\0"
+						end
+						callback(raw)
+					end)
 				end
-				require("lazyvcs.backends").load_diff_target_async(
-					target(f, "sample.txt", "deleted", "D "),
-					function(v, e)
-						value, why, done = v, e, true
-					end
-				)
-				ctx.wait_for(function()
-					return done
-				end, "metadata error did not settle")
-				assert(not value and why, "unverifiable metadata invented absent snapshot")
-			end, debug.traceback)
-			util.system_start = start
-			assert(ok, err)
+				return start(args, opts, callback)
+			end
+			require("lazyvcs.backends").load_diff_target_async(target(f, "sample.txt", "deleted", "D "), function(v, e)
+				value, why, done = v, e, true
+			end)
+			ctx.wait_for(function()
+				return done
+			end, "metadata error did not settle")
+			assert(not value and why, "unverifiable metadata invented absent snapshot")
 		end)
 	end
 	cases[#cases + 1] = h.case("test_core_diff_style_staged_native_sidebar_enter", function()

@@ -241,138 +241,132 @@ return function(ctx)
 		h.case("test_source_control_sidebar_close_cancels_target", function()
 			local backends = require("lazyvcs.backends")
 			local original = backends.load_diff_target_async
-			local ok, err = xpcall(function()
-				for _, reason in ipairs({ "q", "tab", "path", "buffer", "active" }) do
-					local f = h.make_git_fixture()
-					vim.cmd.tabnew()
-					local s = open(f.root)
-					details(s, f.root)
-					key(s, "l", function(n)
-						return n.type == "section" and n.extra.section_id == "changes"
-					end)
-					local deliver, cancelled
-					---@diagnostic disable-next-line: duplicate-set-field
-					backends.load_diff_target_async = function(target, done, opts)
-						local task = original(target, function(loaded, load_err)
-							deliver = function()
-								done(loaded, load_err)
-							end
-						end, opts)
-						return {
-							cancel = function()
-								cancelled = true
-								task:kill()
-							end,
-						}
-					end
-					key(s, "<CR>", function(n)
-						return n.type == "file"
-					end)
-					ctx.wait_for(function()
-						return deliver ~= nil
-					end, "target not loaded", 15000)
-					if reason == "q" then
-						key(s, "q")
-					elseif reason == "tab" then
-						vim.cmd.tabclose()
-					elseif reason == "path" then
-						native.open({ path = h.make_git_fixture().root })
-					elseif reason == "buffer" then
-						vim.cmd.edit(vim.fn.fnameescape(f.file))
-					end
-					vim.wait(20)
-					local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-					deliver()
-					if reason == "active" then
-						assert(#require("lazyvcs.state").list() > 0, "active owner must open its comparison")
-						require("lazyvcs.actions").close()
-					else
-						assert(cancelled, "sidebar " .. reason .. " must cancel its target loader")
-						assert(s.lazyvcs_diff_target_task == nil and s.lazyvcs_diff_target_root == nil)
-						assert(
-							api.nvim_get_current_win() == win and api.nvim_get_current_buf() == buf,
-							"late target changed editor contents or focus"
-						)
-						for _, session in ipairs(require("lazyvcs.state").list()) do
-							assert(session.root ~= f.root, "closed owner opened a session")
+			h.defer(function()
+				backends.load_diff_target_async = original
+			end)
+			for _, reason in ipairs({ "q", "tab", "path", "buffer", "active" }) do
+				local f = h.make_git_fixture()
+				vim.cmd.tabnew()
+				local s = open(f.root)
+				details(s, f.root)
+				key(s, "l", function(n)
+					return n.type == "section" and n.extra.section_id == "changes"
+				end)
+				local deliver, cancelled
+				---@diagnostic disable-next-line: duplicate-set-field
+				backends.load_diff_target_async = function(target, done, opts)
+					local task = original(target, function(loaded, load_err)
+						deliver = function()
+							done(loaded, load_err)
 						end
-					end
-					native.close()
-					vim.cmd("silent! tabonly!")
+					end, opts)
+					return {
+						cancel = function()
+							cancelled = true
+							task:kill()
+						end,
+					}
 				end
-			end, debug.traceback)
-			backends.load_diff_target_async = original
-			if not ok then
-				error(err, 0)
+				key(s, "<CR>", function(n)
+					return n.type == "file"
+				end)
+				ctx.wait_for(function()
+					return deliver ~= nil
+				end, "target not loaded", 15000)
+				if reason == "q" then
+					key(s, "q")
+				elseif reason == "tab" then
+					vim.cmd.tabclose()
+				elseif reason == "path" then
+					native.open({ path = h.make_git_fixture().root })
+				elseif reason == "buffer" then
+					vim.cmd.edit(vim.fn.fnameescape(f.file))
+				end
+				vim.wait(20)
+				local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+				deliver()
+				if reason == "active" then
+					assert(#require("lazyvcs.state").list() > 0, "active owner must open its comparison")
+					require("lazyvcs.actions").close()
+				else
+					assert(cancelled, "sidebar " .. reason .. " must cancel its target loader")
+					assert(s.lazyvcs_diff_target_task == nil and s.lazyvcs_diff_target_root == nil)
+					assert(
+						api.nvim_get_current_win() == win and api.nvim_get_current_buf() == buf,
+						"late target changed editor contents or focus"
+					)
+					for _, session in ipairs(require("lazyvcs.state").list()) do
+						assert(session.root ~= f.root, "closed owner opened a session")
+					end
+				end
+				native.close()
+				vim.cmd("silent! tabonly!")
 			end
 		end),
 		h.case("test_source_control_pending_target_preserves_originating_tab", function()
 			local backends = require("lazyvcs.backends")
 			local original = backends.load_diff_target_async
-			local ok, err = xpcall(function()
-				for _, repurpose in ipairs({ false, true }) do
-					local f = h.make_git_fixture()
-					local s = open(f.root)
-					details(s, f.root)
-					key(s, "l", function(n)
-						return n.type == "section" and n.extra.section_id == "changes"
-					end)
-					local editor, origin = s.editor_winid, s.tabid
-					local deliver
-					---@diagnostic disable-next-line: duplicate-set-field
-					backends.load_diff_target_async = function(target, done, opts)
-						return original(target, function(loaded, load_err)
-							deliver = function()
-								done(loaded, load_err)
-							end
-						end, opts)
-					end
-					key(s, "<CR>", function(n)
-						return n.type == "file"
-					end)
-					ctx.wait_for(function()
-						return deliver ~= nil
-					end, "target not loaded", 15000)
-					if repurpose then
-						api.nvim_win_set_buf(editor, api.nvim_create_buf(true, false))
-					end
-					vim.cmd.tabnew()
-					local other, win, buf =
-						api.nvim_get_current_tabpage(), api.nvim_get_current_win(), api.nvim_get_current_buf()
-					deliver()
-					assert(
-						api.nvim_get_current_tabpage() == other
-							and api.nvim_get_current_win() == win
-							and api.nvim_get_current_buf() == buf,
-						"pending target must not replace another tab or steal focus"
-					)
-					local found
-					for _, session in ipairs(require("lazyvcs.state").list()) do
-						if session.root == f.root then
-							found = session
+			h.defer(function()
+				backends.load_diff_target_async = original
+			end)
+			for _, repurpose in ipairs({ false, true }) do
+				local f = h.make_git_fixture()
+				local s = open(f.root)
+				details(s, f.root)
+				key(s, "l", function(n)
+					return n.type == "section" and n.extra.section_id == "changes"
+				end)
+				local editor, origin = s.editor_winid, s.tabid
+				local deliver
+				---@diagnostic disable-next-line: duplicate-set-field
+				backends.load_diff_target_async = function(target, done, opts)
+					return original(target, function(loaded, load_err)
+						deliver = function()
+							done(loaded, load_err)
 						end
-					end
-					if repurpose then
-						assert(not found, "repurposed destination must reject pending open")
-					else
-						assert(
-							found
-								and api.nvim_win_get_tabpage(found.editable_win) == origin
-								and found.editable_win == editor,
-							"comparison must use captured editor"
-						)
-					end
-					if found then
-						require("lazyvcs.actions").close(found.editable_bufnr)
-					end
-					api.nvim_set_current_tabpage(origin)
-					native.close()
-					vim.cmd("silent! tabonly!")
+					end, opts)
 				end
-			end, debug.traceback)
-			backends.load_diff_target_async = original
-			if not ok then
-				error(err, 0)
+				key(s, "<CR>", function(n)
+					return n.type == "file"
+				end)
+				ctx.wait_for(function()
+					return deliver ~= nil
+				end, "target not loaded", 15000)
+				if repurpose then
+					api.nvim_win_set_buf(editor, api.nvim_create_buf(true, false))
+				end
+				vim.cmd.tabnew()
+				local other, win, buf =
+					api.nvim_get_current_tabpage(), api.nvim_get_current_win(), api.nvim_get_current_buf()
+				deliver()
+				assert(
+					api.nvim_get_current_tabpage() == other
+						and api.nvim_get_current_win() == win
+						and api.nvim_get_current_buf() == buf,
+					"pending target must not replace another tab or steal focus"
+				)
+				local found
+				for _, session in ipairs(require("lazyvcs.state").list()) do
+					if session.root == f.root then
+						found = session
+					end
+				end
+				if repurpose then
+					assert(not found, "repurposed destination must reject pending open")
+				else
+					assert(
+						found
+							and api.nvim_win_get_tabpage(found.editable_win) == origin
+							and found.editable_win == editor,
+						"comparison must use captured editor"
+					)
+				end
+				if found then
+					require("lazyvcs.actions").close(found.editable_bufnr)
+				end
+				api.nvim_set_current_tabpage(origin)
+				native.close()
+				vim.cmd("silent! tabonly!")
 			end
 		end),
 

@@ -800,46 +800,40 @@ return function(ctx)
 			local link = root .. "/tracked-link"
 			assert(vim.uv.fs_symlink(outside, link), "test symlink should be created")
 
-			local ok, err = xpcall(function()
-				vim.cmd.edit(vim.fn.fnameescape(link))
-				vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved through symlink" })
-				local modified = require("lazyvcs.source_control.buffer_guard").modified(root, { link })
-
-				assert(#modified == 1, "a modified tracked symlink must block repository mutation")
-				assert(
-					modified[1].path == require("lazyvcs.util").canonical_entry_path(link),
-					"the guard must report the repository entry, not its target"
-				)
-			end, debug.traceback)
-			pcall(function()
-				vim.cmd("bdelete!")
+			helpers.defer(function()
+				pcall(function()
+					vim.cmd("bdelete!")
+				end)
+				pcall(vim.fn.delete, link)
+				pcall(vim.fn.delete, root, "rf")
+				pcall(vim.fn.delete, outside)
 			end)
-			pcall(vim.fn.delete, link)
-			pcall(vim.fn.delete, root, "rf")
-			pcall(vim.fn.delete, outside)
-			if not ok then
-				error(err, 0)
-			end
+			vim.cmd.edit(vim.fn.fnameescape(link))
+			vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved through symlink" })
+			local modified = require("lazyvcs.source_control.buffer_guard").modified(root, { link })
+
+			assert(#modified == 1, "a modified tracked symlink must block repository mutation")
+			assert(
+				modified[1].path == require("lazyvcs.util").canonical_entry_path(link),
+				"the guard must report the repository entry, not its target"
+			)
 		end),
 		helpers.case("test_buffer_guard_matches_an_external_alias_to_a_tracked_file", function()
 			local fixture = helpers.make_git_fixture()
 			local alias = vim.fn.tempname()
 			assert(vim.uv.fs_symlink(fixture.file, alias), "test symlink should be created")
 
-			local ok, err = xpcall(function()
-				vim.cmd.edit(vim.fn.fnameescape(alias))
-				vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved through external alias" })
-				local modified = require("lazyvcs.source_control.buffer_guard").modified(fixture.root, { fixture.file })
-
-				assert(#modified == 1, "a modified regular file opened through an alias must block repository mutation")
-			end, debug.traceback)
-			pcall(function()
-				vim.cmd("bdelete!")
+			helpers.defer(function()
+				pcall(function()
+					vim.cmd("bdelete!")
+				end)
+				pcall(vim.fn.delete, alias)
 			end)
-			pcall(vim.fn.delete, alias)
-			if not ok then
-				error(err, 0)
-			end
+			vim.cmd.edit(vim.fn.fnameescape(alias))
+			vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved through external alias" })
+			local modified = require("lazyvcs.source_control.buffer_guard").modified(fixture.root, { fixture.file })
+
+			assert(#modified == 1, "a modified regular file opened through an alias must block repository mutation")
 		end),
 		helpers.case("test_buffer_discard_rechecks_before_restore", function()
 			require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
@@ -891,22 +885,19 @@ return function(ctx)
 			package.loaded["lazyvcs.buffer_ops"] = nil
 			local buffer_ops = require("lazyvcs.buffer_ops")
 
-			local ok, err = xpcall(function()
-				buffer_ops.revert_buffer()
-				wait_for(function()
-					return revert_called
-				end, "buffer discard should reach the backend", ASYNC_TIMEOUT_MS)
-				assert(vim.bo.modified, "test buffer should become modified while discard is preparing")
-				assert(not mutation_started, "discard must recheck the buffer before starting the restore command")
-			end, debug.traceback)
-			backends.is_versioned_async = previous_is_versioned
-			backends.revert_file_async = previous_revert
-			confirm.open = previous_confirm_open
-			util.system_start = previous_system_start
-			package.loaded["lazyvcs.buffer_ops"] = previous_buffer_ops
-			if not ok then
-				error(err, 0)
-			end
+			helpers.defer(function()
+				backends.is_versioned_async = previous_is_versioned
+				backends.revert_file_async = previous_revert
+				confirm.open = previous_confirm_open
+				util.system_start = previous_system_start
+				package.loaded["lazyvcs.buffer_ops"] = previous_buffer_ops
+			end)
+			buffer_ops.revert_buffer()
+			wait_for(function()
+				return revert_called
+			end, "buffer discard should reach the backend", ASYNC_TIMEOUT_MS)
+			assert(vim.bo.modified, "test buffer should become modified while discard is preparing")
+			assert(not mutation_started, "discard must recheck the buffer before starting the restore command")
 		end),
 		helpers.case("test_source_control_switch_refuses_loaded_modified_buffer", function()
 			local fixture, state, _, node =

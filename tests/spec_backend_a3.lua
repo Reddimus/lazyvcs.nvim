@@ -173,15 +173,14 @@ return function(ctx)
 			local util = require("lazyvcs.util")
 			local source = vim.api.nvim_get_current_win()
 			local previous = util.capture_win_options(source, { "foldmethod", "foldenable", "foldlevel" })
-			local ok, err = pcall(function()
-				util.set_win_options(source, { foldmethod = "indent", foldenable = true, foldlevel = 0 })
-				util.show_text("report", { "  first", "    nested", "  second" })
-				assert(not vim.wo.foldenable and vim.fn.foldclosed(1) == -1)
-				assert(vim.wo[source].foldenable)
-				vim.api.nvim_win_close(0, true)
+			h.defer(function()
+				util.set_win_options(source, previous)
 			end)
-			util.set_win_options(source, previous)
-			assert(ok, err)
+			util.set_win_options(source, { foldmethod = "indent", foldenable = true, foldlevel = 0 })
+			util.show_text("report", { "  first", "    nested", "  second" })
+			assert(not vim.wo.foldenable and vim.fn.foldclosed(1) == -1)
+			assert(vim.wo[source].foldenable)
+			vim.api.nvim_win_close(0, true)
 		end),
 		h.case("test_source_control_json_writes_preserve_relative_file_links", function()
 			h.skip_if(vim.fn.has("win32") == 1, "symbolic links require privileges")
@@ -354,31 +353,30 @@ return function(ctx)
 			h.exec({ "git", "add", "sub/clean.txt" }, f.root)
 			h.exec({ "git", "commit", "-m", "subfile" }, f.root)
 			local cwd, old_dir, old_tree = assert(vim.uv.cwd()), vim.env.GIT_DIR, vim.env.GIT_WORK_TREE
-			local ok, err = pcall(function()
-				vim.fn.chdir(f.root)
-				for _, gitdir in ipairs({ f.root .. "/.git", ".git" }) do
-					vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = gitdir, "."
-					local payload, why = await(function(done)
-						require("lazyvcs.backends.git").load_base_async(f.root .. "/sub/clean.txt", done)
-					end)
-					assert(
-						payload
-							and payload.root == f.root
-							and payload.base_label == "INDEX"
-							and payload.base_bytes == "clean\n",
-						why
-					)
-				end
-				vim.fn.mkdir(f.root .. "/sub/nested", "p")
-				h.exec({ "git", "init" }, f.root .. "/sub/nested")
-				local info, why = await(function(done)
-					require("lazyvcs.backends.git").probe_async(f.root .. "/sub/nested", done)
-				end)
-				assert(info and info.root == f.root .. "/sub/nested", why)
+			h.defer(function()
+				vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = old_dir, old_tree
+				vim.fn.chdir(cwd)
 			end)
-			vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = old_dir, old_tree
-			vim.fn.chdir(cwd)
-			assert(ok, err)
+			vim.fn.chdir(f.root)
+			for _, gitdir in ipairs({ f.root .. "/.git", ".git" }) do
+				vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = gitdir, "."
+				local payload, why = await(function(done)
+					require("lazyvcs.backends.git").load_base_async(f.root .. "/sub/clean.txt", done)
+				end)
+				assert(
+					payload
+						and payload.root == f.root
+						and payload.base_label == "INDEX"
+						and payload.base_bytes == "clean\n",
+					why
+				)
+			end
+			vim.fn.mkdir(f.root .. "/sub/nested", "p")
+			h.exec({ "git", "init" }, f.root .. "/sub/nested")
+			local info, why = await(function(done)
+				require("lazyvcs.backends.git").probe_async(f.root .. "/sub/nested", done)
+			end)
+			assert(info and info.root == f.root .. "/sub/nested", why)
 		end),
 		h.case("test_core_git_staged_snapshots_decode_legacy_bytes_and_keep_raw_identity", function()
 			local f = h.make_git_fixture()
@@ -497,29 +495,28 @@ return function(ctx)
 			svn.probe = function()
 				return nil, "svn executable not found"
 			end
-			local ok, err = pcall(function()
-				local absent = "No Git or SVN working copy found for " .. dir
+			h.defer(function()
+				git.probe_async, svn.probe_async, git.probe, svn.probe = gp, sp, gs, ss
 				backends.invalidate()
-				local backend, _, failure = await(function(done)
-					backends.resolve_async(dir, done)
-				end)
-				assert(not backend and failure == absent, failure)
-				backends.invalidate()
-				_, _, failure = backends.resolve(dir)
-				assert(failure == absent, failure)
-				git_error = "fatal: detected dubious ownership in repository"
-				backends.invalidate()
-				_, _, failure = await(function(done)
-					backends.resolve_async(dir, done)
-				end)
-				assert(failure:find("dubious ownership", 1, true), failure)
-				backends.invalidate()
-				_, _, failure = backends.resolve(dir)
-				assert(failure and failure:find("dubious ownership", 1, true), "sync resolution hid the probe error")
 			end)
-			git.probe_async, svn.probe_async, git.probe, svn.probe = gp, sp, gs, ss
+			local absent = "No Git or SVN working copy found for " .. dir
 			backends.invalidate()
-			assert(ok, err)
+			local backend, _, failure = await(function(done)
+				backends.resolve_async(dir, done)
+			end)
+			assert(not backend and failure == absent, failure)
+			backends.invalidate()
+			_, _, failure = backends.resolve(dir)
+			assert(failure == absent, failure)
+			git_error = "fatal: detected dubious ownership in repository"
+			backends.invalidate()
+			_, _, failure = await(function(done)
+				backends.resolve_async(dir, done)
+			end)
+			assert(failure:find("dubious ownership", 1, true), failure)
+			backends.invalidate()
+			_, _, failure = backends.resolve(dir)
+			assert(failure and failure:find("dubious ownership", 1, true), "sync resolution hid the probe error")
 		end),
 		h.case("test_svn_compare_repeated_deletions_collapse_before_replacement", function()
 			local common = require("lazyvcs.backends.comparison")
@@ -742,21 +739,20 @@ return function(ctx)
 				done(nil, "svn executable not found")
 				return {}
 			end
-			local ok, err = pcall(function()
+			h.defer(function()
+				git.probe_async, svn.probe_async = gp, sp
+				vim.fn.chdir(cwd)
 				backends.invalidate()
-				assert(await(function(done)
-					backends.resolve_async(f.file, done)
-				end) == git)
-				vim.fn.chdir(h.tempdir())
-				assert(await(function(done)
-					backends.resolve_async(f.file, done)
-				end) == git)
-				assert(calls == 1, "DirChanged discarded a positive absolute resolution")
 			end)
-			git.probe_async, svn.probe_async = gp, sp
-			vim.fn.chdir(cwd)
 			backends.invalidate()
-			assert(ok, err)
+			assert(await(function(done)
+				backends.resolve_async(f.file, done)
+			end) == git)
+			vim.fn.chdir(h.tempdir())
+			assert(await(function(done)
+				backends.resolve_async(f.file, done)
+			end) == git)
+			assert(calls == 1, "DirChanged discarded a positive absolute resolution")
 		end),
 		h.case("test_core_git_no_index_diff_keeps_literal_filename_arguments", function()
 			local dir = h.tempdir()
@@ -811,33 +807,32 @@ return function(ctx)
 					kill = function() end,
 				}
 			end
-			local ok, err = pcall(function()
-				handle = util.system_start({ "git", "commit", "-m", "fixture" }, {
-					cwd = directory,
-					scope = "mutation",
-					kill_grace_ms = 0,
-					on_terminate = function(_, why)
-						logical = why
-					end,
-				}, function(_, why)
-					completed, final_error, calls = true, why, calls + 1
-				end)
-				assert(handle:cancel("test"))
-				assert(logical and logical:find("locks", 1, true), "immediate cancellation omitted recovery advice")
-				closing = true
-				assert(exited)({ code = 137, signal = 9, stdout = "", stderr = "" })
-				handle:force()
-				ctx.wait_for(function()
-					return completed
-				end, "lock probe did not complete")
-				assert(calls == 1 and tostring(final_error):find(lock, 1, true), final_error)
-				assert(vim.uv.fs_lstat(lock), "cancellation deleted a foreign Git lock")
+			h.defer(function()
+				vim.system, vim.fn.has, platform.wrap = system, has, wrap
+				if handle then
+					handle:close_timers()
+				end
 			end)
-			vim.system, vim.fn.has, platform.wrap = system, has, wrap
-			if handle then
-				handle:close_timers()
-			end
-			assert(ok, err)
+			handle = util.system_start({ "git", "commit", "-m", "fixture" }, {
+				cwd = directory,
+				scope = "mutation",
+				kill_grace_ms = 0,
+				on_terminate = function(_, why)
+					logical = why
+				end,
+			}, function(_, why)
+				completed, final_error, calls = true, why, calls + 1
+			end)
+			assert(handle:cancel("test"))
+			assert(logical and logical:find("locks", 1, true), "immediate cancellation omitted recovery advice")
+			closing = true
+			assert(exited)({ code = 137, signal = 9, stdout = "", stderr = "" })
+			handle:force()
+			ctx.wait_for(function()
+				return completed
+			end, "lock probe did not complete")
+			assert(calls == 1 and tostring(final_error):find(lock, 1, true), final_error)
+			assert(vim.uv.fs_lstat(lock), "cancellation deleted a foreign Git lock")
 		end),
 	}
 end

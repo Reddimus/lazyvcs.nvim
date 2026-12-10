@@ -137,85 +137,82 @@ return function(ctx)
 				requests[#requests + 1] = request
 				return request, transports[#transports]
 			end
-			local ok, err = xpcall(function()
-				for _, current_stage in ipairs({ "context", "provider" }) do
-					stage = current_stage
-					for _, outcome in ipairs({ "finish", "close" }) do
-						local first_tab = vim.api.nvim_get_current_tabpage()
-						local first = input.open({}, repo, "", function() end)
-						popups[#popups + 1] = first
-						local first_request, first_transport = generate(first)
-						vim.cmd.tabnew()
-						local second = input.open({}, repo, "", function() end)
-						popups[#popups + 1] = second
-						local second_request, second_transport = generate(second)
-						local api_request = assert(ai.generate(repo, function()
-							error("cancelled API request completed")
-						end, { owner = repo.root }))
-						requests[#requests + 1] = api_request
-						wait(function()
-							return api_request.handle ~= nil
-						end, "API request did not start")
-						local api_transport = transports[#transports]
-						assert(first_request ~= second_request, "popups shared a request")
-						assert(first_request.active and second_request.active and api_request.active)
-						vim.api.nvim_set_current_tabpage(first_tab)
-						if outcome == "finish" then
-							local count = #transports
-							first_transport.done({ code = 0, stdout = "generated message", stderr = "" })
-							if stage == "context" then
-								wait(function()
-									return #transports == count + 1
-								end, "first popup provider did not start")
-								transports[#transports].done({ code = 0, stdout = "generated message", stderr = "" })
-							end
-							wait(function()
-								return not first_request.active
-							end, "first popup did not finish")
-							assert(vim.api.nvim_buf_get_lines(first.bufnr, 0, 1, false)[1] == "generated message")
-							assert(not first.owner.task, "finished popup retained request")
-						else
-							first.close()
-							assert(not first_request.active and first_transport.killed == 1)
-							first_transport.done({ code = 0, stdout = "late closed result", stderr = "" })
-						end
-						assert(second_request.active and api_request.active, "one popup stopped another request")
-						assert(second_transport.killed == 0 and api_transport.killed == 0, "other transport was killed")
-						assert(vim.api.nvim_buf_get_lines(second.bufnr, 0, 1, false)[1] == "")
-						if outcome == "close" then
-							first = input.open({}, repo, "", function() end)
-							popups[#popups + 1] = first
-						end
-						first_request, first_transport = generate(first)
-						local before = vim.api.nvim_buf_get_lines(first.bufnr, 0, 1, false)[1]
-						assert(
-							require("lazyvcs").source_control_cancel(repo.root) == 3,
-							"root cancellation missed requests"
-						)
-						assert(not first_request.active and not second_request.active and not api_request.active)
-						assert(
-							first_transport.killed == 1 and second_transport.killed == 1 and api_transport.killed == 1
-						)
-						first_transport.done({ code = 0, stdout = "late first result", stderr = "" })
-						second_transport.done({ code = 0, stdout = "late second result", stderr = "" })
-						assert(vim.api.nvim_buf_get_lines(first.bufnr, 0, 1, false)[1] == before)
-						assert(vim.api.nvim_buf_get_lines(second.bufnr, 0, 1, false)[1] == "")
-						first.close()
-						second.close()
-						vim.cmd("silent! tabonly!")
-					end
+			h.defer(function()
+				for _, request in ipairs(requests) do
+					request:cancel()
 				end
-			end, debug.traceback)
-			for _, request in ipairs(requests) do
-				request:cancel()
+				for _, popup in ipairs(popups) do
+					popup.close()
+				end
+				vim.cmd("silent! tabonly!")
+				util.system_start = start
+				ai._test_reset_privacy()
+			end)
+			for _, current_stage in ipairs({ "context", "provider" }) do
+				stage = current_stage
+				for _, outcome in ipairs({ "finish", "close" }) do
+					local first_tab = vim.api.nvim_get_current_tabpage()
+					local first = input.open({}, repo, "", function() end)
+					popups[#popups + 1] = first
+					local first_request, first_transport = generate(first)
+					vim.cmd.tabnew()
+					local second = input.open({}, repo, "", function() end)
+					popups[#popups + 1] = second
+					local second_request, second_transport = generate(second)
+					local api_request = assert(ai.generate(repo, function()
+						error("cancelled API request completed")
+					end, { owner = repo.root }))
+					requests[#requests + 1] = api_request
+					wait(function()
+						return api_request.handle ~= nil
+					end, "API request did not start")
+					local api_transport = transports[#transports]
+					assert(first_request ~= second_request, "popups shared a request")
+					assert(first_request.active and second_request.active and api_request.active)
+					vim.api.nvim_set_current_tabpage(first_tab)
+					if outcome == "finish" then
+						local count = #transports
+						first_transport.done({ code = 0, stdout = "generated message", stderr = "" })
+						if stage == "context" then
+							wait(function()
+								return #transports == count + 1
+							end, "first popup provider did not start")
+							transports[#transports].done({ code = 0, stdout = "generated message", stderr = "" })
+						end
+						wait(function()
+							return not first_request.active
+						end, "first popup did not finish")
+						assert(vim.api.nvim_buf_get_lines(first.bufnr, 0, 1, false)[1] == "generated message")
+						assert(not first.owner.task, "finished popup retained request")
+					else
+						first.close()
+						assert(not first_request.active and first_transport.killed == 1)
+						first_transport.done({ code = 0, stdout = "late closed result", stderr = "" })
+					end
+					assert(second_request.active and api_request.active, "one popup stopped another request")
+					assert(second_transport.killed == 0 and api_transport.killed == 0, "other transport was killed")
+					assert(vim.api.nvim_buf_get_lines(second.bufnr, 0, 1, false)[1] == "")
+					if outcome == "close" then
+						first = input.open({}, repo, "", function() end)
+						popups[#popups + 1] = first
+					end
+					first_request, first_transport = generate(first)
+					local before = vim.api.nvim_buf_get_lines(first.bufnr, 0, 1, false)[1]
+					assert(
+						require("lazyvcs").source_control_cancel(repo.root) == 3,
+						"root cancellation missed requests"
+					)
+					assert(not first_request.active and not second_request.active and not api_request.active)
+					assert(first_transport.killed == 1 and second_transport.killed == 1 and api_transport.killed == 1)
+					first_transport.done({ code = 0, stdout = "late first result", stderr = "" })
+					second_transport.done({ code = 0, stdout = "late second result", stderr = "" })
+					assert(vim.api.nvim_buf_get_lines(first.bufnr, 0, 1, false)[1] == before)
+					assert(vim.api.nvim_buf_get_lines(second.bufnr, 0, 1, false)[1] == "")
+					first.close()
+					second.close()
+					vim.cmd("silent! tabonly!")
+				end
 			end
-			for _, popup in ipairs(popups) do
-				popup.close()
-			end
-			vim.cmd("silent! tabonly!")
-			util.system_start = start
-			ai._test_reset_privacy()
-			assert(ok, err)
 		end),
 		h.case("test_source_control_jobs_release_completed_request_owners", function()
 			local jobs = require("lazyvcs.source_control.jobs")
@@ -291,36 +288,35 @@ return function(ctx)
 				done({ code = 0, stdout = "Generated after sidebar close", stderr = "" })
 				return {}
 			end
-			local ok, err = xpcall(function()
-				popup = input.open(state, state.lazyvcs_repo_cache[f.root], "", function() end)
-				popup.generate()
-				wait(function()
-					return held ~= nil
-				end, "popup context did not start")
-				native.close()
-				assert(vim.api.nvim_win_is_valid(popup.winid), "sidebar closure closed commit popup")
-				assert(killed == 0, "sidebar closure cancelled live popup context")
-				assert(held)({ code = 0, stdout = "staged diff", stderr = "" })
-				wait(function()
-					return vim.api.nvim_buf_get_lines(popup.bufnr, 0, 1, false)[1] == "Generated after sidebar close"
-				end, "live popup lost generation after sidebar closure")
-				held = nil
-				popup.generate()
-				wait(function()
-					return held ~= nil
-				end, "popup retry context did not start")
-				popup.close()
-				assert(killed == 1, "popup closure left its context job alive")
-				assert(held)({ code = 0, stdout = "late context", stderr = "" })
-				assert(provider_calls == 1, "closed popup started a late provider")
-			end, debug.traceback)
-			util.system_start = start
-			if popup then
-				popup.close()
-			end
-			pcall(native.close)
-			ai._test_reset_privacy()
-			assert(ok, err)
+			h.defer(function()
+				util.system_start = start
+				if popup then
+					popup.close()
+				end
+				pcall(native.close)
+				ai._test_reset_privacy()
+			end)
+			popup = input.open(state, state.lazyvcs_repo_cache[f.root], "", function() end)
+			popup.generate()
+			wait(function()
+				return held ~= nil
+			end, "popup context did not start")
+			native.close()
+			assert(vim.api.nvim_win_is_valid(popup.winid), "sidebar closure closed commit popup")
+			assert(killed == 0, "sidebar closure cancelled live popup context")
+			assert(held)({ code = 0, stdout = "staged diff", stderr = "" })
+			wait(function()
+				return vim.api.nvim_buf_get_lines(popup.bufnr, 0, 1, false)[1] == "Generated after sidebar close"
+			end, "live popup lost generation after sidebar closure")
+			held = nil
+			popup.generate()
+			wait(function()
+				return held ~= nil
+			end, "popup retry context did not start")
+			popup.close()
+			assert(killed == 1, "popup closure left its context job alive")
+			assert(held)({ code = 0, stdout = "late context", stderr = "" })
+			assert(provider_calls == 1, "closed popup started a late provider")
 		end),
 		h.case("test_source_control_popup_ai_repository_cancel_stops_provider", function()
 			h.setup({ ai = { commit_message = { provider = "codex", confirm_privacy = false } } })
@@ -373,158 +369,151 @@ return function(ctx)
 				end, "offline provider did not start", 15000)
 				return processes[index]
 			end
-			local ok, err = xpcall(function()
-				local popup = input.open(state, repo, "", function() end)
-				popups[#popups + 1] = popup
-				for _, map in ipairs(vim.api.nvim_buf_get_keymap(popup.bufnr, "n")) do
-					if map.lhs == "gm" then
-						map.callback()
-					end
+			h.defer(function()
+				for _, p in ipairs(processes) do
+					p.handle:kill(15)
 				end
-				local p = launched(1)
-				assert(alive(p))
-				assert(
-					require("lazyvcs").source_control_cancel(root) > 0,
-					"repository cancellation missed popup provider"
-				)
-				wait(function()
-					return not alive(p)
-				end, "cancelled popup provider still alive", 3000)
-				p.done({ code = 0, stdout = "late message" })
-				assert(
-					vim.api.nvim_buf_get_lines(popup.bufnr, 0, -1, false)[1] == "",
-					"late provider result filled popup"
-				)
-				assert(
-					not vim.inspect(vim.api.nvim_win_get_config(popup.winid).footer):find("Generating", 1, true),
-					"popup footer stayed busy"
-				)
-				popup.generate()
-				local retry = launched(2)
-				local independent = ai.generate(repo, function() end, { owner = other_owner })
-				local unrelated = ai.generate({ root = h.tempdir(), vcs = "git" }, function() end, { owner = state })
-				local third, fourth = launched(3), launched(4)
-				assert(ops.cancel(root, { owner = root }) == 1, "popup cancellation count or owner incorrect")
-				wait(function()
-					return not alive(retry)
-				end, "retry provider survived cancellation", 3000)
-				assert(alive(third) and alive(fourth), "cancellation crossed root or owner")
-				assert(independent):cancel()
-				assert(unrelated):cancel()
-				popup.generate()
-				local closing = launched(5)
-				popup.close()
-				wait(function()
-					return not alive(closing)
-				end, "modal closure left provider alive", 3000)
-				hold_context = true
-				local pending = input.open(state, repo, "original", function() end)
-				popups[#popups + 1] = pending
-				pending.generate()
-				wait(function()
-					return held ~= nil
-				end, "context did not start")
-				assert(ops.cancel(root, { owner = root }) == 1)
-				held({ code = 0, stdout = "late context" })
-				assert(#processes == 5, "cancelled context started provider")
-				pending.close()
-				local cancelled, done, cancel_hook, generations = 0, nil, nil, 0
-				local sync = input.open_text({
-					can_generate = true,
-					on_generate = function(callback, on_cancel)
-						done, cancel_hook = callback, on_cancel
-						generations = generations + 1
-						callback(generations == 1 and "synchronous" or "second")
-						return {
-							cancel = function()
-								cancelled = cancelled + 1
-							end,
-						}
-					end,
-				}, function() end)
-				popups[#popups + 1] = sync
-				sync.generate()
-				assert(not sync.owner.task and cancelled == 0, "synchronous completion retained task")
-				local choice
-				vim.ui.select = function(_, _, callback)
-					choice = callback
+				for _, popup in ipairs(popups) do
+					pcall(popup.close)
 				end
-				sync.generate()
-				assert(choice)
-				assert(cancel_hook)()
-				assert(done)("stale")
-				choice("Replace current message")
-				assert(
-					vim.api.nvim_buf_get_lines(sync.bufnr, 0, 1, false)[1] == "synchronous",
-					"stale confirmation replaced message"
-				)
-				-- Resetting privacy also restores the real executable lookup, and
-				-- generate() refuses unavailable providers before asking for
-				-- consent. Keep codex available so no case depends on the host PATH.
-				local function reset_privacy()
-					ai._test_reset_privacy()
-					ai._test_set_executable_checker(function()
-						return true
-					end)
+				ops.cancel(root)
+				util.system_start, vim.ui.select = start, select
+				config.confirm_privacy = confirm_privacy
+				ai._test_reset_privacy()
+			end)
+			local popup = input.open(state, repo, "", function() end)
+			popups[#popups + 1] = popup
+			for _, map in ipairs(vim.api.nvim_buf_get_keymap(popup.bufnr, "n")) do
+				if map.lhs == "gm" then
+					map.callback()
 				end
-				config.confirm_privacy = true
-				reset_privacy()
-				local privacy, cancellations = nil, 0
-				vim.ui.select = function(_, _, callback)
-					privacy = callback
-				end
-				local request, start_err = ai.generate(repo, function()
-					error("cancelled privacy completed")
-				end, {
-					owner = state,
-					on_cancel = function()
-						cancellations = cancellations + 1
-					end,
-				})
-				assert(request, start_err)
-				assert(privacy and ops.cancel(root, { owner = state }) == 1, "privacy request not registered")
-				privacy("Send diff to configured AI provider")
-				assert(#processes == 5 and cancellations == 1, "cancelled privacy request started work")
-				config.confirm_privacy, hold_context = false, false
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function()
-					error("fixture spawn failure")
-				end
-				local failed, failed_provider
-				request, start_err = ai.generate(repo, function(_, failure, provider)
-					failed, failed_provider = failure, provider
-				end, { owner = state })
-				assert(request, start_err)
-				wait(function()
-					return failed ~= nil
-				end, "spawn failure did not settle")
-				assert(failed:find("fixture spawn failure", 1, true))
-				assert(ops.cancel(root, { owner = state }) == 0, "spawn failure retained registration")
-				config.confirm_privacy = true
-				reset_privacy()
-				vim.ui.select = function()
-					error("fixture guarded failure\nsecond line")
-				end
-				failed = nil
-				request, start_err = ai.generate(repo, function(_, failure, provider)
-					failed, failed_provider = failure, provider
-				end, { owner = state })
-				assert(request, start_err)
-				assert(failed and not failed:find("[\r\n]"), "guarded error did not settle with sanitized text")
-				assert(failed_provider == nil, "guarded error passed a replacement count as provider")
-				assert(ops.cancel(root, { owner = state }) == 0, "guarded failure retained registration")
-			end, debug.traceback)
-			for _, p in ipairs(processes) do
-				p.handle:kill(15)
 			end
-			for _, popup in ipairs(popups) do
-				pcall(popup.close)
+			local p = launched(1)
+			assert(alive(p))
+			assert(require("lazyvcs").source_control_cancel(root) > 0, "repository cancellation missed popup provider")
+			wait(function()
+				return not alive(p)
+			end, "cancelled popup provider still alive", 3000)
+			p.done({ code = 0, stdout = "late message" })
+			assert(vim.api.nvim_buf_get_lines(popup.bufnr, 0, -1, false)[1] == "", "late provider result filled popup")
+			assert(
+				not vim.inspect(vim.api.nvim_win_get_config(popup.winid).footer):find("Generating", 1, true),
+				"popup footer stayed busy"
+			)
+			popup.generate()
+			local retry = launched(2)
+			local independent = ai.generate(repo, function() end, { owner = other_owner })
+			local unrelated = ai.generate({ root = h.tempdir(), vcs = "git" }, function() end, { owner = state })
+			local third, fourth = launched(3), launched(4)
+			assert(ops.cancel(root, { owner = root }) == 1, "popup cancellation count or owner incorrect")
+			wait(function()
+				return not alive(retry)
+			end, "retry provider survived cancellation", 3000)
+			assert(alive(third) and alive(fourth), "cancellation crossed root or owner")
+			assert(independent):cancel()
+			assert(unrelated):cancel()
+			popup.generate()
+			local closing = launched(5)
+			popup.close()
+			wait(function()
+				return not alive(closing)
+			end, "modal closure left provider alive", 3000)
+			hold_context = true
+			local pending = input.open(state, repo, "original", function() end)
+			popups[#popups + 1] = pending
+			pending.generate()
+			wait(function()
+				return held ~= nil
+			end, "context did not start")
+			assert(ops.cancel(root, { owner = root }) == 1)
+			held({ code = 0, stdout = "late context" })
+			assert(#processes == 5, "cancelled context started provider")
+			pending.close()
+			local cancelled, done, cancel_hook, generations = 0, nil, nil, 0
+			local sync = input.open_text({
+				can_generate = true,
+				on_generate = function(callback, on_cancel)
+					done, cancel_hook = callback, on_cancel
+					generations = generations + 1
+					callback(generations == 1 and "synchronous" or "second")
+					return {
+						cancel = function()
+							cancelled = cancelled + 1
+						end,
+					}
+				end,
+			}, function() end)
+			popups[#popups + 1] = sync
+			sync.generate()
+			assert(not sync.owner.task and cancelled == 0, "synchronous completion retained task")
+			local choice
+			vim.ui.select = function(_, _, callback)
+				choice = callback
 			end
-			ops.cancel(root)
-			util.system_start, vim.ui.select = start, select
-			config.confirm_privacy = confirm_privacy
-			ai._test_reset_privacy()
-			assert(ok, err)
+			sync.generate()
+			assert(choice)
+			assert(cancel_hook)()
+			assert(done)("stale")
+			choice("Replace current message")
+			assert(
+				vim.api.nvim_buf_get_lines(sync.bufnr, 0, 1, false)[1] == "synchronous",
+				"stale confirmation replaced message"
+			)
+			-- Resetting privacy also restores the real executable lookup, and
+			-- generate() refuses unavailable providers before asking for
+			-- consent. Keep codex available so no case depends on the host PATH.
+			local function reset_privacy()
+				ai._test_reset_privacy()
+				ai._test_set_executable_checker(function()
+					return true
+				end)
+			end
+			config.confirm_privacy = true
+			reset_privacy()
+			local privacy, cancellations = nil, 0
+			vim.ui.select = function(_, _, callback)
+				privacy = callback
+			end
+			local request, start_err = ai.generate(repo, function()
+				error("cancelled privacy completed")
+			end, {
+				owner = state,
+				on_cancel = function()
+					cancellations = cancellations + 1
+				end,
+			})
+			assert(request, start_err)
+			assert(privacy and ops.cancel(root, { owner = state }) == 1, "privacy request not registered")
+			privacy("Send diff to configured AI provider")
+			assert(#processes == 5 and cancellations == 1, "cancelled privacy request started work")
+			config.confirm_privacy, hold_context = false, false
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function()
+				error("fixture spawn failure")
+			end
+			local failed, failed_provider
+			request, start_err = ai.generate(repo, function(_, failure, provider)
+				failed, failed_provider = failure, provider
+			end, { owner = state })
+			assert(request, start_err)
+			wait(function()
+				return failed ~= nil
+			end, "spawn failure did not settle")
+			assert(failed:find("fixture spawn failure", 1, true))
+			assert(ops.cancel(root, { owner = state }) == 0, "spawn failure retained registration")
+			config.confirm_privacy = true
+			reset_privacy()
+			vim.ui.select = function()
+				error("fixture guarded failure\nsecond line")
+			end
+			failed = nil
+			request, start_err = ai.generate(repo, function(_, failure, provider)
+				failed, failed_provider = failure, provider
+			end, { owner = state })
+			assert(request, start_err)
+			assert(failed and not failed:find("[\r\n]"), "guarded error did not settle with sanitized text")
+			assert(failed_provider == nil, "guarded error passed a replacement count as provider")
+			assert(ops.cancel(root, { owner = state }) == 0, "guarded failure retained registration")
 		end),
 	}
 end

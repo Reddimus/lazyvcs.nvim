@@ -211,55 +211,54 @@ return function(ctx)
 			})
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.notify = function() end
-			local ok, err = xpcall(function()
-				for _, policy in ipairs({ "unset", "simple", "current", "matching", "nothing" }) do
-					local f = push_fixture()
-					if policy ~= "unset" then
-						h.exec({ "git", "config", "push.default", policy }, f.root)
-					end
-					local state = {
-						path = f.root,
-						lazyvcs_repo_cache = {
-							[f.root] = {
-								root = f.root,
-								vcs = "git",
-								name = "repo",
-								branch = "feature",
-								upstream = "origin/main",
-								counts = {},
-								sync = { status = "outgoing" },
-							},
-						},
-						lazyvcs_commit_drafts = {},
-						lazyvcs_render = function() end,
-					}
-					for _, action in ipairs({ "push", "sync" }) do
-						---@diagnostic disable-next-line: duplicate-set-field
-						picker.select = function(_, _, done)
-							done({ action = action })
-						end
-						ops.repo_action_picker(state, { path = f.root })
-						ctx.wait_for(function()
-							local job = require("lazyvcs.state").get_repo_job(f.root)
-							return not job or job.status ~= "running"
-						end, "push did not settle", 15000)
-						assert(
-							util.trim(h.exec({ "git", "--git-dir", f.bare, "rev-parse", "refs/heads/main" }, f.root))
-								== f.before,
-							policy .. " pushed feature into main"
-						)
-						state.lazyvcs_repo_cache[f.root] = {
+			h.defer(function()
+				picker.select = select
+			end)
+			for _, policy in ipairs({ "unset", "simple", "current", "matching", "nothing" }) do
+				local f = push_fixture()
+				if policy ~= "unset" then
+					h.exec({ "git", "config", "push.default", policy }, f.root)
+				end
+				local state = {
+					path = f.root,
+					lazyvcs_repo_cache = {
+						[f.root] = {
 							root = f.root,
 							vcs = "git",
 							name = "repo",
+							branch = "feature",
+							upstream = "origin/main",
 							counts = {},
 							sync = { status = "outgoing" },
-						}
+						},
+					},
+					lazyvcs_commit_drafts = {},
+					lazyvcs_render = function() end,
+				}
+				for _, action in ipairs({ "push", "sync" }) do
+					---@diagnostic disable-next-line: duplicate-set-field
+					picker.select = function(_, _, done)
+						done({ action = action })
 					end
+					ops.repo_action_picker(state, { path = f.root })
+					ctx.wait_for(function()
+						local job = require("lazyvcs.state").get_repo_job(f.root)
+						return not job or job.status ~= "running"
+					end, "push did not settle", 15000)
+					assert(
+						util.trim(h.exec({ "git", "--git-dir", f.bare, "rev-parse", "refs/heads/main" }, f.root))
+							== f.before,
+						policy .. " pushed feature into main"
+					)
+					state.lazyvcs_repo_cache[f.root] = {
+						root = f.root,
+						vcs = "git",
+						name = "repo",
+						counts = {},
+						sync = { status = "outgoing" },
+					}
 				end
-			end, debug.traceback)
-			picker.select = select
-			assert(ok, err)
+			end
 		end),
 		case("test_source_control_a3_push_worker_rechecks_destination_and_policy", function()
 			for _, changed in ipairs({ "destination", "policy", "branch" }) do
@@ -326,51 +325,50 @@ return function(ctx)
 				prompt = opts.prompt
 				done()
 			end
-			local ok, err = xpcall(function()
-				for _, action in ipairs({ "push", "sync" }) do
-					local f = push_fixture()
-					h.exec({ "git", "config", "push.default", "upstream" }, f.root)
-					require("lazyvcs").setup({
-						source_control = { confirm_mutations = true, sync_button_behavior = "direct" },
-					})
-					local state = {
-						path = f.root,
-						lazyvcs_repo_cache = {
-							[f.root] = {
-								root = f.root,
-								vcs = "git",
-								name = "repo",
-								counts = {},
-								sync = { status = "outgoing" },
-							},
+			h.defer(function()
+				confirm.mutation, picker.select = mutation, select
+			end)
+			for _, action in ipairs({ "push", "sync" }) do
+				local f = push_fixture()
+				h.exec({ "git", "config", "push.default", "upstream" }, f.root)
+				require("lazyvcs").setup({
+					source_control = { confirm_mutations = true, sync_button_behavior = "direct" },
+				})
+				local state = {
+					path = f.root,
+					lazyvcs_repo_cache = {
+						[f.root] = {
+							root = f.root,
+							vcs = "git",
+							name = "repo",
+							counts = {},
+							sync = { status = "outgoing" },
 						},
-						lazyvcs_render = function() end,
-					}
-					---@diagnostic disable-next-line: duplicate-set-field
-					picker.select = function(_, _, done)
-						done({ action = action })
-					end
-					ops.repo_action_picker(state, { path = f.root })
-					ctx.wait_for(function()
-						local job = require("lazyvcs.state").get_repo_job(f.root)
-						return not job or job.status ~= "running"
-					end, "push did not settle", 15000)
-					assert(
-						not require("lazyvcs.state").get_repo_job(f.root),
-						vim.inspect(require("lazyvcs.state").get_repo_job(f.root))
-					)
-					assert(
-						prompt and prompt:find("refs/heads/feature -> origin refs/heads/main", 1, true),
-						"confirmation hid actual push destination"
-					)
-					assert(
-						util.trim(h.exec({ "git", "--git-dir", f.bare, "rev-parse", "refs/heads/main" }, f.root))
-							== util.trim(h.exec({ "git", "rev-parse", "HEAD" }, f.root))
-					)
+					},
+					lazyvcs_render = function() end,
+				}
+				---@diagnostic disable-next-line: duplicate-set-field
+				picker.select = function(_, _, done)
+					done({ action = action })
 				end
-			end, debug.traceback)
-			confirm.mutation, picker.select = mutation, select
-			assert(ok, err)
+				ops.repo_action_picker(state, { path = f.root })
+				ctx.wait_for(function()
+					local job = require("lazyvcs.state").get_repo_job(f.root)
+					return not job or job.status ~= "running"
+				end, "push did not settle", 15000)
+				assert(
+					not require("lazyvcs.state").get_repo_job(f.root),
+					vim.inspect(require("lazyvcs.state").get_repo_job(f.root))
+				)
+				assert(
+					prompt and prompt:find("refs/heads/feature -> origin refs/heads/main", 1, true),
+					"confirmation hid actual push destination"
+				)
+				assert(
+					util.trim(h.exec({ "git", "--git-dir", f.bare, "rev-parse", "refs/heads/main" }, f.root))
+						== util.trim(h.exec({ "git", "rev-parse", "HEAD" }, f.root))
+				)
+			end
 		end),
 	})
 

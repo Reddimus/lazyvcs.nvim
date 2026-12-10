@@ -8,48 +8,44 @@ return function(ctx)
 			vim.api.nvim_create_user_command("LazyVCSCompletionProbe", function(args)
 				received = args.fargs
 			end, { nargs = "*" })
-			local ok, err = xpcall(function()
-				vim.o.wildignore = ""
-				vim.fn.has = function(name)
-					return name == "win32" and 1 or has(name)
+			h.defer(function()
+				vim.fn.has, vim.uv.fs_scandir, vim.uv.fs_scandir_next = has, scan, next_entry
+				vim.o.wildignore = ignore
+				vim.api.nvim_del_user_command("LazyVCSCompletionProbe")
+			end)
+			vim.o.wildignore = ""
+			vim.fn.has = function(name)
+				return name == "win32" and 1 or has(name)
+			end
+			for _, case in ipairs({
+				{ "C:", "C:", "space repo", "C:space repo/" },
+				{ [[C:\]], [[C:\]], "space repo", [[C:\space repo/]] },
+				{
+					[[C:\space repo\C#App\100]],
+					[[C:\space repo\C#App\]],
+					"100%repo",
+					[[C:\space repo\C#App\100%repo/]],
+				},
+				{ "d:/", "d:/", "space repo", "d:/space repo/" },
+			}) do
+				local request, emitted = {}, false
+				vim.uv.fs_scandir = function(path)
+					assert(path == case[2], "wrong Windows scan parent: " .. path)
+					return request
 				end
-				for _, case in ipairs({
-					{ "C:", "C:", "space repo", "C:space repo/" },
-					{ [[C:\]], [[C:\]], "space repo", [[C:\space repo/]] },
-					{
-						[[C:\space repo\C#App\100]],
-						[[C:\space repo\C#App\]],
-						"100%repo",
-						[[C:\space repo\C#App\100%repo/]],
-					},
-					{ "d:/", "d:/", "space repo", "d:/space repo/" },
-				}) do
-					local request, emitted = {}, false
-					vim.uv.fs_scandir = function(path)
-						assert(path == case[2], "wrong Windows scan parent: " .. path)
-						return request
+				vim.uv.fs_scandir_next = function(value)
+					assert(value == request)
+					if not emitted then
+						emitted = true
+						return case[3], "directory"
 					end
-					vim.uv.fs_scandir_next = function(value)
-						assert(value == request)
-						if not emitted then
-							emitted = true
-							return case[3], "directory"
-						end
-					end
-					local lead = require("lazyvcs.command_path").escape(case[1])
-					local candidates = require("lazyvcs.commands")._complete(lead, "LazyVCS sidebar open " .. lead)
-					assert(#candidates == 1, "Windows completion missing")
-					vim.cmd("LazyVCSCompletionProbe " .. candidates[1])
-					assert(
-						vim.deep_equal(received, { case[4] }),
-						"Windows completion did not round-trip through <f-args>"
-					)
 				end
-			end, debug.traceback)
-			vim.fn.has, vim.uv.fs_scandir, vim.uv.fs_scandir_next = has, scan, next_entry
-			vim.o.wildignore = ignore
-			vim.api.nvim_del_user_command("LazyVCSCompletionProbe")
-			assert(ok, err)
+				local lead = require("lazyvcs.command_path").escape(case[1])
+				local candidates = require("lazyvcs.commands")._complete(lead, "LazyVCS sidebar open " .. lead)
+				assert(#candidates == 1, "Windows completion missing")
+				vim.cmd("LazyVCSCompletionProbe " .. candidates[1])
+				assert(vim.deep_equal(received, { case[4] }), "Windows completion did not round-trip through <f-args>")
+			end
 		end),
 		h.case("test_core_profile_displays_multiline_errors", function()
 			local f = h.make_git_fixture()
@@ -118,63 +114,61 @@ return function(ctx)
 			end
 			local buf = vim.api.nvim_create_buf(false, true)
 			local ns = vim.api.nvim_create_namespace("lazyvcs_glyph_regression")
-			local ok, err = pcall(function()
-				for _, value in ipairs({ "", " ", "+", "++", "界", "é" }) do
-					config.setup({ signs = { text = { change = value } } })
-					vim.api.nvim_buf_set_extmark(buf, ns, 0, 0, { sign_text = value })
-				end
+			h.defer(function()
+				vim.api.nvim_buf_delete(buf, { force = true })
 			end)
-			vim.api.nvim_buf_delete(buf, { force = true })
-			assert(ok, err)
+			for _, value in ipairs({ "", " ", "+", "++", "界", "é" }) do
+				config.setup({ signs = { text = { change = value } } })
+				vim.api.nvim_buf_set_extmark(buf, ns, 0, 0, { sign_text = value })
+			end
 		end),
 		h.case("test_core_directory_completion_preserves_fargs_characters", function()
 			h.setup({ source_control = { remote_refresh = "manual" } })
 			local native = require("lazyvcs.source_control.native")
-			local ok, err = pcall(function()
-				for _, name in ipairs({
-					"space repo",
-					"C#App",
-					"100%repo",
-					"cash$repo",
-					"[repo]",
-					"quote'repo",
-					"bang!repo",
-				}) do
-					local root, f = h.tempdir(), h.make_git_fixture()
-					local target = vim.fs.normalize(root .. "/" .. name)
-					assert(vim.uv.fs_rename(f.root, target))
-					local prefix = root .. "/" .. name:sub(1, 2)
-					local candidates = require("lazyvcs.commands")._complete(prefix, "LazyVCS sidebar open " .. prefix)
-					assert(#candidates == 1, "missing directory candidate: " .. name)
-					for _, argument in ipairs({ prefix .. "<Tab>", candidates[1] }) do
-						vim.api.nvim_feedkeys(
-							vim.api.nvim_replace_termcodes(
-								":LazyVCS sidebar open " .. argument .. "<CR>",
-								true,
-								false,
-								true
-							),
-							"xt",
-							false
-						)
-						local state = assert(native._state(), "completed command did not open sidebar")
-						assert(
-							vim.fs.normalize(state.path) == target,
-							"completion changed directory: " .. name .. " -> " .. state.path
-						)
-						ctx.wait_for(function()
-							return not state.lazyvcs_discovering and state.lazyvcs_repo_specs ~= nil
-						end, "completed repository discovery", 15000)
-						assert(
-							state.lazyvcs_repo_specs[1] and vim.fs.normalize(state.lazyvcs_repo_specs[1].root) == target,
-							"completion did not discover selected repository"
-						)
-						native.close()
-					end
-				end
+			h.defer(function()
+				pcall(native.close)
 			end)
-			pcall(native.close)
-			assert(ok, err)
+			for _, name in ipairs({
+				"space repo",
+				"C#App",
+				"100%repo",
+				"cash$repo",
+				"[repo]",
+				"quote'repo",
+				"bang!repo",
+			}) do
+				local root, f = h.tempdir(), h.make_git_fixture()
+				local target = vim.fs.normalize(root .. "/" .. name)
+				assert(vim.uv.fs_rename(f.root, target))
+				local prefix = root .. "/" .. name:sub(1, 2)
+				local candidates = require("lazyvcs.commands")._complete(prefix, "LazyVCS sidebar open " .. prefix)
+				assert(#candidates == 1, "missing directory candidate: " .. name)
+				for _, argument in ipairs({ prefix .. "<Tab>", candidates[1] }) do
+					vim.api.nvim_feedkeys(
+						vim.api.nvim_replace_termcodes(
+							":LazyVCS sidebar open " .. argument .. "<CR>",
+							true,
+							false,
+							true
+						),
+						"xt",
+						false
+					)
+					local state = assert(native._state(), "completed command did not open sidebar")
+					assert(
+						vim.fs.normalize(state.path) == target,
+						"completion changed directory: " .. name .. " -> " .. state.path
+					)
+					ctx.wait_for(function()
+						return not state.lazyvcs_discovering and state.lazyvcs_repo_specs ~= nil
+					end, "completed repository discovery", 15000)
+					assert(
+						state.lazyvcs_repo_specs[1] and vim.fs.normalize(state.lazyvcs_repo_specs[1].root) == target,
+						"completion did not discover selected repository"
+					)
+					native.close()
+				end
+			end
 		end),
 		h.case("test_core_display_truncation_bounds_combining_prefix_work", function()
 			local util = require("lazyvcs.util")

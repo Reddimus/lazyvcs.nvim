@@ -106,14 +106,13 @@ return function(ctx)
 				end
 				return run(task, repo, args, done, opts)
 			end
-			local ok, err = pcall(function()
-				public_paths(f, true)
-				local paths = public_paths(f, false)
-				assert(not paths["ext/sample.txt"], "link obstruction was traversed: " .. vim.inspect(paths))
-				assert(queries == 0, "obstruction loaded another working copy's ignore policy")
+			h.defer(function()
+				common.command = run
 			end)
-			common.command = run
-			assert(ok, err)
+			public_paths(f, true)
+			local paths = public_paths(f, false)
+			assert(not paths["ext/sample.txt"], "link obstruction was traversed: " .. vim.inspect(paths))
+			assert(queries == 0, "obstruction loaded another working copy's ignore policy")
 		end),
 		h.case("test_svn_external_classification_errors_remain_errors", function()
 			local f = fixture()
@@ -198,21 +197,20 @@ return function(ctx)
 				return run(task, repo, args, done, opts)
 			end
 			local task = common.task()
-			local ok, err = pcall(function()
-				require("lazyvcs.backends.svn_untracked").expand(task, { root = f.root }, entries, function()
-					finished = true
-				end)
-				ctx.wait_for(function()
-					return held ~= nil
-				end, "external classification did not start")
+			h.defer(function()
+				vim.uv.fs_lstat, common.command = stat, run
 				task:kill()
-				assert(held)(nil, { type = "directory" })
-				vim.wait(30)
-				assert(not finished and root_queries == 0, "cancelled classification continued")
 			end)
-			vim.uv.fs_lstat, common.command = stat, run
+			require("lazyvcs.backends.svn_untracked").expand(task, { root = f.root }, entries, function()
+				finished = true
+			end)
+			ctx.wait_for(function()
+				return held ~= nil
+			end, "external classification did not start")
 			task:kill()
-			assert(ok, err)
+			assert(held)(nil, { type = "directory" })
+			vim.wait(30)
+			assert(not finished and root_queries == 0, "cancelled classification continued")
 		end),
 	}
 end
