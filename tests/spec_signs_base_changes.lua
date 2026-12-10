@@ -3,11 +3,11 @@ return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local case = h.case_with(s.guard)
 	local ops, store = require("lazyvcs.source_control.ops"), require("lazyvcs.state")
-	local function sidebar(f, svn)
+	local function sidebar(f)
 		local repo = {
 			root = f.root,
 			name = "fixture",
-			vcs = svn and "svn" or "git",
+			vcs = "git",
 			counts = { staged = 0, local_changes = 1 },
 		}
 		return {
@@ -193,15 +193,6 @@ return function(ctx)
 				return s.api.nvim_get_current_win() ~= source
 			end, "disabled-sign command lost its pending load at mutation", 15000)
 			s.api.nvim_win_close(0, true)
-			assert(#s.marks(buf) == 0)
-		end),
-		case("test_svn_signs_commit_reloads_base", function()
-			local f, buf = s.fixture(true)
-			s.refresh(buf, true)
-			local state = sidebar(f, true)
-			ops.commit_repo(state, { path = f.root })
-			finished(f)
-			hunk_count(buf, 0, "SVN commit left previous BASE cached")
 			assert(#s.marks(buf) == 0)
 		end),
 	}

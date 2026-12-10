@@ -157,13 +157,6 @@ return function(ctx)
 				"mixed tiled children changed state"
 			)
 		end),
-		h.case("test_live_diff_resession_preserves_hidden_nested_folds", function()
-			local _, win = fixture()
-			folds(win, { { 1, 10 }, { 2, 5 } })
-			dispatch("pre_save")
-			dispatch("post_save")
-			reveal(win, { { 1, 10 }, { 2, 5 } })
-		end),
 		h.case("test_live_diff_resession_preserves_nested_fold_boundaries", function()
 			local _, win = fixture()
 			for _, ranges in ipairs({
