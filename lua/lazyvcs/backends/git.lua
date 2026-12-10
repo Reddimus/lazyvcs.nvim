@@ -1,3 +1,6 @@
+-- Git backend: work-tree discovery, index bases for the live diff, status,
+-- whole-file discard and revision logs. Diff targets and blame live in
+-- git_diff.lua and git_blame.lua and are re-exported here.
 local util = require("lazyvcs.util")
 local process = require("lazyvcs.backends.process")
 local entry = require("lazyvcs.backends.entry")

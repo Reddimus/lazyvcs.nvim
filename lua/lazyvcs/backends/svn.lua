@@ -1,3 +1,6 @@
+-- SVN backend: working-copy discovery, BASE reads for the live diff, status,
+-- whole-file revert and revision logs. Diff targets and blame live in
+-- svn_diff.lua and svn_blame.lua and are re-exported here.
 local util = require("lazyvcs.util")
 local process = require("lazyvcs.backends.process")
 local entry = require("lazyvcs.backends.entry")
