@@ -4,17 +4,18 @@
 CONTENTS                                                   *lazyvcs-contents*
 
 1. Introduction ................................................ |lazyvcs-intro|
-2. Requirements .......................................... |lazyvcs-requirements|
-3. Commands .................................................. |lazyvcs-commands|
-4. Total comparison ...................................... |lazyvcs-comparison|
-5. Mappings ................................................ |lazyvcs-mappings|
-6. Inline signs ........................................ |lazyvcs-inline-signs|
-7. Source control ................................... |lazyvcs-source-control|
-8. Selected-line blame .............................. |lazyvcs-blame-selection|
-9. Patch ................................................... |lazyvcs-patch|
-10. Configuration .................................... |lazyvcs-configuration|
-11. Testing ................................................. |lazyvcs-testing|
-12. Notes ..................................................... |lazyvcs-notes|
+2. Quickstart ............................................ |lazyvcs-quickstart|
+3. Requirements .......................................... |lazyvcs-requirements|
+4. Commands .................................................. |lazyvcs-commands|
+5. Total comparison ...................................... |lazyvcs-comparison|
+6. Mappings ................................................ |lazyvcs-mappings|
+7. Inline signs ........................................ |lazyvcs-inline-signs|
+8. Source control ................................... |lazyvcs-source-control|
+9. Selected-line blame .............................. |lazyvcs-blame-selection|
+10. Patch .................................................. |lazyvcs-patch|
+11. Configuration .................................... |lazyvcs-configuration|
+12. Testing ................................................. |lazyvcs-testing|
+13. Notes ..................................................... |lazyvcs-notes|
 
 ==============================================================================
 INTRODUCTION                                                   *lazyvcs-intro*
@@ -56,6 +57,31 @@ uses cached resolution. Git wins equal-root ties. Git and SVN detection have
 separate worker pools so a slow SVN probe does not block Git.
 
 The source-control sidebar is native Neovim UI. Neo-tree is not required.
+
+==============================================================================
+QUICKSTART                                               *lazyvcs-quickstart*
+
+Start Neovim in a Git repository or SVN working copy, open a file, and try:
+
+    :LazyVCS                Open the source-control sidebar. Press ? there
+                            for its keys. |lazyvcs-source-control|
+    :LazyVCS diff open      Edit the file beside the Git index or SVN BASE.
+                            ]v and [v move between hunks. |lazyvcs-mappings|
+    :LazyVCS preview        Show the file's changes in a float.
+                            |lazyvcs-inline-signs|
+    :LazyVCS compare        Review every change against a branch, commit, or
+                            SVN URL@revision. |lazyvcs-comparison|
+    :LazyVCS blame toggle   Show who last changed the cursor line.
+    :LazyVCS blame split    Show blame for the whole file.
+                            |lazyvcs-inline-signs|
+    :'<,'>LazyVCS blame     Report blame for the selected lines.
+                            |lazyvcs-blame-selection|
+    :LazyVCS patch          Read, copy, or save the working-tree patch.
+                            |lazyvcs-patch|
+    :checkhealth lazyvcs    Check Neovim, git, svn, and integrations.
+
+Press <Tab> after `:LazyVCS ` to complete subcommands. Options are described
+in |lazyvcs-configuration|, and every default is listed in |lazyvcs-defaults|.
 
 ==============================================================================
 REQUIREMENTS                                           *lazyvcs-requirements*

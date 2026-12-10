@@ -67,7 +67,9 @@ Subversion installed so missing SVN tools fail loudly instead of skipping.
   `util.safe_callback` or `pcall`; surface failures via single-line
   `util.notify`.
 - **Backend facade:** Always go through `lazyvcs.backends` rather than importing
-  `backends.git` or `backends.svn` directly.
+  `backends.git` or `backends.svn` directly. A new backend operation goes in the
+  `lazyvcs.Backend` contract (`backends/types.lua`), which
+  `tests/spec_backend_contract.lua` checks against both backends.
 - **Highlighting & window options:** Link highlights with `default = true` and
   refresh on `ColorScheme` (never hardcode colors). Use local-scope helpers in
   `lazyvcs.util` when saving/restoring window options, and call
@@ -81,6 +83,8 @@ Subversion installed so missing SVN tools fail loudly instead of skipping.
   `GIT_DIR`/`GIT_WORK_TREE` only inside validated work trees.
 - **One top-level command:** Add user actions under `:LazyVCS` in
   `lua/lazyvcs/commands.lua`, and sync help docs + `:helptags doc`.
+- **File size:** Keep each runtime file under 1,000 lines; split a module before
+  it grows past that. `tests/spec_repository_audit.lua` checks this.
 - **Tests:** Keep new regression specs in focused sibling `tests/spec_*.lua`
   modules (`tests/spec.lua` is near LuaJIT's local-variable cap), use
   condition-polled waits (`wait_for`), and run disposable fixtures via
@@ -100,7 +104,8 @@ Subversion installed so missing SVN tools fail loudly instead of skipping.
 
 ```mermaid
 flowchart TD
-  Cmd[":LazyVCS Commands"] --> UI["UI & Sessions"]
+  Boot["bootstrap.lua Startup"] --> Cmd[":LazyVCS Commands"]
+  Cmd --> UI["UI & Sessions"]
   UI --> SC["source_control/* Sidebar & Ops"]
   UI --> Live["actions.lua / layout.lua Live Diff"]
   UI --> Cmp["compare*.lua Total Review"]
@@ -111,7 +116,7 @@ flowchart TD
   Cmp --> Backends
   Pat --> Backends
   BS --> Backends
-  Backends --> Proc["process_runtime.lua / util.lua / file_io.lua"]
+  Backends --> Proc["process_*.lua / util.lua / file_io.lua"]
   UI --> Opt["integrations/* Optional Plugins"]
 ```
 
@@ -126,16 +131,19 @@ stateDiagram-v2
   Active --> [*]: Close / Cleanup deadlines
 ```
 
-| Area                                                         | Responsibility                                                                         |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `commands.lua`, `config.lua`, `health.lua`                   | `:LazyVCS` entrypoints, defaults validation, health checks                             |
-| `source_control/*`                                           | Native sidebar tree, jobs queue, mutations, branch switch, AI commit messages          |
-| `compare*.lua`, `absent_rail.lua`                            | Multi-file Compare review tabs, editable worktrees, collapsed rails, navigation        |
-| `actions.lua`, `layout.lua`, `state.lua`, `highlighting.lua` | Per-file editable live diff, scroll/wrap alignment, highlight pools                    |
-| `blame*.lua`, `signs.lua`, `diff_work.lua`                   | Inline/split blame, visual selection blame, native/gitsigns gutter & hunk revert       |
-| `patch.lua`, `backends/patch*.lua`                           | Full working-tree patch generation, hunk navigation, bounded file I/O                  |
-| `backends/*`                                                 | Unified Git and SVN process runners, XML/status parsers, URL/path guards               |
-| `integrations/*`, `resession`                                | Optional integration adapters (`gitsigns`, `snacks`, `fzf-lua`, `aerial`, `resession`) |
+| Area                                                    | Responsibility                                                                         |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `bootstrap.lua`                                         | Startup hooks; each loads its feature on first use                                     |
+| `commands.lua`, `config.lua`, `health.lua`              | `:LazyVCS` entrypoints, defaults validation, health checks                             |
+| `source_control/*`                                      | Native sidebar tree, jobs queue, mutations, branch switch, AI commit messages          |
+| `compare*.lua`, `absent_rail.lua`                       | Multi-file Compare review tabs, editable worktrees, collapsed rails, navigation        |
+| `actions.lua`, `live_*.lua`, `layout*.lua`, `state.lua` | Per-file editable live diff, scroll/wrap alignment                                     |
+| `highlighting*.lua`                                     | Highlight groups and pools                                                             |
+| `blame*.lua`, `signs*.lua`, `diff_work.lua`             | Inline/split blame, visual selection blame, native/gitsigns gutter & hunk revert       |
+| `patch*.lua`, `backends/patch*.lua`                     | Full working-tree patch generation, hunk navigation, bounded file I/O                  |
+| `backends/*`                                            | Git and SVN backends behind one contract (`backends/types.lua`), XML/status parsers    |
+| `process_*.lua`, `windows_process*.lua`                 | Child process options, spawning, cancellation, Windows job control                     |
+| `integrations/*`                                        | Optional integration adapters (`gitsigns`, `snacks`, `fzf-lua`, `aerial`, `resession`) |
 
 ## Releasing
 

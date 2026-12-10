@@ -1,4 +1,5 @@
--- Register one command without loading feature modules until their handlers run.
+-- `:LazyVCS` subcommands and completion. lazyvcs.bootstrap registers the command
+-- and loads this module on first use; handlers load feature modules as they run.
 local M = {}
 
 local function actions()
@@ -500,17 +501,11 @@ local function complete(arg_lead, cmd_line, cursor_pos)
 end
 
 function M.setup()
-	vim.keymap.set("x", "<Plug>(LazyVCSBlameSelection)", function()
-		require("lazyvcs.blame_selection").open()
-	end, { desc = "Blame selected lines" })
-	pcall(vim.api.nvim_del_user_command, "LazyVCS")
-	vim.api.nvim_create_user_command("LazyVCS", dispatch, {
-		desc = "lazyvcs: Git/SVN source control, diff, hunks, blame",
-		nargs = "*",
-		range = true,
-		complete = complete,
-	})
+	require("lazyvcs.bootstrap").commands()
 end
+
+M.dispatch = dispatch
+M.complete = complete
 
 -- Exposed for tests.
 M._spec = spec

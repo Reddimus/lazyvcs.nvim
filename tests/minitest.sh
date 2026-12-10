@@ -13,7 +13,8 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 MINI_TEST_COMMIT="${MINI_TEST_COMMIT:-2df201d9b217bc0ad54e5d077fc4c228e6e4ef96}"
 MINI_TEST_PATH="${MINI_TEST_PATH:-${REPO_ROOT}/deps/mini.nvim-v0.18.0}"
 
-if [ ! -d "${MINI_TEST_PATH}/.git" ]; then
+# A linked worktree or submodule has a .git file instead of a directory.
+if [ ! -e "${MINI_TEST_PATH}/.git" ]; then
 	mkdir -p "${MINI_TEST_PATH}"
 	git -C "${MINI_TEST_PATH}" init
 	git -C "${MINI_TEST_PATH}" remote add origin https://github.com/nvim-mini/mini.nvim

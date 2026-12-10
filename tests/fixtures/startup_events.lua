@@ -1,0 +1,55 @@
+-- Start lazyvcs, run one first-use scenario, and report what happened.
+local root, file, scenario = arg[1], arg[2], arg[3]
+vim.opt.runtimepath:prepend(root)
+local ns = vim.api.nvim_create_namespace("lazyvcs_signs")
+local report = {}
+
+local function signs(bufnr)
+	return vim.wait(10000, function()
+		return #vim.api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, {}) > 0
+	end, 10)
+end
+
+-- Load `file` without events, then send `event` to it while the startup
+-- buffer stays current, as an integration calling nvim_exec_autocmds() does.
+local function send(event)
+	local bufnr = vim.fn.bufadd(file)
+	vim.cmd("noautocmd call bufload(" .. bufnr .. ")")
+	vim.api.nvim_exec_autocmds(event, { buffer = bufnr, modeline = false })
+	return bufnr
+end
+
+if scenario == "earlier_callback" then
+	-- Another plugin's BufReadPost handler, registered first, loads signs.
+	vim.api.nvim_create_autocmd("BufReadPost", {
+		callback = function()
+			require("lazyvcs.signs")
+		end,
+	})
+end
+vim.cmd.runtime("plugin/lazyvcs.lua")
+require("lazyvcs").setup({})
+
+if scenario == "earlier_callback" then
+	report.ok = signs(send("BufReadPost"))
+elseif scenario == "buf_enter" then
+	report.ok = signs(send("BufEnter"))
+elseif scenario == "noautocmd_edit" then
+	vim.cmd("noautocmd edit " .. vim.fn.fnameescape(file))
+	vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0, modeline = false })
+	report.ok = package.loaded["lazyvcs.blame"] ~= nil and signs(0)
+elseif scenario == "snapshot_order" then
+	local function ids()
+		return vim.tbl_map(function(autocmd)
+			return autocmd.id
+		end, vim.api.nvim_get_autocmds({ group = "lazyvcs_compare_snapshots" }))
+	end
+	local before = ids()
+	require("lazyvcs.compare_buffers").setup()
+	report.ok = #before == 1 and vim.deep_equal(before, ids())
+elseif scenario == "lazy_load" then
+	vim.api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "other.nvim" })
+	report.ok = package.loaded["lazyvcs.util"] == nil
+end
+io.stdout:write(vim.json.encode(report))
+vim.cmd("qa!")

@@ -1,0 +1,38 @@
+-- Report which lazyvcs modules load at startup and on each first use.
+local root, file, without_svn = arg[1], arg[2], arg[3] == "without-svn"
+vim.opt.runtimepath:prepend(root)
+if without_svn then
+	local executable = vim.fn.executable
+	vim.fn.executable = function(name)
+		return name == "svn" and 0 or executable(name)
+	end
+end
+
+local function loaded()
+	local names = {}
+	for name in pairs(package.loaded) do
+		if name == "lazyvcs" or vim.startswith(name, "lazyvcs.") then
+			names[#names + 1] = name
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+local report = {}
+vim.cmd.runtime("plugin/lazyvcs.lua")
+report.plugin = loaded()
+require("lazyvcs").setup({})
+report.setup = loaded()
+report.completion = vim.fn.getcompletion("LazyVCS ", "cmdline")
+vim.cmd.edit("lazyvcs://compare/closed/base/file.txt")
+report.snapshot = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+report.before_file = loaded()
+vim.cmd.edit(vim.fn.fnameescape(file))
+local ns = vim.api.nvim_create_namespace("lazyvcs_signs")
+report.signs = vim.wait(10000, function()
+	return #vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) > 0
+end, 10)
+report.file = loaded()
+io.stdout:write(vim.json.encode(report))
+vim.cmd("qa!")
