@@ -86,7 +86,7 @@ return function(ctx)
 				end
 				vim.cmd("leftabove vnew")
 				local other = api.nvim_get_current_win()
-				api.nvim_win_set_width(other, 20)
+				require("lazyvcs.compat").win_set_width(other, 20)
 				api.nvim_buf_set_lines(0, 0, -1, false, { "one", "inserted", "changed", "three" })
 				vim.cmd("diffthis")
 				api.nvim_set_current_win(win)

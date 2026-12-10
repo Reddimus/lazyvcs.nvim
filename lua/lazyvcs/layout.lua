@@ -1,4 +1,5 @@
 local util = require("lazyvcs.util")
+local compat = require("lazyvcs.compat")
 local aerial = require("lazyvcs.integrations.aerial")
 local editor = require("lazyvcs.integrations.editor")
 local highlighting = require("lazyvcs.highlighting")
@@ -621,7 +622,7 @@ function M.clear_rail(session)
 		and vim.api.nvim_win_get_position(session.editable_win)[1] == vim.api.nvim_win_get_position(session.base_win)[1]
 		and vim.api.nvim_win_get_height(session.editable_win) == vim.api.nvim_win_get_height(session.base_win)
 	then
-		pcall(vim.api.nvim_win_set_width, session.base_win, M.resolve_base_width(session))
+		pcall(compat.win_set_width, session.base_win, M.resolve_base_width(session))
 	end
 end
 
@@ -754,7 +755,7 @@ function M.open(session)
 
 	session.tabpage = vim.api.nvim_win_get_tabpage(editable_win)
 	session.phase = "active"
-	pcall(vim.api.nvim_win_set_width, session.base_win, M.resolve_base_width(session))
+	pcall(compat.win_set_width, session.base_win, M.resolve_base_width(session))
 	M.bind_pair(session, editable_win)
 	set_window_labels(session)
 	-- A read-only deletion opens an empty right snapshot. Place focus on its
@@ -846,7 +847,7 @@ function M.rebalance(session)
 	local base_fix = vim.wo[session.base_win].winfixwidth
 	util.set_win_option_noautocmd(session.base_win, "winfixwidth", false)
 
-	local ok = pcall(vim.api.nvim_win_set_width, session.base_win, target_base)
+	local ok = pcall(compat.win_set_width, session.base_win, target_base)
 
 	util.set_win_option_noautocmd(session.base_win, "winfixwidth", base_fix)
 	session.tabpage = vim.api.nvim_win_get_tabpage(session.editable_win)

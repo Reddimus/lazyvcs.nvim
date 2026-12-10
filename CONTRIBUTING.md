@@ -2,8 +2,8 @@
 
 ## Requirements
 
-- Neovim 0.11+ (CI tests 0.11.0, 0.11.7, and 0.12.6 on Linux; 0.11.7 and 0.12.6
-  on Windows; 0.12.6 on macOS)
+- Neovim 0.11+ (CI tests 0.11.0, 0.12.7, and 0.13.0 on Linux; 0.11.7 and 0.13.0
+  on Windows; 0.13.0 on macOS)
 - `git`, and `svn` (`svn` + `svnadmin`) so Subversion tests run instead of
   skipping
 - [StyLua](https://github.com/JohnnyMorganz/StyLua) 2.5.2 and

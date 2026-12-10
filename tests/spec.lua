@@ -2855,7 +2855,7 @@ local function test_source_control_native_smart_e_toggles_auto_width_and_restore
 	local native = require("lazyvcs.source_control.native")
 	require("lazyvcs").source_control_open({ path = fixture.root })
 	local state = assert(native._state(), "missing native state")
-	vim.api.nvim_win_set_width(state.winid, 24)
+	require("lazyvcs.compat").win_set_width(state.winid, 24)
 	native.render(state)
 	vim.api.nvim_set_current_win(state.winid)
 	vim.api.nvim_win_set_cursor(state.winid, { 1, 3 })
@@ -2913,7 +2913,7 @@ local function test_source_control_native_render_preserves_active_window_and_rep
 		loading_details = false,
 		loading_summary = false,
 	}
-	vim.api.nvim_win_set_width(state.winid, 80)
+	require("lazyvcs.compat").win_set_width(state.winid, 80)
 	native.render(state)
 
 	eq(vim.api.nvim_get_current_win(), editor_win, "render should not steal focus from the editor")
@@ -5204,7 +5204,7 @@ local function test_git_rebalance_restores_configured_width()
 	local state = require("lazyvcs.state")
 	local session = open_diff()
 
-	pcall(vim.api.nvim_win_set_width, session.base_win, 20)
+	pcall(require("lazyvcs.compat").win_set_width, session.base_win, 20)
 	actions.rebalance(session.base_bufnr)
 
 	local live = assert(state.current())
@@ -5225,7 +5225,7 @@ local function test_git_win_resized_rebalances_active_diff_pair()
 	local state = require("lazyvcs.state")
 	local session = open_diff()
 
-	pcall(vim.api.nvim_win_set_width, session.base_win, 20)
+	pcall(require("lazyvcs.compat").win_set_width, session.base_win, 20)
 	vim.api.nvim_exec_autocmds("WinResized", {})
 	vim.wait(ASYNC_TIMEOUT_MS, function()
 		local live = state.current()

@@ -563,7 +563,7 @@ local function maybe_apply_auto_width(state)
 	if target == vim.api.nvim_win_get_width(state.winid) then
 		return false
 	end
-	vim.api.nvim_win_set_width(state.winid, target)
+	compat.win_set_width(state.winid, target)
 	return true
 end
 
@@ -908,7 +908,7 @@ local function toggle_auto_expand_width(state)
 	if state.lazyvcs_auto_expand_width then
 		state.lazyvcs_auto_expand_width = false
 		local width = state.lazyvcs_last_user_width or config.get().source_control.width
-		vim.api.nvim_win_set_width(state.winid, width)
+		compat.win_set_width(state.winid, width)
 		M.render(state)
 		rebalance_tab_later(state)
 		return
@@ -1088,7 +1088,7 @@ local function ensure_window(state, opts)
 	util.set_win_option(state.winid, "cursorline", true)
 	util.set_win_option(state.winid, "winfixwidth", true)
 	state.lazyvcs_applied_options = util.capture_win_options(state.winid, names)
-	vim.api.nvim_win_set_width(state.winid, source_opts.width)
+	compat.win_set_width(state.winid, source_opts.width)
 	if opts.focus == false and valid_win(current) then
 		vim.api.nvim_set_current_win(current)
 	end

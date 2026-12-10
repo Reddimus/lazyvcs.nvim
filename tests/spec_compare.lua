@@ -409,7 +409,7 @@ return function(ctx)
 				local s = assert(compare.open({ editable = false, path = fixture.root, base = "HEAD" }))
 				ready(s)
 				local result = s.preview_result
-				vim.api.nvim_win_set_width(s.sidewin, 45)
+				require("lazyvcs.compat").win_set_width(s.sidewin, 45)
 				vim.api.nvim_feedkeys("e", "x", false)
 				local width = vim.api.nvim_win_get_width(s.sidewin)
 				assert(width > 45 and width <= 90)

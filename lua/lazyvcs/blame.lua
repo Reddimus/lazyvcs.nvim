@@ -929,7 +929,7 @@ function M.blame_split()
 			"winhighlight",
 			"Normal:LazyVcsBlame,NormalNC:LazyVcsBlame,EndOfBuffer:LazyVcsBlame"
 		)
-		pcall(vim.api.nvim_win_set_width, view.winid, width)
+		pcall(compat.win_set_width, view.winid, width)
 		view.source_lease = source_options.acquire(source_bufnr, source_win)
 		source_options.apply(view.source_lease, {
 			scrollbind = false,

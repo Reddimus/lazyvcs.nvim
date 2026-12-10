@@ -30,7 +30,9 @@ function M.complete(lead)
 		parent, prefix = path:sub(1, 2), path:sub(3)
 	end
 	local ignored = {}
-	for _, pattern in ipairs(vim.opt.wildignore:get()) do
+	for _, pattern in
+		ipairs(vim.opt.wildignore:get() --[[@as string[] ]])
+	do
 		ignored[#ignored + 1] = {
 			regex = vim.fn.glob2regpat(pattern),
 			directories = pattern:find("/", 1, true) or (windows and pattern:find("\\", 1, true)),

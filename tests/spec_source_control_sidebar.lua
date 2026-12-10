@@ -194,7 +194,7 @@ return function(ctx)
 				local s = open(f.root)
 				s.lazyvcs_auto_expand_width = true
 				vim.cmd.edit(vim.fn.fnameescape(f.file))
-				api.nvim_win_set_width(s.winid, 25)
+				require("lazyvcs.compat").win_set_width(s.winid, 25)
 				local width = api.nvim_win_get_width(s.winid)
 				native.schedule_render(s)
 				ctx.wait_for(function()
@@ -212,10 +212,10 @@ return function(ctx)
 				-- Auto-fit would resize both renders alike and hide the bug.
 				s.lazyvcs_auto_expand_width = false
 				vim.cmd.edit(vim.fn.fnameescape(f.file))
-				api.nvim_win_set_width(s.winid, 25)
+				require("lazyvcs.compat").win_set_width(s.winid, 25)
 				assert(native.render(s))
 				local lines = api.nvim_buf_get_lines(s.bufnr, 0, -1, false)
-				api.nvim_win_set_width(s.winid, 55)
+				require("lazyvcs.compat").win_set_width(s.winid, 55)
 				assert(native.render(s))
 				assert(
 					vim.deep_equal(lines, api.nvim_buf_get_lines(s.bufnr, 0, -1, false)),
@@ -601,7 +601,7 @@ return function(ctx)
 					end
 				end
 				key(s, "v")
-				api.nvim_win_set_width(s.winid, 38)
+				require("lazyvcs.compat").win_set_width(s.winid, 38)
 				for _, compact in ipairs({ true, false }) do
 					require("lazyvcs.config").get().source_control.compact_folders = compact
 					for _ = 1, 3 do

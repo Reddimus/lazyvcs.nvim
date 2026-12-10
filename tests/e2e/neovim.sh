@@ -5,17 +5,17 @@ resolve_nvim_artifact() {
 	case "${machine}" in
 		x86_64 | amd64)
 			LAZYVCS_NVIM_ASSET=nvim-linux-x86_64.tar.gz
-			LAZYVCS_NVIM_CHECKSUM=474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
+			LAZYVCS_NVIM_CHECKSUM=c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
 			;;
 		aarch64 | arm64)
 			LAZYVCS_NVIM_ASSET=nvim-linux-arm64.tar.gz
-			LAZYVCS_NVIM_CHECKSUM=8f1f64a0bdb97247034038c3823c6cbad5bdf9ecd5751b85494b71c3ee04c815
+			LAZYVCS_NVIM_CHECKSUM=2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8
 			;;
 		*) printf 'Unsupported Neovim architecture: %s\n' "${machine}" >&2; return 1 ;;
 	esac
 	if [ "${NVIM_SHA256-auto}" != auto ]; then
 		LAZYVCS_NVIM_CHECKSUM="${NVIM_SHA256}"
-	elif [ "${NVIM_VERSION}" != v0.12.6 ]; then
+	elif [ "${NVIM_VERSION}" != v0.13.0 ]; then
 		printf 'Set NVIM_SHA256 for %s (empty only for an unpinned canary)\n' "${NVIM_VERSION}" >&2
 		return 1
 	fi

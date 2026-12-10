@@ -512,6 +512,8 @@ return function(ctx)
 			edited(s, "b.txt", 30, 3)
 			vim.api.nvim_set_current_win(s.sidewin)
 			assert(vim.lsp.util.show_document({
+				-- vim.uri.from_fname needs Neovim 0.13.
+				---@diagnostic disable-next-line: deprecated
 				uri = vim.uri_from_fname(f.root .. "/c.txt"),
 				range = { start = { line = 0, character = 2 }, ["end"] = { line = 0, character = 4 } },
 			}, "utf-8", { focus = true }))
