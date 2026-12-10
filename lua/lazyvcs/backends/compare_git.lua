@@ -442,7 +442,10 @@ function M.preview(snapshot, item, callback, opts)
 				snapshot,
 				{ "show", "--no-ext-diff", snapshot.revision .. ":" .. (item.old_path or item.relpath) },
 				result,
-				result.left_kind == "symlink" and { fileencodings = vim.o.fileencodings } or left_options,
+				function()
+					-- A link target follows 'fileencodings' as it is when the target arrives.
+					return result.left_kind == "symlink" and { fileencodings = vim.o.fileencodings } or left_options
+				end,
 				right
 			)
 		end

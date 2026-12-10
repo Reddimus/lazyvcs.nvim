@@ -102,6 +102,41 @@ return function(ctx)
 		end, "repository dedup did not finish", 15000)
 		assert(s.editable == false, "omitted override reset editability")
 	end)
+	-- A file path reaches an open session only after the repository resolves.
+	-- An open that a tab handler makes during that handoff is the newer request.
+	for _, intervening in ipairs({ false, true }) do
+		local name = intervening and "yields_to_open_on_tab_enter" or "applies_new_base"
+		add("test_compare_repository_dedup_" .. name, function()
+			local f = fixture("git")
+			h.exec({ "git", "tag", "tab-enter" }, f.root)
+			vim.cmd.edit(vim.fn.fnameescape(f.file))
+			local s = open(f)
+			api.nvim_set_current_win(s.origin_win)
+			local group = api.nvim_create_augroup("lazyvcs_test_dedup_tab_enter", { clear = true })
+			h.defer(function()
+				pcall(api.nvim_del_augroup_by_id, group)
+			end)
+			if intervening then
+				api.nvim_create_autocmd("TabEnter", {
+					group = group,
+					callback = function()
+						if api.nvim_get_current_tabpage() == s.tab then
+							api.nvim_clear_autocmds({ group = group })
+							compare.open({ base = "tab-enter" })
+						end
+					end,
+				})
+			end
+			local pending = assert(compare.open({ path = f.file, base = "HEAD~1" }))
+			sessions[#sessions + 1] = pending
+			ctx.wait_for(function()
+				return pending.closed and s.preview_result and not s.job
+			end, "repository dedup did not finish", 15000)
+			api.nvim_del_augroup_by_id(group)
+			local expected = intervening and "tab-enter" or "HEAD~1"
+			assert(s.base == expected and s.snapshot.base == expected, "dedup kept base " .. tostring(s.base))
+		end)
+	end
 	add("test_compare_editable_file_cycle_native_jumplist", function()
 		local f = h.make_git_transfer_fixture()
 		local s = open(f)

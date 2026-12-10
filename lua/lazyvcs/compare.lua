@@ -62,8 +62,8 @@ local function choose_base(s)
 		error(err, 0)
 	end
 end
--- A repeated open refreshes the session it reaches with the new options.
-local function reuse_session(existing, opts)
+-- A repeated open gives the session it reaches its explicit options.
+local function take_options(existing, opts)
 	if opts.base then
 		existing.base, existing.explicit_base = opts.base, true
 	end
@@ -74,6 +74,9 @@ local function reuse_session(existing, opts)
 		existing.editable = opts.editable
 	end
 	existing.choose_base_requested = opts.choose_base or nil
+end
+local function reuse_session(existing, opts)
+	take_options(existing, opts)
 	M.refresh(existing)
 	return existing
 end
@@ -129,18 +132,20 @@ refresh = function(s, context_checked)
 			s.resolution_failed = nil
 			s.root, s.vcs, s.provider = root, backend.name, common.provider(backend.name)
 			-- Another open session already compares this repository: hand it this
-			-- open's explicit options instead.
+			-- open's explicit options instead. They go first, so an open made while
+			-- this tab closes or the focus moves is the newer request and wins.
 			local other = matching(s)
 			if other then
-				panes.close(s, false)
-				vim.api.nvim_set_current_tabpage(other.tab)
-				vim.api.nvim_set_current_win(other.sidewin)
-				reuse_session(other, {
+				take_options(other, {
 					base = s.explicit_base and s.base or nil,
 					include_untracked = s.explicit_untracked,
 					editable = s.explicit_editable,
 					choose_base = s.choose_base_requested,
 				})
+				panes.close(s, false)
+				vim.api.nvim_set_current_tabpage(other.tab)
+				vim.api.nvim_set_current_win(other.sidewin)
+				refresh(other)
 				return
 			end
 			refresh(s)
