@@ -331,6 +331,22 @@ return function(ctx)
 			assert(h.exec({ "git", "show", ":new.txt" }, f.root) == "other\n", "git add replaced staged content")
 		end),
 
+		case("test_signs_unstage_hunk_maps_rows_without_diffopt_filters", function()
+			local f, buf = s.fixture(false)
+			h.write_file(f.file, original)
+			h.exec({ "git", "commit", "-qam", "ten lines" }, f.root)
+			h.write_file(f.file, "1\ntwo\n3\n4\nfive\n6\n7\n8\n9\n10\n")
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			vim.cmd("edit!")
+			-- iblank hides the three added blank lines from the signs' hunks.
+			h.stub(vim.o, "diffopt", vim.o.diffopt .. ",iblank")
+			s.edit(buf, { "", "", "", "1", "two", "3", "4", "five", "6", "7", "8", "9", "10" })
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 5, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			wait_staged(f.root, { "-5", "+five" }, "unstage picked a hunk other than the one at the cursor")
+		end),
+
 		case("test_signs_stage_hunk_gitsigns_confirms_from_the_popup", function()
 			local _, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
 			local calls = 0

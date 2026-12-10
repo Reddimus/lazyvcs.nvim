@@ -427,8 +427,11 @@ local function unstage(job, state, first, last)
 	if identity.untracked then
 		return job.finish("Git does not track this file, so nothing is staged")
 	end
-	local index_first = index_rows(state.hunks or {}, first)
-	local _, index_last = index_rows(state.hunks or {}, last)
+	-- Map rows with the staged-hunk diff's line model. The signs' hunks follow
+	-- 'diffopt', whose iblank and iwhite filters would shift the rows.
+	local rows = diff.compute_text_hunks(snapshot.base_text, snapshot.current_text, { result_type = "indices" })
+	local index_first = index_rows(rows, first)
+	local _, index_last = index_rows(rows, last)
 	read_index(
 		state.path,
 		identity,
