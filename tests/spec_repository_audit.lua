@@ -26,6 +26,15 @@ return function()
 			init = index
 		end
 	end
+	-- List runtime Lua files as paths relative to the checkout.
+	local function runtime_files()
+		local out = {}
+		for _, path in ipairs(vim.fn.globpath(root .. "/lua", "**/*.lua", false, true)) do
+			out[#out + 1] = vim.fs.normalize(path):sub(#root + 2)
+		end
+		assert(#out > 20, "runtime Lua files not found under " .. root)
+		return out
+	end
 	-- List the key paths where two option tables differ.
 	local function drift(a, b, prefix, out)
 		out = out or {}
@@ -153,11 +162,7 @@ return function()
 			"test_core_buffer_mappings_use_compat_helper",
 			function()
 				local offenders = {}
-				local files = vim.fn.globpath(root .. "/lua", "**/*.lua", false, true)
-				assert(#files > 20, "runtime Lua files not found under " .. root)
-				for _, path in ipairs(files) do
-					path = vim.fs.normalize(path)
-					local relpath = path:sub(#root + 2)
+				for _, relpath in ipairs(runtime_files()) do
 					if relpath ~= "lua/lazyvcs/compat.lua" then
 						local text = read(relpath)
 						for _, name in ipairs({ "vim.keymap.set", "vim.keymap.del" }) do
@@ -177,8 +182,7 @@ return function()
 			"test_core_window_resizes_use_compat_helper",
 			function()
 				local offenders = {}
-				for _, path in ipairs(vim.fn.globpath(root .. "/lua", "**/*.lua", false, true)) do
-					local relpath = vim.fs.normalize(path):sub(#root + 2)
+				for _, relpath in ipairs(runtime_files()) do
 					if relpath ~= "lua/lazyvcs/compat.lua" then
 						local text = read(relpath)
 						for _, name in ipairs({ "nvim_win_set_width", "nvim_win_set_height" }) do
@@ -189,6 +193,20 @@ return function()
 					end
 				end
 				assert(#offenders == 0, "use compat.win_set_width/win_set_height: " .. table.concat(offenders, ", "))
+			end,
+		},
+		{
+			-- Long files are hard to review; split one before it grows past this.
+			"test_core_runtime_files_stay_under_1000_lines",
+			function()
+				local long = {}
+				for _, relpath in ipairs(runtime_files()) do
+					local _, lines = read(relpath):gsub("\n", "")
+					if lines > 1000 then
+						long[#long + 1] = string.format("%s (%d)", relpath, lines)
+					end
+				end
+				assert(#long == 0, "split files over 1000 lines: " .. table.concat(long, ", "))
 			end,
 		},
 	}
