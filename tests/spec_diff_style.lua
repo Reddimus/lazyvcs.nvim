@@ -17,9 +17,15 @@ return function(ctx)
 	local function raw(win)
 		return api.nvim_get_option_value("fillchars", { win = win, scope = "local" })
 	end
+	-- A plain window in a new tab, closed when the case ends.
 	local function window()
 		vim.cmd.tabnew()
-		local win = api.nvim_get_current_win()
+		local tab, win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
+		h.defer(function()
+			if api.nvim_tabpage_is_valid(tab) then
+				vim.cmd.tabclose(api.nvim_tabpage_get_number(tab))
+			end
+		end)
 		api.nvim_win_set_hl_ns(win, -1)
 		vim.wo.winhighlight = ""
 		api.nvim_set_option_value("fillchars", "", { win = win, scope = "local" })
@@ -38,8 +44,7 @@ return function(ctx)
 		return value
 	end
 	local function empty_file(path)
-		local f = assert(io.open(path, "wb"))
-		f:close()
+		h.write_bytes(path, "")
 	end
 	local function open_live(file)
 		vim.cmd.edit(vim.fn.fnameescape(file))
@@ -74,7 +79,7 @@ return function(ctx)
 		if s.shown_item.relpath ~= path then
 			api.nvim_set_current_win(s.sidewin)
 			api.nvim_win_set_cursor(s.sidewin, { assert(s.row_by_path[path]), 0 })
-			vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
+			h.feed("<CR>")
 			ctx.wait_for(function()
 				return s.shown_item and s.shown_item.relpath == path and s.mode == "text"
 			end, "selected diff style path", 15000)
@@ -84,8 +89,7 @@ return function(ctx)
 	add("core_diff_style_fillchars_inheritance_and_user_edits", function()
 		setup()
 		local win = window()
-		local global = api.nvim_get_option_value("fillchars", { scope = "global" })
-		api.nvim_set_option_value("fillchars", "eob:~", { scope = "global" })
+		h.stub(vim.go, "fillchars", "eob:~")
 		guard.apply(win, "editor", "old")
 		assert(raw(win) == "eob:~,diff:╱", raw(win))
 		assert(api.nvim_get_option_value("fillchars", { scope = "global" }) == "eob:~")
@@ -107,24 +111,16 @@ return function(ctx)
 		guard.apply(win, "editor", "new")
 		assert(raw(win) == "eob:,,vert:|,diff:╱", raw(win))
 		guard.release(win)
-		api.nvim_set_option_value("fillchars", global, { scope = "global" })
-		vim.cmd.tabclose()
 	end)
 	add("core_diff_style_ambiwidth_fallback", function()
 		setup()
 		local win = window()
-		local global, width = vim.go.fillchars, vim.o.ambiwidth
-		local ok, err = xpcall(function()
-			vim.go.fillchars = "eob:~"
-			vim.o.ambiwidth = "double"
-			guard.apply(win, "editor", "new")
-			assert(raw(win) == "eob:~,diff:/", raw(win))
-			guard.release(win)
-			assert(raw(win) == "")
-		end, debug.traceback)
-		vim.o.ambiwidth, vim.go.fillchars = width, global
-		vim.cmd.tabclose()
-		assert(ok, err)
+		h.stub(vim.go, "fillchars", "eob:~")
+		h.stub(vim.o, "ambiwidth", "double")
+		guard.apply(win, "editor", "new")
+		assert(raw(win) == "eob:~,diff:/", raw(win))
+		guard.release(win)
+		assert(raw(win) == "")
 	end)
 	add("core_diff_style_config_and_directional_colors", function()
 		for _, filler in ipairs({ false, 12, "", "ab", "界", "\n" }) do
@@ -146,7 +142,6 @@ return function(ctx)
 		assert(raw(win) == "")
 		assert(not vim.wo[win].winhighlight:find("DiffDelete:", 1, true))
 		guard.release(win)
-		vim.cmd.tabclose()
 	end)
 	add("core_diff_style_overrides_and_colorscheme", function()
 		setup()
@@ -165,11 +160,9 @@ return function(ctx)
 			{ fg = "#987654", bg = "#112233", ctermfg = 4, ctermbg = 5, cterm = { bold = true } }
 		)
 		api.nvim_exec_autocmds("ColorScheme", {})
-		vim.wait(30)
-		assert(
-			vim.deep_equal(attributes(0, "LazyVcsDiffRemoved"), attributes(0, "DiffDelete")),
-			vim.inspect({ removed = attributes(0, "LazyVcsDiffRemoved"), expected = attributes(0, "DiffDelete") })
-		)
+		ctx.wait_for(function()
+			return vim.deep_equal(attributes(0, "LazyVcsDiffRemoved"), attributes(0, "DiffDelete"))
+		end, "LazyVcsDiffRemoved did not follow DiffDelete")
 		assert(attributes(0, "LazyVcsDiffFiller").fg == 0x123456)
 		guard.release(win)
 		for _, target in ipairs({ "LazyVcsDiffRemoved", "LazyVcsDiffFiller" }) do
@@ -183,7 +176,6 @@ return function(ctx)
 		api.nvim_set_hl(0, "DiffDelete", delete)
 		api.nvim_set_hl(0, "LazyVcsDiffFiller", {})
 		api.nvim_exec_autocmds("ColorScheme", {})
-		vim.cmd.tabclose()
 	end)
 	add("core_diff_style_pooled_namespace_and_user_mapping", function()
 		setup()
@@ -233,7 +225,6 @@ return function(ctx)
 			vim.deep_equal(api.nvim_get_hl(applied, { name = "DiffAdd", link = false }), attributes(0, "WarningMsg"))
 		)
 		guard.release(win)
-		vim.cmd.tabclose()
 	end)
 	for _, status in ipairs({ "A", "?", "D", "M" }) do
 		add(
@@ -243,9 +234,6 @@ return function(ctx)
 				setup()
 				local f = h.make_git_fixture()
 				local path = (status == "M" or status == "D") and "sample.txt" or "added.txt"
-				if status == "M" then
-					path = "sample.txt"
-				end
 				if status == "A" or status == "?" then
 					h.write_file(f.root .. "/" .. path, "alpha\nbeta\ngamma\n")
 					if status == "A" then
@@ -451,14 +439,12 @@ return function(ctx)
 		empty_file(f.root .. "/empty.txt")
 		local s = open_live(f.root .. "/empty.txt")
 		local text = require("lazyvcs.compare_text")
-		local original = text.capture
-		---@diagnostic disable-next-line: duplicate-set-field
-		text.capture = function()
-			error("labels captured the document")
-		end
-		local ok, err = pcall(require("lazyvcs.layout").refresh, s)
-		text.capture = original
-		assert(ok, err)
+		h.scoped(function()
+			h.stub(text, "capture", function()
+				error("labels captured the document")
+			end)
+			require("lazyvcs.layout").refresh(s)
+		end)()
 		assert(vim.wo[s.base_win].winbar == " lazyvcs git no file at index [left]")
 		assert(vim.wo[s.editable_win].winbar:find("added (no file at index) | empty", 1, true))
 		for _, eol in ipairs({ false, true }) do
@@ -485,7 +471,6 @@ return function(ctx)
 		api.nvim_exec_autocmds("BufWinEnter", { buffer = api.nvim_win_get_buf(win) })
 		assert(raw(win) == "eob:?,diff:z", raw(win))
 		assert(vim.wo[win].winhighlight == "DiffDelete:WarningMsg,DiffAdd:ErrorMsg")
-		vim.cmd.tabclose()
 	end)
 	return cases
 end
