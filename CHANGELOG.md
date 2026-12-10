@@ -19,8 +19,8 @@ and this project adheres to
 
 - The first signs on a large Git file appear about a third sooner, because
   `git check-attr` runs beside the base read and blob bases skip an extra hash.
-- Opening a file no longer loads Compare, sidebar, or blame split code, and with
-  `blame.mode = "off"` it loads no blame code until a blame command runs.
+- Opening a file no longer loads Compare, sidebar, or blame split code. With
+  `blame.mode = "off"`, opening a file loads no blame code at all.
 
 ## [0.16.0] - 2026-12-10
 
