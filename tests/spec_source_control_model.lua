@@ -739,16 +739,22 @@ return function(ctx)
 			eq({ root.children[2].children[1].name, root.children[2].children[2].name }, { "git-dirty", "git-clean" })
 		end),
 		h.case("test_source_control_toggle_repo_visibility_keeps_a_visible_repo", function()
-			local root, state = two_repo_tree()
+			-- Both repositories start visible, and hiding one must leave the other.
+			local root, state = two_repo_tree({ lazyvcs_show_clean = true }, "summary", "summary")
 			local first_repo = root.children[1].children[1]
 			state.lazyvcs_get_node = function()
 				return first_repo
 			end
 			state.lazyvcs_render = function() end
 			ops.toggle_repo_visibility(state)
-			assert(#vim.tbl_filter(function(enabled)
-				return enabled
-			end, vim.tbl_values(state.lazyvcs_repo_visibility)) >= 1, "at least one repository should stay visible")
+			local visible = {}
+			local tree = model.collect(state, { root = state.path, scan_depth = 3 })
+			for _, selector in ipairs(assert(sidebar.section(tree, "repositories")).children) do
+				visible[selector.extra.repo_root] = selector.extra.visible
+			end
+			eq(visible[first_repo.extra.repo_root], false, "the toggled repository should be hidden")
+			visible[first_repo.extra.repo_root] = nil
+			assert(vim.tbl_contains(vim.tbl_values(visible), true), "another repository should stay visible")
 		end),
 		h.case("test_source_control_toggle_repo_visibility_ignores_section_rows", function()
 			local root, state = two_repo_tree({ lazyvcs_render = function() end })
