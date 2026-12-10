@@ -311,6 +311,26 @@ return function(ctx)
 			assert(scopes.apply == "mutation" and scopes["cat-file"] ~= "mutation", vim.inspect(scopes))
 		end),
 
+		case("test_signs_stage_hunk_new_file_rechecks_the_index", function()
+			local f = s.fixture(false, { source_control = { confirm_mutations = true } })
+			local seen = messages()
+			local path = f.root .. "/new.txt"
+			h.write_file(path, "fresh\n")
+			vim.cmd.edit(vim.fn.fnameescape(path))
+			s.refresh(api.nvim_get_current_buf(), true)
+			vim.cmd("LazyVCS hunk stage")
+			local confirm = wait_confirm()
+			-- Another client stages different content while the prompt is open.
+			local oid = assert(
+				vim.system({ "git", "hash-object", "-w", "--stdin" }, { cwd = f.root, stdin = "other\n" }):wait().stdout
+			)
+			h.exec({ "git", "update-index", "--add", "--cacheinfo", "100644," .. vim.trim(oid) .. ",new.txt" }, f.root)
+			confirm()
+			wait_message(seen, "Nothing was staged")
+			settle()
+			assert(h.exec({ "git", "show", ":new.txt" }, f.root) == "other\n", "git add replaced staged content")
+		end),
+
 		case("test_signs_stage_hunk_gitsigns_confirms_from_the_popup", function()
 			local _, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
 			local calls = 0

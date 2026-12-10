@@ -389,7 +389,16 @@ local function stage(job, state, first, last)
 			return job.finish("Write the buffer first: a file with no staged lines is staged whole")
 		end
 		return job.ask("Stage all of " .. snapshot.base_identity.relpath .. "?", function()
-			job.apply(nil, { "git", "add", "--", snapshot.base_identity.relpath })
+			backends.validate_editable_base_async(
+				state.path,
+				snapshot.base_identity,
+				job.guard(function(valid, err)
+					if not valid then
+						return job.finish(err, "Nothing was staged: ")
+					end
+					job.apply(nil, { "git", "add", "--", snapshot.base_identity.relpath })
+				end)
+			)
 		end)
 	end
 	job.ask(prompt("Stage", #selected, job.range), function()
