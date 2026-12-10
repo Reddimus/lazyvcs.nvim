@@ -77,16 +77,31 @@ local function history_changing(path)
 	return false
 end
 
-local views = require("lazyvcs.blame_views").bind({
-	notify = notify,
-	protect = protect,
-	supported_blame_buffer = supported_blame_buffer,
-	stop_timer = stop_timer,
-	history_changing = history_changing,
-})
-local blame_views, line_log_views = views.blame_views, views.line_log_views
-local close_blame, close_line_log = views.close_blame, views.close_line_log
-M.blame_split, M.line_log = views.blame_split, views.line_log
+-- Splits and line-log popups load with the first one; inline blame needs
+-- neither. Until then both view tables stay empty.
+local views
+local blame_views, line_log_views = {}, {}
+local function load_views()
+	if not views then
+		views = require("lazyvcs.blame_views").bind({
+			notify = notify,
+			protect = protect,
+			supported_blame_buffer = supported_blame_buffer,
+			stop_timer = stop_timer,
+			history_changing = history_changing,
+		})
+		blame_views, line_log_views = views.blame_views, views.line_log_views
+	end
+	return views
+end
+
+function M.blame_split()
+	return load_views().blame_split()
+end
+
+function M.line_log()
+	return load_views().line_log()
+end
 
 -- Cancel a view's pending timers and running blame command.
 local function stop_inline_work(view)
@@ -505,7 +520,7 @@ function M.begin_history_change(root)
 	history_changes[root] = (history_changes[root] or 0) + 1
 	each_view_under(root, function(view)
 		view.generation = view.generation + 1
-		views.stop_work(view)
+		load_views().stop_work(view)
 	end)
 	return { root = root }
 end
@@ -533,10 +548,10 @@ function M.setup()
 	end
 	clear_all_inline()
 	for bufnr in pairs(blame_views) do
-		close_blame(bufnr)
+		load_views().close_blame(bufnr)
 	end
 	for bufnr in pairs(line_log_views) do
-		close_line_log(bufnr)
+		load_views().close_line_log(bufnr)
 	end
 
 	local blame_opts = config.get().blame
@@ -612,11 +627,11 @@ function M.setup()
 end
 
 function M._test_blame_views()
-	return blame_views
+	return load_views().blame_views
 end
 
 function M._test_line_log_views()
-	return line_log_views
+	return load_views().line_log_views
 end
 
 function M._test_inline_state()

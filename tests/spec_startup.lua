@@ -64,6 +64,53 @@ return function(ctx)
 			end,
 		},
 		{
+			"test_core_startup_first_file_defers_unrelated_features",
+			function()
+				-- Compare, the sidebar, hunk commands, blame splits and Git diff
+				-- targets wait for their own first use. compare_text is the text
+				-- codec and source_control.jobs the queue every Git read uses.
+				local deferred = {
+					"lazyvcs.signs_hunks",
+					"lazyvcs.blame_views",
+					"lazyvcs.live_build_reads",
+					"lazyvcs.backends.git_diff",
+					"lazyvcs.backends.git_blame",
+				}
+				local function opened(report)
+					local names = {}
+					for _, name in ipairs(report.file) do
+						if not has(report.before_file, name) then
+							names[#names + 1] = name
+						end
+					end
+					return names
+				end
+				local function check(names)
+					for _, name in ipairs(names) do
+						assert(
+							not has(deferred, name)
+								and not (name:find("^lazyvcs%.compare") and name ~= "lazyvcs.compare_text")
+								and not (
+									name:find("^lazyvcs%.source_control%.")
+									and name ~= "lazyvcs.source_control.jobs"
+								),
+							"the first file loaded " .. name .. ": " .. vim.inspect(names)
+						)
+					end
+				end
+				local report = run()
+				assert(report.signs, "signs did not attach to the first file")
+				check(opened(report))
+				local off = run("blame-off")
+				assert(off.signs, "signs did not attach with blame off")
+				local names = opened(off)
+				check(names)
+				for _, name in ipairs(names) do
+					assert(not name:find("^lazyvcs%.blame"), "blame off still loaded " .. name)
+				end
+			end,
+		},
+		{
 			"test_core_startup_defaults_are_already_valid",
 			function()
 				-- setup({}) skips validation, so the defaults must pass it unchanged.
