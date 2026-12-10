@@ -13,24 +13,31 @@ return function(ctx)
 		end
 	end
 
+	-- Opens a live diff whose editor window carries the overlay, then shows another file
+	-- there and closes the session. Returns the diffed buffer and its window.
+	local function overlay_then_close()
+		h.setup()
+		local f = h.make_git_fixture()
+		local other = f.root .. "/other.txt"
+		h.write_file(other, "other\n")
+		vim.cmd.edit(vim.fn.fnameescape(f.file))
+		local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
+		require("lazyvcs.util").set_win_option(win, "winhighlight", "")
+		require("lazyvcs").open()
+		ctx.wait_for(function()
+			local session = require("lazyvcs.state").get(buf)
+			return session and session.base_win and api.nvim_win_is_valid(session.base_win)
+		end, "live diff did not open", 15000)
+		api.nvim_set_current_win(win)
+		assert(vim.wo[win].winhighlight:find("LazyVcsSemanticHidden", 1, true), "overlay missing")
+		vim.cmd.edit(vim.fn.fnameescape(other))
+		require("lazyvcs.actions").close(buf)
+		return buf, win
+	end
+
 	return {
 		h.case("test_core_highlighting_remembered_overlay_window", function()
-			h.setup()
-			local f = ctx.helpers.make_git_fixture()
-			local other = f.root .. "/other.txt"
-			ctx.helpers.write_file(other, "other\n")
-			vim.cmd.edit(vim.fn.fnameescape(f.file))
-			local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
-			require("lazyvcs.util").set_win_option(win, "winhighlight", "")
-			require("lazyvcs").open()
-			ctx.wait_for(function()
-				local session = require("lazyvcs.state").get(buf)
-				return session and session.base_win and api.nvim_win_is_valid(session.base_win)
-			end, "live diff did not open", 15000)
-			api.nvim_set_current_win(win)
-			assert(vim.wo[win].winhighlight:find("LazyVcsSemanticHidden", 1, true), "overlay missing")
-			vim.cmd.edit(vim.fn.fnameescape(other))
-			require("lazyvcs.actions").close(buf)
+			local buf = overlay_then_close()
 			vim.cmd("buffer #")
 			assert(api.nvim_get_current_buf() == buf, "alternate buffer did not return")
 			assert(
@@ -40,22 +47,7 @@ return function(ctx)
 		end),
 
 		h.case("test_core_highlighting_remembered_overlay_split", function()
-			h.setup()
-			local f = ctx.helpers.make_git_fixture()
-			local other = f.root .. "/other.txt"
-			ctx.helpers.write_file(other, "other\n")
-			vim.cmd.edit(vim.fn.fnameescape(f.file))
-			local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
-			require("lazyvcs.util").set_win_option(win, "winhighlight", "")
-			require("lazyvcs").open()
-			ctx.wait_for(function()
-				local session = require("lazyvcs.state").get(buf)
-				return session and session.base_win and api.nvim_win_is_valid(session.base_win)
-			end, "live diff did not open", 15000)
-			api.nvim_set_current_win(win)
-			assert(vim.wo[win].winhighlight:find("LazyVcsSemanticHidden", 1, true), "overlay missing")
-			vim.cmd.edit(vim.fn.fnameescape(other))
-			require("lazyvcs.actions").close(buf)
+			local buf, win = overlay_then_close()
 			vim.cmd.split()
 			local child = api.nvim_get_current_win()
 			vim.cmd("buffer #")
