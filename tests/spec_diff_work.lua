@@ -68,6 +68,30 @@ return function()
 				assert(vim.deep_equal(actual, expected), result_type .. " differs: " .. vim.inspect(actual))
 			end
 		end),
+		h.case("test_core_diff_work_releases_finished_work", function()
+			-- Like a sign refresh, the callback keeps its own work handle.
+			local function start()
+				local owner = {}
+				owner.work = assert(M.start(left, right, "indices", function()
+					owner.done = true
+				end))
+				return owner.work, function()
+					return owner.done
+				end
+			end
+			local started = { start() }
+			local handles = setmetatable({ [started[1]] = true }, { __mode = "k" })
+			assert(vim.wait(5000, started[2], 10), "diff worker did not finish")
+			started[1], started[2] = nil, nil
+			-- LuaJIT can compile the polled predicate, and the compiled code keeps
+			-- the closure it saw. Drop compiled code so only real references count.
+			if jit then
+				jit.flush()
+			end
+			collectgarbage()
+			collectgarbage()
+			assert(next(handles) == nil, "a finished diff kept its work handle and callback alive")
+		end),
 		h.case("test_core_diff_work_coalesces_latest_without_parallel_workers", function()
 			scenario(function(queue, requests)
 				local results = {}

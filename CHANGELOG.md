@@ -8,6 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-10
+
+### Fixed
+
+- Memory no longer grows with each sign refresh. Every refresh kept its copy of
+  the file and its base, so a long session on a large file kept growing.
+
+### Changed
+
+- The first signs on a large Git file appear about a third sooner, because
+  `git check-attr` runs beside the base read and blob bases skip an extra hash.
+- Opening a file no longer loads Compare, sidebar, or blame split code. With
+  `blame.mode = "off"`, opening a file loads no blame code at all.
+
 ## [0.16.0] - 2026-12-10
 
 ### Added
@@ -1197,7 +1211,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.3...v0.15.0
 [0.14.3]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.2...v0.14.3

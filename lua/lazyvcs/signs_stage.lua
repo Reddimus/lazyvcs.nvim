@@ -115,7 +115,9 @@ local function read_index(path, identity, callback)
 					if not result or result.stdout_truncated then
 						return callback(nil, read_err or "Index blob is too large")
 					end
-					if vim.fn.sha256(vim.base64.encode(result.stdout)) ~= identity.content then
+					-- Only a base Git filtered on checkout carries a hash; any other base
+					-- was read from this very blob.
+					if identity.content and vim.fn.sha256(vim.base64.encode(result.stdout)) ~= identity.content then
 						return callback(nil, "Git expands keywords in this file; stage it from the sidebar")
 					end
 					callback(result.stdout)

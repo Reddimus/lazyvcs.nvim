@@ -20,8 +20,23 @@ end
 -- Features set up since the last first_file() call or main-loop tick.
 local fresh = {}
 
+-- With blame off, a file shows nothing from blame, so blame waits for a
+-- command; its setup() still runs then.
+local function wanted(name)
+	return name ~= "lazyvcs.blame" or require("lazyvcs.config").get().blame.mode ~= "off"
+end
+
+local function waiting()
+	for name in pairs(pending) do
+		if wanted(name) then
+			return true
+		end
+	end
+	return false
+end
+
 local function settle()
-	if group and not next(pending) then
+	if group and not waiting() then
 		-- Delete after the current event, so first_file() still runs for it.
 		group = nil
 		vim.schedule(function()
@@ -34,7 +49,7 @@ end
 
 local function activate()
 	for _, name in ipairs(features) do
-		if pending[name] then
+		if pending[name] and wanted(name) then
 			require(name)
 		end
 	end
@@ -181,7 +196,7 @@ function M.setup()
 			pending[name] = true
 		end
 	end
-	if not next(pending) then
+	if not waiting() then
 		return
 	end
 	group = vim.api.nvim_create_augroup("lazyvcs_first_file", { clear = true })

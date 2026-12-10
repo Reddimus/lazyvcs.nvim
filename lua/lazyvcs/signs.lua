@@ -303,7 +303,7 @@ render = function(bufnr, on_ready)
 	if state.computing then
 		return false
 	end
-	local current, err = compare_text.capture(bufnr, opts().max_file_bytes)
+	local current, err, current_bytes = compare_text.capture(bufnr, opts().max_file_bytes)
 	if not current then
 		state.hunks = {}
 		render_signs(bufnr, state)
@@ -320,7 +320,7 @@ render = function(bufnr, on_ready)
 		render_signs(bufnr, state)
 		complete(state)
 	end
-	local base_bytes, current_bytes = compare_text.serialize(base), compare_text.serialize(current)
+	local base_bytes = compare_text.serialize(base)
 	if threaded_diff ~= false and #base_bytes + #current_bytes > 32768 and base_bytes ~= current_bytes then
 		local work, start_err
 		work, start_err = start_diff_work(base_bytes, current_bytes, "indices", function(supported, packed, diff_err)
@@ -417,12 +417,15 @@ local function ensure_state(bufnr, path)
 	return state
 end
 
-local build_reads = require("lazyvcs.live_build_reads")
-local path_identity = build_reads.path_identity
+-- Only a running base change, which loads this first, needs the build reads.
+local function build_reads()
+	return require("lazyvcs.live_build_reads")
+end
 
 local function matches_change(change, state)
 	local _, cached_root = backends.resolve_cached(state.path)
 	local root = state.root or cached_root
+	local path_identity = build_reads().path_identity
 	local path = path_identity(state.path, true, change.ignorecase)
 	return (
 		root and path_identity(root, false, change.ignorecase) == change.root
@@ -508,7 +511,7 @@ delegate_to_gitsigns = function(bufnr, state, on_ready)
 end
 
 function M.begin_base_change(root, paths)
-	local change = build_reads.change(root, paths)
+	local change = build_reads().change(root, paths)
 	base_changes[change] = true
 	for buf, state in pairs(buffers) do
 		if matches_change(change, state) then
@@ -787,30 +790,38 @@ function M.current_state(bufnr)
 	return buffers[bufnr]
 end
 
-local hunks = require("lazyvcs.signs_hunks").bind({
-	buffers = buffers,
-	augroup = function()
-		return augroup
-	end,
-	changing_base = changing_base,
-	clear = clear,
-	defers_to_gitsigns = defers_to_gitsigns,
-	ensure_state = ensure_state,
-	hold_native = hold_native,
-	-- Through M so a replaced refresh (tests) still sees command refreshes.
-	refresh = function(...)
-		return M.refresh(...)
-	end,
-	render = render,
-	schedule = schedule,
-	supported_buffer = supported_buffer,
-})
+-- Hunk commands load with the first one, not with the first file.
+local hunks
+local function hunk_command(name)
+	return function(...)
+		hunks = hunks
+			or require("lazyvcs.signs_hunks").bind({
+				buffers = buffers,
+				augroup = function()
+					return augroup
+				end,
+				changing_base = changing_base,
+				clear = clear,
+				defers_to_gitsigns = defers_to_gitsigns,
+				ensure_state = ensure_state,
+				hold_native = hold_native,
+				-- Through M so a replaced refresh (tests) still sees command refreshes.
+				refresh = function(...)
+					return M.refresh(...)
+				end,
+				render = render,
+				schedule = schedule,
+				supported_buffer = supported_buffer,
+			})
+		return hunks[name](...)
+	end
+end
 
-M.revert_hunk = hunks.revert_hunk
-M.stage_hunk = hunks.stage_hunk
-M.unstage_hunk = hunks.unstage_hunk
-M.jump_to_hunk = hunks.jump_to_hunk
-M.preview_diff = hunks.preview_diff
+M.revert_hunk = hunk_command("revert_hunk")
+M.stage_hunk = hunk_command("stage_hunk")
+M.unstage_hunk = hunk_command("unstage_hunk")
+M.jump_to_hunk = hunk_command("jump_to_hunk")
+M.preview_diff = hunk_command("preview_diff")
 
 function M.setup()
 	if augroup then

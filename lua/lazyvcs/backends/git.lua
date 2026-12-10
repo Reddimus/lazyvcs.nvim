@@ -6,8 +6,6 @@ local process = require("lazyvcs.backends.process")
 local entry = require("lazyvcs.backends.entry")
 local Task = require("lazyvcs.backends.task")
 local base = require("lazyvcs.backends.git_base")
-local diff = require("lazyvcs.backends.git_diff")
-local blame = require("lazyvcs.backends.git_blame")
 local executable = require("lazyvcs.backends.executable")
 
 -- LuaLS checks this table against the backend contract in types.lua; the
@@ -179,7 +177,7 @@ function M.load_base(path)
 			oid = item.oid,
 			working_tree_encoding = encoding.attribute,
 		},
-	})
+	}, not encoding.checkout)
 end
 
 local function load_payload_async(path, on_done, opts, base_only)
@@ -258,6 +256,8 @@ local function load_payload_async(path, on_done, opts, base_only)
 							return task:finish(nil, parse_err or "Missing exact index entry")
 						end
 
+						-- Start the larger read first; check-attr finishes while it streams.
+						local attributes
 						task:add(process.bytes({ "git", "show", item.oid }, {
 							cwd = root,
 							timeout = timeout,
@@ -274,8 +274,9 @@ local function load_payload_async(path, on_done, opts, base_only)
 								base_bytes = bytes,
 								base_identity = { root = root, relpath = relpath, mode = item.mode, oid = item.oid },
 							}
-							base.finish_index_payload(task, root, relpath, payload, opts)
+							base.finish_index_payload(task, root, relpath, payload, opts, nil, attributes)
 						end))
+						attributes = base.attributes_async(task, root, relpath, opts)
 					end)
 				)
 			)
@@ -303,8 +304,15 @@ function M.validate_editable_base_async(path, identity, callback, opts)
 	return M.load_base_async(path, loaded, opts)
 end
 
-M.resolve_diff_target = diff.resolve_diff_target
-M.load_diff_target_async = diff.load_diff_target_async
+-- Diff targets and blame load on first use; gutter signs need neither.
+local function forward(module, name)
+	return function(...)
+		return require(module)[name](...)
+	end
+end
+
+M.resolve_diff_target = forward("lazyvcs.backends.git_diff", "resolve_diff_target")
+M.load_diff_target_async = forward("lazyvcs.backends.git_diff", "load_diff_target_async")
 
 -- Porcelain NUL records retain literal destination and source path bytes.
 function M.parse_status(raw, root)
@@ -510,12 +518,12 @@ function M.revert_file_async(path, on_done, opts)
 	end)
 end
 
-M.blame_lines = blame.blame_lines
-M.blame_lines_async = blame.blame_lines_async
-M.parse_blame_entries = blame.parse_blame_entries
-M.parse_blame_metadata = blame.parse_blame_metadata
-M.line_revision = blame.line_revision
-M.line_revision_async = blame.line_revision_async
+M.blame_lines = forward("lazyvcs.backends.git_blame", "blame_lines")
+M.blame_lines_async = forward("lazyvcs.backends.git_blame", "blame_lines_async")
+M.parse_blame_entries = forward("lazyvcs.backends.git_blame", "parse_blame_entries")
+M.parse_blame_metadata = forward("lazyvcs.backends.git_blame", "parse_blame_metadata")
+M.line_revision = forward("lazyvcs.backends.git_blame", "line_revision")
+M.line_revision_async = forward("lazyvcs.backends.git_blame", "line_revision_async")
 
 local function revision_log_command(revision)
 	return {

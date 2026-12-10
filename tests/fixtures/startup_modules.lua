@@ -1,5 +1,6 @@
 -- Report which lazyvcs modules load at startup and on each first use.
-local root, file, without_svn = arg[1], arg[2], arg[3] == "without-svn"
+local root, file, option = arg[1], arg[2], arg[3]
+local without_svn = option == "without-svn"
 vim.opt.runtimepath:prepend(root)
 if without_svn then
 	local executable = vim.fn.executable
@@ -22,7 +23,7 @@ end
 local report = {}
 vim.cmd.runtime("plugin/lazyvcs.lua")
 report.plugin = loaded()
-require("lazyvcs").setup({})
+require("lazyvcs").setup(option == "blame-off" and { blame = { mode = "off" } } or {})
 report.setup = loaded()
 report.completion = vim.fn.getcompletion("LazyVCS ", "cmdline")
 vim.cmd.edit("lazyvcs://compare/closed/base/file.txt")
