@@ -3,12 +3,7 @@ local util = require("lazyvcs.util")
 local M = {}
 
 -- Git writes LF on Windows too; splitting its output must preserve literal CR bytes.
-
-local function command(task, repo, args, cb, opts)
-	local argv = { "git", "--literal-pathspecs" }
-	vim.list_extend(argv, args)
-	common.command(task, repo, argv, cb, opts)
-end
+local command = common.runner({ "git", "--literal-pathspecs" })
 
 function M.context(repo, callback)
 	local task = common.task(callback)
@@ -360,12 +355,7 @@ end
 
 function M.preview(snapshot, item, callback, opts)
 	local task = common.task(callback)
-	local result = {
-		presence = require("lazyvcs.diff_labels").snapshot(item),
-		left_label = snapshot.base .. " @ " .. snapshot.revision:sub(1, 12),
-		right_label = "SAVED WORKTREE",
-		loaded = { text = not (opts and opts.mode == "metadata"), metadata = true },
-	}
+	local result = common.preview_result(item, snapshot.base .. " @ " .. snapshot.revision:sub(1, 12), opts)
 	local function finish()
 		command(task, snapshot, diff_args(snapshot, item, "--summary"), function(raw, err)
 			if not raw then
@@ -446,29 +436,14 @@ function M.preview(snapshot, item, callback, opts)
 			common.decode_side(result, "left", "", { encoding = "utf-8" })
 			right()
 		else
-			command(
+			common.read_base(
 				task,
+				command,
 				snapshot,
 				{ "show", "--no-ext-diff", snapshot.revision .. ":" .. (item.old_path or item.relpath) },
-				function(data, err, raw)
-					if raw and raw.stdout_truncated then
-						return task:finish(nil, "Base preview: File exceeds the 1 MiB preview limit")
-					end
-					if not data then
-						return task:finish(nil, err)
-					end
-					local decoded, line_err = common.decode_side(
-						result,
-						"left",
-						data,
-						result.left_kind == "symlink" and { fileencodings = vim.o.fileencodings } or left_options
-					)
-					if not decoded then
-						return task:finish(nil, line_err)
-					end
-					right()
-				end,
-				{ output_limit_bytes = 2 * common.max_file_bytes }
+				result,
+				result.left_kind == "symlink" and { fileencodings = vim.o.fileencodings } or left_options,
+				right
 			)
 		end
 	end

@@ -63,6 +63,13 @@ function M.command(task, repo, args, callback, opts)
 	end
 end
 
+-- A command runner that puts a backend's executable and fixed options first.
+function M.runner(prefix)
+	return function(task, repo, args, callback, opts)
+		M.command(task, repo, vim.list_extend(vim.list_extend({}, prefix), args), callback, opts)
+	end
+end
+
 -- Run `callback` on the main loop while `task` is active; an error cancels it.
 local function schedule_read(task, callback)
 	vim.schedule(util.safe_callback(task:guard(function()
@@ -236,6 +243,33 @@ function M.snapshot_document(bytes, path, key, opts)
 	document.bom = false
 	document.profile_key = key .. ":" .. document.encoding
 	return document
+end
+
+-- A preview before either side is read. Metadata mode reads no text.
+function M.preview_result(item, left_label, opts)
+	return {
+		presence = require("lazyvcs.diff_labels").snapshot(item),
+		left_label = left_label,
+		right_label = "SAVED WORKTREE",
+		loaded = { text = not (opts and opts.mode == "metadata"), metadata = true },
+	}
+end
+
+-- Read the base side within the preview limit and decode it, then call `done`.
+function M.read_base(task, command, repo, args, result, opts, done)
+	command(task, repo, args, function(data, err, raw)
+		if raw and raw.stdout_truncated then
+			return task:finish(nil, "Base preview: File exceeds the 1 MiB preview limit")
+		end
+		if not data then
+			return task:finish(nil, err)
+		end
+		local decoded, decode_err = M.decode_side(result, "left", data, opts)
+		if not decoded then
+			return task:finish(nil, decode_err)
+		end
+		done()
+	end, { output_limit_bytes = 2 * M.max_file_bytes })
 end
 
 function M.provider(vcs)
