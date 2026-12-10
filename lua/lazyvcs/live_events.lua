@@ -243,6 +243,13 @@ function M.new(deps)
 	local function attach_session(session)
 		attach_source(session)
 		session.augroup = vim.api.nvim_create_augroup("lazyvcs_view_" .. session.view_id, { clear = true })
+		local function close_later()
+			vim.schedule(safe_callback(function()
+				if state.owns(session) then
+					close_automatically(session)
+				end
+			end))
+		end
 
 		vim.api.nvim_create_autocmd("OptionSet", {
 			group = session.augroup,
@@ -367,11 +374,7 @@ function M.new(deps)
 				-- Deleting a buffer during its BufWipeout raises E937. Mark it so layout.close skips
 				-- deletion.
 				session.base_wiping = true
-				vim.schedule(safe_callback(function()
-					if state.owns(session) then
-						close_automatically(session)
-					end
-				end))
+				close_later()
 			end),
 		})
 
@@ -385,33 +388,17 @@ function M.new(deps)
 			})
 		end
 
-		vim.api.nvim_create_autocmd("WinClosed", {
-			group = session.augroup,
-			pattern = tostring(session.base_win),
-			callback = safe_callback(function()
-				state.clear_pending_transfer(session.editable_win)
-				session.phase = "closed"
-				vim.schedule(safe_callback(function()
-					if state.owns(session) then
-						close_automatically(session)
-					end
-				end))
-			end),
-		})
-
-		vim.api.nvim_create_autocmd("WinClosed", {
-			group = session.augroup,
-			pattern = tostring(session.editable_win),
-			callback = safe_callback(function()
-				state.clear_pending_transfer(session.editable_win)
-				session.phase = "closed"
-				vim.schedule(safe_callback(function()
-					if state.owns(session) then
-						close_automatically(session)
-					end
-				end))
-			end),
-		})
+		for _, win in ipairs({ session.base_win, session.editable_win }) do
+			vim.api.nvim_create_autocmd("WinClosed", {
+				group = session.augroup,
+				pattern = tostring(win),
+				callback = safe_callback(function()
+					state.clear_pending_transfer(session.editable_win)
+					session.phase = "closed"
+					close_later()
+				end),
+			})
+		end
 	end
 
 	local function ensure_global_autocmds()
