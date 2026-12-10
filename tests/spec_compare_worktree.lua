@@ -20,6 +20,20 @@ return function(ctx)
 		ready(s)
 		return f, s, original
 	end
+	-- Opens Compare over a Git fixture with new files a.txt and b.txt. Returns the
+	-- fixture, the Compare state, and the private (unlisted) buffer showing a.txt.
+	local function private_compare()
+		h.setup()
+		local f = h.make_git_fixture()
+		h.write_file(f.root .. "/a.txt", "first\n")
+		h.write_file(f.root .. "/b.txt", "second\n")
+		vim.cmd.edit(f.file)
+		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
+		ready(s)
+		local buf = s.right
+		assert(s.shown_item.relpath == "a.txt" and not vim.bo[buf].buflisted)
+		return f, s, buf
+	end
 	local cases = {}
 	for _, vcs in ipairs({ "git", "svn" }) do
 		cases[#cases + 1] = h.case(
@@ -114,15 +128,7 @@ return function(ctx)
 	-- already look clean when Compare releases it.
 	for name, keys in pairs({ write = ":%s/first/subst/ | write<CR>", undo = "ccreplaced<Esc>u" }) do
 		cases[#cases + 1] = h.case("test_core_compare_worktree_batched_" .. name .. "_keeps_private_buffer", function()
-			h.setup()
-			local f = h.make_git_fixture()
-			h.write_file(f.root .. "/a.txt", "first\n")
-			h.write_file(f.root .. "/b.txt", "second\n")
-			vim.cmd.edit(f.file)
-			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-			ready(s)
-			local buf = s.right
-			assert(s.shown_item.relpath == "a.txt" and not vim.bo[buf].buflisted)
+			local f, s, buf = private_compare()
 			api.nvim_set_current_win(s.rightwin)
 			api.nvim_feedkeys(api.nvim_replace_termcodes(keys, true, false, true), "xt", false)
 			assert(not vim.bo[buf].modified)
@@ -147,15 +153,7 @@ return function(ctx)
 		end)
 	end
 	cases[#cases + 1] = h.case("test_core_compare_worktree_reread_keeps_private_buffer_private", function()
-		h.setup()
-		local f = h.make_git_fixture()
-		h.write_file(f.root .. "/a.txt", "first\n")
-		h.write_file(f.root .. "/b.txt", "second\n")
-		vim.cmd.edit(f.file)
-		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-		ready(s)
-		local buf = s.right
-		assert(s.shown_item.relpath == "a.txt" and not vim.bo[buf].buflisted)
+		local f, s, buf = private_compare()
 		local autoread = vim.o.autoread
 		vim.o.autoread = true
 		-- Another program rewrites the untouched file; :checktime rereads it in place.
@@ -176,15 +174,7 @@ return function(ctx)
 		compare.close(s)
 	end)
 	cases[#cases + 1] = h.case("test_core_compare_worktree_reread_then_edit_keeps_undo", function()
-		h.setup()
-		local f = h.make_git_fixture()
-		h.write_file(f.root .. "/a.txt", "first\n")
-		h.write_file(f.root .. "/b.txt", "second\n")
-		vim.cmd.edit(f.file)
-		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-		ready(s)
-		local buf = s.right
-		assert(s.shown_item.relpath == "a.txt" and not vim.bo[buf].buflisted)
+		local f, s, buf = private_compare()
 		local autoread = vim.o.autoread
 		vim.o.autoread = true
 		h.write_file(f.root .. "/a.txt", "first\nexternal change\n")
@@ -204,15 +194,7 @@ return function(ctx)
 		compare.close(s)
 	end)
 	cases[#cases + 1] = h.case("test_core_compare_worktree_edit_then_reread_keeps_undo", function()
-		h.setup()
-		local f = h.make_git_fixture()
-		h.write_file(f.root .. "/a.txt", "first\n")
-		h.write_file(f.root .. "/b.txt", "second\n")
-		vim.cmd.edit(f.file)
-		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-		ready(s)
-		local buf = s.right
-		assert(s.shown_item.relpath == "a.txt" and not vim.bo[buf].buflisted)
+		local f, s, buf = private_compare()
 		local autoread = vim.o.autoread
 		vim.o.autoread = true
 		h.write_file(f.root .. "/a.txt", "first\nexternal change\n")
