@@ -106,17 +106,13 @@ return function(ctx)
 			assert(vim.fn.maparg("q", "n", false, true).callback == original)
 		end),
 		h.case("test_core_picker_fzf_cancel_triggers_on_close", function()
-			local prev_picker = package.loaded["lazyvcs.picker"]
-			local prev_snacks = package.loaded["snacks.picker.select"]
 			local prev_fzf = package.loaded["fzf-lua"]
 			local notify = vim.notify
-			package.loaded["lazyvcs.picker"] = nil
-			package.loaded["snacks.picker.select"] = {}
+			h.stub(package.loaded, "lazyvcs.picker", nil)
+			h.stub(package.loaded, "snacks.picker.select", {})
 
 			h.defer(function()
 				vim.notify = notify
-				package.loaded["lazyvcs.picker"] = prev_picker
-				package.loaded["snacks.picker.select"] = prev_snacks
 				package.loaded["fzf-lua"] = prev_fzf
 			end)
 			local mode = "close_only"

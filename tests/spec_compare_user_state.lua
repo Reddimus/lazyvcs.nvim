@@ -509,8 +509,7 @@ return function(ctx)
 			text[index] = string.rep("  ", index % 3) .. "line " .. index
 		end
 		h.write_file(nested, table.concat(text, "\n") .. "\n")
-		local foldlevelstart = vim.o.foldlevelstart
-		vim.o.foldlevelstart = 99
+		h.stub(vim.o, "foldlevelstart", 99)
 		vim.cmd.edit(vim.fn.fnameescape(nested))
 		local editor, left = api.nvim_get_current_win(), api.nvim_get_current_buf()
 		vim.bo.shiftwidth = 2
@@ -538,7 +537,6 @@ return function(ctx)
 		})
 		h.defer(function()
 			api.nvim_del_augroup_by_id(group)
-			vim.o.foldlevelstart = foldlevelstart
 		end)
 		local s = copying_editor(f, function() end)
 		assert(api.nvim_get_current_win() == editor)

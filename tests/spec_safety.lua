@@ -845,27 +845,20 @@ return function(ctx)
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 			assert(not vim.bo.modified, "test buffer should start clean")
 
-			local previous_buffer_ops = package.loaded["lazyvcs.buffer_ops"]
-			local previous_confirm_open = confirm.open
-			local previous_is_versioned = backends.is_versioned_async
-			local previous_revert = backends.revert_file_async
 			local previous_system_start = util.system_start
 			local revert_called = false
 			local mutation_started = false
-			---@diagnostic disable-next-line: duplicate-set-field
-			confirm.open = function(_, on_choice)
+			helpers.stub(confirm, "open", function(_, on_choice)
 				on_choice("confirm")
 				return {}
-			end
-			---@diagnostic disable-next-line: duplicate-set-field
-			backends.is_versioned_async = function(_, on_done)
+			end)
+			helpers.stub(backends, "is_versioned_async", function(_, on_done)
 				vim.schedule(function()
 					on_done(true)
 				end)
 				return {}
-			end
-			---@diagnostic disable-next-line: duplicate-set-field
-			backends.revert_file_async = function(_, on_done, opts)
+			end)
+			helpers.stub(backends, "revert_file_async", function(_, on_done, opts)
 				revert_called = true
 				vim.api.nvim_buf_set_lines(0, 0, -1, false, { "edited while discard was preparing" })
 				---@diagnostic disable-next-line: duplicate-set-field
@@ -881,16 +874,12 @@ return function(ctx)
 				return opts.start({ "git", "restore", "--worktree", "--", "sample.txt" }, {}, function(result, err)
 					on_done(result, err)
 				end)
-			end
-			package.loaded["lazyvcs.buffer_ops"] = nil
+			end)
+			helpers.stub(package.loaded, "lazyvcs.buffer_ops", nil)
 			local buffer_ops = require("lazyvcs.buffer_ops")
 
 			helpers.defer(function()
-				backends.is_versioned_async = previous_is_versioned
-				backends.revert_file_async = previous_revert
-				confirm.open = previous_confirm_open
 				util.system_start = previous_system_start
-				package.loaded["lazyvcs.buffer_ops"] = previous_buffer_ops
 			end)
 			buffer_ops.revert_buffer()
 			wait_for(function()
