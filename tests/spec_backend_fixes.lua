@@ -296,9 +296,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_core_profile_escapes_repository_control_characters", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "Windows filenames exclude newlines" })
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "Windows filenames exclude newlines")
 			local f, parent = h.make_git_fixture(), h.tempdir()
 			local root = parent .. "/repo\nline\ttab"
 			assert(vim.uv.fs_rename(f.root, root))

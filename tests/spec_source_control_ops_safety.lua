@@ -587,15 +587,11 @@ return function(ctx)
 			svn_link_obstruction(true)
 		end),
 		h.case("test_source_control_svn_discard_refuses_selected_directory_junction", function()
-			if vim.fn.has("win32") ~= 1 then
-				error({ lazyvcs_skip = "Directory junctions exist only on Windows" })
-			end
+			h.skip_if(vim.fn.has("win32") ~= 1, "Directory junctions exist only on Windows")
 			svn_link_obstruction(false, true)
 		end),
 		h.case("test_source_control_svn_discard_refuses_descendant_directory_junction", function()
-			if vim.fn.has("win32") ~= 1 then
-				error({ lazyvcs_skip = "Directory junctions exist only on Windows" })
-			end
+			h.skip_if(vim.fn.has("win32") ~= 1, "Directory junctions exist only on Windows")
 			svn_link_obstruction(true, true)
 		end),
 		h.case("test_source_control_unstage_refuses_committed_addition", function()
@@ -692,9 +688,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_source_control_discard_merge_conflict_keeps_pathspec_magic_name", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "Windows filenames cannot contain ':'" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "Windows filenames cannot contain ':'")
 			setup()
 			local f = h.make_git_fixture()
 			-- Without literal pathspecs Git reads ":magic.txt" as "magic.txt",

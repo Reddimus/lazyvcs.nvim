@@ -52,9 +52,7 @@ return function(ctx)
 			)
 		end),
 		h.case("test_source_control_json_read_rejects_fifo_swapped_before_open", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX FIFO fixture requires mkfifo" })
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "POSIX FIFO fixture requires mkfifo")
 			local dir = h.tempdir()
 			local path = dir .. "/state.json"
 			h.write_file(path, '{"version":1,"data":{"show_clean":true}}')
@@ -107,9 +105,7 @@ assert(opened == 1 and closed == 1, "FIFO descriptor leaked")
 			assert(result.code == 0, "FIFO preference read blocked or failed: " .. (result.stderr or ""))
 		end),
 		h.case("test_source_control_json_read_rejects_fifo_before_open", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX FIFO fixture requires mkfifo; Windows has no POSIX FIFOs" })
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "POSIX FIFO fixture requires mkfifo; Windows has no POSIX FIFOs")
 			local path = h.tempdir() .. "/state.json"
 			h.exec({ "mkfifo", path })
 			local open, attempted = vim.uv.fs_open, false

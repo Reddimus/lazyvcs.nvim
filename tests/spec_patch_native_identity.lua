@@ -75,9 +75,7 @@ return function(ctx)
 	end)
 	for _, kind in ipairs({ "metadata_read_close", "directory_junction", "bounded_handle_lifetime", "shutdown" }) do
 		cases[#cases + 1] = h.case("test_patch_native_identity_windows_" .. kind, function()
-			if vim.fn.has("win32") == 0 then
-				error({ lazyvcs_skip = "Win32 HANDLE API requires a native Windows host" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 0, "Win32 HANDLE API requires a native Windows host")
 			local dir = ctx.helpers.tempdir()
 			local path = dir .. "/leaf"
 			local fixture_file = assert(io.open(path, "wb"))

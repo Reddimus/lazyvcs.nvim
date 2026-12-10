@@ -31,9 +31,10 @@ return function(ctx)
 	end
 	return {
 		h.case("test_core_minitest_bootstrap_isolates_git_environment", function()
-			if vim.fn.has("win32") == 1 or vim.fn.executable("bash") ~= 1 then
-				error({ lazyvcs_skip = "POSIX shell bootstrap; Windows uses tests/minitest.lua directly" }, 0)
-			end
+			h.skip_if(
+				vim.fn.has("win32") == 1 or vim.fn.executable("bash") ~= 1,
+				"POSIX shell bootstrap; Windows uses tests/minitest.lua directly"
+			)
 			local scratch = h.tempdir()
 			local bin = scratch .. "/bin"
 			vim.fn.mkdir(bin, "p")
@@ -126,12 +127,8 @@ return function(ctx)
 			rejects_callback("process_metadata", case, "the logical timeout should be reported by the process owner")
 		end),
 		h.case("test_core_terminal_width_checks_reject_stale_artifacts", function()
-			if vim.fn.has("win32") == 1 or vim.fn.executable("python3") ~= 1 then
-				error({ lazyvcs_skip = "POSIX Python terminal driver" }, 0)
-			end
-			if vim.system({ "python3", "-c", "import pexpect" }):wait().code ~= 0 then
-				error({ lazyvcs_skip = "pexpect unavailable" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1 or vim.fn.executable("python3") ~= 1, "POSIX Python terminal driver")
+			h.skip_if(vim.system({ "python3", "-c", "import pexpect" }):wait().code ~= 0, "pexpect unavailable")
 			local result = vim.system({
 				"python3",
 				root .. "/tests/fixtures/width_artifacts.py",

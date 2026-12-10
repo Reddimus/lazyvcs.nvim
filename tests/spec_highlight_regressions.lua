@@ -55,9 +55,10 @@ return function(ctx)
 	end
 
 	add("release_restores_inherited_namespace", function()
-		if not vim.version.ge(vim.version(), { 0, 11, 7 }) then
-			error({ lazyvcs_skip = "Namespace inheritance restoration requires Neovim 0.11.7 or newer" })
-		end
+		h.skip_if(
+			not vim.version.ge(vim.version(), { 0, 11, 7 }),
+			"Namespace inheritance restoration requires Neovim 0.11.7 or newer"
+		)
 		local win = sample()
 		local before = api.nvim_get_hl_ns({ winid = win })
 		assert(before == -1, "fixture must inherit global namespace")

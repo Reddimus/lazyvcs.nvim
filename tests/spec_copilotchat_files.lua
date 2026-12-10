@@ -79,9 +79,7 @@ return function(ctx)
 	end
 	return {
 		h.case("test_source_control_copilotchat_root_relative_tmpname_cleanup", function()
-			if vim.fn.has("win32") == 0 then
-				error({ lazyvcs_skip = "Windows root-relative temporary names" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 0, "Windows root-relative temporary names")
 			local cwd = assert(vim.uv.cwd())
 			local ok, err = xpcall(function()
 				model.with_transport(ctx, function(f)

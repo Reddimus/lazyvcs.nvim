@@ -156,9 +156,7 @@ return function(ctx)
 	case("git_unborn_sha256", function()
 		local root = h.tempdir()
 		local result = vim.system({ "git", "init", "--object-format=sha256" }, { cwd = root }):wait()
-		if result.code ~= 0 then
-			error({ lazyvcs_skip = "Git does not support SHA-256 repositories" })
-		end
+		h.skip_if(result.code ~= 0, "Git does not support SHA-256 repositories")
 		write(root .. "/new.txt", "sha256\n")
 		h.exec({ "git", "add", "new.txt" }, root)
 		contains(get(root), "+sha256")
@@ -695,9 +693,7 @@ return function(ctx)
 		contains(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"), "+literal")
 	end)
 	case("git_quoted_filename_navigation_and_apply", function()
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "Control and backslash filenames are POSIX only" })
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "Control and backslash filenames are POSIX only")
 		local f = fixture()
 		local name = 'tab\tquote"slash\\123.txt'
 		write(f.root .. "/" .. name, "quoted\n")

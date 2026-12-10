@@ -58,9 +58,7 @@ return function(ctx)
 			local other = parent .. "/OWNED"
 			local made, why = uv.fs_mkdir(other, 448)
 			local first, second = metadata(f.root), metadata(other)
-			if identity.same(first, second) then
-				error({ lazyvcs_skip = "fixture filesystem cannot create distinct case-only directories" }, 0)
-			end
+			h.skip_if(identity.same(first, second), "fixture filesystem cannot create distinct case-only directories")
 			assert(made, why)
 			assert(identity.identity(first) and identity.identity(second) and not identity.same(first, second))
 			vim.fn.mkdir(f.root .. "/loose")

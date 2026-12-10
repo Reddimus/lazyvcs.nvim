@@ -124,9 +124,7 @@ return function(ctx)
 		jump(f.root, "+changed", 4)
 	end)
 	case("git_selected_symlink_entry", function()
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "symlink fixture requires POSIX" })
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "symlink fixture requires POSIX")
 		local f = h.make_git_fixture()
 		local outside = h.tempdir() .. "/target"
 		write(outside, "outside\n")

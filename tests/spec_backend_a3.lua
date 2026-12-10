@@ -34,9 +34,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_core_git_hooks_keep_globs_and_character_locale", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX hook fixture" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "POSIX hook fixture")
 			local f = h.make_git_fixture()
 			h.exec({ "git", "config", "core.hooksPath", f.root .. "/.git/hooks" }, f.root)
 			h.write_file(f.root .. "/check.js", "reject\n")
@@ -93,9 +91,7 @@ return function(ctx)
 			assert(git.load_base(f.root .. "/output.log").base_label == "INDEX")
 		end),
 		h.case("test_core_git_ignore_checks_treat_leading_colons_as_literal_filenames", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "colon filenames require POSIX" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "colon filenames require POSIX")
 			local git = require("lazyvcs.backends.git")
 			for _, rel in ipairs({ ":notes", ":(literal)notes", ":(glob)*", ":!notes" }) do
 				for _, ignored in ipairs({ false, true }) do
@@ -160,9 +156,7 @@ return function(ctx)
 			assert(#result.left > 0 and #result.right == 0)
 		end),
 		h.case("test_core_git_symlink_preview_ignores_regular_encoding", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "symbolic links require privileges" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "symbolic links require privileges")
 			local f = h.make_git_fixture()
 			h.write_file(f.root .. "/.gitattributes", "*.txt working-tree-encoding=UTF-16LE\n")
 			local link = f.root .. "/target.txt"
@@ -196,9 +190,7 @@ return function(ctx)
 			assert(ok, err)
 		end),
 		h.case("test_source_control_json_writes_preserve_relative_file_links", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "symbolic links require privileges" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "symbolic links require privileges")
 			local dir = h.tempdir()
 			h.write_file(dir .. "/target.json", "{}")
 			assert(vim.uv.fs_symlink("target.json", dir .. "/state.json"))
@@ -633,9 +625,7 @@ return function(ctx)
 		end),
 		h.case("test_core_minitest_direct_entry_preserves_inherited_decoy_repository", function()
 			local mini = vim.env.MINI_TEST_PATH or root .. "/deps/mini.nvim-v0.18.0"
-			if vim.fn.filereadable(mini .. "/lua/mini/test.lua") ~= 1 then
-				error({ lazyvcs_skip = "pinned mini.nvim unavailable" }, 0)
-			end
+			h.skip_if(vim.fn.filereadable(mini .. "/lua/mini/test.lua") ~= 1, "pinned mini.nvim unavailable")
 			for _, bare in ipairs({ false, true }) do
 				local f = h.make_git_fixture()
 				local directory = f.root .. "/.git"
@@ -720,9 +710,7 @@ return function(ctx)
 			assert(mapped[1] == "uncommitted")
 		end),
 		h.case("test_core_git_successful_hook_pipe_holder_survives_output_deadline", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX background hook" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "POSIX background hook")
 			local f = h.make_git_fixture()
 			h.exec({ "git", "config", "core.hooksPath", f.root .. "/.git/hooks" }, f.root)
 			h.exec({ "git", "add", "sample.txt" }, f.root)

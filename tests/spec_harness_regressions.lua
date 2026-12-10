@@ -6,9 +6,7 @@ return function(ctx)
 	end
 	return {
 		h.case("test_core_headless_smoke_checks_propagate_errors", function()
-			if vim.fn.executable("python3") == 0 then
-				error({ lazyvcs_skip = "Python unavailable" }, 0)
-			end
+			h.skip_if(vim.fn.executable("python3") == 0, "Python unavailable")
 			local result = vim.system(
 				{ "python3", root .. "/tests/fixtures/headless_checks.py", root, vim.v.progpath },
 				{ text = true }
@@ -16,14 +14,10 @@ return function(ctx)
 			assert(result.code == 0, result.stderr)
 		end),
 		h.case("test_core_compare_terminal_checks_reject_false_invariants", function()
-			if vim.fn.executable("python3") == 0 or vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX Python terminal driver" }, 0)
-			end
+			h.skip_if(vim.fn.executable("python3") == 0 or vim.fn.has("win32") == 1, "POSIX Python terminal driver")
 			h.require_svn("terminal driver requires SVN tools")
 			local available = vim.system({ "python3", "-c", "import pexpect" }):wait()
-			if available.code ~= 0 then
-				error({ lazyvcs_skip = "pexpect unavailable" }, 0)
-			end
+			h.skip_if(available.code ~= 0, "pexpect unavailable")
 			for _, mode in ipairs({ "listed", "diff", "normal" }) do
 				local result = vim.system({
 					"python3",
@@ -185,9 +179,7 @@ return function(ctx)
 			)
 		end),
 		h.case("test_core_bash_syntax_checks_every_script", function()
-			if vim.fn.executable("bash") == 0 then
-				error({ lazyvcs_skip = "bash unavailable" }, 0)
-			end
+			h.skip_if(vim.fn.executable("bash") == 0, "bash unavailable")
 			for _, file in ipairs({ "CONTRIBUTING.md", ".github/workflows/verify.yml" }) do
 				local source = read(file)
 				local command = source:match("(for script in tests/minitest.sh.-done)")

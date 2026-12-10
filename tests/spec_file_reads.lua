@@ -116,9 +116,7 @@ return function(ctx)
 		assert(not out.done)
 	end)
 	case("rejects_fifos_without_waiting_for_a_writer", function()
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "POSIX FIFO" }, 0)
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "POSIX FIFO")
 		local path = ctx.helpers.tempdir() .. "/pipe"
 		ctx.helpers.exec({ "mkfifo", path })
 		local out = load(path, 64)

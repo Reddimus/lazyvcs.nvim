@@ -62,9 +62,10 @@ return function(ctx)
 	end
 	local function controlled()
 		local f, realpath = fixture(), uv.fs_realpath
-		if uv.fs_stat(f.root .. "/.SVN") then
-			error({ lazyvcs_skip = "controlled distinct-directory alias seam requires a case-sensitive fixture" }, 0)
-		end
+		h.skip_if(
+			uv.fs_stat(f.root .. "/.SVN"),
+			"controlled distinct-directory alias seam requires a case-sensitive fixture"
+		)
 		vim.fn.mkdir(f.root .. "/.SVN/pristine/aa", "p")
 		h.write_file(f.root .. "/.SVN/pristine/aa/secret.svn-base", "OWNED_PRISTINE_NONCE\n")
 		-- Recorded case-alias transport only; provider identities remain native.
@@ -81,9 +82,7 @@ return function(ctx)
 	end)
 	add("distinct_uppercase_names_remain_ordinary", function()
 		local f = fixture()
-		if uv.fs_stat(f.root .. "/.SVN") then
-			error({ lazyvcs_skip = "distinct uppercase ordinary names require a case-sensitive fixture" }, 0)
-		end
+		h.skip_if(uv.fs_stat(f.root .. "/.SVN"), "distinct uppercase ordinary names require a case-sensitive fixture")
 		vim.fn.mkdir(f.root .. "/.SVN", "p")
 		vim.fn.mkdir(f.root .. "/.GIT", "p")
 		h.write_file(f.root .. "/.SVN/ordinary", "UPPER_SVN_ORDINARY\n")
@@ -105,9 +104,7 @@ return function(ctx)
 		local f = h.make_git_fixture()
 		vim.fn.mkdir(f.root .. "/.SVN", "p")
 		h.write_file(f.root .. "/.SVN/ordinary", "ORDINARY_UPPER_WITHOUT_MARKER\n")
-		if uv.fs_stat(f.root .. "/.svn") then
-			error({ lazyvcs_skip = "distinct missing-marker fixture requires a case-sensitive filesystem" }, 0)
-		end
+		h.skip_if(uv.fs_stat(f.root .. "/.svn"), "distinct missing-marker fixture requires a case-sensitive filesystem")
 		assert(finish(collect(f.root)):find("+ORDINARY_UPPER_WITHOUT_MARKER", 1, true))
 	end)
 	add("native_case_insensitive_administration", function()
@@ -128,9 +125,7 @@ return function(ctx)
 	end)
 	add("native_alias_link_leaf_is_excluded", function()
 		local f = fixture()
-		if uv.fs_stat(f.root .. "/.SVN") then
-			error({ lazyvcs_skip = "distinct linked alias fixture requires case-sensitive names" }, 0)
-		end
+		h.skip_if(uv.fs_stat(f.root .. "/.SVN"), "distinct linked alias fixture requires case-sensitive names")
 		local linked, err = uv.fs_symlink(f.root .. "/.svn", f.root .. "/.SVN", { dir = true })
 		if not linked then
 			error({ lazyvcs_skip = "native administrative link fixture unavailable: " .. tostring(err) }, 0)

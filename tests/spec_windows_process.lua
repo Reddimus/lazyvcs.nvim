@@ -83,9 +83,7 @@ os.exit(7)
 		assert(result.stderr == "stderr\0\r\n", "stderr bytes changed")
 	end
 	local function cancel_startup()
-		if vim.fn.has("win32") ~= 1 then
-			error({ lazyvcs_skip = "native Windows process ownership" })
-		end
+		h.skip_if(vim.fn.has("win32") ~= 1, "native Windows process ownership")
 		local p = require("process_helpers")
 		for _, delay in ipairs({ 0, 1 }) do
 			local dir = h.tempdir()
@@ -127,9 +125,7 @@ vim.uv.sleep(30000)
 	end
 
 	local function completed_background()
-		if vim.fn.has("win32") ~= 1 then
-			error({ lazyvcs_skip = "native Windows process ownership" })
-		end
+		h.skip_if(vim.fn.has("win32") ~= 1, "native Windows process ownership")
 		local p, dir = require("process_helpers"), h.tempdir()
 		h.write_file(
 			dir .. "/leaf.lua",

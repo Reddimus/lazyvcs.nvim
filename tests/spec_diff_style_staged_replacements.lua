@@ -129,9 +129,10 @@ return function(ctx)
 		cases[#cases + 1] = h.case(
 			"test_core_diff_style_staged_replacement_literal_" .. (extended and "posix" or "portable"),
 			function()
-				if extended and vim.fn.has("win32") == 1 then
-					error({ lazyvcs_skip = "POSIX-only filename bytes; portable D/F matrix still runs" })
-				end
+				h.skip_if(
+					extended and vim.fn.has("win32") == 1,
+					"POSIX-only filename bytes; portable D/F matrix still runs"
+				)
 				local paths = extended and { "literal*", ":(glob)*", "control\npath", "tab\tpath" }
 					or { "[x]", "unicode-é", "-leading" }
 				for _, path in ipairs(paths) do

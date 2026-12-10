@@ -2,9 +2,7 @@ return function(ctx)
 	local h, uv = ctx.helpers, vim.uv
 	return {
 		h.case("test_svn_blame_uncommitted_copy_through_symlinked_path", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "directory symlinks need extra privileges on Windows" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "directory symlinks need extra privileges on Windows")
 			local f = h.make_svn_fixture()
 			vim.fn.mkdir(f.root .. "/d", "p")
 			h.write_file(f.root .. "/d/file.txt", "one\ntwo\n")

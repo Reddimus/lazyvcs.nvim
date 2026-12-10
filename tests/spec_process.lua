@@ -90,9 +90,7 @@ return function(ctx)
 		assert(#failures == 0, table.concat(failures, "\n"))
 	end
 	local function posix()
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "POSIX process groups" })
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "POSIX process groups")
 	end
 	local function queue_case(cancel)
 		posix()
@@ -213,9 +211,10 @@ return function(ctx)
 			ctx.wait_for(function()
 				return p.pid(dir .. "/helper.pid") ~= nil
 			end, "escaped pipe holder not ready")
-			if not kill(-assert(p.pid(dir .. "/helper.pid")), 0) then
-				error({ lazyvcs_skip = "Pipe holder did not lead its own process group" })
-			end
+			h.skip_if(
+				not kill(-assert(p.pid(dir .. "/helper.pid")), 0),
+				"Pipe holder did not lead its own process group"
+			)
 			if forced then
 				handle:cancel("test")
 				ctx.wait_for(function()

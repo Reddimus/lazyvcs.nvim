@@ -151,9 +151,7 @@ return function(ctx)
 	for _, entry in ipairs({ { "newline", "line\nroot" }, { "carriage", "carriage\r" }, { "tab", 'tab\t"é' } }) do
 		case("control_root_" .. entry[1], function()
 			local name = entry[2]
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "control-byte directory names require POSIX" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "control-byte directory names require POSIX")
 			local parent = h.tempdir()
 			local unusual = repository(parent, name, "unusual root change")
 			local ordinary = repository(parent, "ordinary", "ordinary root change")

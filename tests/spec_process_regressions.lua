@@ -440,9 +440,7 @@ return function(ctx)
 			assert(failed, "scheduler did not record signal error")
 		end),
 		case("test_source_control_termination_commit_preserves_draft", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX signal hook" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "POSIX signal hook")
 			setup("staged")
 			for _, signal in ipairs({ "TERM", "KILL" }) do
 				local f = h.make_git_fixture()
@@ -478,9 +476,7 @@ return function(ctx)
 			end
 		end),
 		case("test_core_ai_termination_rejects_partial_provider_output", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX signal child" }, 0)
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "POSIX signal child")
 			setup("staged")
 			local system = vim.system
 			vim.system = function(args, opts, cb)

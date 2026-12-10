@@ -17,9 +17,7 @@ return function(ctx)
 	end
 	local function directory_case(fn, unix_only)
 		return function()
-			if unix_only and vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "Neovim expands ~user only on Unix" })
-			end
+			h.skip_if(unix_only and vim.fn.has("win32") == 1, "Neovim expands ~user only on Unix")
 			local cwd, ignore = vim.fn.getcwd(), vim.o.wildignore
 			local fic, wic = vim.o.fileignorecase, vim.o.wildignorecase
 			local dir = h.tempdir()

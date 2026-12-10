@@ -1,9 +1,7 @@
 return function(ctx)
 	local h, p = ctx.helpers, require("process_helpers")
 	local function shutdown(mode, sidebar)
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "POSIX process groups" })
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "POSIX process groups")
 		local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 		local dir = h.tempdir()
 		p.guarded(dir, function()
@@ -27,9 +25,7 @@ return function(ctx)
 		end)
 	end
 	local function message_shutdown(sidebar, output)
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "POSIX process groups" })
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "POSIX process groups")
 		local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 		local f = h.make_git_fixture()
 		h.exec({ "git", "add", "sample.txt" }, f.root)
@@ -150,9 +146,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_source_control_popup_exit_kills_context_and_provider", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX process groups" })
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "POSIX process groups")
 			local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 			for _, stage in ipairs({ "context", "provider" }) do
 				local f = h.make_git_fixture()
@@ -178,9 +172,7 @@ return function(ctx)
 			message_shutdown(true, true)
 		end),
 		h.case("test_source_control_process_exit_preserves_running_mutation_and_kills_status", function()
-			if vim.fn.has("win32") == 1 then
-				error({ lazyvcs_skip = "POSIX process groups" })
-			end
+			h.skip_if(vim.fn.has("win32") == 1, "POSIX process groups")
 			local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 			for _, guarded in ipairs({ "no", "yes" }) do
 				local f = h.make_git_fixture()

@@ -64,9 +64,7 @@ return function(ctx)
 		for _, kind in ipairs({ "symlink", "fifo", "replacement" }) do
 			if kind ~= "replacement" or stage == "before_open" then
 				cases[#cases + 1] = case("test_patch_read_" .. kind .. "_swapped_" .. stage, function()
-					if kind == "fifo" and vim.fn.has("win32") == 1 then
-						error({ lazyvcs_skip = "POSIX FIFO fixture requires mkfifo" }, 0)
-					end
+					h.skip_if(kind == "fifo" and vim.fn.has("win32") == 1, "POSIX FIFO fixture requires mkfifo")
 					local f = h.make_svn_fixture()
 					local path, foreign = f.root .. "/loose.txt", h.tempdir() .. "/foreign.txt"
 					local nonce = "foreign real file " .. vim.fn.sha256(foreign .. uv.hrtime()) .. "\n"

@@ -69,6 +69,13 @@ function M.stub(object, key, value)
 	return previous
 end
 
+-- Skips the current case when condition holds.
+function M.skip_if(condition, reason)
+	if condition then
+		error({ lazyvcs_skip = reason }, 0)
+	end
+end
+
 -- Answers util.system_start from replies keyed by the joined argv until the case
 -- ends. on_call(key), when given, runs before each reply. Returns the commands run.
 function M.stub_replies(replies, on_call)
