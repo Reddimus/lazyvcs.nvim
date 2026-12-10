@@ -1,67 +1,57 @@
 return function(ctx)
-	local h = ctx.helpers
+	local h, p = ctx.helpers, require("patch_helpers")
 	local patch = require("lazyvcs.patch")
-	local write = h.write_bytes
-	local read = h.read_bytes
-	local function wait(fn)
-		ctx.wait_for(fn, "patch did not finish", 15000)
-	end
-	local function get(path, opts)
-		local done, text, err
-		require("lazyvcs").patch(vim.tbl_extend("force", opts or {}, {
-			path = path,
-			on_done = function(t, e)
-				done, text, err = true, t, e
-			end,
-		}))
-		wait(function()
-			return done
-		end)
-		assert(not err, err)
-		return text
-	end
-	local function ui(path, opts)
-		local task = patch.open(vim.tbl_extend("force", { path = path }, opts or {}))
-		local buf = vim.api.nvim_get_current_buf()
-		wait(function()
-			return task.done
-		end)
-		return buf, vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-	end
-	local keys = h.feed
-	local function contains(text, part)
-		assert(text:find(part, 1, true), "missing " .. vim.inspect(part) .. " in " .. text)
-	end
-	local function lacks(text, part)
-		assert(not text:find(part, 1, true), "unexpected " .. part .. " in " .. text)
-	end
-	local function fixture()
-		return h.make_git_fixture()
-	end
+	local write, read, keys = h.write_bytes, h.read_bytes, h.feed
+	local get, ui, wait, contains, lacks = p.text, p.view, p.wait, p.contains, p.lacks
+	local fixture = h.make_git_fixture
+	local guarded = h.case_with(function(fn)
+		return function()
+			local cwd, config = vim.fn.getcwd(), require("lazyvcs.config")
+			local original = vim.deepcopy(config.get())
+			local group = vim.api.nvim_create_augroup("lazyvcs_patch_tests", { clear = true })
+			h.defer(function()
+				vim.api.nvim_del_augroup_by_id(group)
+				h.wipe_patch_buffers()
+				for _, module in ipairs({ "lazyvcs.compare", "lazyvcs.source_control.native" }) do
+					if package.loaded[module] then
+						pcall(require(module).close)
+					end
+				end
+				vim.cmd.cd(cwd)
+				config.setup(original)
+			end)
+			fn()
+		end
+	end)
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = h.case("test_patch_" .. name, function()
-			local cwd = vim.fn.getcwd()
-			local config = require("lazyvcs.config")
-			local original = vim.deepcopy(config.get())
-			local process = require("lazyvcs.backends.process")
-			local start, facade = process.start, require("lazyvcs.backends").patch_repository_async
-			local group = vim.api.nvim_create_augroup("lazyvcs_patch_tests", { clear = true })
-			local ok, err = xpcall(fn, debug.traceback)
-			vim.api.nvim_del_augroup_by_id(group)
-			process.start, require("lazyvcs.backends").patch_repository_async = start, facade
-			patch._test_output_limit = nil
-			h.wipe_patch_buffers()
-			if package.loaded["lazyvcs.compare"] then
-				pcall(require("lazyvcs.compare").close)
-			end
-			if package.loaded["lazyvcs.source_control.native"] then
-				pcall(require("lazyvcs.source_control.native").close)
-			end
-			vim.cmd.cd(cwd)
-			config.setup(original)
-			assert(ok, err)
+		cases[#cases + 1] = guarded("test_patch_" .. name, fn)
+	end
+	-- Opens the sidebar on `root` and waits for its repository to load.
+	local function sidebar_on(root)
+		local state = require("lazyvcs.source_control.native").open({ path = root })
+		wait(function()
+			return state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[root] and not state.lazyvcs_discovering
 		end)
+		return state
+	end
+	-- Chooses "Show patch" from the sidebar's repository actions, recording the options
+	-- it passes to the public patch API, which runs `open` (nothing when nil).
+	local function show_patch(state, root, open)
+		local public, options = require("lazyvcs"), nil
+		h.stub(require("lazyvcs.picker"), "select", function(items, _, done)
+			for _, item in ipairs(items) do
+				if item.label == "Show patch" then
+					return done(item)
+				end
+			end
+		end)
+		h.stub(public, "patch", function(opts)
+			options = opts
+			return open and open(opts)
+		end)
+		require("lazyvcs.source_control.ops").repo_action_picker(state, { type = "repo", extra = { repo_root = root } })
+		return assert(options, "Show patch was not chosen")
 	end
 	case("git_staged_and_unstaged_against_head", function()
 		local f = fixture()
@@ -69,8 +59,7 @@ return function(ctx)
 		h.exec({ "git", "add", "staged.txt" }, f.root)
 		write(f.root .. "/staged.txt", "staged and unstaged\n")
 		local text = get(f.root)
-		contains(text, "+changed")
-		contains(text, "+staged and unstaged")
+		contains(text, "+changed", "+staged and unstaged")
 		lacks(text, "+staged\n")
 	end)
 	case("git_subdirectory_cwd_is_literal_and_root_relative", function()
@@ -80,20 +69,10 @@ return function(ctx)
 		vim.fn.mkdir(dir)
 		write(dir .. "/-file.txt", "subtree\n")
 		vim.cmd.lcd(dir)
-		local done, text
-		require("lazyvcs").patch({
-			on_done = function(t, e)
-				assert(not e, e)
-				text, done = t, true
-			end,
-		})
-		wait(function()
-			return done
-		end)
+		local text = get(nil)
 		contains(text, "b/" .. name .. "/-file.txt")
 		lacks(text, "sample.txt")
-		local committed = get(dir, { include_untracked = false })
-		assert(committed == "")
+		assert(get(dir, { include_untracked = false }) == "")
 	end)
 	case("git_two_repositories_in_path_order", function()
 		local f = h.make_git_source_control_fixture()
@@ -102,8 +81,7 @@ return function(ctx)
 		local a = assert(text:find("# Repository: " .. f.git_dirty, 1, true))
 		local b = assert(text:find("# Repository: " .. f.git_clean, 1, true))
 		assert(a < b)
-		contains(text, "+changed")
-		contains(text, "+second")
+		contains(text, "+changed", "+second")
 	end)
 	case("git_untracked_nested_repository_stays_with_its_owner", function()
 		local f = fixture()
@@ -116,20 +94,13 @@ return function(ctx)
 		h.exec({ "git", "add", "staged.txt" }, inner)
 		write(inner .. "/new.txt", "inner untracked content\n")
 		local listing = h.exec({ "git", "ls-files", "-z", "--others", "--exclude-standard" }, f.root)
-		contains(listing, "inner/\0")
-		contains(listing, "normal-dir/leaf [x].txt\0")
+		contains(listing, "inner/\0", "normal-dir/leaf [x].txt\0")
 		local selected = get(inner)
-		contains(selected, "+inner staged content")
-		contains(selected, "+inner untracked content")
-		lacks(selected, "sample.txt")
-		lacks(selected, "outer ordinary addition")
+		contains(selected, "+inner staged content", "+inner untracked content")
+		lacks(selected, "sample.txt", "outer ordinary addition")
 		local text = get(f.root)
-		contains(text, "+changed")
-		contains(text, "+outer ordinary addition")
-		contains(text, "+outer directory leaf")
-		contains(text, "b/normal-dir/leaf [x].txt")
-		lacks(text, "inner staged content")
-		lacks(text, "inner untracked content")
+		contains(text, "+changed", "+outer ordinary addition", "+outer directory leaf", "b/normal-dir/leaf [x].txt")
+		lacks(text, "inner staged content", "inner untracked content")
 	end)
 	case("git_unborn_head_staged_files", function()
 		local root = h.tempdir()
@@ -163,15 +134,14 @@ return function(ctx)
 	case("output_cap_stops_commands", function()
 		local f = fixture()
 		write(f.root .. "/new.txt", "must not read this section\n")
-		patch._test_output_limit = 32
-		local start = require("lazyvcs.backends.process").start
-		local calls = {}
-		---@diagnostic disable-next-line: duplicate-set-field
-		require("lazyvcs.backends.process").start = function(args, opts, done)
+		h.stub(patch, "_test_output_limit", 32)
+		local process, calls = require("lazyvcs.backends.process"), {}
+		local start = process.start
+		h.stub(process, "start", function(args, opts, done)
 			calls[#calls + 1] = table.concat(args, " ")
 			assert(opts.output_limit_bytes or args[2] == "rev-parse" or args[1] == "svn")
 			return start(args, opts, done)
-		end
+		end)
 		local text = get(f.root)
 		contains(text, "\n# lazyvcs: output truncated at 16 MiB\n")
 		assert(#text <= 32 + 1 + #"# lazyvcs: output truncated at 16 MiB\n")
@@ -187,6 +157,7 @@ return function(ctx)
 			end,
 		})
 		task:cancel()
+		-- Give a wrongly delivered result time to arrive.
 		vim.wait(100, function()
 			return false
 		end)
@@ -195,12 +166,11 @@ return function(ctx)
 	case("cancel_buffer_close_suppresses_late_result", function()
 		local f = fixture()
 		local late, child
-		---@diagnostic disable-next-line: duplicate-set-field
-		require("lazyvcs.backends").patch_repository_async = function(_, _, _, done)
+		h.stub(require("lazyvcs.backends"), "patch_repository_async", function(_, _, _, done)
 			late = done
 			child = require("lazyvcs.backends.task").new()
 			return child
-		end
+		end)
 		local task = patch.open({ path = f.root })
 		local buf = vim.api.nvim_get_current_buf()
 		wait(function()
@@ -213,13 +183,11 @@ return function(ctx)
 	case("rerun_supersedes_previous_and_reuses_buffer", function()
 		local f = fixture()
 		local callbacks, appends, children = {}, {}, {}
-		---@diagnostic disable-next-line: duplicate-set-field
-		require("lazyvcs.backends").patch_repository_async = function(_, _, opts, done)
+		h.stub(require("lazyvcs.backends"), "patch_repository_async", function(_, _, opts, done)
 			callbacks[#callbacks + 1], appends[#appends + 1] = done, opts.append
-			local child = require("lazyvcs.backends.task").new()
-			children[#children + 1] = child
-			return child
-		end
+			children[#children + 1] = require("lazyvcs.backends.task").new()
+			return children[#children]
+		end)
 		local first = patch.open({ path = f.root })
 		local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
 		wait(function()
@@ -245,15 +213,7 @@ return function(ctx)
 	case("enter_opens_new_side_line", function()
 		local f = fixture()
 		local editor = vim.api.nvim_get_current_win()
-		local _, rows = ui(f.root)
-		local row
-		for i, text in ipairs(rows) do
-			if text == "+changed" then
-				row = i
-			end
-		end
-		assert(row)
-		vim.api.nvim_win_set_cursor(0, { row, 0 })
+		p.go_to(select(2, ui(f.root)), "+changed")
 		keys("<CR>")
 		assert(vim.api.nvim_get_current_win() == editor)
 		assert(vim.api.nvim_buf_get_name(0) == f.file)
@@ -267,22 +227,27 @@ return function(ctx)
 			assert(vim.api.nvim_buf_get_name(0) == f.file)
 		end
 	end)
+	-- Opens each of `lines` in the SVN fixture's patch and checks that <CR> lands on
+	-- the first line of the file rather than a text hunk's position.
+	local function property_rows_open_first_line(f, lines, msg)
+		for _, line in ipairs(lines) do
+			local _, rows = ui(f.root)
+			contains(vim.wo.winbar, "+1 -1")
+			p.go_to(
+				vim.tbl_map(function(row)
+					return (row:gsub("\r$", ""))
+				end, rows),
+				line
+			)
+			keys("<CR>")
+			assert(vim.api.nvim_buf_get_name(0) == f.file)
+			assert(vim.api.nvim_win_get_cursor(0)[1] == 1, msg)
+		end
+	end
 	case("svn_properties_do_not_count_as_text_or_reuse_hunk_lines", function()
 		local f = h.make_svn_fixture()
 		h.exec({ "svn", "propset", "test:note", "property value", f.file }, f.root)
-		local _, rows = ui(f.root)
-		contains(vim.wo.winbar, "+1 -1")
-		local row
-		for i, line in ipairs(rows) do
-			if line:gsub("\r$", "") == "+property value" then
-				row = i
-			end
-		end
-		assert(row, "property change row missing")
-		vim.api.nvim_win_set_cursor(0, { row, 0 })
-		keys("<CR>")
-		assert(vim.api.nvim_buf_get_name(0) == f.file)
-		assert(vim.api.nvim_win_get_cursor(0)[1] == 1, "property row inherited a text hunk position")
+		property_rows_open_first_line(f, { "+property value" }, "property row inherited a text hunk position")
 	end)
 	case("svn_property_header_values_do_not_change_text_counts", function()
 		local f = h.make_svn_fixture()
@@ -294,31 +259,12 @@ return function(ctx)
 		write(value_file, "++ new property\n")
 		h.exec({ "svn", "propset", "test:note", "-F", value_file, f.file }, f.root)
 		write(f.file, "one\nchanged\nthree\n")
-		local _, rows = ui(f.root)
-		contains(vim.wo.winbar, "+1 -1")
-		local old_row, new_row
-		for i, line in ipairs(rows) do
-			line = line:gsub("\r$", "")
-			if line == "--- old property" then
-				old_row = i
-			end
-			if line == "+++ new property" then
-				new_row = i
-			end
-		end
-		assert(old_row and new_row, "header-like property values missing")
-		for _, row in ipairs({ old_row, new_row }) do
-			ui(f.root)
-			vim.api.nvim_win_set_cursor(0, { row, 0 })
-			keys("<CR>")
-			assert(vim.api.nvim_buf_get_name(0) == f.file)
-			assert(vim.api.nvim_win_get_cursor(0)[1] == 1, "property value became a text header")
-		end
+		local lines = { "--- old property", "+++ new property" }
+		property_rows_open_first_line(f, lines, "property value became a text header")
 		write(f.file, "one\ntwo\nthree\n")
 		ui(f.root)
 		contains(vim.wo.winbar, "+0 -0")
 	end)
-
 	case("hunk_navigation_counts", function()
 		local f = fixture()
 		local base = {}
@@ -333,28 +279,28 @@ return function(ctx)
 		local _, rows = ui(f.root)
 		local hunks = {}
 		for i, text in ipairs(rows) do
-			if text:match("^@@") then
-				hunks[#hunks + 1] = i
-			end
+			hunks[#hunks + 1] = text:match("^@@") and i or nil
 		end
 		assert(#hunks == 3)
 		vim.api.nvim_win_set_cursor(0, { 1, 0 })
-		keys("2]v")
-		assert(vim.api.nvim_win_get_cursor(0)[1] == hunks[2])
-		keys("]v")
-		assert(vim.api.nvim_win_get_cursor(0)[1] == hunks[3])
-		keys("2[v")
-		assert(vim.api.nvim_win_get_cursor(0)[1] == hunks[1])
+		for _, step in ipairs({ { "2]v", 2 }, { "]v", 3 }, { "2[v", 1 } }) do
+			keys(step[1])
+			assert(vim.api.nvim_win_get_cursor(0)[1] == hunks[step[2]], step[1])
+		end
 	end)
+	-- Y and "aY copy the whole patch text.
+	local function check_yank(text)
+		keys("Y")
+		assert(vim.fn.getreg('"') == text, "Y must copy the whole patch")
+		keys('"aY')
+		assert(vim.fn.getreg("a") == text, "Y must respect v:register")
+	end
 	case("yank_and_write_exact_raw_bytes", function()
 		local f = fixture()
 		write(f.file, "one\r\nchanged\255\r\nthree\r\n")
 		local text = get(f.root)
 		local buf = ui(f.root)
-		keys("Y")
-		assert(vim.fn.getreg('"') == text)
-		keys('"aY')
-		assert(vim.fn.getreg("a") == text)
+		check_yank(text)
 		local out = h.tempdir() .. "/patch.diff"
 		vim.cmd("write! " .. vim.fn.fnameescape(out))
 		assert(read(out) == text)
@@ -369,49 +315,20 @@ return function(ctx)
 		assert(vim.fn.getreg('"') == rows[1] .. "\n", "normal! yy must yank one patch line")
 		keys("yy")
 		assert(vim.fn.getreg('"') == rows[1] .. "\n", "mapped yy must retain the yank operator")
-		keys("Y")
-		assert(vim.fn.getreg('"') == text, "Y must copy the whole patch")
-		keys('"aY')
-		assert(vim.fn.getreg("a") == text, "Y must respect v:register")
+		check_yank(text)
 	end)
 	case("regression_sidebar_splits_preferred_editor", function()
 		local f = fixture()
 		vim.cmd("vnew")
 		local editor = vim.api.nvim_get_current_win()
-		local sidebar = require("lazyvcs.source_control.native")
-		local state = sidebar.open({ path = f.root })
-		wait(function()
-			return state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[f.root] and not state.lazyvcs_discovering
-		end)
+		local state = sidebar_on(f.root)
 		assert(state.editor_winid == editor)
 		local side = state.winid
 		local buf, width, height =
 			vim.api.nvim_win_get_buf(side), vim.api.nvim_win_get_width(side), vim.api.nvim_win_get_height(side)
 		local pos = vim.fn.win_screenpos(side)
 		vim.api.nvim_set_current_win(side)
-		local picker = require("lazyvcs.picker")
-		local select, public = picker.select, require("lazyvcs")
-		local open = public.patch
-		local options
-		---@diagnostic disable-next-line: duplicate-set-field
-		picker.select = function(items, _, done)
-			for _, item in ipairs(items) do
-				if item.label == "Show patch" then
-					return done(item)
-				end
-			end
-		end
-		public.patch = function(opts)
-			options = opts
-			return open(opts)
-		end
-		local ok, err = pcall(
-			require("lazyvcs.source_control.ops").repo_action_picker,
-			state,
-			{ type = "repo", extra = { repo_root = f.root } }
-		)
-		picker.select, public.patch = select, open
-		assert(ok, err)
+		local options = show_patch(state, f.root, require("lazyvcs").patch)
 		local win = vim.api.nvim_get_current_win()
 		assert(vim.api.nvim_win_get_width(win) ~= width, "patch split the sidebar column")
 		assert(vim.api.nvim_win_get_width(side) == width and vim.api.nvim_win_get_height(side) == height)
@@ -438,8 +355,7 @@ return function(ctx)
 	end)
 	case("regression_vertical_splits_current_plugin_window", function()
 		local f = fixture()
-		local sidebar = require("lazyvcs.source_control.native")
-		local state = sidebar.open({ path = f.root })
+		local state = require("lazyvcs.source_control.native").open({ path = f.root })
 		vim.api.nvim_set_current_win(state.winid)
 		local tab, pos = vim.api.nvim_get_current_tabpage(), vim.fn.win_screenpos(state.winid)
 		local height = vim.api.nvim_win_get_height(state.winid)
@@ -456,11 +372,17 @@ return function(ctx)
 		local origin = vim.api.nvim_get_current_win()
 		local util = require("lazyvcs.util")
 		local names = { "winbar", "statusline", "winfixwidth", "scrollbind", "cursorbind", "diff" }
-		local original = util.capture_win_options(origin, names)
-		local defaults = {}
+		local original, defaults = util.capture_win_options(origin, names), {}
 		for _, name in ipairs(names) do
 			defaults[name] = vim.api.nvim_get_option_value(name, { win = origin, scope = "global" })
 		end
+		h.defer(function()
+			util.diff_off(origin)
+			for name, value in pairs(defaults) do
+				vim.api.nvim_set_option_value(name, value, { win = origin, scope = "global" })
+			end
+			util.set_win_options(origin, original)
+		end)
 		-- :set and vim.wo set the defaults copied by :new as well as local values.
 		for name, value in pairs({
 			winbar = "COMPARE | WORKTREE",
@@ -482,13 +404,7 @@ return function(ctx)
 				end
 			end,
 		})
-		local ok, err = pcall(ui, f.root, { smods = { vertical = true } })
-		util.diff_off(origin)
-		for name, value in pairs(defaults) do
-			vim.api.nvim_set_option_value(name, value, { win = origin, scope = "global" })
-		end
-		util.set_win_options(origin, original)
-		assert(ok, err)
+		ui(f.root, { smods = { vertical = true } })
 		assert(
 			inherited and inherited.winbar == "" and inherited.statusline == "",
 			"patch inherited a window label: " .. vim.inspect(inherited)
@@ -512,22 +428,18 @@ return function(ctx)
 			end,
 		})
 		vim.cmd("enew")
-		local cleared = vim.wait(1000, function()
+		wait(function()
 			return vim.wo[win].winbar == ""
-		end, 10)
-		assert(cleared, "PATCH winbar survived :enew")
+		end, "PATCH winbar survived :enew", 1000)
 		assert(not vim.api.nvim_buf_is_valid(buf), "hidden patch buffer must be wiped")
 	end)
-	case("regression_git_repository_root_path", function()
-		local f = fixture()
-		assert(require("lazyvcs.util").relative_literal_path(f.root, f.root) == ".")
-		contains(get(f.root), "+changed")
-	end)
-	case("regression_svn_repository_root_path", function()
-		local f = h.make_svn_fixture()
-		assert(require("lazyvcs.util").relative_literal_path(f.root, f.root) == ".")
-		contains(get(f.root), "+changed")
-	end)
+	for vcs, make in pairs({ git = fixture, svn = h.make_svn_fixture }) do
+		case("regression_" .. vcs .. "_repository_root_path", function()
+			local f = make()
+			assert(require("lazyvcs.util").relative_literal_path(f.root, f.root) == ".")
+			contains(get(f.root), "+changed")
+		end)
+	end
 	case("git_apply_check_at_head", function()
 		local f = fixture()
 		for _, name in ipairs({ "space é.txt", "-leading.txt", "empty.txt" }) do
@@ -536,9 +448,8 @@ return function(ctx)
 		local text = get(f.root)
 		local parent = h.tempdir()
 		h.exec({ "git", "clone", f.root, parent .. "/clone" }, parent)
-		local out = parent .. "/patch.diff"
-		write(out, text)
-		h.exec({ "git", "apply", "--check", out }, parent .. "/clone")
+		write(parent .. "/patch.diff", text)
+		h.exec({ "git", "apply", "--check", parent .. "/patch.diff" }, parent .. "/clone")
 	end)
 	case("no_changes_and_no_callback_window", function()
 		local f = fixture()
@@ -552,29 +463,15 @@ return function(ctx)
 	end)
 	case("not_a_repository", function()
 		local root = h.tempdir()
-		local done, err
-		require("lazyvcs").patch({
-			path = root,
-			on_done = function(text, failure)
-				assert(text == nil)
-				err, done = failure, true
-			end,
-		})
-		wait(function()
-			return done
-		end)
-		assert(err == "No Git or SVN working copy under " .. root)
-		local notify, errors = vim.notify, {}
-		vim.notify = function(message, level)
+		local text, err = p.collect(root)
+		assert(text == nil and err == "No Git or SVN working copy under " .. root, err)
+		local errors = {}
+		h.stub(vim, "notify", function(message, level)
 			errors[#errors + 1] = { message, level }
-		end
-		local ok, failure = pcall(function()
-			local _, rows = ui(root)
-			assert(rows[1] == err)
-			assert(errors[#errors][2] == vim.log.levels.ERROR)
 		end)
-		vim.notify = notify
-		assert(ok, failure)
+		local _, rows = ui(root)
+		assert(rows[1] == err)
+		assert(errors[#errors][2] == vim.log.levels.ERROR)
 	end)
 	case("command_modifiers_completion_and_default_split", function()
 		local f = fixture()
@@ -582,16 +479,14 @@ return function(ctx)
 		require("lazyvcs.commands").setup()
 		local editor = vim.api.nvim_get_current_win()
 		vim.cmd("LazyVCS patch")
-		local win = vim.api.nvim_get_current_win()
-		assert(vim.fn.win_screenpos(win)[1] < vim.fn.win_screenpos(editor)[1])
+		assert(vim.fn.win_screenpos(vim.api.nvim_get_current_win())[1] < vim.fn.win_screenpos(editor)[1])
 		vim.api.nvim_buf_delete(0, { force = true })
 		local tabs = #vim.api.nvim_list_tabpages()
 		vim.cmd("tab LazyVCS patch")
 		assert(#vim.api.nvim_list_tabpages() == tabs + 1)
 		vim.api.nvim_buf_delete(0, { force = true })
 		vim.cmd("vertical LazyVCS patch")
-		win = vim.api.nvim_get_current_win()
-		assert(vim.api.nvim_win_get_width(win) < vim.o.columns)
+		assert(vim.api.nvim_win_get_width(vim.api.nvim_get_current_win()) < vim.o.columns)
 		vim.api.nvim_buf_delete(0, { force = true })
 		vim.fn.mkdir(f.root .. "/directory")
 		write(f.root .. "/not-directory", "file\n")
@@ -615,23 +510,21 @@ return function(ctx)
 		write(f.root .. "/binary", "a\0b")
 		write(f.root .. "/no-eol.txt", "no newline")
 		local text = get(f.root)
-		contains(text, "Index: alpha.txt")
-		contains(text, "Index: added.txt")
-		contains(text, "Index: scratch.txt")
-		contains(text, "Index: binary")
-		contains(text, "Cannot display: file marked as a binary type.")
-		contains(text, "\\ No newline at end of file")
+		contains(
+			text,
+			"Index: alpha.txt",
+			"Index: added.txt",
+			"Index: scratch.txt",
+			"Index: binary",
+			"Cannot display: file marked as a binary type.",
+			"\\ No newline at end of file"
+		)
 		lacks(get(f.root, { include_untracked = false }), "Index: scratch.txt")
 		local parent = h.tempdir()
-		h.exec({
-			"svn",
-			"checkout",
-			vim.trim(h.exec({ "svn", "info", "--show-item", "url" }, f.root)),
-			parent .. "/pristine",
-		}, parent)
-		local out = parent .. "/patch.diff"
-		write(out, text)
-		local output = h.exec({ "svn", "patch", "--dry-run", out }, parent .. "/pristine")
+		local url = vim.trim(h.exec({ "svn", "info", "--show-item", "url" }, f.root))
+		h.exec({ "svn", "checkout", url, parent .. "/pristine" }, parent)
+		write(parent .. "/patch.diff", text)
+		local output = h.exec({ "svn", "patch", "--dry-run", parent .. "/patch.diff" }, parent .. "/pristine")
 		lacks(output, "C         ")
 		contains(output, "scratch.txt")
 	end)
@@ -646,20 +539,9 @@ return function(ctx)
 		write(f.root .. "/sub/unversioned/child", "child\n")
 		write(f.root .. "/sub/unversioned/ignored.o", "ignore\n")
 		vim.cmd.lcd(f.root .. "/sub")
-		local done, text, err
-		require("lazyvcs").patch({
-			on_done = function(t, e)
-				text, err, done = t, e, true
-			end,
-		})
-		wait(function()
-			return done
-		end)
-		assert(not err, err)
-		contains(text, "Index: sub/tracked")
-		contains(text, "Index: sub/unversioned/child")
-		lacks(text, "ignored.o")
-		lacks(text, "Index: alpha.txt")
+		local text = get(nil)
+		contains(text, "Index: sub/tracked", "Index: sub/unversioned/child")
+		lacks(text, "ignored.o", "Index: alpha.txt")
 	end)
 	case("relative_lua_path_and_command_literal_completion", function()
 		local f = fixture()
@@ -675,7 +557,7 @@ return function(ctx)
 		wait(function()
 			return not vim.api.nvim_buf_get_lines(0, 0, 1, false)[1]:find("Loading patch", 1, true)
 		end)
-		contains(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"), "+literal")
+		contains(h.buf_text(0), "+literal")
 	end)
 	case("git_quoted_filename_navigation_and_apply", function()
 		h.skip_if(vim.fn.has("win32") == 1, "Control and backslash filenames are POSIX only")
@@ -687,30 +569,18 @@ return function(ctx)
 		h.exec({ "git", "clone", f.root, parent .. "/clone" }, parent)
 		write(parent .. "/patch.diff", text)
 		h.exec({ "git", "apply", "--check", parent .. "/patch.diff" }, parent .. "/clone")
-		local _, rows = ui(f.root)
-		for i, line in ipairs(rows) do
-			if line == "+quoted" then
-				vim.api.nvim_win_set_cursor(0, { i, 0 })
-				break
-			end
-		end
+		p.go_to(select(2, ui(f.root)), "+quoted")
 		keys("gf")
 		assert(vim.api.nvim_buf_get_name(0) == f.root .. "/" .. name)
 	end)
 	case("reload_preserves_file_and_hunk_position", function()
 		local f = fixture()
 		local buf, rows = ui(f.root)
-		for i, line in ipairs(rows) do
-			if line == "+changed" then
-				vim.api.nvim_win_set_cursor(0, { i, 0 })
-				break
-			end
-		end
+		p.go_to(rows, "+changed")
 		write(f.file, "one\nchanged again\nthree\n")
 		keys("R")
 		wait(function()
-			return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"):find("+changed again", 1, true)
-				~= nil
+			return h.buf_text(buf):find("+changed again", 1, true) ~= nil
 		end)
 		local row = vim.api.nvim_win_get_cursor(0)[1]
 		assert(vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1] == "+changed again")
@@ -718,60 +588,25 @@ return function(ctx)
 	case("process_overflow_uses_only_patch_marker", function()
 		local f = fixture()
 		write(f.file, string.rep("large line\n", 3000))
-		patch._test_output_limit = 128
+		h.stub(patch, "_test_output_limit", 128)
 		local text = get(f.root)
 		contains(text, "# lazyvcs: output truncated at 16 MiB\n")
-		lacks(text, "truncated at least")
-		lacks(text, "... [truncated")
+		lacks(text, "truncated at least", "... [truncated")
 	end)
 	case("svn_empty_unversioned_and_output_cap", function()
 		local f = h.make_svn_fixture()
 		write(f.root .. "/empty", "")
 		write(f.root .. "/large", string.rep("large\n", 4000))
 		contains(get(f.root), "diff --git a/empty b/empty\nnew file mode 100644")
-		patch._test_output_limit = 700
+		h.stub(patch, "_test_output_limit", 700)
 		local text = get(f.root)
 		contains(text, "# lazyvcs: output truncated at 16 MiB\n")
 		assert(#text <= 700 + 1 + #"# lazyvcs: output truncated at 16 MiB\n")
 	end)
 	case("sidebar_repository_action_opens_patch", function()
 		local f = fixture()
-		local picker = require("lazyvcs.picker")
-		local select = picker.select
-		local opened, options
-		local public = require("lazyvcs")
-		local open = public.patch
-		---@diagnostic disable-next-line: duplicate-set-field
-		picker.select = function(items, _, done)
-			for _, item in ipairs(items) do
-				if item.label == "Show patch" then
-					opened = true
-					done(item)
-					return
-				end
-			end
-		end
-		public.patch = function(opts)
-			options = opts
-		end
-		local ok, err = pcall(function()
-			local sidebar = require("lazyvcs.source_control.native")
-			-- Use the same real sidebar state and picker route as the '.' action.
-			local state = sidebar.open({ path = f.root })
-			wait(function()
-				return state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[f.root] and not state.lazyvcs_discovering
-			end)
-			require("lazyvcs.source_control.ops").repo_action_picker(
-				state,
-				{ type = "repo", extra = { repo_root = f.root } }
-			)
-		end)
-		picker.select, public.patch = select, open
-		local sidebar = require("lazyvcs.source_control.native")
-		pcall(sidebar.close)
-		assert(ok, err)
-		assert(opened and options.path == f.root)
+		-- Use the same real sidebar state and picker route as the '.' action.
+		assert(show_patch(sidebar_on(f.root), f.root).path == f.root)
 	end)
-
 	return cases
 end
