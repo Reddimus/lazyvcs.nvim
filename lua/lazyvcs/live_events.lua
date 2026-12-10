@@ -156,8 +156,23 @@ function M.new(deps)
 			{ key = maps.prev_hunk, callback = actions.prev_hunk, desc = "lazyvcs previous hunk" },
 		})
 		if not session.readonly_comparison and not session.paused then
-			source[#source + 1] =
-				{ key = maps.revert_hunk, callback = actions.revert_hunk, desc = "lazyvcs revert current hunk" }
+			vim.list_extend(source, {
+				{ key = maps.revert_hunk, callback = actions.revert_hunk, desc = "lazyvcs revert current hunk" },
+				{
+					key = maps.stage_hunk,
+					callback = function()
+						require("lazyvcs.signs").stage_hunk()
+					end,
+					desc = "lazyvcs stage current hunk",
+				},
+				{
+					key = maps.unstage_hunk,
+					callback = function()
+						require("lazyvcs.signs").unstage_hunk()
+					end,
+					desc = "lazyvcs unstage current hunk",
+				},
+			})
 		end
 		require("lazyvcs.window_controls").register(
 			session,

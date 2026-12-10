@@ -131,12 +131,14 @@ local spec = {
 		},
 	},
 	hunk = {
-		desc = "Hunk navigation and revert",
+		desc = "Hunk navigation, revert, and Git staging",
 		default = "next",
 		verbs = {
 			next = { run = call("lazyvcs.actions", "next_hunk") },
 			prev = { run = call("lazyvcs.actions", "prev_hunk") },
 			revert = { run = call("lazyvcs.actions", "revert_hunk") },
+			stage = { run = call("lazyvcs.signs", "stage_hunk") },
+			unstage = { run = call("lazyvcs.signs", "unstage_hunk") },
 		},
 	},
 	blame = {
@@ -212,7 +214,10 @@ local function dispatch(opts)
 		if args[1] == "blame" and (args[2] == nil or args[2] == "selection") then
 			return require("lazyvcs.blame_selection").open(opts.line1, opts.line2)
 		end
-		return fail("A line range is supported only for LazyVCS blame selection")
+		if args[1] == "hunk" and (args[2] == "stage" or args[2] == "unstage") and #args == 2 then
+			return require("lazyvcs.signs")[args[2] .. "_hunk"]({ opts.line1, opts.line2 })
+		end
+		return fail("A line range is supported only for LazyVCS blame selection and hunk stage or unstage")
 	end
 
 	-- Bare `:LazyVCS` toggles the sidebar, the most common entry point.
