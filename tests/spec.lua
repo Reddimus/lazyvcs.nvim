@@ -3691,7 +3691,7 @@ function tests.test_command_completion_is_two_level()
 	for _, verb in ipairs({ "clear", "log", "split", "toggle" }) do
 		assert(vim.tbl_contains(blame_verbs, verb), "missing blame verb: " .. verb)
 	end
-	eq(complete("", "LazyVCS hunk "), { "next", "prev", "revert" })
+	eq(complete("", "LazyVCS hunk "), { "next", "prev", "revert", "stage", "unstage" })
 
 	-- Leaf subcommands take no verbs.
 	eq(complete("", "LazyVCS files "), {})
@@ -5535,6 +5535,7 @@ for _, module in ipairs({
 	"spec_signs_gitsigns",
 	"spec_signs_commands",
 	"spec_signs_lifecycle",
+	"spec_hunk_stage",
 	"spec_integrations_resession",
 	"spec_integrations_editor",
 	"spec_a3_config",
