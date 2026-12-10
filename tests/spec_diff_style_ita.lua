@@ -115,9 +115,7 @@ return function(ctx)
 		h.case("test_core_diff_style_intent_failure_stays_unknown_and_nonempty_skips_reads", function()
 			local util = require("lazyvcs.util")
 			local original = util.system_start
-			h.defer(function()
-				util.system_start = original
-			end)
+			h.keep(util, "system_start")
 			for _, failure in ipairs({ "error", "truncated", "malformed", "invisible_truncated" }) do
 				local root, path = fixture("sha1", false, true)
 				local inspected = false

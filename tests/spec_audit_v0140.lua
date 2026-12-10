@@ -267,9 +267,7 @@ return function(ctx)
 
 			local util = require("lazyvcs.util")
 			local system_start = util.system_start
-			h.defer(function()
-				util.system_start = system_start
-			end)
+			h.keep(util, "system_start")
 			local switch_args, after_called, notice
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.system_start = function(args, run_opts, cb)
@@ -333,11 +331,9 @@ return function(ctx)
 			fd:close()
 
 			local orig_read = uv.fs_read
+			h.keep(uv, "fs_read")
 			local reads = 0
 			local done, got_bytes, got_err
-			h.defer(function()
-				uv.fs_read = orig_read
-			end)
 			---@diagnostic disable-next-line: duplicate-set-field
 			uv.fs_read = function(fd, size, offset, cb)
 				reads = reads + 1

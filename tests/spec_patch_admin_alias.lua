@@ -6,12 +6,8 @@ return function(ctx)
 		ctx.wait_for(fn, "administration alias check did not settle", 15000)
 	end
 	local function stat(path)
-		local done, entry, failure
-		fs.fs_lstat(path, function(err, value)
-			done, entry, failure = true, value, err
-		end)
-		wait(function()
-			return done
+		local failure, entry = h.await(function(callback)
+			fs.fs_lstat(path, callback)
 		end)
 		return entry, failure
 	end

@@ -154,7 +154,7 @@ return function(ctx)
 			end
 		end),
 		case("test_source_control_ai_provider_cwd_never_inside_repository", function()
-			local cache_home = vim.env.XDG_CACHE_HOME
+			h.keep(vim.env, "XDG_CACHE_HOME")
 			local repo
 			local starts = {}
 			---@diagnostic disable-next-line: duplicate-set-field
@@ -180,9 +180,6 @@ return function(ctx)
 					label .. ": expected a working directory error: " .. vim.inspect(outcome)
 				)
 			end
-			h.defer(function()
-				vim.env.XDG_CACHE_HOME = cache_home
-			end)
 			setup("auto")
 
 			repo = hostile_repo()

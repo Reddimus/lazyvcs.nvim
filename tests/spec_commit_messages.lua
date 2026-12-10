@@ -119,10 +119,10 @@ return function(ctx)
 	return {
 		case("test_source_control_commit_falls_back_when_cache_is_not_private", function()
 			local mkdir, chmod, stat, start = vim.fn.mkdir, vim.uv.fs_chmod, vim.uv.fs_stat, util.system_start
+			h.keep(vim.fn, "mkdir")
+			h.keep(vim.uv, "fs_chmod", "fs_stat")
+			h.keep(util, "system_start")
 			local dir = vim.fn.stdpath("cache") .. "/lazyvcs/commit"
-			h.defer(function()
-				vim.fn.mkdir, vim.uv.fs_chmod, vim.uv.fs_stat, util.system_start = mkdir, chmod, stat, start
-			end)
 			local failures = { "mkdir", "chmod" }
 			if vim.fn.has("win32") ~= 1 then
 				failures[#failures + 1] = "mode"

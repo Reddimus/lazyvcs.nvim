@@ -241,9 +241,7 @@ return function(ctx)
 		h.case("test_source_control_sidebar_close_cancels_target", function()
 			local backends = require("lazyvcs.backends")
 			local original = backends.load_diff_target_async
-			h.defer(function()
-				backends.load_diff_target_async = original
-			end)
+			h.keep(backends, "load_diff_target_async")
 			for _, reason in ipairs({ "q", "tab", "path", "buffer", "active" }) do
 				local f = h.make_git_fixture()
 				vim.cmd.tabnew()
@@ -306,9 +304,7 @@ return function(ctx)
 		h.case("test_source_control_pending_target_preserves_originating_tab", function()
 			local backends = require("lazyvcs.backends")
 			local original = backends.load_diff_target_async
-			h.defer(function()
-				backends.load_diff_target_async = original
-			end)
+			h.keep(backends, "load_diff_target_async")
 			for _, repurpose in ipairs({ false, true }) do
 				local f = h.make_git_fixture()
 				local s = open(f.root)

@@ -288,10 +288,9 @@ return function(ctx)
 		local _, buf = s.fixture(false)
 		s.refresh(buf, true)
 		local state = s.signs.current_state(buf)
-		local path, root, ignorecase = state.path, state.root, vim.o.fileignorecase
-		h.defer(function()
-			state.path, state.root, vim.o.fileignorecase = path, root, ignorecase
-		end)
+		local path, root = state.path, state.root
+		h.keep(state, "path", "root")
+		h.keep(vim.o, "fileignorecase")
 		vim.o.fileignorecase = true
 		state.path, state.root = "C:/repo/sample.txt", "C:/repo"
 		local change = s.signs.begin_base_change("c:/repo", { "c:/repo/sample.txt" })

@@ -673,10 +673,7 @@ return function(ctx)
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		vim.cmd("vsplit " .. vim.fn.fnameescape(f.b))
 		local session = h.tempdir() .. "/session.vim"
-		local options = vim.o.sessionoptions
-		h.defer(function()
-			vim.o.sessionoptions = options
-		end)
+		h.keep(vim.o, "sessionoptions")
 		vim.o.sessionoptions = "blank,curdir,folds,help,winsize"
 		vim.cmd("mksession! " .. vim.fn.fnameescape(session))
 		local s = open(f)

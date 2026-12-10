@@ -160,9 +160,8 @@ return function(ctx)
 			local git, process = require("lazyvcs.backends.git"), require("lazyvcs.backends.process")
 			local uv = vim.uv
 			local stat, lstat, root = uv.fs_stat, uv.fs_lstat, process.root
-			h.defer(function()
-				uv.fs_stat, uv.fs_lstat, process.root = stat, lstat, root
-			end)
+			h.keep(uv, "fs_stat", "fs_lstat")
+			h.keep(process, "root")
 			for _, held in ipairs({ "fs_stat", "fs_lstat" }) do
 				local pending, calls, published, spawned = nil, 0, false, false
 				for name, original in pairs({ fs_stat = stat, fs_lstat = lstat }) do
@@ -252,10 +251,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_core_completion_unicode_case_folding", function()
-			local fic, wic, ignore = vim.o.fileignorecase, vim.o.wildignorecase, vim.o.wildignore
-			h.defer(function()
-				vim.o.fileignorecase, vim.o.wildignorecase, vim.o.wildignore = fic, wic, ignore
-			end)
+			h.keep(vim.o, "fileignorecase", "wildignorecase", "wildignore")
 			local dir = h.tempdir()
 			vim.fn.mkdir(dir .. "/Éclair")
 			vim.fn.mkdir(dir .. "/Kelvin")

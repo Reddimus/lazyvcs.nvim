@@ -278,10 +278,9 @@ return function(ctx)
 				end,
 			}
 			local backends, util = require("lazyvcs.backends"), require("lazyvcs.util")
-			local validate, unchanged = backends.validate_editable_base_async, util.buffer_context_is_unchanged
-			h.defer(function()
-				backends.validate_editable_base_async, util.buffer_context_is_unchanged = validate, unchanged
-			end)
+			local unchanged = util.buffer_context_is_unchanged
+			h.keep(backends, "validate_editable_base_async")
+			h.keep(util, "buffer_context_is_unchanged")
 			s.api.nvim_win_set_cursor(0, { 2, 0 })
 			vim.cmd("LazyVCS hunk revert")
 			local accept = vim.fn.maparg("1", "n", false, true).callback

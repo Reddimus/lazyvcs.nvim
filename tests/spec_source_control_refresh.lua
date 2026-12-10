@@ -400,9 +400,7 @@ return function(ctx)
 
 		h.case("test_source_control_details_survive_later_summary_refresh", function()
 			local summary_loader, detail_loader = model.load_repo_summary_async, model.load_repo_details_async
-			h.defer(function()
-				model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
-			end)
+			h.keep(model, "load_repo_summary_async", "load_repo_details_async")
 			for _, first in ipairs({ "detail", "summary" }) do
 				local f = h.make_git_source_control_fixture()
 				local s = open(f.root)
@@ -464,9 +462,7 @@ return function(ctx)
 		end),
 		h.case("test_source_control_summary_preserves_completed_and_pending_details", function()
 			local summary_loader, detail_loader = model.load_repo_summary_async, model.load_repo_details_async
-			h.defer(function()
-				model.load_repo_summary_async, model.load_repo_details_async = summary_loader, detail_loader
-			end)
+			h.keep(model, "load_repo_summary_async", "load_repo_details_async")
 			for _, first in ipairs({ "detail", "summary" }) do
 				local f = h.make_git_fixture()
 				local s = open(f.root)

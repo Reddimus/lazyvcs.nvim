@@ -272,15 +272,12 @@ return function(ctx)
 			local compare = require("lazyvcs.compare")
 			local text = require("lazyvcs.compare_text")
 			text.setup()
-			local saved_diffopt = vim.o.diffopt
+			h.keep(vim.o, "diffopt")
 			local tilde_dir = h.tempdir() .. "/~literal"
 			vim.fn.mkdir(tilde_dir, "p")
 			local tilde_file = tilde_dir .. "/tilde.txt"
 			h.write_file(tilde_file, "one\ntwo\nthree\n")
 
-			h.defer(function()
-				vim.o.diffopt = saved_diffopt
-			end)
 			vim.cmd.edit(vim.fn.fnameescape(tilde_file))
 			local tbuf = api.nvim_get_current_buf()
 			vim.bo[tbuf].fixendofline = true
@@ -613,10 +610,7 @@ return function(ctx)
 			h.write_file(root .. "/ita.txt", "intent\n")
 			h.exec({ "git", "add", "-N", "ita.txt" }, root)
 
-			local saved_confirm = confirm.mutation
-			h.defer(function()
-				confirm.mutation = saved_confirm
-			end)
+			h.keep(confirm, "mutation")
 			---@diagnostic disable-next-line: duplicate-set-field
 			confirm.mutation = function(_, on_yes)
 				on_yes()

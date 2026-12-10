@@ -297,9 +297,7 @@ return function(ctx)
 		extra[#extra + 1] = h.case("test_source_control_commit_prunes_previous_boot_" .. mode .. "_owner", function()
 			local files = require("lazyvcs.source_control.commit_files")
 			local open = vim.uv.fs_open
-			h.defer(function()
-				vim.uv.fs_open = open
-			end)
+			h.keep(vim.uv, "fs_open")
 			for _, age in ipairs({ 0, 10, 86390, 86410 }) do
 				local file = assert(files.create("private"))
 				local owner = file.path .. ".owner"

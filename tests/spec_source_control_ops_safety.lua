@@ -998,10 +998,9 @@ return function(ctx)
 		end),
 		h.case("test_source_control_discard_checks_loaded_buffer_timestamps", function()
 			setup()
-			local autoread, start = vim.o.autoread, util.system_start
-			h.defer(function()
-				vim.o.autoread, util.system_start = autoread, start
-			end)
+			local start = util.system_start
+			h.keep(vim.o, "autoread")
+			h.keep(util, "system_start")
 			vim.o.autoread = true
 			for _, edited in ipairs({ false, true }) do
 				local f = h.make_git_fixture()

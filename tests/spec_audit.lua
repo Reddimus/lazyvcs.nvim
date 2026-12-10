@@ -423,12 +423,8 @@ return function(ctx)
 			end)
 			require("lazyvcs").setup({ use_gitsigns = true, blame = { persist = false } })
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			local done
-			require("lazyvcs.signs").refresh(0, true, function()
-				done = true
-			end)
-			wait_for(function()
-				return done
+			h.await(function(callback)
+				require("lazyvcs.signs").refresh(0, true, callback)
 			end)
 		end),
 		h.case("test_git_comparison_saved_net_changes_and_readonly_ui", function()
@@ -576,12 +572,8 @@ return function(ctx)
 			local path = fixture.root .. "/ignored.txt"
 			ctx.helpers.write_file(path, "ignored\n")
 			ctx.helpers.exec({ "svn", "propset", "svn:ignore", "ignored.txt", fixture.root }, fixture.root)
-			local done, lines, err
-			require("lazyvcs.backends.svn").blame_lines_async(path, function(value, failure)
-				lines, err, done = value, failure, true
-			end)
-			wait_for(function()
-				return done
+			local lines, err = h.await(function(callback)
+				require("lazyvcs.backends.svn").blame_lines_async(path, callback)
 			end)
 			assert(lines == nil and err == nil, "ignored files should have no blame and no error: " .. tostring(err))
 		end),

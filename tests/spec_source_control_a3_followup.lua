@@ -205,15 +205,12 @@ return function(ctx)
 	vim.list_extend(cases, {
 		case("test_source_control_a3_mismatched_push_requires_explicit_upstream_policy", function()
 			local picker = require("lazyvcs.picker")
-			local select = picker.select
+			h.keep(picker, "select")
 			require("lazyvcs").setup({
 				source_control = { confirm_mutations = false, sync_button_behavior = "direct" },
 			})
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.notify = function() end
-			h.defer(function()
-				picker.select = select
-			end)
 			for _, policy in ipairs({ "unset", "simple", "current", "matching", "nothing" }) do
 				local f = push_fixture()
 				if policy ~= "unset" then

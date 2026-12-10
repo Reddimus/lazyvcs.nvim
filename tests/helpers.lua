@@ -78,6 +78,13 @@ function M.stub(object, key, value)
 	return previous
 end
 
+-- Puts object's current `...` fields back when the case ends.
+function M.keep(object, ...)
+	for _, key in ipairs({ ... }) do
+		M.stub(object, key, object[key])
+	end
+end
+
 -- Sets lazyvcs up without gitsigns or the sign column, plus `opts`.
 function M.setup(opts)
 	return require("lazyvcs").setup(
