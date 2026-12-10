@@ -45,6 +45,8 @@ return function(ctx)
 			assert(select(2, resolve()) == inner)
 			local git, svn = require("lazyvcs.backends.git"), require("lazyvcs.backends.svn")
 			local probe, svn_probe = git.probe_async, svn.probe_async
+			h.keep(git, "probe_async")
+			h.keep(svn, "probe_async")
 			local function fail(reason)
 				return function(_, cb)
 					local task = require("lazyvcs.backends.task").new(cb)
@@ -54,9 +56,6 @@ return function(ctx)
 					return task
 				end
 			end
-			h.defer(function()
-				git.probe_async, svn.probe_async = probe, svn_probe
-			end)
 			for _, reason in ipairs({
 				"Timed out after 30000ms",
 				"spawn failed: EAGAIN",
@@ -239,6 +238,7 @@ return function(ctx)
 			end))
 			local git, util = require("lazyvcs.backends.git"), require("lazyvcs.util")
 			local load, calls, failure = git.load_base_async, 0, "fatal: not a git repository"
+			h.keep(git, "load_base_async")
 			---@diagnostic disable-next-line: duplicate-set-field
 			git.load_base_async = function(path, cb, opts)
 				calls = calls + 1
@@ -250,9 +250,6 @@ return function(ctx)
 				end))
 				return {}
 			end
-			h.defer(function()
-				git.load_base_async = load
-			end)
 			assert(await(function(cb)
 				backends.load_base_async(f.file, cb)
 			end))

@@ -224,7 +224,10 @@ return function(ctx)
 		local f, buf = fixture(false, "alpha\n")
 		local s = open()
 		local backend, util = require("lazyvcs.backends"), require("lazyvcs.util")
-		local load, notify, now = backend.load_base_async, util.notify, vim.uv.now
+		local now = vim.uv.now
+		h.keep(backend, "load_base_async")
+		h.keep(util, "notify")
+		h.keep(vim.uv, "now")
 		local requests, messages, clock = {}, {}, now()
 		---@diagnostic disable-next-line: duplicate-set-field
 		backend.load_base_async = function(_, cb)
@@ -238,9 +241,6 @@ return function(ctx)
 		vim.uv.now = function()
 			return clock
 		end
-		h.defer(function()
-			backend.load_base_async, util.notify, vim.uv.now = load, notify, now
-		end)
 		actions.refresh_current()
 		requests[1](nil, "persistent failure")
 		for i = 1, 3 do
@@ -322,7 +322,8 @@ return function(ctx)
 		fixture(false, "alpha\n")
 		open()
 		local backend, util = require("lazyvcs.backends"), require("lazyvcs.util")
-		local load, notify = backend.load_base_async, util.notify
+		h.keep(backend, "load_base_async")
+		h.keep(util, "notify")
 		local deliver, warnings = nil, 0
 		---@diagnostic disable-next-line: duplicate-set-field
 		backend.load_base_async = function(_, cb)
@@ -333,9 +334,6 @@ return function(ctx)
 		util.notify = function()
 			warnings = warnings + 1
 		end
-		h.defer(function()
-			backend.load_base_async, util.notify = load, notify
-		end)
 		for _ = 1, 3 do
 			actions.refresh_current()
 			assert(deliver)(nil, "persistent failure")

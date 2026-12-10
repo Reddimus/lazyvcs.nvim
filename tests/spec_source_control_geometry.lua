@@ -54,14 +54,12 @@ return function(ctx)
 			assert(not file_line(s, name):find(name, 1, true))
 			local util = require("lazyvcs.util")
 			local start, calls = util.system_start, 0
+			h.keep(util, "system_start")
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.system_start = function(...)
 				calls = calls + 1
 				return start(...)
 			end
-			h.defer(function()
-				util.system_start = start
-			end)
 			local focus, saved_width = api.nvim_get_current_win(), s.lazyvcs_last_user_width
 			require("lazyvcs.compat").win_set_width(s.winid, 90)
 			for _ = 1, 3 do

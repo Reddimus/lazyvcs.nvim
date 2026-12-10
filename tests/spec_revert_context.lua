@@ -196,7 +196,9 @@ return function(ctx)
 		end)
 		cases[#cases + 1] = h.case("test_live_diff_failed_profile_warns_once_and_recovers", function()
 			local _, s = setup()
-			local original, load = util.notify, backends.load_base_async
+			local load = backends.load_base_async
+			h.keep(util, "notify")
+			h.keep(backends, "load_base_async")
 			local warnings, loads = 0, 0
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.notify = function()
@@ -207,9 +209,6 @@ return function(ctx)
 				loads = loads + 1
 				return load(...)
 			end
-			h.defer(function()
-				util.notify, backends.load_base_async = original, load
-			end)
 			vim.bo[s.editable_bufnr].binary = true
 			for i = 1, 3 do
 				api.nvim_buf_set_lines(s.editable_bufnr, 1, 2, false, { "EDIT " .. i })
@@ -380,7 +379,9 @@ return function(ctx)
 		cases[#cases + 1] = h.case("test_live_diff_transfer_handles_capture_failure_after_switch", function()
 			local f, s = setup()
 			local text = require("lazyvcs.compare_text")
-			local capture, notify = text.capture, util.notify
+			local capture = text.capture
+			h.keep(text, "capture")
+			h.keep(util, "notify")
 			local warnings = 0
 			---@diagnostic disable-next-line: duplicate-set-field
 			text.capture = function(buf, limit)
@@ -396,9 +397,6 @@ return function(ctx)
 					warnings = warnings + 1
 				end
 			end
-			h.defer(function()
-				text.capture, util.notify = capture, notify
-			end)
 			vim.cmd.edit(vim.fn.fnameescape(f.file2))
 			ctx.wait_for(function()
 				return warnings > 0

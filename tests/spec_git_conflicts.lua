@@ -33,14 +33,12 @@ return function(ctx)
 			assert(items, failure)
 			assert(items[1].status == "U" and items[1].label == "conflicted")
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
-			local select, picked = vim.ui.select, nil
+			local picked
+			h.keep(vim.ui, "select")
 			vim.ui.select = function(values, _, callback)
 				picked = values
 				callback(nil)
 			end
-			h.defer(function()
-				vim.ui.select = select
-			end)
 			require("lazyvcs").files()
 			ctx.wait_for(function()
 				return picked

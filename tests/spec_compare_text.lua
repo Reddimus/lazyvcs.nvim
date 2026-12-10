@@ -70,10 +70,8 @@ return function()
 			assert(not doc.bom and doc.lines[1] == "ï»¿a", "backend legacy override lost content")
 		end),
 		h.case("test_process_text_capture_normalizes_split_crlf", function()
-			local system, util = vim.system, require("lazyvcs.util")
-			h.defer(function()
-				vim.system = system
-			end)
+			local util = require("lazyvcs.util")
+			h.keep(vim, "system")
 			---@diagnostic disable-next-line: duplicate-set-field
 			vim.system = function(_, opts, exit)
 				for _, stream in ipairs({ "stdout", "stderr" }) do

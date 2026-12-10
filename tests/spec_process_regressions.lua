@@ -50,6 +50,8 @@ return function(ctx)
 			local f = dotfiles_fixture()
 			local raw_tree, cwd = f.root .. "/config/..", f.root .. "/config"
 			local canonical, has = util.canonical_path, vim.fn.has
+			h.keep(util, "canonical_path")
+			h.keep(vim.fn, "has")
 			local resolutions = {}
 			---@type table<string, string>[]
 			local child_envs = {}
@@ -76,9 +78,6 @@ return function(ctx)
 					end,
 				}
 			end
-			h.defer(function()
-				util.canonical_path, vim.fn.has = canonical, has
-			end)
 			with_environment({ GIT_DIR = f.git_dir, GIT_WORK_TREE = raw_tree }, function()
 				local function probe(opts, keep)
 					local started = #child_envs
@@ -206,6 +205,7 @@ return function(ctx)
 			-- A .git file, as used by linked worktrees and submodules, also marks a repository.
 			h.write_file(marker, "gitdir: " .. f.parent .. "/absent\n")
 			local fs_stat, now = vim.uv.fs_stat, vim.uv.now
+			h.keep(vim.uv, "fs_stat", "now")
 			local stats, clock, kept = {}, now(), nil
 			local function checked(suffix)
 				local total = 0
@@ -243,9 +243,6 @@ return function(ctx)
 			vim.uv.now = function()
 				return clock
 			end
-			h.defer(function()
-				vim.uv.fs_stat, vim.uv.now = fs_stat, now
-			end)
 			with_environment({ GIT_DIR = f.git_dir, GIT_WORK_TREE = f.root }, function()
 				local function probe(cwd)
 					kept = nil

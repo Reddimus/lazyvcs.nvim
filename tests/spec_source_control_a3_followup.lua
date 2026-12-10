@@ -315,16 +315,14 @@ return function(ctx)
 		end),
 		case("test_source_control_a3_upstream_policy_confirmation_names_actual_destination", function()
 			local confirm, picker = require("lazyvcs.source_control.confirm"), require("lazyvcs.picker")
-			local mutation, select = confirm.mutation, picker.select
+			h.keep(confirm, "mutation")
+			h.keep(picker, "select")
 			local prompt
 			---@diagnostic disable-next-line: duplicate-set-field
 			confirm.mutation = function(opts, done)
 				prompt = opts.prompt
 				done()
 			end
-			h.defer(function()
-				confirm.mutation, picker.select = mutation, select
-			end)
 			for _, action in ipairs({ "push", "sync" }) do
 				local f = push_fixture()
 				h.exec({ "git", "config", "push.default", "upstream" }, f.root)

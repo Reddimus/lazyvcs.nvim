@@ -1189,6 +1189,7 @@ return function(ctx)
 			local state, repo = state_for(f.root)
 			git(f.root, "branch", "-M", "main")
 			local start, pushed = util.system_start, false
+			h.keep(util, "system_start")
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.system_start = function(args, opts, cb)
 				if args[2] == "for-each-ref" then
@@ -1198,9 +1199,6 @@ return function(ctx)
 				pushed = pushed or args[2] == "push"
 				return start(args, opts, cb)
 			end
-			h.defer(function()
-				util.system_start = start
-			end)
 			action(state, repo, "push")
 			local job = finished(f.root)
 			assert(job and job.error and not pushed, "incomplete upstream metadata must stop Push")

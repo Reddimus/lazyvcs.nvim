@@ -274,7 +274,8 @@ return function(ctx)
 		h.case("test_source_control_a3_ai_draft_confirmation_ownership", function()
 			local ai, picker, ops =
 				require("lazyvcs.source_control.ai"), require("lazyvcs.picker"), require("lazyvcs.source_control.ops")
-			local generate, select = ai.generate, picker.select
+			h.keep(ai, "generate")
+			h.keep(picker, "select")
 			local completed, choose
 			---@diagnostic disable-next-line: duplicate-set-field
 			ai.generate = function(_, done)
@@ -285,9 +286,6 @@ return function(ctx)
 			picker.select = function(_, _, done)
 				choose = done
 			end
-			h.defer(function()
-				ai.generate, picker.select = generate, select
-			end)
 			for _, choice in ipairs({ "Replace", "Keep", "dismiss", "cancel" }) do
 				local root = h.tempdir()
 				local state = {

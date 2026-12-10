@@ -98,6 +98,7 @@ return function(ctx)
 			assert(has_external(status(f, true)), "link obstruction must retain native X classification")
 			local common, util = require("lazyvcs.backends.comparison"), require("lazyvcs.util")
 			local run, queries = common.command, 0
+			h.keep(common, "command")
 			local target = util.svn_target(f.root .. "/ext")
 			---@diagnostic disable-next-line: duplicate-set-field
 			common.command = function(task, repo, args, done, opts)
@@ -106,9 +107,6 @@ return function(ctx)
 				end
 				return run(task, repo, args, done, opts)
 			end
-			h.defer(function()
-				common.command = run
-			end)
 			public_paths(f, true)
 			local paths = public_paths(f, false)
 			assert(not paths["ext/sample.txt"], "link obstruction was traversed: " .. vim.inspect(paths))

@@ -118,7 +118,10 @@ return function(ctx)
 			)
 		end),
 		h.case("test_svn_literal_path_fixture_skips_missing_tools", function()
-			local executable, exec, require_svn = vim.fn.executable, h.exec, vim.env.LAZYVCS_REQUIRE_SVN
+			local executable, exec = vim.fn.executable, h.exec
+			h.keep(vim.fn, "executable")
+			h.keep(h, "exec")
+			h.keep(vim.env, "LAZYVCS_REQUIRE_SVN")
 			vim.env.LAZYVCS_REQUIRE_SVN = nil
 			---@diagnostic disable-next-line: duplicate-set-field
 			vim.fn.executable = function(name)
@@ -130,9 +133,6 @@ return function(ctx)
 				end
 				return exec(args, cwd)
 			end
-			h.defer(function()
-				vim.fn.executable, h.exec, vim.env.LAZYVCS_REQUIRE_SVN = executable, exec, require_svn
-			end)
 			local checked = 0
 			for _, case in ipairs(require("spec_literal_paths")(ctx)) do
 				if

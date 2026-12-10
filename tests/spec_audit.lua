@@ -109,6 +109,7 @@ return function(ctx)
 				ctx.helpers.exec({ "svn", "info", "--show-item", "url", fixture.root }, fixture.root)
 			)
 			local original, vanished = vim.uv.fs_lstat, false
+			h.keep(vim.uv, "fs_lstat")
 			---@diagnostic disable-next-line: duplicate-set-field
 			vim.uv.fs_lstat = function(target, callback)
 				if vim.fs.normalize(target) == vim.fs.normalize(path) then
@@ -117,9 +118,6 @@ return function(ctx)
 				end
 				return original(target, callback)
 			end
-			h.defer(function()
-				vim.uv.fs_lstat = original
-			end)
 			local done, items, failure
 			require("lazyvcs.backends.comparison").provider("svn").list(
 				{ root = fixture.root, vcs = "svn", url = url, revision = "1", base = url .. "@1" },
@@ -408,7 +406,8 @@ return function(ctx)
 		h.case("test_git_signs_delegate_without_loading_base", function()
 			local fixture = ctx.helpers.make_git_fixture()
 			local backends = require("lazyvcs.backends")
-			local old, old_gitsigns = backends.load_base_async, package.loaded.gitsigns
+			h.keep(backends, "load_base_async")
+			h.keep(package.loaded, "gitsigns")
 			package.loaded.gitsigns = {
 				get_hunks = function()
 					return {}
@@ -418,9 +417,6 @@ return function(ctx)
 			backends.load_base_async = function()
 				error("delegated signs loaded content")
 			end
-			h.defer(function()
-				backends.load_base_async, package.loaded.gitsigns = old, old_gitsigns
-			end)
 			require("lazyvcs").setup({ use_gitsigns = true, blame = { persist = false } })
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 			h.await(function(callback)

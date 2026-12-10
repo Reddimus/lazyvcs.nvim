@@ -130,7 +130,8 @@ return function(ctx)
 		end),
 		case("test_signs_thread_results_reject_edits_and_base_changes", function()
 			local f, buf, base, changed = fixture(4000)
-			local original, work = vim.uv.new_work, {}
+			local work = {}
+			h.keep(vim.uv, "new_work")
 			vim.uv.new_work = function(_, done)
 				local worker = {
 					done = done,
@@ -141,9 +142,6 @@ return function(ctx)
 				work[#work + 1] = worker
 				return worker
 			end
-			h.defer(function()
-				vim.uv.new_work = original
-			end)
 			s.edit(buf, changed)
 			s.signs.refresh(buf, false)
 			assert(#work == 1, "large refresh did not queue a diff worker")

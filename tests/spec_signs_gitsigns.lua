@@ -358,6 +358,7 @@ return function(ctx)
 			end
 			local util = require("lazyvcs.util")
 			local start, exit = util.system_start, nil
+			h.keep(util, "system_start")
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.system_start = function(args, opts, cb)
 				if args[1] == "git" and args[2] == "add" then
@@ -370,9 +371,6 @@ return function(ctx)
 				end
 				return start(args, opts, cb)
 			end
-			h.defer(function()
-				util.system_start = start
-			end)
 			local repo = { root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
 			require("lazyvcs.source_control.ops").stage_file({
 				path = f.root,
@@ -633,14 +631,12 @@ return function(ctx)
 			attach(buf, function() end)
 			local backend = require("lazyvcs.backends")
 			local load, loads = backend.load_base_async, 0
+			h.keep(backend, "load_base_async")
 			---@diagnostic disable-next-line: duplicate-set-field
 			backend.load_base_async = function(...)
 				loads = loads + 1
 				return load(...)
 			end
-			h.defer(function()
-				backend.load_base_async = load
-			end)
 			for _, event in ipairs({ "TextChanged", "TextChangedI" }) do
 				attach(buf, function() end)
 				loads = 0
@@ -670,6 +666,7 @@ return function(ctx)
 			end)
 			local util = require("lazyvcs.util")
 			local start, exit, options = util.system_start, nil, nil
+			h.keep(util, "system_start")
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.system_start = function(args, opts, cb)
 				if args[1] == "git" and args[2] == "add" then
@@ -682,9 +679,6 @@ return function(ctx)
 				end
 				return start(args, opts, cb)
 			end
-			h.defer(function()
-				util.system_start = start
-			end)
 			local repo = { root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
 			require("lazyvcs.source_control.ops").stage_file({
 				path = f.root,

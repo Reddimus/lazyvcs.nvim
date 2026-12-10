@@ -14,7 +14,10 @@ return function(ctx)
 	return {
 		h.case("test_svn_windows_switched_ignores_stay_in_their_subtree", function()
 			local common = require("lazyvcs.backends.comparison")
-			local command, has, realpath = common.command, vim.fn.has, vim.uv.fs_realpath
+			local has = vim.fn.has
+			h.keep(common, "command")
+			h.keep(vim.fn, "has")
+			h.keep(vim.uv, "fs_realpath")
 			local result, failure, done, boundaries = nil, nil, false, 0
 			---@diagnostic disable-next-line: duplicate-set-field
 			vim.fn.has = function(feature)
@@ -45,9 +48,6 @@ return function(ctx)
 </properties>]])
 				end
 			end
-			h.defer(function()
-				common.command, vim.fn.has, vim.uv.fs_realpath = command, has, realpath
-			end)
 			require("lazyvcs.backends.svn_ignore").load(common.task(), { root = "C:/wc" }, function(value, why)
 				result, failure, done = value, why, true
 			end, { [[C:\wc\sub\nested]] })
@@ -85,6 +85,7 @@ return function(ctx)
 			h.write_file(f.root .. "/c++/new/visible.txt", "new")
 			local util = require("lazyvcs.util")
 			local start, infos, inherited_queries = util.system_start, {}, 0
+			h.keep(util, "system_start")
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.system_start = function(args, ...)
 				if args[1] == "svn" then
@@ -100,9 +101,6 @@ return function(ctx)
 				end
 				return start(args, ...)
 			end
-			h.defer(function()
-				util.system_start = start
-			end)
 			local paths = {}
 			for _, item in ipairs(list(f)) do
 				paths[item.relpath] = true

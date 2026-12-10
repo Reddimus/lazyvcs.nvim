@@ -167,6 +167,7 @@ return function(ctx)
 				return provider.resolve({ root = f.root }, h.file_url(f.repo) .. "@HEAD", done)
 			end)
 			local original, inspected = vim.uv.fs_lstat, false
+			h.keep(vim.uv, "fs_lstat")
 			vim.uv.fs_lstat = function(path, callback)
 				if path == f.file and callback then
 					inspected = true
@@ -177,9 +178,6 @@ return function(ctx)
 				end
 				return original(path, callback)
 			end
-			h.defer(function()
-				vim.uv.fs_lstat = original
-			end)
 			local result = await(function(done)
 				return provider.preview(snapshot, { status = "D", relpath = "sample.txt", kind = "file" }, done)
 			end)

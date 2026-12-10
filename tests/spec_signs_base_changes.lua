@@ -134,6 +134,7 @@ return function(ctx)
 			s.refresh(buf, true)
 			local util = require("lazyvcs.util")
 			local start, exit, process_opts = util.system_start, nil, nil
+			h.keep(util, "system_start")
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.system_start = function(args, options, cb)
 				if args[1] == "git" and args[2] == "add" then
@@ -146,9 +147,6 @@ return function(ctx)
 				end
 				return start(args, options, cb)
 			end
-			h.defer(function()
-				util.system_start = start
-			end)
 			local state, node = sidebar(f)
 			ops.stage_file(state, node)
 			-- Stage runs an asynchronous obstruction preflight before spawning.
@@ -211,14 +209,12 @@ return function(ctx)
 		local f, buf = s.fixture(false, { source_control = { confirm_mutations = true } })
 		s.refresh(buf, true)
 		local backends = require("lazyvcs.backends")
-		local validate, held = backends.validate_editable_base_async, nil
+		local held
+		h.keep(backends, "validate_editable_base_async")
 		---@diagnostic disable-next-line: duplicate-set-field
 		backends.validate_editable_base_async = function(_, _, cb)
 			held = cb
 		end
-		h.defer(function()
-			backends.validate_editable_base_async = validate
-		end)
 		s.api.nvim_win_set_cursor(0, { 2, 0 })
 		vim.cmd("LazyVCS hunk revert")
 		local accept = vim.fn.maparg("1", "n", false, true).callback
@@ -242,6 +238,7 @@ return function(ctx)
 		s.refresh(buf, true)
 		local util = require("lazyvcs.util")
 		local start, source, attempted = util.system_start, s.api.nvim_get_current_win(), false
+		h.keep(util, "system_start")
 		---@diagnostic disable-next-line: duplicate-set-field
 		util.system_start = function(args, opts, done)
 			if args[1] == "git" and args[2] == "add" then
@@ -252,9 +249,6 @@ return function(ctx)
 			end
 			return start(args, opts, done)
 		end
-		h.defer(function()
-			util.system_start = start
-		end)
 		local state, node = sidebar(f)
 		ops.stage_file(state, node)
 		finished(f)

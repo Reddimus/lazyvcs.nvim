@@ -147,16 +147,15 @@ return function(ctx)
 		h.case("test_live_diff_resession_setup_does_not_load_plugin", function()
 			local integration = require("lazyvcs.integrations.resession")
 			integration.teardown()
-			local stub, preload = package.loaded.resession, package.preload.resession
+			local stub = package.loaded.resession
+			h.keep(package.preload, "resession")
+			h.keep(package.loaded, "resession")
 			package.loaded.resession = nil
 			local loads = 0
 			package.preload.resession = function()
 				loads = loads + 1
 				return stub
 			end
-			h.defer(function()
-				package.preload.resession, package.loaded.resession = preload, stub
-			end)
 			h.setup()
 			assert(loads == 0 and package.loaded.resession == nil, "setup loaded lazy Resession")
 			package.loaded.resession = stub

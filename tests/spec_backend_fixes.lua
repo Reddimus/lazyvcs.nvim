@@ -123,6 +123,8 @@ return function(ctx)
 			local git, process = require("lazyvcs.backends.git"), require("lazyvcs.backends.process")
 			local uv = vim.uv
 			local stat, lstat, root = uv.fs_stat, uv.fs_lstat, process.root
+			h.keep(uv, "fs_stat", "fs_lstat")
+			h.keep(process, "root")
 			local walking, sync_calls, async_calls = false, 0, 0
 			for name, original in pairs({ fs_stat = stat, fs_lstat = lstat }) do
 				uv[name] = function(candidate, cb)
@@ -141,9 +143,6 @@ return function(ctx)
 				walking = false
 				return root(...)
 			end
-			h.defer(function()
-				uv.fs_stat, uv.fs_lstat, process.root = stat, lstat, root
-			end)
 			for _, start in ipairs({ git.probe_async, git.load_async, git.load_base_async }) do
 				walking = true
 				local value = await(function(done)

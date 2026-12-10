@@ -43,6 +43,7 @@ return function(ctx)
 			h.exec({ "git", "rm", "--cached", "--", unpack(names) }, f.root)
 			local common = require("lazyvcs.backends.comparison")
 			local command, count = common.command, 0
+			h.keep(common, "command")
 			---@diagnostic disable-next-line: duplicate-set-field
 			common.command = function(...)
 				count = count + 1
@@ -62,9 +63,6 @@ return function(ctx)
 				end, "recreated file discovery", 15000)
 				return assert(value, err)
 			end
-			h.defer(function()
-				common.command = command
-			end)
 			local items = discover()
 			assert(#items == 0, "identical retained files remained in comparison")
 			assert(count <= 6, "recreated files launched " .. count .. " discovery commands; expected at most six")

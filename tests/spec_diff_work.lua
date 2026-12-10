@@ -22,9 +22,7 @@ return function()
 		h.case("test_core_diff_work_worker_prefers_text_diff_without_upvalues", function()
 			assert(debug.getinfo(M._worker, "u").nups == 0, "libuv workers cannot capture upvalues")
 			local text, calls = vim.text, 0
-			h.defer(function()
-				vim.text = text
-			end)
+			h.keep(vim, "text")
 			if type(text) == "table" and type(text.diff) == "function" then
 				vim.text = setmetatable({
 					diff = function(...)
