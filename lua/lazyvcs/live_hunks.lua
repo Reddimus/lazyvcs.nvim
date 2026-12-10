@@ -69,6 +69,22 @@ function M.new(deps)
 			return
 		end
 		session.hunk_cache = nil
+		local computed
+		-- Keep what produced the hunks, so an unchanged refresh can reuse them.
+		local function publish(result, base, generation, current)
+			session.hunks = result
+			session.hunk_cache = {
+				bufnr = bufnr,
+				path = session.source_path,
+				base = base,
+				generation = generation,
+				identity = identity,
+				diffopt = diffopt,
+				current = current,
+				hunks = result,
+			}
+			layout.refresh(session)
+		end
 		if not session.readonly_comparison then
 			local current, err = compare_text.capture(session.editable_bufnr, TEXT_LIMIT)
 			if not current then
@@ -107,39 +123,18 @@ function M.new(deps)
 					if not raw then
 						return util.notify(failure or "Could not update live diff hunks", vim.log.levels.WARN)
 					end
-					session.hunks = diff.text_hunks(raw, base, current)
-					session.hunk_cache = {
-						bufnr = bufnr,
-						path = session.source_path,
-						base = base,
-						generation = generation,
-						identity = identity,
-						diffopt = diffopt,
-						current = current,
-						hunks = session.hunks,
-					}
-					layout.refresh(session)
+					publish(diff.text_hunks(raw, base, current), base, generation, current)
 				end)
 				return
 			end
 			session.hunks_pending = nil
-			session.hunks = diff.compute_text_hunks(session.base_text, current)
+			computed = diff.compute_text_hunks(session.base_text, current)
 		elseif session.base_text and session.current_text then
-			session.hunks = diff.compute_text_hunks(session.base_text, session.current_text)
+			computed = diff.compute_text_hunks(session.base_text, session.current_text)
 		else
-			session.hunks = diff.compute_hunks(session.base_lines, util.get_buf_lines(session.editable_bufnr))
+			computed = diff.compute_hunks(session.base_lines, util.get_buf_lines(session.editable_bufnr))
 		end
-		session.hunk_cache = {
-			bufnr = bufnr,
-			path = session.source_path,
-			base = session.base_text or session.base_lines,
-			generation = session.base_generation,
-			identity = identity,
-			diffopt = diffopt,
-			current = session.current_text,
-			hunks = session.hunks,
-		}
-		layout.refresh(session)
+		publish(computed, session.base_text or session.base_lines, session.base_generation, session.current_text)
 	end
 
 	local function schedule_refresh(bufnr)
@@ -226,12 +221,8 @@ function M.new(deps)
 			if not base_line then
 				return diff.find_current_hunk(hunks, line)
 			end
-			for _, h in ipairs(hunks) do
-				local first = math.max(h.base_start, 1)
-				if base_line >= first and base_line <= first + math.max(h.base_count - 1, 0) then
-					return h
-				end
-			end
+			local found = diff.find_current_hunk(diff.base_side(hunks), base_line)
+			return found and found.original
 		end
 		local function can_mutate()
 			return state.get(session.editable_bufnr) == session
@@ -411,11 +402,7 @@ function M.new(deps)
 		local base = pane == "base"
 		if base then
 			local line = vim.api.nvim_win_get_cursor(session.base_win)[1]
-			local ranges = {}
-			for _, h in ipairs(hunks) do
-				ranges[#ranges + 1] = { current_start = h.base_start, current_count = h.base_count, original = h }
-			end
-			local target = diff.find_neighbor_hunk(ranges, line, direction)
+			local target = diff.find_neighbor_hunk(diff.base_side(hunks), line, direction)
 			if target then
 				vim.cmd("normal! m'")
 				diff.focus_hunk(session.base_win, session.base_bufnr, target)
