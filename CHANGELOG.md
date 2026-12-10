@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `:LazyVCS hunk stage` stages the Git hunk under the cursor, and
+  `:LazyVCS hunk unstage` unstages it. A range such as `:'<,'>` covers every
+  hunk it touches. In the live diff, `<leader>va` and `<leader>vu` run them
+  (`keymaps.stage_hunk` and `keymaps.unstage_hunk`). With gitsigns.nvim
+  attached, staging uses its `stage_hunk`. SVN has no index, so both commands
+  say so and change nothing.
+
 ### Changed
 
 - `setup()` without options loads 3 lazyvcs modules and skips option checks,
