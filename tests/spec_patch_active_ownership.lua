@@ -1,5 +1,5 @@
 return function(ctx)
-	local api, h = vim.api, ctx.helpers
+	local api, h, p = vim.api, ctx.helpers, require("patch_helpers")
 	local cases = {}
 	local text = h.buf_text
 	local function wait(fn)
@@ -7,29 +7,16 @@ return function(ctx)
 	end
 	local function case(name, fn, initialize)
 		cases[#cases + 1] = h.case("test_patch_active_ownership_" .. name, function()
-			local backend = require("lazyvcs.backends")
-			local original, defer, notify = backend.patch_repository_async, vim.defer_fn, vim.notify
+			local defer, notify = vim.defer_fn, vim.notify
 			local original_set_lines = api.nvim_buf_set_lines
-			local held, group, errors, handles, callbacks = nil, nil, {}, {}, {}
-			local owned_buffers, holding = {}, true
+			local group, errors, handles, callbacks = nil, {}, {}, {}
+			local owned_buffers, hold = {}, p.hold_collections()
 			vim.notify = function(message, level)
 				if level == vim.log.levels.ERROR then
 					errors[#errors + 1] = tostring(message)
 				end
 			end
-			---@diagnostic disable-next-line: duplicate-set-field
-			backend.patch_repository_async = function(repo, path, opts, done)
-				return original(repo, path, opts, function(...)
-					if holding then
-						local args = { ... }
-						held = function()
-							done(unpack(args))
-						end
-					else
-						done(...)
-					end
-				end)
-			end
+
 			local ok, err = xpcall(function()
 				local f = h.make_git_fixture()
 				vim.cmd.edit(vim.fn.fnameescape(f.file))
@@ -50,7 +37,7 @@ return function(ctx)
 				owned_buffers[buf] = true
 				if not initialize then
 					wait(function()
-						return held ~= nil
+						return hold.held ~= nil
 					end)
 				end
 				fn({
@@ -71,20 +58,20 @@ return function(ctx)
 							end
 							return defer(callback, ms)
 						end
-						assert(held)()
+						assert(hold.held)()
 						wait(function()
 							return #callbacks > 0
 						end)
 					end,
 					release = function()
-						holding = false
+						hold.holding = false
 						vim.defer_fn = defer
 						if #callbacks > 0 then
 							for _, callback in ipairs(callbacks) do
 								callback()
 							end
 						else
-							assert(held)()
+							assert(hold.held)()
 						end
 						wait(function()
 							return not request:is_active()
@@ -97,7 +84,7 @@ return function(ctx)
 			if group then
 				api.nvim_del_augroup_by_id(group)
 			end
-			backend.patch_repository_async, vim.defer_fn = original, defer
+			vim.defer_fn = defer
 			api.nvim_buf_set_lines = original_set_lines
 			for _, task in ipairs(handles) do
 				task:cancel()
