@@ -4937,703 +4937,251 @@ local function test_source_control_git_file_actions_commit_and_sync()
 	)
 end
 
-local function test_source_control_git_sync_uses_explicit_upstream_fast_forward()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
+-- Git sync, pull, push, and publish cases share one harness; a table keeps them
+-- under the main chunk's local limit.
+local git_sync = {}
 
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "develop",
-				counts = { local_changes = 0, staged = 0, remote = 1 },
-				sync = { status = "incoming" },
-			},
-		},
+-- The query lazyvcs runs to read a branch's upstream.
+function git_sync.upstream(branch)
+	return "git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/"
+		.. branch
+end
+
+-- Runs one Git sync (no action) or sidebar action against canned replies keyed by the
+-- joined argv. Returns the commands it ran, the repository job, and notifications.
+function git_sync.run(opts)
+	require("lazyvcs").setup({
+		source_control = { confirm_mutations = false, sync_button_behavior = opts.action == nil and "direct" or nil },
+	})
+	local util, session_state = require("lazyvcs.util"), require("lazyvcs.state")
+	local root = vim.fs.normalize(vim.fn.tempname())
+	local calls, notices = {}, {}
+	local repo = {
+		root = root,
+		name = "repo",
+		vcs = "git",
+		branch = opts.branch,
+		counts = { local_changes = 0, staged = 0, remote = opts.remote or 0 },
+		sync = { status = opts.status },
 	}
+	local state = { path = root, lazyvcs_commit_drafts = {}, lazyvcs_repo_cache = { [root] = repo } }
 	local node = {
-		type = "repo_changes",
-		path = repo_root,
-		extra = { repo_root = repo_root },
+		type = opts.action and "action_button" or "repo_changes",
+		path = root,
+		extra = { repo_root = root, action = opts.action },
 		get_id = function()
-			return repo_root
+			return root
 		end,
 	}
-	local responses = {
-		["git rev-parse --verify refs/remotes/origin/develop^{commit}"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
-		["git branch --show-current"] = "develop\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/develop\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop"] = "refs/heads/develop\0refs/remotes/origin/develop\0origin\0refs/heads/develop\n",
-		["git fetch --prune --quiet -- origin"] = "",
-		["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## develop...origin/develop [behind 1]\n",
-		["git merge --ff-only aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
+	helpers.stub(util, "system_start", function(args, _opts, on_exit)
 		local key = table.concat(args, " ")
 		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
+		assert(opts.responses[key] ~= nil, "unexpected command: " .. key)
+		on_exit({ code = 0, stdout = opts.responses[key], stderr = "" }, nil)
 		return {}
+	end)
+	helpers.stub(util, "notify", function(message)
+		notices[#notices + 1] = message
+	end)
+	helpers.defer(function()
+		session_state.clear_repo_job(root)
+	end)
+	local ops = require("lazyvcs.source_control.ops")
+	if opts.action then
+		ops.run_primary_action(state, node)
+	else
+		ops.sync_repo(state, node)
 	end
+	return calls, session_state.get_repo_job(root), notices
+end
 
-	ops.sync_repo(state, node)
+function git_sync.check_fast_forward(action)
+	local tip = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	local calls, job = git_sync.run({
+		action = action,
+		branch = "develop",
+		remote = 1,
+		status = "incoming",
+		responses = {
+			["git rev-parse --verify refs/remotes/origin/develop^{commit}"] = tip .. "\n",
+			["git branch --show-current"] = "develop\n",
+			["git symbolic-ref --quiet HEAD"] = "refs/heads/develop\n",
+			[git_sync.upstream("develop")] = "refs/heads/develop\0refs/remotes/origin/develop\0origin\0refs/heads/develop\n",
+			["git fetch --prune --quiet -- origin"] = "",
+			["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## develop...origin/develop [behind 1]\n",
+			["git merge --ff-only " .. tip] = "",
+		},
+	})
 	eq(calls, {
 		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop",
+		git_sync.upstream("develop"),
 		"git fetch --prune --quiet -- origin",
 		"git branch --show-current",
 		"git status --branch --porcelain=v1 --untracked-files=no --ignored=no",
 		"git rev-parse --verify refs/remotes/origin/develop^{commit}",
 		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop",
+		git_sync.upstream("develop"),
 		"git rev-parse --verify refs/remotes/origin/develop^{commit}",
 		"git symbolic-ref --quiet HEAD",
-		"git merge --ff-only aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"git merge --ff-only " .. tip,
 	})
-	assert(not table.concat(calls, "\n"):match("git pull"), "sync should not run bare git pull")
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+	local label = action and "pull action" or "sync"
+	assert(not table.concat(calls, "\n"):match("git pull"), label .. " should not run bare git pull")
+	eq(job, nil)
 end
 
-local function test_source_control_git_pull_action_uses_explicit_upstream_fast_forward()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "develop",
-				counts = { local_changes = 0, staged = 0, remote = 1 },
-				sync = { status = "incoming" },
-			},
+-- Publishing a branch without an upstream pushes it to `remote`, chosen from `remotes`.
+function git_sync.check_publish(action, remotes, remote)
+	local push = "git push --set-upstream -- " .. remote .. " refs/heads/feature/new:refs/heads/feature/new"
+	local calls, job = git_sync.run({
+		action = action,
+		branch = "feature/new",
+		status = "publish",
+		responses = {
+			["git config --get --default simple push.default"] = "simple\n",
+			["git branch --show-current"] = "feature/new\n",
+			["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/new\n",
+			[git_sync.upstream("feature/new")] = "refs/heads/feature/new\0\0\0\n",
+			["git remote"] = remotes,
+			[push] = "",
 		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = { repo_root = repo_root, action = "pull" },
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git rev-parse --verify refs/remotes/origin/develop^{commit}"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
-		["git branch --show-current"] = "develop\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/develop\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop"] = "refs/heads/develop\0refs/remotes/origin/develop\0origin\0refs/heads/develop\n",
-		["git fetch --prune --quiet -- origin"] = "",
-		["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## develop...origin/develop [behind 1]\n",
-		["git merge --ff-only aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.run_primary_action(state, node)
+	})
 	eq(calls, {
 		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop",
-		"git fetch --prune --quiet -- origin",
+		git_sync.upstream("feature/new"),
+		"git remote",
 		"git branch --show-current",
-		"git status --branch --porcelain=v1 --untracked-files=no --ignored=no",
-		"git rev-parse --verify refs/remotes/origin/develop^{commit}",
+		git_sync.upstream("feature/new"),
+		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop",
-		"git rev-parse --verify refs/remotes/origin/develop^{commit}",
+		git_sync.upstream("feature/new"),
+		"git remote",
+		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
-		"git merge --ff-only aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		push,
 	})
-	assert(not table.concat(calls, "\n"):match("git pull"), "pull action should not run bare git pull")
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+	eq(job, nil)
 end
 
-local function test_source_control_git_sync_pushes_to_configured_upstream()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/local",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "outgoing" },
-			},
+-- A branch without an upstream whose remotes leave no push target fails before pushing.
+function git_sync.publish_failure(remotes)
+	local calls, job, notices = git_sync.run({
+		action = "push",
+		branch = "feature/new",
+		status = "publish",
+		responses = {
+			["git branch --show-current"] = "feature/new\n",
+			[git_sync.upstream("feature/new")] = "",
+			["git remote"] = remotes,
 		},
-	}
-	local node = {
-		type = "repo_changes",
-		path = repo_root,
-		extra = { repo_root = repo_root },
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "upstream\n",
-		["git branch --show-current"] = "feature/local\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/local\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local"] = "refs/heads/feature/local\0refs/remotes/fork/feature/shared\0fork\0refs/heads/feature/shared\n",
-		["git fetch --prune --quiet -- fork"] = "",
-		["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## feature/local...fork/feature/shared [ahead 2]\n",
-		["git push -- fork refs/heads/feature/local:refs/heads/feature/shared"] = "",
-	}
+	})
+	eq(calls, { "git branch --show-current", git_sync.upstream("feature/new"), "git remote" })
+	job = assert(job)
+	eq(job.status, "error")
+	return job, notices
+end
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
+function git_sync.test_source_control_git_sync_uses_explicit_upstream_fast_forward()
+	git_sync.check_fast_forward(nil)
+end
 
-	ops.sync_repo(state, node)
+function git_sync.test_source_control_git_pull_action_uses_explicit_upstream_fast_forward()
+	git_sync.check_fast_forward("pull")
+end
+
+function git_sync.test_source_control_git_sync_pushes_to_configured_upstream()
+	local calls, job = git_sync.run({
+		branch = "feature/local",
+		status = "outgoing",
+		responses = {
+			["git config --get --default simple push.default"] = "upstream\n",
+			["git branch --show-current"] = "feature/local\n",
+			["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/local\n",
+			[git_sync.upstream("feature/local")] = "refs/heads/feature/local\0refs/remotes/fork/feature/shared\0fork\0refs/heads/feature/shared\n",
+			["git fetch --prune --quiet -- fork"] = "",
+			["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## feature/local...fork/feature/shared [ahead 2]\n",
+			["git push -- fork refs/heads/feature/local:refs/heads/feature/shared"] = "",
+		},
+	})
 	eq(calls, {
 		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local",
+		git_sync.upstream("feature/local"),
 		"git fetch --prune --quiet -- fork",
 		"git branch --show-current",
 		"git status --branch --porcelain=v1 --untracked-files=no --ignored=no",
 		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local",
+		git_sync.upstream("feature/local"),
 		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
 		"git push -- fork refs/heads/feature/local:refs/heads/feature/shared",
 	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+	eq(job, nil)
 end
 
-local function test_source_control_git_publish_branch_sets_upstream_to_origin()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
+function git_sync.test_source_control_git_publish_branch_sets_upstream_to_origin()
+	git_sync.check_publish("push", "fork\norigin\n", "origin")
+end
 
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
+function git_sync.test_source_control_git_sync_without_upstream_publishes_branch()
+	git_sync.check_publish(nil, "origin\n", "origin")
+end
+
+function git_sync.test_source_control_git_push_uses_configured_upstream()
+	local calls, job = git_sync.run({
+		action = "push",
+		branch = "feature/local",
+		status = "outgoing",
+		responses = {
+			["git config --get --default simple push.default"] = "upstream\n",
+			["git branch --show-current"] = "feature/local\n",
+			["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/local\n",
+			[git_sync.upstream("feature/local")] = "refs/heads/feature/local\0refs/remotes/fork/feature/shared\0fork\0refs/heads/feature/shared\n",
+			["git push -- fork refs/heads/feature/local:refs/heads/feature/shared"] = "",
 		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = { repo_root = repo_root, action = "push" },
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "simple\n",
-		["git branch --show-current"] = "feature/new\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/new\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"] = "refs/heads/feature/new\0\0\0\n",
-		["git remote"] = "fork\norigin\n",
-		["git push --set-upstream -- origin refs/heads/feature/new:refs/heads/feature/new"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git push --set-upstream -- origin refs/heads/feature/new:refs/heads/feature/new",
 	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
-end
-
-local function test_source_control_git_sync_without_upstream_publishes_branch()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "repo_changes",
-		path = repo_root,
-		extra = { repo_root = repo_root },
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "simple\n",
-		["git branch --show-current"] = "feature/new\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/new\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"] = "refs/heads/feature/new\0\0\0\n",
-		["git remote"] = "origin\n",
-		["git push --set-upstream -- origin refs/heads/feature/new:refs/heads/feature/new"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.sync_repo(state, node)
 	eq(calls, {
 		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
+		git_sync.upstream("feature/local"),
 		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git push --set-upstream -- origin refs/heads/feature/new:refs/heads/feature/new",
-	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
-end
-
-local function test_source_control_git_push_uses_configured_upstream()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/local",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "outgoing" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = { repo_root = repo_root, action = "push" },
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "upstream\n",
-		["git branch --show-current"] = "feature/local\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/local\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local"] = "refs/heads/feature/local\0refs/remotes/fork/feature/shared\0fork\0refs/heads/feature/shared\n",
-		["git push -- fork refs/heads/feature/local:refs/heads/feature/shared"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local",
+		git_sync.upstream("feature/local"),
 		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
 		"git push -- fork refs/heads/feature/local:refs/heads/feature/shared",
 	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+	eq(job, nil)
 end
 
-local function test_source_control_git_publish_falls_back_to_single_remote()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = { repo_root = repo_root, action = "push" },
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "simple\n",
-		["git branch --show-current"] = "feature/new\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/new\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"] = "refs/heads/feature/new\0\0\0\n",
-		["git remote"] = "fork\n",
-		["git push --set-upstream -- fork refs/heads/feature/new:refs/heads/feature/new"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git push --set-upstream -- fork refs/heads/feature/new:refs/heads/feature/new",
-	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+function git_sync.test_source_control_git_publish_falls_back_to_single_remote()
+	git_sync.check_publish("push", "fork\n", "fork")
 end
 
-local function test_source_control_git_publish_requires_unambiguous_remote()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local previous_notify = util.notify
-	local calls = {}
-	local notifications = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = { repo_root = repo_root, action = "push" },
-		get_id = function()
-			return repo_root
-		end,
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		if key == "git branch --show-current" then
-			on_exit({ code = 0, stdout = "feature/new\n", stderr = "" }, nil)
-			return {}
-		end
-		if
-			key
-			== "git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"
-		then
-			on_exit({ code = 0, stdout = "", stderr = "" }, nil)
-			return {}
-		end
-		if key == "git remote" then
-			on_exit({ code = 0, stdout = "fork\nupstream\n", stderr = "" }, nil)
-			return {}
-		end
-		error("unexpected command: " .. key)
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.notify = function(message)
-		notifications[#notifications + 1] = message
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-	})
-	local job = assert(session_state.get_repo_job(repo_root))
-	eq(job.status, "error")
+function git_sync.test_source_control_git_publish_requires_unambiguous_remote()
+	local job, notices = git_sync.publish_failure("fork\nupstream\n")
 	assert(job.error:match("multiple Git remotes and no origin remote"), job.error)
-	assert(notifications[1]:match("Cannot publish") and notifications[1]:match("Show Last Error"), notifications[1])
-	assert(vim.fn.strdisplaywidth(notifications[1]) < vim.o.columns, "failure summary exceeds one screen row")
-
-	util.system_start = previous_system_start
-	util.notify = previous_notify
-	session_state.clear_repo_job(repo_root)
+	assert(notices[1]:match("Cannot publish") and notices[1]:match("Show Last Error"), notices[1])
+	assert(vim.fn.strdisplaywidth(notices[1]) < vim.o.columns, "failure summary exceeds one screen row")
 end
 
-local function test_source_control_git_publish_requires_a_remote()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local previous_notify = util.notify
-	local calls = {}
-	local notifications = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = { repo_root = repo_root, action = "push" },
-		get_id = function()
-			return repo_root
-		end,
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		if key == "git branch --show-current" then
-			on_exit({ code = 0, stdout = "feature/new\n", stderr = "" }, nil)
-			return {}
-		end
-		if
-			key
-			== "git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"
-		then
-			on_exit({ code = 0, stdout = "", stderr = "" }, nil)
-			return {}
-		end
-		if key == "git remote" then
-			on_exit({ code = 0, stdout = "", stderr = "" }, nil)
-			return {}
-		end
-		error("unexpected command: " .. key)
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.notify = function(message)
-		notifications[#notifications + 1] = message
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-	})
-	local job = assert(session_state.get_repo_job(repo_root))
-	eq(job.status, "error")
+function git_sync.test_source_control_git_publish_requires_a_remote()
+	local job, notices = git_sync.publish_failure("")
 	assert(job.error:match("has no Git remotes"), job.error)
-	assert(notifications[1]:match("has no Git remotes"), notifications[1])
-
-	util.system_start = previous_system_start
-	util.notify = previous_notify
-	session_state.clear_repo_job(repo_root)
+	assert(notices[1]:match("has no Git remotes"), notices[1])
 end
 
-local function test_source_control_git_publish_rejects_detached_head()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local previous_notify = util.notify
-	local calls = {}
-	local notifications = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "HEAD",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = { repo_root = repo_root, action = "push" },
-		get_id = function()
-			return repo_root
-		end,
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(key == "git branch --show-current", "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = "", stderr = "" }, nil)
-		return {}
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.notify = function(message)
-		notifications[#notifications + 1] = message
-	end
-
-	ops.run_primary_action(state, node)
+function git_sync.test_source_control_git_publish_rejects_detached_head()
+	local calls, job, notices = git_sync.run({
+		action = "push",
+		branch = "HEAD",
+		status = "publish",
+		responses = { ["git branch --show-current"] = "" },
+	})
 	eq(calls, { "git branch --show-current" })
-	local job = assert(session_state.get_repo_job(repo_root))
+	job = assert(job)
 	eq(job.status, "error")
 	assert(job.error:match("detached HEAD"), job.error)
-	assert(notifications[1]:match("detached HEAD"), notifications[1])
-
-	util.system_start = previous_system_start
-	util.notify = previous_notify
-	session_state.clear_repo_job(repo_root)
+	assert(notices[1]:match("detached HEAD"), notices[1])
 end
 
 local function test_svn_integration()
@@ -6569,35 +6117,41 @@ local cases = {
 	{ "test_source_control_git_file_actions_commit_and_sync", test_source_control_git_file_actions_commit_and_sync },
 	{
 		"test_source_control_git_sync_uses_explicit_upstream_fast_forward",
-		test_source_control_git_sync_uses_explicit_upstream_fast_forward,
+		git_sync.test_source_control_git_sync_uses_explicit_upstream_fast_forward,
 	},
 	{
 		"test_source_control_git_pull_action_uses_explicit_upstream_fast_forward",
-		test_source_control_git_pull_action_uses_explicit_upstream_fast_forward,
+		git_sync.test_source_control_git_pull_action_uses_explicit_upstream_fast_forward,
 	},
 	{
 		"test_source_control_git_sync_pushes_to_configured_upstream",
-		test_source_control_git_sync_pushes_to_configured_upstream,
+		git_sync.test_source_control_git_sync_pushes_to_configured_upstream,
 	},
 	{
 		"test_source_control_git_publish_branch_sets_upstream_to_origin",
-		test_source_control_git_publish_branch_sets_upstream_to_origin,
+		git_sync.test_source_control_git_publish_branch_sets_upstream_to_origin,
 	},
 	{
 		"test_source_control_git_sync_without_upstream_publishes_branch",
-		test_source_control_git_sync_without_upstream_publishes_branch,
+		git_sync.test_source_control_git_sync_without_upstream_publishes_branch,
 	},
-	{ "test_source_control_git_push_uses_configured_upstream", test_source_control_git_push_uses_configured_upstream },
+	{
+		"test_source_control_git_push_uses_configured_upstream",
+		git_sync.test_source_control_git_push_uses_configured_upstream,
+	},
 	{
 		"test_source_control_git_publish_falls_back_to_single_remote",
-		test_source_control_git_publish_falls_back_to_single_remote,
+		git_sync.test_source_control_git_publish_falls_back_to_single_remote,
 	},
 	{
 		"test_source_control_git_publish_requires_unambiguous_remote",
-		test_source_control_git_publish_requires_unambiguous_remote,
+		git_sync.test_source_control_git_publish_requires_unambiguous_remote,
 	},
-	{ "test_source_control_git_publish_requires_a_remote", test_source_control_git_publish_requires_a_remote },
-	{ "test_source_control_git_publish_rejects_detached_head", test_source_control_git_publish_rejects_detached_head },
+	{ "test_source_control_git_publish_requires_a_remote", git_sync.test_source_control_git_publish_requires_a_remote },
+	{
+		"test_source_control_git_publish_rejects_detached_head",
+		git_sync.test_source_control_git_publish_rejects_detached_head,
+	},
 	{ "test_source_control_busy_repo_blocks_repo_actions", test_source_control_busy_repo_blocks_repo_actions },
 	{ "test_source_control_git_switch_collects_refs", test_source_control_git_switch_collects_refs },
 	{ "test_source_control_git_switch_picker_is_vscode_like", test_source_control_git_switch_picker_is_vscode_like },
