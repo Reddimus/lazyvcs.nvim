@@ -1,6 +1,6 @@
 return function(ctx)
-	local h, api, util = ctx.helpers, vim.api, require("lazyvcs.util")
-	local cases, handles, group = {}, {}, nil
+	local h, api, util, p = ctx.helpers, vim.api, require("lazyvcs.util"), require("patch_helpers")
+	local cases, track, group = {}, nil, nil
 	local function wait(fn)
 		ctx.wait_for(fn, "patch reuse lifetime did not settle", 15000)
 	end
@@ -8,35 +8,17 @@ return function(ctx)
 	local read = h.read_bytes
 	local text = h.buf_text
 	local function open(opts)
-		local task = require("lazyvcs").patch(opts)
-		handles[#handles + 1] = task
-		return task
+		return assert(track)(opts)
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = h.case("test_patch_reuse_lifetime_" .. name, function()
-			local start, ignorecase, notify = util.system_start, vim.o.fileignorecase, vim.notify
-			local errors = {}
-			vim.notify = function(message, level)
-				if level == vim.log.levels.ERROR then
-					errors[#errors + 1] = tostring(message)
-				end
-			end
-			handles = {}
-			group = api.nvim_create_augroup("lazyvcs_patch_reuse_lifetime", { clear = true })
-			local ok, err = xpcall(fn, function(value)
-				return type(value) == "table" and value or debug.traceback(value, 2)
-			end)
-			api.nvim_del_augroup_by_id(group)
-			util.system_start, vim.o.fileignorecase, vim.notify = start, ignorecase, notify
-			for _, task in ipairs(handles) do
-				task:cancel()
-			end
-			h.wipe_patch_buffers()
-			h.cleanup()
-			if not ok then
-				error(err, 0)
-			end
-			assert(#errors == 0, table.concat(errors, "; "))
+		cases[#cases + 1] = p.case("test_patch_reuse_lifetime_" .. name, function()
+			p.notices()
+			h.defer(h.wipe_patch_buffers)
+			track = p.tracked()
+			h.keep(util, "system_start")
+			h.keep(vim.o, "fileignorecase")
+			group = p.augroup("lazyvcs_patch_reuse_lifetime")
+			fn()
 		end)
 	end
 	local function fixture()

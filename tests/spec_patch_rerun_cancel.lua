@@ -1,40 +1,22 @@
 return function(ctx)
-	local api, h = vim.api, ctx.helpers
-	local cases, handles = {}, {}
-	local text = h.buf_text
+	local api, h, p = vim.api, ctx.helpers, require("patch_helpers")
+	local cases, text, tracked = {}, h.buf_text, nil
 	local function wait(fn)
 		ctx.wait_for(fn, "cancel reentry did not settle", 15000)
 	end
 	local function open(root, untracked)
-		local task = require("lazyvcs").patch({ path = root, include_untracked = untracked })
-		handles[#handles + 1] = task
-		return task
+		return assert(tracked)({ path = root, include_untracked = untracked })
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = h.case("test_patch_rerun_cancel_" .. name, function()
-			handles = {}
-			local notify, errors = vim.notify, {}
-			vim.notify = function(message, level)
-				if level == vim.log.levels.ERROR then
-					errors[#errors + 1] = tostring(message)
-				end
-			end
-			local ok, err = xpcall(function()
-				local f = h.make_git_fixture()
-				h.write_file(f.root .. "/loose.txt", "untracked request bytes\n")
-				vim.cmd.edit(vim.fn.fnameescape(f.file))
-				local original = api.nvim_get_current_buf()
-				api.nvim_buf_set_lines(original, 0, -1, false, { "unsaved original bytes" })
-				fn(f)
-				assert(api.nvim_buf_is_valid(original) and vim.bo[original].modified)
-				assert(text(original) == "unsaved original bytes")
-			end, debug.traceback)
-			for _, task in ipairs(handles) do
-				task:cancel()
-			end
-			vim.notify = notify
-			assert(ok, err)
-			assert(#errors == 0, table.concat(errors, "; "))
+		cases[#cases + 1] = p.case("test_patch_rerun_cancel_" .. name, function()
+			p.notices()
+			tracked = p.tracked()
+			local f = h.make_git_fixture()
+			h.write_file(f.root .. "/loose.txt", "untracked request bytes\n")
+			local original = p.unsaved(f, { "unsaved original bytes" })
+			fn(f)
+			assert(api.nvim_buf_is_valid(original) and vim.bo[original].modified)
+			assert(text(original) == "unsaved original bytes")
 		end)
 	end
 	case("unchanged_callback_reloads", function(f)
