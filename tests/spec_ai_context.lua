@@ -80,29 +80,23 @@ return function(ctx)
 			ai._test_set_executable_checker(function()
 				return false
 			end)
-			local select = vim.ui.select
 			local prompts, commands, failure = 0, 0, nil
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.ui.select = function(_, _, done)
+			h.stub(vim.ui, "select", function(_, _, done)
 				prompts = prompts + 1
 				done("Send diff to configured AI provider")
-			end
+			end)
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.system_start = function(_, _, done)
 				commands = commands + 1
 				done({ code = 0, stdout = "change" })
 				return {}
 			end
-			local ok, err = xpcall(function()
-				local _, start_err = ai.generate({ root = h.tempdir(), vcs = "git" }, function(_, value)
-					failure = value
-				end)
-				failure = failure or start_err
-				assert(prompts == 0 and commands == 0, "unavailable provider requested consent or collected context")
-				assert(failure and failure:find("provider", 1, true), "missing actionable provider error")
-			end, debug.traceback)
-			vim.ui.select = select
-			assert(ok, err)
+			local _, start_err = ai.generate({ root = h.tempdir(), vcs = "git" }, function(_, value)
+				failure = value
+			end)
+			failure = failure or start_err
+			assert(prompts == 0 and commands == 0, "unavailable provider requested consent or collected context")
+			assert(failure and failure:find("provider", 1, true), "missing actionable provider error")
 		end),
 		case("test_source_control_ai_git_context_disables_textconv", function()
 			local f, dir = h.make_git_fixture(), h.tempdir()

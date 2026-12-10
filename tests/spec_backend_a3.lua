@@ -537,11 +537,9 @@ return function(ctx)
 		end),
 		h.case("test_svn_compare_repeated_deletions_collapse_before_replacement", function()
 			local common = require("lazyvcs.backends.comparison")
-			local original = common.command
 			local dir = h.tempdir()
 			local url = "file:///comparison"
-			---@diagnostic disable-next-line: duplicate-set-field
-			common.command = function(_, _, args, done)
+			h.stub(common, "command", function(_, _, args, done)
 				if vim.tbl_contains(args, "--summarize") then
 					local record = '<path kind="file" item="deleted" props="none">' .. url .. "/node</path>"
 					done(
@@ -557,15 +555,11 @@ return function(ctx)
 				else
 					error("unexpected command")
 				end
-			end
-			local ok, err = pcall(function()
-				local items, failure = await(function(done)
-					require("lazyvcs.backends.compare_svn").list({ root = dir, url = url, revision = "1" }, false, done)
-				end)
-				assert(items and #items == 1 and items[1].status == "R", failure)
 			end)
-			common.command = original
-			assert(ok, err)
+			local items, failure = await(function(done)
+				require("lazyvcs.backends.compare_svn").list({ root = dir, url = url, revision = "1" }, false, done)
+			end)
+			assert(items and #items == 1 and items[1].status == "R", failure)
 		end),
 		h.case("test_source_control_copilotchat_deadline_sweep_removes_owned_and_releasing_files", function()
 			local files = require("lazyvcs.source_control.copilotchat_files")
@@ -584,28 +578,23 @@ return function(ctx)
 			registry:adopt({ body = path })
 			local lstat = file_io.fs_lstat
 			local pending
-			---@diagnostic disable-next-line: duplicate-set-field
-			file_io.fs_lstat = function(name, done)
+			h.stub(file_io, "fs_lstat", function(name, done)
 				if done then
 					pending = done
 					return {}
 				end
 				return lstat(name)
-			end
-			local finished
-			local ok, err = pcall(function()
-				registry:release(function()
-					finished = (finished or 0) + 1
-				end)
-				assert(pending)
-				registry:abandon()
-				assert(not lstat(path))
-				assert(finished == 1)
-				pending("ENOENT: swept")
-				assert(finished == 1)
 			end)
-			file_io.fs_lstat = lstat
-			assert(ok, err)
+			local finished
+			registry:release(function()
+				finished = (finished or 0) + 1
+			end)
+			assert(pending)
+			registry:abandon()
+			assert(not lstat(path))
+			assert(finished == 1)
+			pending("ENOENT: swept")
+			assert(finished == 1)
 		end),
 		h.case("test_core_compare_preview_size_errors_name_the_oversized_side", function()
 			for _, vcs in ipairs({ "git", "svn" }) do
@@ -718,21 +707,17 @@ return function(ctx)
 		end),
 		h.case("test_blame_mapping_keeps_attribution_exact_with_ignored_whitespace", function()
 			local previous = vim.o.diffopt
-			vim.o.diffopt = previous .. ",iwhiteall,icase"
-			local ok, err = pcall(function()
-				local mapping = require("lazyvcs.backends.blame_mapping")
-				local mapped = mapping.map({ "committed" }, { "original" }, { " ORIGINAL " }, "uncommitted")
-				assert(mapped[1] == "uncommitted")
-				mapped = mapping.map(
-					{ "committed" },
-					{ lines = { "original" }, eol = true, empty = false },
-					{ lines = { " ORIGINAL " }, eol = true, empty = false },
-					"uncommitted"
-				)
-				assert(mapped[1] == "uncommitted")
-			end)
-			vim.o.diffopt = previous
-			assert(ok, err)
+			h.stub(vim.o, "diffopt", previous .. ",iwhiteall,icase")
+			local mapping = require("lazyvcs.backends.blame_mapping")
+			local mapped = mapping.map({ "committed" }, { "original" }, { " ORIGINAL " }, "uncommitted")
+			assert(mapped[1] == "uncommitted")
+			mapped = mapping.map(
+				{ "committed" },
+				{ lines = { "original" }, eol = true, empty = false },
+				{ lines = { " ORIGINAL " }, eol = true, empty = false },
+				"uncommitted"
+			)
+			assert(mapped[1] == "uncommitted")
 		end),
 		h.case("test_core_git_successful_hook_pipe_holder_survives_output_deadline", function()
 			if vim.fn.has("win32") == 1 then

@@ -319,8 +319,7 @@ return function(ctx)
 			vim.fn.mkdir(denied, "p")
 			vim.fn.mkdir(repo .. "/.git", "p")
 			local scan = vim.uv.fs_scandir
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.uv.fs_scandir = function(path, cb)
+			helpers.stub(vim.uv, "fs_scandir", function(path, cb)
 				if path == denied then
 					vim.schedule(function()
 						cb("EACCES: permission denied", nil)
@@ -328,30 +327,26 @@ return function(ctx)
 					return {}
 				end
 				return scan(path, cb)
+			end)
+			local model = require("lazyvcs.source_control.model")
+			local function discover(root)
+				local done, result
+				model.discover_async(root, 1, function(repos, failure, problems)
+					result = { repos = repos, failure = failure, problems = problems }
+					done = true
+				end, { entry_budget = 1 })
+				wait_for(function()
+					return done
+				end, "discovery did not finish")
+				return result
 			end
-			local ok, err = xpcall(function()
-				local model = require("lazyvcs.source_control.model")
-				local function discover(root)
-					local done, result
-					model.discover_async(root, 1, function(repos, failure, problems)
-						result = { repos = repos, failure = failure, problems = problems }
-						done = true
-					end, { entry_budget = 1 })
-					wait_for(function()
-						return done
-					end, "discovery did not finish")
-					return result
-				end
-				local partial = discover(workspace)
-				assert(partial.repos and #partial.repos == 1, "partial results were discarded")
-				assert(partial.repos[1].root == repo and not partial.failure)
-				assert(partial.problems.incomplete[1] == denied .. ": EACCES: permission denied")
-				local failed = discover(denied)
-				assert(not failed.repos and not failed.problems, "root failure returned partial success")
-				assert(failed.failure:find("Cannot scan " .. denied .. ": EACCES", 1, true))
-			end, debug.traceback)
-			vim.uv.fs_scandir = scan
-			assert(ok, err)
+			local partial = discover(workspace)
+			assert(partial.repos and #partial.repos == 1, "partial results were discarded")
+			assert(partial.repos[1].root == repo and not partial.failure)
+			assert(partial.problems.incomplete[1] == denied .. ": EACCES: permission denied")
+			local failed = discover(denied)
+			assert(not failed.repos and not failed.problems, "root failure returned partial success")
+			assert(failed.failure:find("Cannot scan " .. denied .. ": EACCES", 1, true))
 		end),
 		helpers.case("test_source_control_failed_discovery_preserves_saved_visibility", function()
 			require("lazyvcs").setup({ source_control = { scan_depth = 2, remote_refresh = "manual" } })

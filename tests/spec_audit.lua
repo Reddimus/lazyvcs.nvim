@@ -373,26 +373,20 @@ return function(ctx)
 			local backends = require("lazyvcs.backends")
 			backends.invalidate()
 			local called, reported = 0, 0
-			local original = vim.notify
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.notify = function(message)
+			h.stub(vim, "notify", function(message)
 				if message:find("Repository resolution callback failed", 1, true) then
 					reported = reported + 1
 				end
-			end
-			local ok, err = pcall(function()
-				for _ = 1, 3 do
-					backends.resolve_async(fixture.file, function()
-						called = called + 1
-						error("subscriber failure")
-					end)
-				end
-				wait_for(function()
-					return called == 3 and reported == 3
-				end)
 			end)
-			vim.notify = original
-			assert(ok, err)
+			for _ = 1, 3 do
+				backends.resolve_async(fixture.file, function()
+					called = called + 1
+					error("subscriber failure")
+				end)
+			end
+			wait_for(function()
+				return called == 3 and reported == 3
+			end)
 		end),
 		h.case("test_backend_probe_shared_cancellation_preserves_other_subscriber", function()
 			local fixture = ctx.helpers.make_git_fixture()

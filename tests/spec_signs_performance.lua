@@ -104,8 +104,7 @@ return function(ctx)
 					return attached and {} or nil
 				end,
 			}
-			local original = vim.uv.new_work
-			vim.uv.new_work = function(_, done)
+			h.stub(vim.uv, "new_work", function(_, done)
 				work = {
 					done = done,
 					queue = function()
@@ -113,26 +112,22 @@ return function(ctx)
 					end,
 				}
 				return work
-			end
-			local ok, err = pcall(function()
-				s.edit(buf, changed)
-				s.signs.refresh(buf, false, function(state, why)
-					completed, loaded, failure = completed + 1, state, why
-				end)
-				assert(work, "diff worker did not start")
-				attached = true
-				work.done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
-				s.wait(function()
-					return completed > 0
-				end, "delegation stranded compute waiter")
-				assert(
-					completed == 1 and not loaded and type(failure) == "string" and failure:find("delegated", 1, true),
-					"worker result ignored gitsigns attachment"
-				)
-				assert(#s.marks(buf) == 0 and s.signs.current_state(buf).delegated)
 			end)
-			vim.uv.new_work = original
-			assert(ok, err)
+			s.edit(buf, changed)
+			s.signs.refresh(buf, false, function(state, why)
+				completed, loaded, failure = completed + 1, state, why
+			end)
+			assert(work, "diff worker did not start")
+			attached = true
+			work.done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
+			s.wait(function()
+				return completed > 0
+			end, "delegation stranded compute waiter")
+			assert(
+				completed == 1 and not loaded and type(failure) == "string" and failure:find("delegated", 1, true),
+				"worker result ignored gitsigns attachment"
+			)
+			assert(#s.marks(buf) == 0 and s.signs.current_state(buf).delegated)
 		end),
 		case("test_signs_thread_results_reject_edits_and_base_changes", function()
 			local f, buf, base, changed = fixture(4000)

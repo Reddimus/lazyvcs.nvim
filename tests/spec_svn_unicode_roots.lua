@@ -43,45 +43,34 @@ return function(ctx)
 		local f = h.make_svn_fixture()
 		local readfile = vim.fn.readfile
 		local out, sync_reads = {}, 0
-		---@diagnostic disable-next-line: duplicate-set-field
-		vim.fn.readfile = function(...)
+		h.stub(vim.fn, "readfile", function(...)
 			sync_reads = sync_reads + 1
 			return readfile(...)
-		end
-		local ok, err = xpcall(function()
-			svn.blame_lines_async(f.file, function(value, failure)
-				out.value, out.err, out.done = value, failure, true
-			end, { root = f.root })
-			ctx.wait_for(function()
-				return out.done
-			end, "async blame did not settle", 15000)
-			assert(out.value, out.err)
-			assert(sync_reads == 0, "async blame used a synchronous unbounded working-file read")
-		end, debug.traceback)
-		vim.fn.readfile = readfile
-		assert(ok, err)
+		end)
+		svn.blame_lines_async(f.file, function(value, failure)
+			out.value, out.err, out.done = value, failure, true
+		end, { root = f.root })
+		ctx.wait_for(function()
+			return out.done
+		end, "async blame did not settle", 15000)
+		assert(out.value, out.err)
+		assert(sync_reads == 0, "async blame used a synchronous unbounded working-file read")
 	end)
 	case("async_blame_preserves_supplied_text_without_eol_metadata", function()
 		local f = h.make_svn_fixture()
 		local fs = require("lazyvcs.fs")
-		local read = fs.read_file_async
-		---@diagnostic disable-next-line: duplicate-set-field
-		fs.read_file_async = function()
+		h.stub(fs, "read_file_async", function()
 			error("supplied text was replaced by disk bytes")
-		end
+		end)
 		local out = {}
-		local ok, err = xpcall(function()
-			svn.blame_lines_async(f.file, function(value, failure)
-				out.value, out.err, out.done = value, failure, true
-			end, { root = f.root, text = { lines = { "one", "unsaved", "three", "extra unsaved line" } } })
-			ctx.wait_for(function()
-				return out.done
-			end, "supplied-text blame did not settle", 15000)
-			assert(out.value, out.err)
-			assert(#out.value == 4, "supplied text was not used for attribution")
-		end, debug.traceback)
-		fs.read_file_async = read
-		assert(ok, err)
+		svn.blame_lines_async(f.file, function(value, failure)
+			out.value, out.err, out.done = value, failure, true
+		end, { root = f.root, text = { lines = { "one", "unsaved", "three", "extra unsaved line" } } })
+		ctx.wait_for(function()
+			return out.done
+		end, "supplied-text blame did not settle", 15000)
+		assert(out.value, out.err)
+		assert(#out.value == 4, "supplied text was not used for attribution")
 	end)
 	local function write(path, bytes)
 		local fd = assert(uv.fs_open(path, "w", 384))

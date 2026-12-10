@@ -13,8 +13,7 @@ return function(ctx)
 			local backend = assert(require("lazyvcs.backends").resolve(f.file))
 			local start = util.system_start
 			local checked, mutated, done, result, failure
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, cb)
+			h.stub(util, "system_start", function(args, opts, cb)
 				if args[2] == "ls-files" then
 					return start(args, opts, function(...)
 						assert(vim.uv.fs_unlink(f.file))
@@ -26,22 +25,18 @@ return function(ctx)
 				end
 				mutated = mutated or vim.tbl_contains(args, "restore")
 				return start(args, opts, cb)
-			end
-			local ok, err = xpcall(function()
-				backend.revert_file_async(f.file, function(value, why)
-					done, result, failure = true, value, why
-				end)
-				ctx.wait_for(function()
-					return done
-				end, "replacement during preflight did not settle", 15000)
-				assert(
-					checked and not result and failure and failure:find("obstruction") and not mutated,
-					"Discard did not check the current filesystem kind before restore"
-				)
-				assert(vim.fn.readfile(f.file .. "/precious.txt")[1] == "unselected work")
-			end, debug.traceback)
-			util.system_start = start
-			assert(ok, err)
+			end)
+			backend.revert_file_async(f.file, function(value, why)
+				done, result, failure = true, value, why
+			end)
+			ctx.wait_for(function()
+				return done
+			end, "replacement during preflight did not settle", 15000)
+			assert(
+				checked and not result and failure and failure:find("obstruction") and not mutated,
+				"Discard did not check the current filesystem kind before restore"
+			)
+			assert(vim.fn.readfile(f.file .. "/precious.txt")[1] == "unselected work")
 		end),
 		h.case("test_revert_allows_exact_index_file_and_missing_target", function()
 			for _, async in ipairs({ false, true }) do

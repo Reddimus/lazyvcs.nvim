@@ -300,8 +300,7 @@ return function(ctx)
 			end, "prompt")
 			local original = util.system_start
 			local release
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, cb)
+			h.stub(util, "system_start", function(args, opts, cb)
 				if args[1] == "git" and args[2] == "ls-files" then
 					return original(args, opts, function(...)
 						local values = { ... }
@@ -311,21 +310,17 @@ return function(ctx)
 					end)
 				end
 				return original(args, opts, cb)
-			end
-			local ok, err = xpcall(function()
-				vim.fn.maparg("1", "n", false, true).callback()
-				ctx.wait_for(function()
-					return release ~= nil
-				end, "discard ls-files")
-				api.nvim_win_set_cursor(0, { 4, 0 })
-				release()
-				ctx.wait_for(function()
-					return not owner.active
-				end, "discard")
-				assert(vim.fn.readfile(f.file1)[2] == "two", "disk line=" .. vim.fn.readfile(f.file1)[2])
-			end, debug.traceback)
-			util.system_start = original
-			assert(ok, err)
+			end)
+			vim.fn.maparg("1", "n", false, true).callback()
+			ctx.wait_for(function()
+				return release ~= nil
+			end, "discard ls-files")
+			api.nvim_win_set_cursor(0, { 4, 0 })
+			release()
+			ctx.wait_for(function()
+				return not owner.active
+			end, "discard")
+			assert(vim.fn.readfile(f.file1)[2] == "two", "disk line=" .. vim.fn.readfile(f.file1)[2])
 		end)
 		cases[#cases + 1] = h.case("test_live_diff_background_reload_targets_owner", function()
 			local f, s = setup()
@@ -336,74 +331,56 @@ return function(ctx)
 			end, "second open")
 			local other = assert(state.current())
 			assert(other ~= s)
-			local original = backends.load_base_async
 			local paths = {}
-			---@diagnostic disable-next-line: duplicate-set-field
-			backends.load_base_async = function(path)
+			h.stub(backends, "load_base_async", function(path)
 				paths[#paths + 1] = path
 				return { kill = function() end }
-			end
-			local ok, err = xpcall(function()
-				vim.bo[s.editable_bufnr].fileformat = "dos"
-				api.nvim_exec_autocmds("TextChanged", { buffer = s.editable_bufnr })
-				ctx.wait_for(function()
-					return #paths > 0
-				end, "background reload")
-				assert(paths[1] == f.file1, "background reloaded " .. paths[1])
-			end, debug.traceback)
-			backends.load_base_async = original
-			assert(ok, err)
+			end)
+			vim.bo[s.editable_bufnr].fileformat = "dos"
+			api.nvim_exec_autocmds("TextChanged", { buffer = s.editable_bufnr })
+			ctx.wait_for(function()
+				return #paths > 0
+			end, "background reload")
+			assert(paths[1] == f.file1, "background reloaded " .. paths[1])
 		end)
 		cases[#cases + 1] = h.case("test_live_diff_reload_retries_failure_and_reverted_profile", function()
 			local f, s = setup()
-			local original = backends.load_base_async
 			local requests = {}
-			---@diagnostic disable-next-line: duplicate-set-field
-			backends.load_base_async = function(_, cb)
+			h.stub(backends, "load_base_async", function(_, cb)
 				requests[#requests + 1] = cb
 				return { kill = function() end }
-			end
-			local ok, err = xpcall(function()
-				actions.refresh_current()
-				requests[1](nil, "temporary timeout")
-				actions.refresh_current()
-				assert(#requests == 2, "failed reload retry requests=" .. #requests)
-				requests[2]({
-					base_bytes = "one\ntwo\nthree\nfour\nfive\n",
-					root = f.root,
-					relpath = "alpha.txt",
-					base_label = "INDEX",
-				})
-				vim.bo[s.editable_bufnr].fileformat = "dos"
-				actions.next_hunk()
-				vim.bo[s.editable_bufnr].fileformat = "unix"
-				requests[3]({ base_bytes = "unused", root = f.root, relpath = "alpha.txt", base_label = "INDEX" })
-				actions.next_hunk()
-				assert(#requests == 4, "reverted profile left invalid base; requests=" .. #requests)
-			end, debug.traceback)
-			backends.load_base_async = original
-			assert(ok, err)
+			end)
+			actions.refresh_current()
+			requests[1](nil, "temporary timeout")
+			actions.refresh_current()
+			assert(#requests == 2, "failed reload retry requests=" .. #requests)
+			requests[2]({
+				base_bytes = "one\ntwo\nthree\nfour\nfive\n",
+				root = f.root,
+				relpath = "alpha.txt",
+				base_label = "INDEX",
+			})
+			vim.bo[s.editable_bufnr].fileformat = "dos"
+			actions.next_hunk()
+			vim.bo[s.editable_bufnr].fileformat = "unix"
+			requests[3]({ base_bytes = "unused", root = f.root, relpath = "alpha.txt", base_label = "INDEX" })
+			actions.next_hunk()
+			assert(#requests == 4, "reverted profile left invalid base; requests=" .. #requests)
 		end)
 		cases[#cases + 1] = h.case("test_live_diff_late_validation_ignores_closed_session", function()
 			local _, s = setup()
 			api.nvim_win_set_cursor(s.editable_win, { 2, 0 })
-			local original = backends.validate_editable_base_async
 			local deliver
-			---@diagnostic disable-next-line: duplicate-set-field
-			backends.validate_editable_base_async = function(_, _, cb)
+			h.stub(backends, "validate_editable_base_async", function(_, _, cb)
 				deliver = cb
 				return {}
-			end
-			local ok, err = xpcall(function()
-				actions.revert_hunk()
-				vim.fn.maparg("1", "n", false, true).callback()
-				assert(deliver)
-				actions.close(s.editable_bufnr)
-				deliver(false, "late failure")
-				assert(not s.base_invalid, "closed session mutated by late validation")
-			end, debug.traceback)
-			backends.validate_editable_base_async = original
-			assert(ok, err)
+			end)
+			actions.revert_hunk()
+			vim.fn.maparg("1", "n", false, true).callback()
+			assert(deliver)
+			actions.close(s.editable_bufnr)
+			deliver(false, "late failure")
+			assert(not s.base_invalid, "closed session mutated by late validation")
 		end)
 		cases[#cases + 1] = h.case("test_live_diff_transfer_handles_capture_failure_after_switch", function()
 			local f, s = setup()

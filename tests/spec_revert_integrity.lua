@@ -279,63 +279,53 @@ return function(ctx)
 		assert(ok, err)
 	end)
 	cases[#cases + 1] = h.case("test_svn_property_patch_normalizes_crlf_headers", function()
-		local system = vim.system
-		vim.system = function(_, opts, cb)
+		h.stub(vim, "system", function(_, opts, cb)
 			opts.stdout(nil, "Index: sample.txt\r\n====\r\nProperty changes on: sample.txt\r\n")
 			cb({ code = 0 })
 			return { kill = function() end }
-		end
-		local ok, err = xpcall(function()
-			local done, result, failure
-			require("lazyvcs.backends.svn").load_diff_target_async({
-				root = vim.fn.getcwd(),
-				property_only = true,
-				left = { source = { kind = "empty" } },
-				right = { source = { kind = "svn_property_patch", path = "sample.txt" } },
-			}, function(v, e)
-				result, failure, done = v, e, true
-			end)
-			ctx.wait_for(function()
-				return done
-			end, "property patch")
-			assert(result, failure)
-			print("property lines=" .. vim.inspect(result.right.lines))
-			assert(
-				vim.deep_equal(result.right.lines, { "Index: sample.txt", "====", "Property changes on: sample.txt" }),
-				"property headers retained CR"
-			)
-		end, debug.traceback)
-		vim.system = system
-		assert(ok, err)
+		end)
+		local done, result, failure
+		require("lazyvcs.backends.svn").load_diff_target_async({
+			root = vim.fn.getcwd(),
+			property_only = true,
+			left = { source = { kind = "empty" } },
+			right = { source = { kind = "svn_property_patch", path = "sample.txt" } },
+		}, function(v, e)
+			result, failure, done = v, e, true
+		end)
+		ctx.wait_for(function()
+			return done
+		end, "property patch")
+		assert(result, failure)
+		print("property lines=" .. vim.inspect(result.right.lines))
+		assert(
+			vim.deep_equal(result.right.lines, { "Index: sample.txt", "====", "Property changes on: sample.txt" }),
+			"property headers retained CR"
+		)
 	end)
 	cases[#cases + 1] = h.case("test_git_check_attr_inherits_load_timeout", function()
 		local f = fixture(false, "alpha\n")
 		local process = require("lazyvcs.backends.process")
 		local bytes = process.bytes
 		local timeouts = {}
-		---@diagnostic disable-next-line: duplicate-set-field
-		process.bytes = function(args, opts, cb)
+		h.stub(process, "bytes", function(args, opts, cb)
 			if args[2] == "check-attr" then
 				timeouts[#timeouts + 1] = opts.timeout or opts.timeout_ms or -1
 			end
 			return bytes(args, opts, cb)
+		end)
+		for _, method in ipairs({ "load_async", "load_base_async" }) do
+			local done, result, failure
+			require("lazyvcs.backends.git")[method](f.file, function(v, e)
+				result, failure, done = v, e, true
+			end, { timeout_ms = 1234 })
+			ctx.wait_for(function()
+				return done
+			end, "timeout load")
+			assert(result, failure)
 		end
-		local ok, err = xpcall(function()
-			for _, method in ipairs({ "load_async", "load_base_async" }) do
-				local done, result, failure
-				require("lazyvcs.backends.git")[method](f.file, function(v, e)
-					result, failure, done = v, e, true
-				end, { timeout_ms = 1234 })
-				ctx.wait_for(function()
-					return done
-				end, "timeout load")
-				assert(result, failure)
-			end
-			print("check-attr timeouts=" .. vim.inspect(timeouts))
-			assert(vim.deep_equal(timeouts, { 1234, 1234 }), "check-attr ignored caller timeout")
-		end, debug.traceback)
-		process.bytes = bytes
-		assert(ok, err)
+		print("check-attr timeouts=" .. vim.inspect(timeouts))
+		assert(vim.deep_equal(timeouts, { 1234, 1234 }), "check-attr ignored caller timeout")
 	end)
 	cases[#cases + 1] = h.case("test_live_diff_reload_failure_notifies_only_on_change", function()
 		fixture(false, "alpha\n")
