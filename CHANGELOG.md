@@ -14,6 +14,10 @@ and this project adheres to
   since the defaults are already valid. The Resession integration loads only
   when Resession does.
 - README images are lossless WebP, about half their previous size.
+- The README's sidebar, hunk, and Compare screenshots are now short animations
+  with key captions. New diagrams show what Compare compares and how a file
+  nested in both Git and SVN picks its backend, and every image and diagram has
+  a description for screen readers.
 - Each test group may run for 20 minutes on every platform, so slower Linux
   machines no longer time out.
 
