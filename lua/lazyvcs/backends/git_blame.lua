@@ -70,10 +70,7 @@ function M.blame_lines_async(path, on_done, opts)
 			process.start(
 				{ "git", "ls-files", "--error-unmatch", "--", relpath },
 				{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-				function(_, tracked_err, raw)
-					if not task:is_active() then
-						return
-					end
+				task:guard(function(_, tracked_err, raw)
 					if tracked_err then
 						if raw and raw.code == 1 then
 							return task:finish(nil, nil, root)
@@ -85,10 +82,7 @@ function M.blame_lines_async(path, on_done, opts)
 							root,
 							relpath,
 							opts,
-							function(policy, policy_err)
-								if not task:is_active() then
-									return
-								end
+							task:guard(function(policy, policy_err)
 								if not policy then
 									return task:finish(nil, policy_err)
 								end
@@ -200,10 +194,10 @@ function M.blame_lines_async(path, on_done, opts)
 								else
 									blame()
 								end
-							end
+							end)
 						)
 					)
-				end
+				end)
 			)
 		)
 	end))

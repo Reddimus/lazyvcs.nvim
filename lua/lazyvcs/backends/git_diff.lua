@@ -247,10 +247,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			end
 			local cursor = 1
 			local batch
-			batch = function()
-				if not task:is_active() then
-					return
-				end
+			batch = task:guard(function()
 				if cursor > #paths then
 					local cached = vim.deepcopy(args)
 					cached[4] = "--cached"
@@ -277,10 +274,7 @@ function M.load_diff_target_async(target, on_done, opts)
 					process.bytes(
 						argv,
 						vim.tbl_extend("force", command_opts, { output_limit_bytes = 2 * (length + 1024) }),
-						function(changed, err)
-							if not task:is_active() then
-								return
-							end
+						task:guard(function(changed, err)
 							if not changed then
 								return done(nil, "Git snapshot attributes: " .. tostring(err))
 							end
@@ -288,10 +282,10 @@ function M.load_diff_target_async(target, on_done, opts)
 								return changed_attributes()
 							end
 							batch()
-						end
+						end)
 					)
 				)
-			end
+			end)
 			batch()
 		end
 		task:add(process.bytes(args, command_opts, function(raw, err)

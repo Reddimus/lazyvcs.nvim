@@ -55,15 +55,12 @@ end
 local function external_working_copy(task, path, callback)
 	local function inspect(target, done)
 		vim.uv.fs_lstat(target, function(err, stat)
-			vim.schedule(util.safe_callback(function()
-				if not task:is_active() then
-					return
-				end
+			vim.schedule(util.safe_callback(task:guard(function()
 				if err and not tostring(err):match("^ENOENT:") and not tostring(err):match("^ENOTDIR:") then
 					return callback(nil, err)
 				end
 				done(stat)
-			end))
+			end)))
 		end)
 	end
 	inspect(path, function(root)
@@ -290,10 +287,7 @@ function M.load(task, repo, callback, switched)
 			end)
 		else
 			vim.uv.fs_realpath(source.path, function(path_err, resolved)
-				vim.schedule(util.safe_callback(function()
-					if not task:is_active() then
-						return
-					end
+				vim.schedule(util.safe_callback(task:guard(function()
 					if not resolved then
 						if tostring(path_err):match("^ENOENT[: ]") then
 							next_source()
@@ -309,7 +303,7 @@ function M.load(task, repo, callback, switched)
 						parse(raw, sections)
 						next_source()
 					end)
-				end))
+				end)))
 			end)
 		end
 	end

@@ -204,15 +204,12 @@ function M.load_diff_target_async(target, on_done, opts)
 					task:set_deadline(timeout_ms, "SVN comparison timed out")
 				end
 				vim.uv.fs_lstat(comparison.path, function(err, stat)
-					vim.schedule(util.safe_callback(function()
-						if not task:is_active() then
-							return
-						end
+					vim.schedule(util.safe_callback(task:guard(function()
 						if not stat and err and tostring(err):match("^ENOENT[: ]") then
 							comparison.presence.right = "absent"
 						end
 						task:finish(comparison)
-					end))
+					end)))
 				end)
 			else
 				task:finish(comparison)
@@ -317,10 +314,7 @@ function M.load_diff_target_async(target, on_done, opts)
 		local keys, cursor, kinds = { "left", "right" }, 0, {}
 		local base_source
 		local next_side
-		next_side = function()
-			if not task:is_active() then
-				return
-			end
+		next_side = task:guard(function()
 			cursor = cursor + 1
 			local key = keys[cursor]
 			if not key then
@@ -420,7 +414,7 @@ function M.load_diff_target_async(target, on_done, opts)
 				end
 				next_side()
 			end))
-		end
+		end)
 		next_side()
 	end
 

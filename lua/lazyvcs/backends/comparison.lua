@@ -64,16 +64,13 @@ function M.command(task, repo, args, callback, opts)
 end
 
 local function schedule_read(task, callback)
-	vim.schedule(util.safe_callback(function()
-		if not task:is_active() then
-			return
-		end
+	vim.schedule(util.safe_callback(task:guard(function()
 		local ok, err = pcall(callback)
 		if not ok then
 			task:kill()
 			util.notify("Comparison read: " .. tostring(err):gsub("%s+", " "), vim.log.levels.ERROR)
 		end
-	end))
+	end)))
 end
 
 M.schedule_read = schedule_read

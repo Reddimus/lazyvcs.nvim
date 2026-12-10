@@ -14,10 +14,7 @@ end
 function M.file_equal(task, snapshot, item, command, done, budget)
 	local target = util.normalize_literal_path(snapshot.root .. "/" .. item.relpath)
 	vim.uv.fs_lstat(target, function(err, stat)
-		vim.schedule(util.safe_callback(function()
-			if not task:is_active() then
-				return
-			end
+		vim.schedule(util.safe_callback(task:guard(function()
 			if err or not stat or stat.type ~= "file" or stat.size > common.max_file_bytes then
 				return done(false)
 			end
@@ -67,7 +64,7 @@ function M.file_equal(task, snapshot, item, command, done, budget)
 				end,
 				{ output_limit_bytes = 2 * limit }
 			)
-		end))
+		end)))
 	end)
 end
 
@@ -170,10 +167,7 @@ function M.load(task, snapshot, command, done, local_path)
 		table.sort(paths)
 		local index = 0
 		local visit
-		visit = function()
-			if not task:is_active() then
-				return
-			end
+		visit = task:guard(function()
 			index = index + 1
 			local path = paths[index]
 			if not path then
@@ -189,10 +183,7 @@ function M.load(task, snapshot, command, done, local_path)
 			local entry = candidates[path]
 			local target = snapshot.root .. (path == "." and "" or "/" .. path)
 			vim.uv.fs_lstat(target, function(stat_err, stat)
-				vim.schedule(util.safe_callback(function()
-					if not task:is_active() then
-						return
-					end
+				vim.schedule(util.safe_callback(task:guard(function()
 					if
 						stat_err
 						and not tostring(stat_err):match("^ENOENT[: ]")
@@ -303,9 +294,9 @@ function M.load(task, snapshot, command, done, local_path)
 							compare(info.kind)
 						end
 					)
-				end))
+				end)))
 			end)
-		end
+		end)
 		visit()
 	end
 	request({

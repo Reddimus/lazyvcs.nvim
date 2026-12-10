@@ -160,15 +160,12 @@ function M.collect(repo, path, opts, callback)
 	local task = require("lazyvcs.backends.comparison").task(callback)
 	local ignorecase = vim.o.fileignorecase
 	local function guard(fn)
-		return function(...)
-			if not task:is_active() then
-				return
-			end
+		return task:guard(function(...)
 			local ok, err = pcall(fn, ...)
 			if not ok then
 				task:finish(nil, tostring(err))
 			end
-		end
+		end)
 	end
 	local function command(args, done, extra, difference, metadata)
 		local limit = metadata and 16 * 1024 * 1024 or opts.remaining() + 4096

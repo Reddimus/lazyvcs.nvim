@@ -89,10 +89,7 @@ function M.load(target, contents, callback, capture)
 						process.lines(
 							{ "git", "blame", "--encoding=UTF-8", "--porcelain", "--contents", "-", "--", relpath },
 							{ cwd = root, stdin = contents, output_limit_bytes = 32 * 1024 * 1024 },
-							function(raw, err)
-								if not task:is_active() then
-									return
-								end
+							task:guard(function(raw, err)
 								if not raw and type(err) == "string" and err:find("no such path", 1, true) then
 									if item.old_path and not retry then
 										return historical(item.old_path, true)
@@ -109,7 +106,7 @@ function M.load(target, contents, callback, capture)
 								document = vim.tbl_extend("force", document, { lines = cleaned })
 								policy.validated = true
 								historical(relpath, retry)
-							end
+							end)
 						)
 					)
 				end
@@ -117,10 +114,7 @@ function M.load(target, contents, callback, capture)
 					process.bytes(
 						{ "git", "show", revision .. ":" .. relpath },
 						{ cwd = root },
-						function(base_bytes, err)
-							if not task:is_active() then
-								return
-							end
+						task:guard(function(base_bytes, err)
 							if not base_bytes then
 								if
 									type(err) == "string"
@@ -239,10 +233,7 @@ function M.load(target, contents, callback, capture)
 									process.lines(
 										args,
 										{ cwd = root, output_limit_bytes = 32 * 1024 * 1024 },
-										function(raw, blame_err)
-											if not task:is_active() then
-												return
-											end
+										task:guard(function(raw, blame_err)
 											if not raw then
 												return task:finish(nil, blame_err)
 											end
@@ -260,12 +251,12 @@ function M.load(target, contents, callback, capture)
 												end
 											end
 											chunk()
-										end
+										end)
 									)
 								)
 							end
 							chunk()
-						end
+						end)
 					)
 				)
 			end
@@ -285,10 +276,7 @@ function M.load(target, contents, callback, capture)
 					process.lines(
 						args,
 						{ cwd = root, stdin = not base and contents or nil, output_limit_bytes = 32 * 1024 * 1024 },
-						function(raw, err)
-							if not task:is_active() then
-								return
-							end
+						task:guard(function(raw, err)
 							if
 								not base
 								and not raw
@@ -309,7 +297,7 @@ function M.load(target, contents, callback, capture)
 							end
 							local selected, format_err = format.select(raw, opts, policy)
 							finish(selected, format_err)
-						end
+						end)
 					)
 				)
 			end

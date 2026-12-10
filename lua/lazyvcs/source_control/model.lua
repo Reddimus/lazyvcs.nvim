@@ -117,10 +117,7 @@ function M.discover_async(root, max_depth, on_done, opts)
 	end
 
 	local step
-	step = function()
-		if not task:is_active() then
-			return
-		end
+	step = task:guard(function()
 		local consumed = 0
 		while #stack > 0 and consumed < budget do
 			local frame = stack[#stack]
@@ -133,10 +130,7 @@ function M.discover_async(root, max_depth, on_done, opts)
 					seen[frame.root] = true
 					frame.children = {}
 					uv.fs_scandir(frame.root, function(err, scanner)
-						vim.schedule(util.safe_callback(function()
-							if not task:is_active() then
-								return
-							end
+						vim.schedule(util.safe_callback(task:guard(function()
 							if err or not scanner then
 								local message = frame.root .. ": " .. tostring(err or "missing scanner")
 								message = message:gsub("[\r\n]+", " ")
@@ -156,7 +150,7 @@ function M.discover_async(root, max_depth, on_done, opts)
 							end
 							frame.scanner = scanner
 							step()
-						end))
+						end)))
 					end)
 					return
 				end
@@ -205,7 +199,7 @@ function M.discover_async(root, max_depth, on_done, opts)
 			return finish()
 		end
 		vim.schedule(util.safe_callback(step))
-	end
+	end)
 
 	vim.schedule(util.safe_callback(step))
 	return task

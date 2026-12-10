@@ -107,6 +107,15 @@ function M.new(on_done, opts)
 		return not self.done and not self.cancelled
 	end
 
+	-- Wrap a callback so it runs only while the task is still active.
+	function task:guard(fn)
+		return function(...)
+			if self:is_active() then
+				return fn(...)
+			end
+		end
+	end
+
 	function task:on_cancel(callback)
 		if type(callback) ~= "function" then
 			return self

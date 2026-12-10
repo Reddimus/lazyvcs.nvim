@@ -217,10 +217,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 				process.start(
 					{ "git", "ls-files", "--stage", "-z", "--error-unmatch", "--", relpath },
 					{ cwd = root, timeout = timeout },
-					function(_, tracked_err, raw)
-						if not task:is_active() then
-							return
-						end
+					task:guard(function(_, tracked_err, raw)
 						if tracked_err then
 							-- `--error-unmatch` uses exit 1 for an ordinary untracked path.
 							-- Other exit codes indicate a real repository/process failure.
@@ -282,7 +279,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 							}
 							base.finish_index_payload(task, root, relpath, payload, opts)
 						end))
-					end
+					end)
 				)
 			)
 		end))
@@ -480,19 +477,13 @@ function M.revert_file_async(path, on_done, opts)
 			process.start(
 				{ "git", "ls-files", "--stage", "-z", "--", relpath },
 				{ cwd = root, timeout = timeout },
-				function(result, index_err)
-					if not task:is_active() then
-						return
-					end
+				task:guard(function(result, index_err)
 					index_err = result and revert_index_error(result, relpath) or index_err
 					if index_err or not result then
 						return task:finish(nil, index_err)
 					end
 					local request, submit_err = vim.uv.fs_lstat(path, function(stat_err, stat)
-						vim.schedule(util.safe_callback(function()
-							if not task:is_active() then
-								return
-							end
+						vim.schedule(util.safe_callback(task:guard(function()
 							local refusal = revert_stat_error(stat, stat_err)
 							if refusal then
 								return task:finish(nil, refusal)
@@ -514,12 +505,12 @@ function M.revert_file_async(path, on_done, opts)
 								end))
 							end
 							restore()
-						end))
+						end)))
 					end)
 					if not request then
 						return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
 					end
-				end
+				end)
 			)
 		)
 	end)
