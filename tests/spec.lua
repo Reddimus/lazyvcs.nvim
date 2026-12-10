@@ -4097,6 +4097,32 @@ local function fake_git_load_result(path, root)
 	}
 end
 
+-- Closes the live diff on bufnr() when the case ends, if one is still open.
+local function close_live_at_end(bufnr)
+	helpers.defer(function()
+		local target = bufnr()
+		if target and require("lazyvcs.state").get(target) then
+			pcall(require("lazyvcs.actions").close, target)
+		end
+	end)
+end
+
+-- Opens a scratch tab whose window starts in diff mode with `path`, closed when the case ends.
+local function diff_tab_with(path)
+	vim.cmd.tabnew()
+	local tab = vim.api.nvim_get_current_tabpage()
+	helpers.defer(function()
+		if vim.api.nvim_tabpage_is_valid(tab) then
+			pcall(vim.api.nvim_set_current_tabpage, tab)
+			pcall(function()
+				vim.cmd("tabclose!")
+			end)
+		end
+	end)
+	vim.cmd.edit(vim.fn.fnameescape(path))
+	vim.cmd("diffthis")
+end
+
 function tests.test_live_diff_async_open_does_not_reclaim_navigated_window()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
@@ -4111,34 +4137,26 @@ function tests.test_live_diff_async_open_does_not_reclaim_navigated_window()
 	local backends = require("lazyvcs.backends")
 	local state = require("lazyvcs.state")
 	local Task = require("lazyvcs.backends.task")
-	local previous_load_async = backends.load_async
 	local deferred
 	local first_bufnr = vim.api.nvim_get_current_buf()
-	local ok, err = xpcall(function()
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(_, on_done)
-			deferred = Task.new(on_done)
-			return deferred
-		end
+	close_live_at_end(function()
+		return first_bufnr
+	end)
+	helpers.stub(backends, "load_async", function(_, on_done)
+		deferred = Task.new(on_done)
+		return deferred
+	end)
 
-		local task = assert(actions.open({ silent = true }))
-		assert(task ~= deferred and task:is_active(), "open should own its backend read")
-		vim.cmd.edit(vim.fn.fnameescape(second))
-		local second_bufnr = vim.api.nvim_get_current_buf()
+	local task = assert(actions.open({ silent = true }))
+	assert(task ~= deferred and task:is_active(), "open should own its backend read")
+	vim.cmd.edit(vim.fn.fnameescape(second))
+	local second_bufnr = vim.api.nvim_get_current_buf()
 
-		deferred:finish(fake_git_load_result(first, root))
-		assert(not task:is_active() and not deferred:is_active(), "obsolete open should cancel its read owner")
-		eq(vim.api.nvim_get_current_buf(), second_bufnr, "async completion must not restore the source buffer")
-		eq(state.get(first_bufnr), nil, "navigation must prevent the stale diff session from opening")
-		eq(diff_window_count(), 0)
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if state.get(first_bufnr) then
-		pcall(actions.close, first_bufnr)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	deferred:finish(fake_git_load_result(first, root))
+	assert(not task:is_active() and not deferred:is_active(), "obsolete open should cancel its read owner")
+	eq(vim.api.nvim_get_current_buf(), second_bufnr, "async completion must not restore the source buffer")
+	eq(state.get(first_bufnr), nil, "navigation must prevent the stale diff session from opening")
+	eq(diff_window_count(), 0)
 end
 
 function tests.test_live_diff_cancelled_open_task_allows_future_open()
@@ -4151,39 +4169,30 @@ function tests.test_live_diff_cancelled_open_task_allows_future_open()
 
 	local actions = require("lazyvcs.actions")
 	local backends = require("lazyvcs.backends")
-	local state = require("lazyvcs.state")
 	local Task = require("lazyvcs.backends.task")
-	local previous_load_async = backends.load_async
 	local tasks = {}
 	local opened
-	local ok, err = xpcall(function()
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(_, on_done)
-			local task = Task.new(on_done)
-			tasks[#tasks + 1] = task
-			return task
-		end
+	close_live_at_end(function()
+		return opened and opened.editable_bufnr
+	end)
+	helpers.stub(backends, "load_async", function(_, on_done)
+		local task = Task.new(on_done)
+		tasks[#tasks + 1] = task
+		return task
+	end)
 
-		local first_task = actions.open({ silent = true })
-		assert(assert(first_task):kill(), "the first open task should be cancellable")
-		local second_task = actions.open({
-			silent = true,
-			on_open = function(session)
-				opened = session
-			end,
-		})
-		assert(second_task ~= first_task, "a cancelled task must not remain cached as the pending open")
-		eq(#tasks, 2, "a later open must start a fresh backend request")
-		assert(assert(second_task):finish(fake_git_load_result(path, root)))
-		assert(opened, "the replacement open should create a live diff session")
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if opened and state.get(opened.editable_bufnr) then
-		pcall(actions.close, opened.editable_bufnr)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	local first_task = actions.open({ silent = true })
+	assert(assert(first_task):kill(), "the first open task should be cancellable")
+	local second_task = actions.open({
+		silent = true,
+		on_open = function(session)
+			opened = session
+		end,
+	})
+	assert(second_task ~= first_task, "a cancelled task must not remain cached as the pending open")
+	eq(#tasks, 2, "a later open must start a fresh backend request")
+	assert(assert(second_task):finish(fake_git_load_result(path, root)))
+	assert(opened, "the replacement open should create a live diff session")
 end
 
 function tests.test_live_diff_close_during_inflight_transfer_does_not_reopen()
@@ -4199,47 +4208,39 @@ function tests.test_live_diff_close_during_inflight_transfer_does_not_reopen()
 	local actions = require("lazyvcs.actions")
 	local backends = require("lazyvcs.backends")
 	local state = require("lazyvcs.state")
-	local previous_load_async = backends.load_async
 	local pending
 	local session = assert(actions.open_target(comparison_for_file(first, root)))
-	local ok, err = xpcall(function()
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(path, on_done)
-			pending = { path = path, on_done = on_done, killed = false }
-			function pending:kill()
-				self.killed = true
-				return true
-			end
-			return pending
+	close_live_at_end(function()
+		return session.editable_bufnr
+	end)
+	helpers.stub(backends, "load_async", function(path, on_done)
+		pending = { path = path, on_done = on_done, killed = false }
+		function pending:kill()
+			self.killed = true
+			return true
 		end
+		return pending
+	end)
 
-		vim.api.nvim_set_current_win(session.editable_win)
-		vim.cmd.badd(vim.fn.fnameescape(second))
-		vim.cmd.buffer(vim.fn.fnameescape(second))
-		wait_for(function()
-			return pending ~= nil
-		end, "transfer should start a deferred backend request")
-		local owner = state.peek_pending_transfer(session.editable_win).handle
-		assert(owner ~= pending and owner:is_active(), "transfer should own its backend read")
+	vim.api.nvim_set_current_win(session.editable_win)
+	vim.cmd.badd(vim.fn.fnameescape(second))
+	vim.cmd.buffer(vim.fn.fnameescape(second))
+	wait_for(function()
+		return pending ~= nil
+	end, "transfer should start a deferred backend request")
+	local owner = state.peek_pending_transfer(session.editable_win).handle
+	assert(owner ~= pending and owner:is_active(), "transfer should own its backend read")
 
-		actions.close()
-		assert(owner.cancelled and pending.killed, "closing the session must cancel its owner and in-flight transfer")
-		eq(state.get(session.editable_bufnr), nil)
-		eq(state.peek_pending_transfer(session.editable_win), nil)
-		eq(diff_window_count(), 0)
+	actions.close()
+	assert(owner.cancelled and pending.killed, "closing the session must cancel its owner and in-flight transfer")
+	eq(state.get(session.editable_bufnr), nil)
+	eq(state.peek_pending_transfer(session.editable_win), nil)
+	eq(diff_window_count(), 0)
 
-		pending.on_done(fake_git_load_result(second, root))
-		eq(state.current(), nil, "a late transfer callback must not register a replacement session")
-		eq(diff_window_count(), 0, "a late transfer callback must not resurrect the diff layout")
-		eq(#vim.api.nvim_tabpage_list_wins(0), 1)
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if state.get(session.editable_bufnr) then
-		pcall(actions.close, session.editable_bufnr)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	pending.on_done(fake_git_load_result(second, root))
+	eq(state.current(), nil, "a late transfer callback must not register a replacement session")
+	eq(diff_window_count(), 0, "a late transfer callback must not resurrect the diff layout")
+	eq(#vim.api.nvim_tabpage_list_wins(0), 1)
 end
 
 function tests.test_live_diff_close_restores_exact_buffer_mapping()
@@ -4288,51 +4289,34 @@ function tests.test_live_diff_failed_transfer_resets_preexisting_diff_state()
 	helpers.write_file(first, "first\n")
 	helpers.write_file(second, "second\n")
 
-	vim.cmd.tabnew()
-	local test_tab = vim.api.nvim_get_current_tabpage()
-	vim.cmd.edit(vim.fn.fnameescape(first))
-	vim.cmd("diffthis")
+	diff_tab_with(first)
 	local actions = require("lazyvcs.actions")
 	local state = require("lazyvcs.state")
 	local backends = require("lazyvcs.backends")
-	local previous_load_async = backends.load_async
 	local pending
 	local session
-	local ok, err = xpcall(function()
-		session = assert(actions.open_target(comparison_for_file(first, root)))
-		assert(session.editable_had_diff, "the transfer fixture should capture a preexisting diff window")
+	close_live_at_end(function()
+		return session and session.editable_bufnr
+	end)
+	session = assert(actions.open_target(comparison_for_file(first, root)))
+	assert(session.editable_had_diff, "the transfer fixture should capture a preexisting diff window")
 
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(path, on_done)
-			pending = { path = path, on_done = on_done }
-			return { kill = function() end }
-		end
-		vim.api.nvim_set_current_win(session.editable_win)
-		vim.cmd.badd(vim.fn.fnameescape(second))
-		vim.cmd.buffer(vim.fn.fnameescape(second))
-		wait_for(function()
-			return pending ~= nil
-		end, "failed transfer should start an async backend request")
-		eq(pending.path, second)
-		pending.on_done(nil, "not tracked")
-		wait_for(function()
-			return state.get(session.editable_bufnr) == nil
-		end, "failed transfer should close the stale session", ASYNC_TIMEOUT_MS)
-		eq(diff_window_count(), 0, "failed transfer should clear captured diff state")
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if session and state.get(session.editable_bufnr) then
-		pcall(actions.close, session.editable_bufnr)
-	end
-	if vim.api.nvim_tabpage_is_valid(test_tab) then
-		pcall(vim.api.nvim_set_current_tabpage, test_tab)
-		pcall(function()
-			vim.cmd("tabclose!")
-		end)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	helpers.stub(backends, "load_async", function(path, on_done)
+		pending = { path = path, on_done = on_done }
+		return { kill = function() end }
+	end)
+	vim.api.nvim_set_current_win(session.editable_win)
+	vim.cmd.badd(vim.fn.fnameescape(second))
+	vim.cmd.buffer(vim.fn.fnameescape(second))
+	wait_for(function()
+		return pending ~= nil
+	end, "failed transfer should start an async backend request")
+	eq(pending.path, second)
+	pending.on_done(nil, "not tracked")
+	wait_for(function()
+		return state.get(session.editable_bufnr) == nil
+	end, "failed transfer should close the stale session", ASYNC_TIMEOUT_MS)
+	eq(diff_window_count(), 0, "failed transfer should clear captured diff state")
 end
 
 function tests.test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state()
@@ -4345,77 +4329,44 @@ function tests.test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_s
 	helpers.write_file(second, "second\n")
 	helpers.write_file(third, "third\n")
 
-	vim.cmd.tabnew()
-	local test_tab = vim.api.nvim_get_current_tabpage()
-	vim.cmd.edit(vim.fn.fnameescape(first))
-	vim.cmd("diffthis")
+	diff_tab_with(first)
 	local actions = require("lazyvcs.actions")
 	local state = require("lazyvcs.state")
 	local backends = require("lazyvcs.backends")
-	local previous_load_async = backends.load_async
 	local pending
 	local session
-	local ok, err = xpcall(function()
-		session = assert(actions.open_target(comparison_for_file(first, root)))
-		assert(session.editable_had_diff, "the transfer fixture should capture a preexisting diff window")
+	close_live_at_end(function()
+		return session and session.editable_bufnr
+	end)
+	session = assert(actions.open_target(comparison_for_file(first, root)))
+	assert(session.editable_had_diff, "the transfer fixture should capture a preexisting diff window")
 
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(path, on_done)
-			pending = { path = path, on_done = on_done }
-			return { kill = function() end }
-		end
-		vim.api.nvim_set_current_win(session.editable_win)
-		vim.cmd.badd(vim.fn.fnameescape(second))
-		vim.cmd.buffer(vim.fn.fnameescape(second))
-		wait_for(function()
-			return pending ~= nil
-		end, "rapid transfer should start an async backend request")
-		local stale = pending
-		vim.cmd.badd(vim.fn.fnameescape(third))
-		vim.cmd.buffer(vim.fn.fnameescape(third))
-		wait_for(function()
-			return pending ~= stale
-		end, "latest target should start another load")
-		stale.on_done({
-			name = "git",
-			impl = require("lazyvcs.backends.git"),
-			root = root,
-			relpath = "second.txt",
-			tracked = true,
-			base_label = "BASE",
-			base_lines = { "base" },
-		})
-		assert(state.get(session.editable_bufnr) == session, "stale result must not retire current owner")
-		pending.on_done({
-			name = "git",
-			impl = require("lazyvcs.backends.git"),
-			root = root,
-			relpath = "third.txt",
-			tracked = true,
-			base_label = "BASE",
-			base_lines = { "base" },
-		})
-		wait_for(function()
-			local live = state.current()
-			return live and live.source_path == third
-		end, "latest target should win", ASYNC_TIMEOUT_MS)
-		eq(state.current().base_win, session.base_win, "transfer should reuse base pane")
-		eq(diff_window_count(), 2, "latest target should preserve diff binding")
-		actions.close()
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if session and state.get(session.editable_bufnr) then
-		pcall(actions.close, session.editable_bufnr)
-	end
-	if vim.api.nvim_tabpage_is_valid(test_tab) then
-		pcall(vim.api.nvim_set_current_tabpage, test_tab)
-		pcall(function()
-			vim.cmd("tabclose!")
-		end)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	helpers.stub(backends, "load_async", function(path, on_done)
+		pending = { path = path, on_done = on_done }
+		return { kill = function() end }
+	end)
+	vim.api.nvim_set_current_win(session.editable_win)
+	vim.cmd.badd(vim.fn.fnameescape(second))
+	vim.cmd.buffer(vim.fn.fnameescape(second))
+	wait_for(function()
+		return pending ~= nil
+	end, "rapid transfer should start an async backend request")
+	local stale = pending
+	vim.cmd.badd(vim.fn.fnameescape(third))
+	vim.cmd.buffer(vim.fn.fnameescape(third))
+	wait_for(function()
+		return pending ~= stale
+	end, "latest target should start another load")
+	stale.on_done(fake_git_load_result(second, root))
+	assert(state.get(session.editable_bufnr) == session, "stale result must not retire current owner")
+	pending.on_done(fake_git_load_result(third, root))
+	wait_for(function()
+		local live = state.current()
+		return live and live.source_path == third
+	end, "latest target should win", ASYNC_TIMEOUT_MS)
+	eq(state.current().base_win, session.base_win, "transfer should reuse base pane")
+	eq(diff_window_count(), 2, "latest target should preserve diff binding")
+	actions.close()
 end
 
 local function readonly_comparison(root)
