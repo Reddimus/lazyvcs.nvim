@@ -104,6 +104,8 @@ Subversion installed so missing SVN tools fail loudly instead of skipping.
 
 ```mermaid
 flowchart TD
+  accTitle: Module layout
+  accDescr: Startup registers the LazyVCS commands, which open the UI. The sidebar, live diff, Compare, patch, and blame modules all reach Git and SVN through the backend facade, which runs processes through the process, util, and file_io modules. The UI also loads optional integrations.
   Boot["bootstrap.lua Startup"] --> Cmd[":LazyVCS Commands"]
   Cmd --> UI["UI & Sessions"]
   UI --> SC["source_control/* Sidebar & Ops"]
@@ -122,6 +124,8 @@ flowchart TD
 
 ```mermaid
 stateDiagram-v2
+  accTitle: Sidebar repository lifecycle
+  accDescr: Opening or refreshing the sidebar discovers repositories, loads each one's summary and status, and makes it active. Stage, unstage, commit, switch, and sync run as mutations; after preflight checks and the process settle, the repository and its panes refresh and it is active again. Closing runs cleanup with deadlines.
   [*] --> Discovering: Open / Refresh
   Discovering --> Hydrating: Repo roots found
   Hydrating --> Active: Summary & status loaded

@@ -58,6 +58,8 @@ the same list with links to each part of the manual.
 
 ```mermaid
 flowchart LR
+  accTitle: Ways into LazyVCS
+  accDescr: From an open Git or SVN file, commands open the sidebar, live diff, Compare, patch, and blame. In the sidebar, Enter or l opens the live diff, C opens Compare, and c, b, and s commit, switch, and sync. In Compare, o or leader ve edits the real file.
   Editor["Open Git/SVN File"] --> Sidebar[":LazyVCS Sidebar"]
   Editor --> LiveDiff[":LazyVCS diff open"]
   Editor --> Compare[":LazyVCS compare"]
@@ -119,7 +121,9 @@ syncs or commits.
 | `s`                | Sync, pull, push, or SVN update                   |
 | `.`                | Repository actions, including **Show Last Error** |
 
-More: `:help lazyvcs-source-control`.
+With nothing staged in Git, `c` offers to stage everything first. SVN commits
+every versioned change in the working copy. More:
+`:help lazyvcs-source-control`.
 
 ## Live diff and hunks
 
@@ -146,6 +150,16 @@ More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 `URL@revision`. For Git, the base is the common ancestor of HEAD and the branch
 you choose. The right pane edits the real file, so `:write`, undo, and search
 work as usual; the base stays read-only.
+
+```mermaid
+flowchart LR
+  accTitle: What Compare shows
+  accDescr: The base pane shows a read-only snapshot of the merge base of HEAD and the chosen branch. The worktree pane shows the real file, with your commits and your staged and saved changes. Writing the worktree pane saves those changes.
+  Base["Merge base of HEAD<br/>and the chosen branch"] -->|"snapshot"| Left["Base pane<br/>read-only"]
+  Base --> Yours["Your commits, staged<br/>and saved changes"]
+  Yours --> Right["Worktree pane<br/>the real file"]
+  Right -->|":write"| Yours
+```
 
 ![Animation of Compare: choose main as the base, select src/forecast.py in the file list, review it with main on the left and the file on the right, rename a function in the right pane, and save to update the counts](.github/images/compare.webp)
 
@@ -210,6 +224,19 @@ patch as Git. Live diff compares against BASE, Compare against any
 | `s` (sidebar)      | Pick **Update** to bring in incoming changes |
 | `b` (sidebar)      | Switch to another branch, tag, or URL        |
 | `:LazyVCS compare` | Compare against a repository `URL@revision`  |
+
+When working copies nest, each file belongs to the innermost one:
+
+```mermaid
+flowchart LR
+  accTitle: How LazyVCS picks Git or SVN for a file
+  accDescr: For work/vendor/lib/parse.c, git rev-parse finds the root work/vendor/lib, and svn info, run only when svn is on PATH, finds the root work. The deepest root wins and Git wins a tie, so Git owns parse.c.
+  File["work/vendor/lib/parse.c"] --> Git["git rev-parse<br/>root: work/vendor/lib"]
+  File --> Svn["svn info, if svn is on PATH<br/>root: work"]
+  Git --> Pick{"Deepest root wins,<br/>Git on a tie"}
+  Svn --> Pick
+  Pick --> Owner["Git owns parse.c"]
+```
 
 Needs the `svn` command-line client on `PATH`.
 
