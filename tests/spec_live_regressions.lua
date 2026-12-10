@@ -31,13 +31,7 @@ return function(ctx)
 			h.exec({ "git", "add", "." }, f.root)
 			lines[40], lines[44] = "changed forty", "changed forty-four"
 			h.write_file(f.file1, table.concat(lines, "\n") .. "\n")
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				base_window = {
-					cursor_sync = false,
-				},
-			})
+			h.setup({ base_window = { cursor_sync = false } })
 			vim.cmd.edit(vim.fn.fnameescape(f.file1))
 			local s = ctx.open_diff()
 			api.nvim_win_set_cursor(s.editable_win, { 40, 0 })
@@ -145,9 +139,7 @@ return function(ctx)
 			vim.b[s.editable_bufnr].gitsigns_status_dict = {}
 			local gs_hunk = {
 				removed = { start = 2, count = 1, lines = { "two" } },
-				added = { start = 2, count = 1, lines = {
-					"changed",
-				} },
+				added = { start = 2, count = 1, lines = { "changed" } },
 			}
 			if mode == "wrong_base" then
 				gs_hunk.removed.lines = { "HEAD content" }

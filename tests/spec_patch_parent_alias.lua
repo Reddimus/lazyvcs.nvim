@@ -28,18 +28,15 @@ return function(ctx)
 		return task, result
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_parent_alias_" .. name,
-			function()
-				local realpath, lstat = uv.fs_realpath, fs.fs_lstat
-				local ok, err = xpcall(fn, function(e)
-					return type(e) == "table" and e or debug.traceback(e, 2)
-				end)
-				uv.fs_realpath, fs.fs_lstat = realpath, lstat
-				h.cleanup()
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_parent_alias_" .. name, function()
+			local realpath, lstat = uv.fs_realpath, fs.fs_lstat
+			local ok, err = xpcall(fn, function(e)
+				return type(e) == "table" and e or debug.traceback(e, 2)
+			end)
+			uv.fs_realpath, fs.fs_lstat = realpath, lstat
+			h.cleanup()
+			assert(ok, err)
+		end)
 	end
 	case("native_exact_path_keeps_no_extra_lstat", function()
 		local dir = h.tempdir()

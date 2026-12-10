@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
 	local api = t.api
@@ -135,83 +136,45 @@ return function(ctx)
 		unsupported(f, buf, win, backend)
 	end
 	return t.cases({
-		{
-			"test_blame_git_saved_filter_validates_before_legacy_mapping",
-			function()
-				local process = require("lazyvcs.backends.process")
-				local run = process.lines
-				for _, legacy in ipairs({ false, true }) do
-					-- Each mode starts with a fresh executable capability cache, restored by the guard.
-					t.patch(package.loaded, "lazyvcs.backends.blame_selection", nil)
-					local explicit, validation = 0, 0
-					t.patch(process, "lines", function(args, opts, callback)
-						if args[2] == "blame" and vim.tbl_contains(args, "--contents") then
-							local dash = vim.fn.index(args, "--") + 1
-							if args[dash - 1] ~= "-" then
-								explicit = explicit + 1
-								if legacy then
-									vim.schedule(function()
-										callback(nil, "cannot use --contents with final commit object name")
-									end)
-									return { kill = function() end }
-								end
-								-- Emulate modern Git on installations that reject a revision with --contents.
-								-- The fixture's saved revision is HEAD, so the real no-revision blame is equivalent.
-								args = vim.deepcopy(args)
-								table.remove(args, dash - 1)
-							else
-								validation = validation + 1
-							end
-						end
-						return run(args, opts, callback)
-					end)
-					local f, buf = filter_fixture("drop")
-					local entries, err = snapshot_result(f, buf, "saved")
-					assert(
-						not entries and err and err:find("Unsupported blame line format", 1, true),
-						"unsafe saved rows accepted"
-					)
-					local canonical = t.h.exec({ "git", "show", "HEAD:sample.txt" }, f.root)
-					entries, err = snapshot_result(f, buf, "base", canonical)
-					assert(entries and not entries[2].uncommitted, err)
-					local clean, cleanbuf = filter_fixture("keep", true)
-					entries, err = snapshot_result(clean, cleanbuf, "saved")
-					assert(
-						entries
-							and not entries[1].uncommitted
-							and entries[2].summary == "change B"
-							and entries[3].summary == "change C",
-						err
-					)
-					assert(explicit == (legacy and 1 or 2), "explicit-revision path was hidden by the legacy cache")
-					assert(validation == (legacy and 2 or 0), "validation did not exercise the selected Git capability")
-				end
-			end,
-		},
-		{
-			"test_blame_saved_legacy_filter_missing_path_fallbacks",
-			function()
+		h.case("test_blame_git_saved_filter_validates_before_legacy_mapping", function()
+			local process = require("lazyvcs.backends.process")
+			local run = process.lines
+			for _, legacy in ipairs({ false, true }) do
+				-- Each mode starts with a fresh executable capability cache, restored by the guard.
 				t.patch(package.loaded, "lazyvcs.backends.blame_selection", nil)
-				local f, buf = filter_fixture("keep", true)
-				t.h.write_file(f.root .. "/.gitattributes", "* filter=blame-model ident\n")
-				local process = require("lazyvcs.backends.process")
-				local run = process.lines
+				local explicit, validation = 0, 0
 				t.patch(process, "lines", function(args, opts, callback)
 					if args[2] == "blame" and vim.tbl_contains(args, "--contents") then
 						local dash = vim.fn.index(args, "--") + 1
 						if args[dash - 1] ~= "-" then
-							vim.schedule(function()
-								callback(nil, "cannot use --contents with final commit object name")
-							end)
-							return { kill = function() end }
+							explicit = explicit + 1
+							if legacy then
+								vim.schedule(function()
+									callback(nil, "cannot use --contents with final commit object name")
+								end)
+								return { kill = function() end }
+							end
+							-- Emulate modern Git on installations that reject a revision with --contents.
+							-- The fixture's saved revision is HEAD, so the real no-revision blame is equivalent.
+							args = vim.deepcopy(args)
+							table.remove(args, dash - 1)
+						else
+							validation = validation + 1
 						end
 					end
 					return run(args, opts, callback)
 				end)
-				local entries, err = snapshot_result(f, buf, "saved", nil, { relpath = "missing.txt" })
-				assert(entries and entries[1].uncommitted and entries[2].uncommitted and entries[3].uncommitted, err)
-				entries, err =
-					snapshot_result(f, buf, "saved", nil, { relpath = "renamed.txt", old_path = "sample.txt" })
+				local f, buf = filter_fixture("drop")
+				local entries, err = snapshot_result(f, buf, "saved")
+				assert(
+					not entries and err and err:find("Unsupported blame line format", 1, true),
+					"unsafe saved rows accepted"
+				)
+				local canonical = t.h.exec({ "git", "show", "HEAD:sample.txt" }, f.root)
+				entries, err = snapshot_result(f, buf, "base", canonical)
+				assert(entries and not entries[2].uncommitted, err)
+				local clean, cleanbuf = filter_fixture("keep", true)
+				entries, err = snapshot_result(clean, cleanbuf, "saved")
 				assert(
 					entries
 						and not entries[1].uncommitted
@@ -219,172 +182,167 @@ return function(ctx)
 						and entries[3].summary == "change C",
 					err
 				)
-			end,
-		},
-		{
-			"test_blame_filter_normalizes_only_trailing_whitespace",
-			function()
-				local format = require("lazyvcs.backends.blame_format")
-				local oid = string.rep("a", 40)
-				local function raw(line)
-					return { oid .. " 1 1 1", "\t" .. line }
+				assert(explicit == (legacy and 1 or 2), "explicit-revision path was hidden by the legacy cache")
+				assert(validation == (legacy and 2 or 0), "validation did not exercise the selected Git capability")
+			end
+		end),
+		h.case("test_blame_saved_legacy_filter_missing_path_fallbacks", function()
+			t.patch(package.loaded, "lazyvcs.backends.blame_selection", nil)
+			local f, buf = filter_fixture("keep", true)
+			t.h.write_file(f.root .. "/.gitattributes", "* filter=blame-model ident\n")
+			local process = require("lazyvcs.backends.process")
+			local run = process.lines
+			t.patch(process, "lines", function(args, opts, callback)
+				if args[2] == "blame" and vim.tbl_contains(args, "--contents") then
+					local dash = vim.fn.index(args, "--") + 1
+					if args[dash - 1] ~= "-" then
+						vim.schedule(function()
+							callback(nil, "cannot use --contents with final commit object name")
+						end)
+						return { kill = function() end }
+					end
 				end
-				local opts =
-					{ text = { lines = { "  A B \t" } }, profile = { fileencoding = "utf-8", fileformat = "unix" } }
-				local policy = format.git_policy(opts, { filter = "strip" })
-				assert(format.select(raw("  A B"), opts, policy), "trailing spaces and tabs must normalize")
-				assert(not format.select(raw("A B"), opts, policy), "leading whitespace must remain significant")
-				assert(not format.select(raw("  A  B"), opts, policy), "internal whitespace must remain significant")
-			end,
-		},
-		{
-			"test_blame_filter_validation_uses_configured_decode_limit",
-			function()
-				local format, text = require("lazyvcs.backends.blame_format"), require("lazyvcs.compare_text")
-				local limit = 2 * 1024 * 1024
-				t.patch(require("lazyvcs.config").get().signs, "max_file_bytes", limit)
-				local decode, limits = text.decode, {}
-				t.patch(text, "decode", function(bytes, profile, max_bytes)
-					limits[#limits + 1] = max_bytes
-					return decode(bytes, profile, max_bytes)
-				end)
-				local opts = { text = { lines = { "one" } }, profile = { fileencoding = "utf-8", fileformat = "unix" } }
-				assert(
-					format.select(
-						{ string.rep("a", 40) .. " 1 1 1", "\tone" },
-						opts,
-						format.git_policy(opts, { filter = "strip" })
-					)
-				)
-				assert(limits[1] == limit, "Git validation imposed a hidden 1 MiB cap")
-				local f, buf, _, backend = t.open(true, { signs = { max_file_bytes = limit } })
-				assert(result(f, backend, buf, 1))
-				assert(limits[2] == limit, "SVN validation imposed a hidden 1 MiB cap")
-			end,
-		},
-		{
-			"test_blame_validation_ignores_small_signs_limit",
-			function()
-				local format = require("lazyvcs.backends.blame_format")
-				t.patch(require("lazyvcs.config").get().signs, "max_file_bytes", 1)
-				local opts = { text = { lines = { "one" } }, profile = { fileencoding = "utf-8", fileformat = "unix" } }
-				local rows, err = format.select(
+				return run(args, opts, callback)
+			end)
+			local entries, err = snapshot_result(f, buf, "saved", nil, { relpath = "missing.txt" })
+			assert(entries and entries[1].uncommitted and entries[2].uncommitted and entries[3].uncommitted, err)
+			entries, err = snapshot_result(f, buf, "saved", nil, { relpath = "renamed.txt", old_path = "sample.txt" })
+			assert(
+				entries
+					and not entries[1].uncommitted
+					and entries[2].summary == "change B"
+					and entries[3].summary == "change C",
+				err
+			)
+		end),
+		h.case("test_blame_filter_normalizes_only_trailing_whitespace", function()
+			local format = require("lazyvcs.backends.blame_format")
+			local oid = string.rep("a", 40)
+			local function raw(line)
+				return { oid .. " 1 1 1", "\t" .. line }
+			end
+			local opts =
+				{ text = { lines = { "  A B \t" } }, profile = { fileencoding = "utf-8", fileformat = "unix" } }
+			local policy = format.git_policy(opts, { filter = "strip" })
+			assert(format.select(raw("  A B"), opts, policy), "trailing spaces and tabs must normalize")
+			assert(not format.select(raw("A B"), opts, policy), "leading whitespace must remain significant")
+			assert(not format.select(raw("  A  B"), opts, policy), "internal whitespace must remain significant")
+		end),
+		h.case("test_blame_filter_validation_uses_configured_decode_limit", function()
+			local format, text = require("lazyvcs.backends.blame_format"), require("lazyvcs.compare_text")
+			local limit = 2 * 1024 * 1024
+			t.patch(require("lazyvcs.config").get().signs, "max_file_bytes", limit)
+			local decode, limits = text.decode, {}
+			t.patch(text, "decode", function(bytes, profile, max_bytes)
+				limits[#limits + 1] = max_bytes
+				return decode(bytes, profile, max_bytes)
+			end)
+			local opts = { text = { lines = { "one" } }, profile = { fileencoding = "utf-8", fileformat = "unix" } }
+			assert(
+				format.select(
 					{ string.rep("a", 40) .. " 1 1 1", "\tone" },
 					opts,
 					format.git_policy(opts, { filter = "strip" })
 				)
-				assert(rows, err or "small signs limit disabled filtered Git blame")
-			end,
-		},
-		{
-			"test_svn_blame_validation_ignores_small_signs_limit",
-			function()
-				local f, buf, _, backend = t.open(true, { signs = { max_file_bytes = 1 } })
-				local rows, err = result(f, backend, buf, 1)
-				assert(rows, err or "small signs limit disabled SVN blame")
-			end,
-		},
-		{
-			"test_blame_validation_reports_decode_size_error",
-			function()
-				local format = require("lazyvcs.backends.blame_format")
-				local line = string.rep("x", 1024 * 1024 + 1)
-				local opts = { text = { lines = { line } }, profile = { fileencoding = "utf-8", fileformat = "unix" } }
-				local rows, err = format.select(
-					{ string.rep("a", 40) .. " 1 1 1", "\t" .. line },
-					opts,
-					format.git_policy(opts, { filter = "strip" })
-				)
-				assert(
-					not rows and err and err:find("exceeds", 1, true),
-					"decode limit reported a line mismatch: " .. tostring(err)
-				)
-			end,
-		},
-		{
-			"test_svn_blame_decode_encoding_and_empty_base",
-			function()
-				local format, text = require("lazyvcs.backends.blame_format"), require("lazyvcs.compare_text")
-				for _, bytes in ipairs({ "", "one\n", "\239\187\191one\n" }) do
-					local profile = { fileencoding = "utf-8", fileformat = "unix" }
-					local decoded = assert(text.decode(bytes, profile, 1024))
-					assert(type(decoded.encoding) == "string" and decoded.encoding:lower() == "utf-8")
-					local records = bytes == "" and {} or { "record" }
-					assert(format.svn_base(bytes, profile, records, 1024))
-					if bytes == "" then
-						assert(#decoded.lines == 0 and decoded.empty)
-					end
+			)
+			assert(limits[1] == limit, "Git validation imposed a hidden 1 MiB cap")
+			local f, buf, _, backend = t.open(true, { signs = { max_file_bytes = limit } })
+			assert(result(f, backend, buf, 1))
+			assert(limits[2] == limit, "SVN validation imposed a hidden 1 MiB cap")
+		end),
+		h.case("test_blame_validation_ignores_small_signs_limit", function()
+			local format = require("lazyvcs.backends.blame_format")
+			t.patch(require("lazyvcs.config").get().signs, "max_file_bytes", 1)
+			local opts = { text = { lines = { "one" } }, profile = { fileencoding = "utf-8", fileformat = "unix" } }
+			local rows, err = format.select(
+				{ string.rep("a", 40) .. " 1 1 1", "\tone" },
+				opts,
+				format.git_policy(opts, { filter = "strip" })
+			)
+			assert(rows, err or "small signs limit disabled filtered Git blame")
+		end),
+		h.case("test_svn_blame_validation_ignores_small_signs_limit", function()
+			local f, buf, _, backend = t.open(true, { signs = { max_file_bytes = 1 } })
+			local rows, err = result(f, backend, buf, 1)
+			assert(rows, err or "small signs limit disabled SVN blame")
+		end),
+		h.case("test_blame_validation_reports_decode_size_error", function()
+			local format = require("lazyvcs.backends.blame_format")
+			local line = string.rep("x", 1024 * 1024 + 1)
+			local opts = { text = { lines = { line } }, profile = { fileencoding = "utf-8", fileformat = "unix" } }
+			local rows, err = format.select(
+				{ string.rep("a", 40) .. " 1 1 1", "\t" .. line },
+				opts,
+				format.git_policy(opts, { filter = "strip" })
+			)
+			assert(
+				not rows and err and err:find("exceeds", 1, true),
+				"decode limit reported a line mismatch: " .. tostring(err)
+			)
+		end),
+		h.case("test_svn_blame_decode_encoding_and_empty_base", function()
+			local format, text = require("lazyvcs.backends.blame_format"), require("lazyvcs.compare_text")
+			for _, bytes in ipairs({ "", "one\n", "\239\187\191one\n" }) do
+				local profile = { fileencoding = "utf-8", fileformat = "unix" }
+				local decoded = assert(text.decode(bytes, profile, 1024))
+				assert(type(decoded.encoding) == "string" and decoded.encoding:lower() == "utf-8")
+				local records = bytes == "" and {} or { "record" }
+				assert(format.svn_base(bytes, profile, records, 1024))
+				if bytes == "" then
+					assert(#decoded.lines == 0 and decoded.empty)
 				end
-				local f, buf, _, backend = t.open(true)
-				vim.fn.writefile({}, f.file)
-				t.h.exec({ "svn", "commit", "-m", "empty", f.file }, f.root)
-				vim.cmd("edit!")
-				local rows, err = result(f, backend, buf)
-				assert(rows and #rows == 0, err or "empty SVN file must have zero blame records")
-			end,
-		},
-		{
-			"test_blame_git_policy_timeout_fallback",
-			function()
-				local timeouts = {}
-				t.patch(require("lazyvcs.backends.process"), "bytes", function(_, opts, callback)
-					timeouts[#timeouts + 1] = opts.timeout
-					vim.schedule(function()
-						callback("")
-					end)
-					return { kill = function() end }
+			end
+			local f, buf, _, backend = t.open(true)
+			vim.fn.writefile({}, f.file)
+			t.h.exec({ "svn", "commit", "-m", "empty", f.file }, f.root)
+			vim.cmd("edit!")
+			local rows, err = result(f, backend, buf)
+			assert(rows and #rows == 0, err or "empty SVN file must have zero blame records")
+		end),
+		h.case("test_blame_git_policy_timeout_fallback", function()
+			local timeouts = {}
+			t.patch(require("lazyvcs.backends.process"), "bytes", function(_, opts, callback)
+				timeouts[#timeouts + 1] = opts.timeout
+				vim.schedule(function()
+					callback("")
 				end)
-				for _, opts in ipairs({ {}, { timeout_ms = 71 } }) do
-					local done
-					require("lazyvcs.backends.git_blame_policy").load("/tmp", "sample.txt", opts, function(value)
-						assert(value)
-						done = true
-					end)
-					t.wait(function()
-						return done
-					end, "policy load did not finish")
-				end
-				assert(timeouts[1] == 30000 and timeouts[2] == 71, "policy must share the async timeout fallback")
-			end,
-		},
-		{
-			"test_svn_blame_rejects_utf16_byte_record_mapping",
-			function()
-				svn_utf16(false)
-			end,
-		},
-		{
-			"test_svn_blame_rejects_equal_count_utf16_records",
-			function()
-				svn_utf16(true)
-			end,
-		},
-		{
-			"test_blame_git_clean_filter_rejects_shifted_rows",
-			function()
-				unsupported(filter_fixture("drop"))
-			end,
-		},
-		{
-			"test_blame_git_clean_filter_rejects_equal_count_reordering",
-			function()
-				unsupported(filter_fixture("reverse"))
-			end,
-		},
-		{
-			"test_blame_git_ident_with_filter_keeps_attribution",
-			function()
-				local f, buf, _, backend = filter_fixture("keep", true)
-				local rows, err = result(f, backend, buf)
-				assert(rows, err)
-				local entries = backend.parse_blame_entries(rows)
-				assert(
-					#entries == 3
-						and not entries[1].uncommitted
-						and entries[2].summary == "change B"
-						and entries[3].summary == "change C"
-				)
-			end,
-		},
+				return { kill = function() end }
+			end)
+			for _, opts in ipairs({ {}, { timeout_ms = 71 } }) do
+				local done
+				require("lazyvcs.backends.git_blame_policy").load("/tmp", "sample.txt", opts, function(value)
+					assert(value)
+					done = true
+				end)
+				t.wait(function()
+					return done
+				end, "policy load did not finish")
+			end
+			assert(timeouts[1] == 30000 and timeouts[2] == 71, "policy must share the async timeout fallback")
+		end),
+		h.case("test_svn_blame_rejects_utf16_byte_record_mapping", function()
+			svn_utf16(false)
+		end),
+		h.case("test_svn_blame_rejects_equal_count_utf16_records", function()
+			svn_utf16(true)
+		end),
+		h.case("test_blame_git_clean_filter_rejects_shifted_rows", function()
+			unsupported(filter_fixture("drop"))
+		end),
+		h.case("test_blame_git_clean_filter_rejects_equal_count_reordering", function()
+			unsupported(filter_fixture("reverse"))
+		end),
+		h.case("test_blame_git_ident_with_filter_keeps_attribution", function()
+			local f, buf, _, backend = filter_fixture("keep", true)
+			local rows, err = result(f, backend, buf)
+			assert(rows, err)
+			local entries = backend.parse_blame_entries(rows)
+			assert(
+				#entries == 3
+					and not entries[1].uncommitted
+					and entries[2].summary == "change B"
+					and entries[3].summary == "change C"
+			)
+		end),
 	})
 end

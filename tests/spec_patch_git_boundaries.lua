@@ -5,20 +5,17 @@ return function(ctx)
 	local util = require("lazyvcs.util")
 	local cases = {}
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_git_boundaries_" .. name,
-			function()
-				local stat, start = uv.fs_stat, util.system_start
-				local ok, err = xpcall(fn, function(e)
-					return type(e) == "table" and e or debug.traceback(e, 2)
-				end)
-				uv.fs_stat, util.system_start = stat, start
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_git_boundaries_" .. name, function()
+			local stat, start = uv.fs_stat, util.system_start
+			local ok, err = xpcall(fn, function(e)
+				return type(e) == "table" and e or debug.traceback(e, 2)
+			end)
+			uv.fs_stat, util.system_start = stat, start
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	local function collect(path)
 		local out = {}

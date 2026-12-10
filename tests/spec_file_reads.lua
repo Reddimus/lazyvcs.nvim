@@ -1,12 +1,9 @@
 -- These tests stub vim.uv file functions, whose Neovim 0.13 types are overloaded.
 ---@diagnostic disable: return-type-mismatch, need-check-nil
+local h = require("helpers")
 return function(ctx)
 	local uv, fs, Task = vim.uv, require("lazyvcs.fs"), require("lazyvcs.backends.task")
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(bytes))
-		file:close()
-	end
+	local write = h.write_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "file read did not settle", 15000)
 	end
@@ -22,15 +19,12 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_core_file_read_" .. name,
-			function()
-				local read, stat, close = uv.fs_read, uv.fs_fstat, uv.fs_close
-				local ok, err = xpcall(fn, debug.traceback)
-				uv.fs_read, uv.fs_fstat, uv.fs_close = read, stat, close
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_core_file_read_" .. name, function()
+			local read, stat, close = uv.fs_read, uv.fs_fstat, uv.fs_close
+			local ok, err = xpcall(fn, debug.traceback)
+			uv.fs_read, uv.fs_fstat, uv.fs_close = read, stat, close
+			assert(ok, err)
+		end)
 	end
 	case("preserves_bytes_across_short_async_reads", function()
 		local path = ctx.helpers.tempdir() .. "/bytes"
@@ -118,9 +112,7 @@ return function(ctx)
 		assert(not out.done)
 	end)
 	case("rejects_fifos_without_waiting_for_a_writer", function()
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "POSIX FIFO" }, 0)
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "POSIX FIFO")
 		local path = ctx.helpers.tempdir() .. "/pipe"
 		ctx.helpers.exec({ "mkfifo", path })
 		local out = load(path, 64)

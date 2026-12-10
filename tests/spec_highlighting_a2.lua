@@ -23,7 +23,7 @@ return function(ctx)
 		}
 	end
 	local function opened()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		local f = h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		api.nvim_set_hl_ns(0)

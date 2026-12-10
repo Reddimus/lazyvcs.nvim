@@ -1,26 +1,18 @@
 -- These tests stub vim.uv file functions, whose Neovim 0.13 types are overloaded.
 ---@diagnostic disable: return-type-mismatch, need-check-nil
 return function(ctx)
+	local h, uv, util = ctx.helpers, vim.uv, require("lazyvcs.util")
 	local fs, identity = require("lazyvcs.file_io"), require("lazyvcs.backends.patch_path")
 	local function metadata(path)
-		local value, failure, done
-		fs.fs_lstat(path, function(err, entry)
-			failure, value, done = err, entry, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local failure, value = h.await(function(callback)
+			fs.fs_lstat(path, callback)
 		end, "Git entry fixture metadata did not settle", 15000)
 		assert(value, failure)
 		return value
 	end
-	local h, uv, util = ctx.helpers, vim.uv, require("lazyvcs.util")
 	local patch = require("lazyvcs.patch")
 	local cases = {}
-	local function write(path, bytes)
-		local f = assert(io.open(path, "wb"))
-		assert(f:write(bytes))
-		assert(f:close())
-	end
+	local write = h.write_bytes
 	local function wait(fn, message)
 		ctx.wait_for(fn, message or "Git patch entry did not settle", 10000)
 	end
@@ -33,20 +25,17 @@ return function(ctx)
 		assert(ok, err)
 	end
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_git_entry_" .. name,
-			function()
-				local start, realpath = util.system_start, uv.fs_realpath
-				local ok, err = xpcall(fn, function(e)
-					return type(e) == "table" and e or debug.traceback(e, 2)
-				end)
-				util.system_start, uv.fs_realpath = start, realpath
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_git_entry_" .. name, function()
+			local start, realpath = util.system_start, uv.fs_realpath
+			local ok, err = xpcall(fn, function(e)
+				return type(e) == "table" and e or debug.traceback(e, 2)
+			end)
+			util.system_start, uv.fs_realpath = start, realpath
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	local function fixture()
 		local f = h.make_git_fixture()

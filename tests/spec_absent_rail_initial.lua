@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function()
 	local api, util = vim.api, require("lazyvcs.util")
 	local rail = require("lazyvcs.absent_rail")
@@ -19,46 +20,43 @@ return function()
 	end
 	local cases = {}
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_core_absent_rail_initial_" .. name,
-			function()
-				vim.cmd.tabnew()
-				local tab, win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
-				vim.cmd.vsplit()
-				local other = api.nvim_get_current_win()
-				api.nvim_set_current_win(win)
-				local hooks, owners = {}, {}
-				local function own(s)
-					owners[#owners + 1] = { session = s, record = s.rail }
+		cases[#cases + 1] = h.case("test_core_absent_rail_initial_" .. name, function()
+			vim.cmd.tabnew()
+			local tab, win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
+			vim.cmd.vsplit()
+			local other = api.nvim_get_current_win()
+			api.nvim_set_current_win(win)
+			local hooks, owners = {}, {}
+			local function own(s)
+				owners[#owners + 1] = { session = s, record = s.rail }
+			end
+			local function hook(callback)
+				hooks[#hooks + 1] = api.nvim_create_autocmd("OptionSet", {
+					pattern = names,
+					nested = true,
+					callback = callback,
+				})
+			end
+			local ok, err = xpcall(function()
+				fn(win, other, hook, own)
+			end, debug.traceback)
+			for _, id in ipairs(hooks) do
+				pcall(api.nvim_del_autocmd, id)
+			end
+			for i = #owners, 1, -1 do
+				local item = owners[i]
+				-- A failing baseline can detach this private fixture's session pointer.
+				if not item.session.rail then
+					item.session.rail = item.record
 				end
-				local function hook(callback)
-					hooks[#hooks + 1] = api.nvim_create_autocmd("OptionSet", {
-						pattern = names,
-						nested = true,
-						callback = callback,
-					})
-				end
-				local ok, err = xpcall(function()
-					fn(win, other, hook, own)
-				end, debug.traceback)
-				for _, id in ipairs(hooks) do
-					pcall(api.nvim_del_autocmd, id)
-				end
-				for i = #owners, 1, -1 do
-					local item = owners[i]
-					-- A failing baseline can detach this private fixture's session pointer.
-					if not item.session.rail then
-						item.session.rail = item.record
-					end
-					pcall(rail.release, item.session)
-				end
-				if api.nvim_tabpage_is_valid(tab) then
-					api.nvim_set_current_tabpage(tab)
-					vim.cmd.tabclose({ bang = true })
-				end
-				assert(ok, err)
-			end,
-		}
+				pcall(rail.release, item.session)
+			end
+			if api.nvim_tabpage_is_valid(tab) then
+				api.nvim_set_current_tabpage(tab)
+				vim.cmd.tabclose({ bang = true })
+			end
+			assert(ok, err)
+		end)
 	end
 	for _, mode in ipairs({
 		"normal",

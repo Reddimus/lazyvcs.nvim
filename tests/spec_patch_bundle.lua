@@ -6,17 +6,11 @@ return function(ctx)
 	local fs = require("lazyvcs.file_io")
 	local h, uv, api = ctx.helpers, vim.uv, vim.api
 	local patch, reader, util = require("lazyvcs.patch"), require("lazyvcs.backends.patch_svn"), require("lazyvcs.util")
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
+	local write = h.write_bytes
 	local function wait(fn, msg)
 		ctx.wait_for(fn, msg or "patch bundle timed out", 15000)
 	end
-	local function keys(k)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(k, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function get(path)
 		local r = {}
 		patch.open({
@@ -46,27 +40,20 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_bundle_" .. name,
-			function()
-				local lstat, open, realpath = fs.fs_lstat, fs.fs_open, uv.fs_realpath
-				local start, read = util.system_start, reader.read
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				fs.fs_lstat, fs.fs_open, uv.fs_realpath = lstat, open, realpath
-				util.system_start, reader.read = start, read
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_bundle_" .. name, function()
+			local lstat, open, realpath = fs.fs_lstat, fs.fs_open, uv.fs_realpath
+			local start, read = util.system_start, reader.read
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			fs.fs_lstat, fs.fs_open, uv.fs_realpath = lstat, open, realpath
+			util.system_start, reader.read = start, read
+			h.wipe_patch_buffers()
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	case("cancel_owns_shared_numeric_ignore_job", function()
 		local f = h.make_svn_fixture()

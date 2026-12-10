@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
 	local api = t.api
@@ -97,147 +98,126 @@ return function(ctx)
 	end
 	return t.cases({
 		{ "test_blame_selection_replacement_releases_report_ownership", selection_replacement },
-		{
-			"test_blame_split_reloads_source_edits_and_closes_on_replacement",
-			function()
-				edits(false)
-			end,
-		},
-		{
-			"test_svn_blame_split_reloads_source_edits_and_closes_on_replacement",
-			function()
-				edits(true)
-			end,
-		},
-		{
-			"test_blame_split_rejects_stale_initial_and_reload_results",
-			function()
-				local f, buf, _, backend = t.open(false)
-				local raw = assert(backend.blame_lines(f.file))
-				local original_async = backend.blame_lines_async
-				local callbacks, killed = {}, 0
-				t.patch(backend, "blame_lines_async", function(_, done)
-					callbacks[#callbacks + 1] = done
-					return {
-						kill = function()
-							killed = killed + 1
-						end,
-					}
-				end)
-				assert(blame.blame_split())
-				api.nvim_buf_set_lines(buf, 0, 0, false, { "initial edit" })
-				callbacks[1](raw)
-				assert(not (blame._test_blame_views()[buf] or {}).winid, "stale initial result opened a split")
-				api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-				t.wait(function()
-					return #callbacks >= 2
-				end, "edited split did not restart")
-				callbacks[2](raw)
-				local v = assert(blame._test_blame_views()[buf])
-				assert(v.winid, "fresh split did not open")
-				api.nvim_buf_set_lines(buf, 0, 0, false, { "reload edit" })
-				api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-				t.wait(function()
-					return #callbacks >= 3
-				end, "reload did not start")
-				api.nvim_buf_set_lines(buf, 0, 0, false, { "later edit" })
-				callbacks[3]({})
-				assert(
-					blame._test_blame_views()[buf] == v and api.nvim_win_is_valid(v.winid),
-					"held stale reload changed split"
-				)
-				api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-				t.wait(function()
-					return #callbacks >= 4
-				end, "latest reload did not start")
-				assert(killed >= 1, "superseded reload was not cancelled")
-				blame.blame_split()
-				t.patch(backend, "blame_lines_async", original_async)
-				local edited = false
-				local group = api.nvim_create_augroup("lazyvcs_test_blame_build_edit", { clear = true })
-				t.cleanups[#t.cleanups + 1] = function()
-					api.nvim_del_augroup_by_id(group)
-				end
-				api.nvim_create_autocmd("BufWinEnter", {
-					group = group,
-					callback = function(args)
-						if not edited and api.nvim_buf_get_name(args.buf):match("^lazyvcs://blame/") then
-							edited = true
-							api.nvim_buf_set_lines(buf, 0, 0, false, { "edit during construction" })
-						end
+		h.case("test_blame_split_reloads_source_edits_and_closes_on_replacement", function()
+			edits(false)
+		end),
+		h.case("test_svn_blame_split_reloads_source_edits_and_closes_on_replacement", function()
+			edits(true)
+		end),
+		h.case("test_blame_split_rejects_stale_initial_and_reload_results", function()
+			local f, buf, _, backend = t.open(false)
+			local raw = assert(backend.blame_lines(f.file))
+			local original_async = backend.blame_lines_async
+			local callbacks, killed = {}, 0
+			t.patch(backend, "blame_lines_async", function(_, done)
+				callbacks[#callbacks + 1] = done
+				return {
+					kill = function()
+						killed = killed + 1
 					end,
-				})
-				assert(blame.blame_split())
-				local building = blame._test_blame_views()[buf]
-				t.wait(function()
-					return building.winid
-						and api.nvim_win_is_valid(building.winid)
-						and api.nvim_buf_line_count(building.bufnr) == api.nvim_buf_line_count(buf)
-				end, "edit during split construction closed the view", 15000)
-				assert(
-					edited and blame._test_blame_views()[buf] == building,
-					"construction edit retired split ownership"
-				)
-			end,
-		},
-		{
-			"test_blame_split_reload_follows_grown_source",
-			function()
-				local _, buf, win = t.open(false)
-				local v = split(buf)
-				-- An unrelated scrollbound window keeps its own offset through the reload.
-				local other_lines = {}
-				for i = 1, 200 do
-					other_lines[i] = "other " .. i
-				end
-				local other_buf = api.nvim_create_buf(false, true)
-				api.nvim_buf_set_lines(other_buf, 0, -1, false, other_lines)
-				local other = api.nvim_open_win(other_buf, false, { split = "below", win = win })
-				api.nvim_win_call(other, function()
-					vim.fn.winrestview({ lnum = 60, topline = 55 })
+				}
+			end)
+			assert(blame.blame_split())
+			api.nvim_buf_set_lines(buf, 0, 0, false, { "initial edit" })
+			callbacks[1](raw)
+			assert(not (blame._test_blame_views()[buf] or {}).winid, "stale initial result opened a split")
+			api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+			t.wait(function()
+				return #callbacks >= 2
+			end, "edited split did not restart")
+			callbacks[2](raw)
+			local v = assert(blame._test_blame_views()[buf])
+			assert(v.winid, "fresh split did not open")
+			api.nvim_buf_set_lines(buf, 0, 0, false, { "reload edit" })
+			api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+			t.wait(function()
+				return #callbacks >= 3
+			end, "reload did not start")
+			api.nvim_buf_set_lines(buf, 0, 0, false, { "later edit" })
+			callbacks[3]({})
+			assert(
+				blame._test_blame_views()[buf] == v and api.nvim_win_is_valid(v.winid),
+				"held stale reload changed split"
+			)
+			api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+			t.wait(function()
+				return #callbacks >= 4
+			end, "latest reload did not start")
+			assert(killed >= 1, "superseded reload was not cancelled")
+			blame.blame_split()
+			t.patch(backend, "blame_lines_async", original_async)
+			local edited = false
+			local group = api.nvim_create_augroup("lazyvcs_test_blame_build_edit", { clear = true })
+			t.cleanups[#t.cleanups + 1] = function()
+				api.nvim_del_augroup_by_id(group)
+			end
+			api.nvim_create_autocmd("BufWinEnter", {
+				group = group,
+				callback = function(args)
+					if not edited and api.nvim_buf_get_name(args.buf):match("^lazyvcs://blame/") then
+						edited = true
+						api.nvim_buf_set_lines(buf, 0, 0, false, { "edit during construction" })
+					end
+				end,
+			})
+			assert(blame.blame_split())
+			local building = blame._test_blame_views()[buf]
+			t.wait(function()
+				return building.winid
+					and api.nvim_win_is_valid(building.winid)
+					and api.nvim_buf_line_count(building.bufnr) == api.nvim_buf_line_count(buf)
+			end, "edit during split construction closed the view", 15000)
+			assert(edited and blame._test_blame_views()[buf] == building, "construction edit retired split ownership")
+		end),
+		h.case("test_blame_split_reload_follows_grown_source", function()
+			local _, buf, win = t.open(false)
+			local v = split(buf)
+			-- An unrelated scrollbound window keeps its own offset through the reload.
+			local other_lines = {}
+			for i = 1, 200 do
+				other_lines[i] = "other " .. i
+			end
+			local other_buf = api.nvim_create_buf(false, true)
+			api.nvim_buf_set_lines(other_buf, 0, -1, false, other_lines)
+			local other = api.nvim_open_win(other_buf, false, { split = "below", win = win })
+			api.nvim_win_call(other, function()
+				vim.fn.winrestview({ lnum = 60, topline = 55 })
+			end)
+			vim.wo[other][0].scrollbind = true
+			require("lazyvcs.compat").win_set_height(win, 5)
+			local appended = {}
+			for i = 1, 20 do
+				appended[i] = "appended " .. i
+			end
+			api.nvim_buf_set_lines(buf, -1, -1, false, appended)
+			local last = api.nvim_buf_line_count(buf)
+			api.nvim_win_set_cursor(win, { last, 0 })
+			api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+			api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
+			local function top(w)
+				return api.nvim_win_call(w, function()
+					return vim.fn.line("w0")
 				end)
-				vim.wo[other][0].scrollbind = true
-				require("lazyvcs.compat").win_set_height(win, 5)
-				local appended = {}
-				for i = 1, 20 do
-					appended[i] = "appended " .. i
-				end
-				api.nvim_buf_set_lines(buf, -1, -1, false, appended)
-				local last = api.nvim_buf_line_count(buf)
-				api.nvim_win_set_cursor(win, { last, 0 })
-				api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-				api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
-				local function top(w)
-					return api.nvim_win_call(w, function()
-						return vim.fn.line("w0")
-					end)
-				end
-				local source_top, other_top = top(win), top(other)
-				t.wait(function()
-					return api.nvim_buf_is_valid(v.bufnr) and api.nvim_buf_line_count(v.bufnr) == last
-				end, "split did not reload appended rows", 15000)
-				assert(api.nvim_win_get_cursor(v.winid)[1] == last, "reloaded split did not follow the source cursor")
-				assert(top(v.winid) == top(win), "reloaded split did not follow the source view")
-				assert(
-					top(win) == source_top and api.nvim_win_get_cursor(win)[1] == last,
-					"reload moved the source window"
-				)
-				assert(top(other) == other_top, "reload moved an unrelated scrollbound window")
-			end,
-		},
-		{
-			"test_blame_split_reopen_survives_previous_cleanup",
-			function()
-				local _, buf, win = t.open(false)
-				local old = split(buf)
-				assert(blame.blame_split())
-				local new = split(buf)
-				vim.wait(100)
-				assert(blame._test_blame_views()[buf] == new and new ~= old, "old cleanup retired reopened split")
-				api.nvim_win_set_cursor(win, { 3, 0 })
-				api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
-				assert(api.nvim_win_get_cursor(new.winid)[1] == 3, "reopened split lost cursor sync")
-			end,
-		},
+			end
+			local source_top, other_top = top(win), top(other)
+			t.wait(function()
+				return api.nvim_buf_is_valid(v.bufnr) and api.nvim_buf_line_count(v.bufnr) == last
+			end, "split did not reload appended rows", 15000)
+			assert(api.nvim_win_get_cursor(v.winid)[1] == last, "reloaded split did not follow the source cursor")
+			assert(top(v.winid) == top(win), "reloaded split did not follow the source view")
+			assert(top(win) == source_top and api.nvim_win_get_cursor(win)[1] == last, "reload moved the source window")
+			assert(top(other) == other_top, "reload moved an unrelated scrollbound window")
+		end),
+		h.case("test_blame_split_reopen_survives_previous_cleanup", function()
+			local _, buf, win = t.open(false)
+			local old = split(buf)
+			assert(blame.blame_split())
+			local new = split(buf)
+			vim.wait(100)
+			assert(blame._test_blame_views()[buf] == new and new ~= old, "old cleanup retired reopened split")
+			api.nvim_win_set_cursor(win, { 3, 0 })
+			api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
+			assert(api.nvim_win_get_cursor(new.winid)[1] == 3, "reopened split lost cursor sync")
+		end),
 	})
 end

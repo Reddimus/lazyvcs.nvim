@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function()
 	local api, util = vim.api, require("lazyvcs.util")
 	local rail = require("lazyvcs.absent_rail")
@@ -45,16 +46,17 @@ return function()
 			assert(ok, err)
 		end
 	end
+	local case = h.case_with(guarded)
 	local cases = {}
 	for _, same_session in ipairs({ true, false }) do
 		for _, same_window in ipairs({ true, false }) do
-			cases[#cases + 1] = {
+			cases[#cases + 1] = case(
 				"test_core_absent_rail_release_reentry_"
 					.. (same_session and "same" or "new")
 					.. "_session_"
 					.. (same_window and "same" or "new")
 					.. "_window",
-				guarded(function(hooks, own)
+				function(hooks, own)
 					api.nvim_buf_set_lines(0, 0, -1, false, { "original" })
 					local oldwin = api.nvim_get_current_win()
 					vim.cmd.vsplit()
@@ -121,14 +123,14 @@ return function()
 						not target.rail and vim.deep_equal(capture(newwin), replacement.before),
 						"replacement did not restore its own preferences"
 					)
-				end),
-			}
+				end
+			)
 		end
 	end
 	for _, close in ipairs({ true, false }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = case(
 			"test_core_absent_rail_restore_stops_after_" .. (close and "window_close" or "buffer_replacement"),
-			guarded(function(hooks, own)
+			function(hooks, own)
 				local win = api.nvim_get_current_win()
 				api.nvim_buf_set_lines(0, 0, -1, false, { "owned" })
 				vim.cmd.vsplit()
@@ -165,91 +167,85 @@ return function()
 				if not close then
 					assert(vim.deep_equal(capture(win), after), "old restore altered the unrelated buffer")
 				end
-			end),
-		}
+			end
+		)
 	end
-	cases[#cases + 1] = {
-		"test_core_absent_rail_release_skips_copy_closed_by_restore_callback",
-		guarded(function(hooks, own)
-			local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-			api.nvim_buf_set_lines(buf, 0, -1, false, { "origin" })
-			vim.cmd.vsplit()
-			util.set_win_options(origin, preferences("ORIGINAL"))
-			local s = {}
-			rail.apply(s, origin, false)
-			own(s)
-			local record, clones, armed = s.rail, {}, true
-			hooks[#hooks + 1] = api.nvim_create_autocmd("WinNew", {
-				callback = function()
-					if armed then
-						armed = false
-						-- A normal non-nested user hook defers nested clone cleanup.
-						api.nvim_win_call(origin, function()
-							for i = 1, 2 do
-								clones[i] = api.nvim_open_win(
-									buf,
-									false,
-									{ relative = "editor", row = i, col = 1, width = 12, height = 2 }
-								)
-							end
-						end)
-					end
-				end,
-			})
-			api.nvim_open_win(buf, false, { relative = "editor", row = 4, col = 1, width = 12, height = 2 })
-			assert(
-				#clones == 2
-					and vim.wo[clones[1]].statuscolumn == record.token
-					and vim.wo[clones[2]].statuscolumn == record.token
-			)
-			local order = {}
-			for i, win in ipairs(api.nvim_list_wins()) do
-				order[win] = i
-			end
-			local first, later = clones[1], clones[2]
-			if order[first] > order[later] then
-				first, later = later, first
-			end
-			local fired = 0
-			hooks[#hooks + 1] = api.nvim_create_autocmd("OptionSet", {
-				pattern = names,
-				nested = true,
-				callback = function()
-					if fired == 0 and api.nvim_get_current_win() == first then
-						fired = fired + 1
-						api.nvim_win_close(later, true)
-					end
-				end,
-			})
-			rail.release(s)
-			assert(fired == 1 and not api.nvim_win_is_valid(later), "native callback did not close a later listed copy")
-			assert(not s.rail, "release did not settle after a captured copy closed")
-			assert(vim.deep_equal(capture(first), record.before) and vim.deep_equal(capture(origin), record.before))
-		end),
-	}
-	cases[#cases + 1] = {
-		"test_core_absent_rail_partial_apply_still_restores_registered_writes",
-		guarded(function(_, own)
-			local win = api.nvim_get_current_win()
-			local before = preferences("PARTIAL")
-			util.set_win_options(win, before)
-			local original, writes = util.set_win_option, 0
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.set_win_option = function(target, name, value)
-				writes = writes + 1
-				if writes == 3 then
-					error("partial rail write failure")
+	cases[#cases + 1] = case("test_core_absent_rail_release_skips_copy_closed_by_restore_callback", function(hooks, own)
+		local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+		api.nvim_buf_set_lines(buf, 0, -1, false, { "origin" })
+		vim.cmd.vsplit()
+		util.set_win_options(origin, preferences("ORIGINAL"))
+		local s = {}
+		rail.apply(s, origin, false)
+		own(s)
+		local record, clones, armed = s.rail, {}, true
+		hooks[#hooks + 1] = api.nvim_create_autocmd("WinNew", {
+			callback = function()
+				if armed then
+					armed = false
+					-- A normal non-nested user hook defers nested clone cleanup.
+					api.nvim_win_call(origin, function()
+						for i = 1, 2 do
+							clones[i] = api.nvim_open_win(
+								buf,
+								false,
+								{ relative = "editor", row = i, col = 1, width = 12, height = 2 }
+							)
+						end
+					end)
 				end
-				return original(target, name, value)
+			end,
+		})
+		api.nvim_open_win(buf, false, { relative = "editor", row = 4, col = 1, width = 12, height = 2 })
+		assert(
+			#clones == 2
+				and vim.wo[clones[1]].statuscolumn == record.token
+				and vim.wo[clones[2]].statuscolumn == record.token
+		)
+		local order = {}
+		for i, win in ipairs(api.nvim_list_wins()) do
+			order[win] = i
+		end
+		local first, later = clones[1], clones[2]
+		if order[first] > order[later] then
+			first, later = later, first
+		end
+		local fired = 0
+		hooks[#hooks + 1] = api.nvim_create_autocmd("OptionSet", {
+			pattern = names,
+			nested = true,
+			callback = function()
+				if fired == 0 and api.nvim_get_current_win() == first then
+					fired = fired + 1
+					api.nvim_win_close(later, true)
+				end
+			end,
+		})
+		rail.release(s)
+		assert(fired == 1 and not api.nvim_win_is_valid(later), "native callback did not close a later listed copy")
+		assert(not s.rail, "release did not settle after a captured copy closed")
+		assert(vim.deep_equal(capture(first), record.before) and vim.deep_equal(capture(origin), record.before))
+	end)
+	cases[#cases + 1] = case("test_core_absent_rail_partial_apply_still_restores_registered_writes", function(_, own)
+		local win = api.nvim_get_current_win()
+		local before = preferences("PARTIAL")
+		util.set_win_options(win, before)
+		local original, writes = util.set_win_option, 0
+		---@diagnostic disable-next-line: duplicate-set-field
+		util.set_win_option = function(target, name, value)
+			writes = writes + 1
+			if writes == 3 then
+				error("partial rail write failure")
 			end
-			local s = {}
-			local ok = pcall(rail.apply, s, win, false)
-			util.set_win_option = original
-			assert(not ok and s.rail and writes == 3)
-			own(s)
-			rail.release(s)
-			assert(not s.rail and vim.deep_equal(capture(win), before), "unpublished rail writes were not restored")
-		end),
-	}
+			return original(target, name, value)
+		end
+		local s = {}
+		local ok = pcall(rail.apply, s, win, false)
+		util.set_win_option = original
+		assert(not ok and s.rail and writes == 3)
+		own(s)
+		rail.release(s)
+		assert(not s.rail and vim.deep_equal(capture(win), before), "unpublished rail writes were not restored")
+	end)
 	return cases
 end

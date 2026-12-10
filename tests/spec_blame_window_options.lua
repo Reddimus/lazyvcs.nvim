@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
 	local api, util, blame = t.api, require("lazyvcs.util"), require("lazyvcs.blame")
@@ -141,18 +142,12 @@ return function(ctx)
 		assert(vim.tbl_isempty(require("lazyvcs.blame_source_options")._test_records()), "pending ownership retained")
 	end
 	return t.cases({
-		{
-			"test_blame_split_restores_inherited_source_window_options",
-			function()
-				restored(false)
-				ownership()
-			end,
-		},
-		{
-			"test_svn_blame_split_restores_inherited_source_window_options",
-			function()
-				restored(true)
-			end,
-		},
+		h.case("test_blame_split_restores_inherited_source_window_options", function()
+			restored(false)
+			ownership()
+		end),
+		h.case("test_svn_blame_split_restores_inherited_source_window_options", function()
+			restored(true)
+		end),
 	})
 end

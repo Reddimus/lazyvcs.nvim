@@ -11,7 +11,7 @@ return function(ctx)
 		end, "editable Compare did not load", 15000)
 	end
 	local function fixture()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local f = h.make_git_fixture()
 		h.write_file(f.root .. "/a.txt", "first\n")
 		h.write_file(f.root .. "/b.txt", "second\n")
@@ -49,7 +49,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, from in ipairs({ "side", "right" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_compare_worktree_edit_from_" .. from .. "_keeps_editor_options",
 			function()
 				local f, s, origin = fixture()
@@ -72,101 +72,82 @@ return function(ctx)
 				vim.cmd.edit(vim.fn.fnameescape(f.file))
 				vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
 				assert_plain(editor, "editor after :edit")
-			end,
-		}
+			end
+		)
 	end
-	cases[#cases + 1] = {
-		"test_core_compare_worktree_released_buffer_keeps_editor_options",
-		function()
-			local f, s, origin = fixture()
-			local buf = s.right
-			api.nvim_set_current_win(s.rightwin)
-			api.nvim_buf_set_lines(buf, 0, -1, false, { "edited in compare" })
-			vim.wait(50)
-			vim.cmd.write()
-			navigate(s, "next", "b.txt")
-			assert(api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted, "saved buffer was not retained")
-			compare.close(s)
-			api.nvim_set_current_win(origin)
-			vim.cmd("vsplit")
-			vim.cmd.buffer(buf)
-			assert_plain(api.nvim_get_current_win(), "new split")
-			vim.cmd.close()
-			api.nvim_set_current_win(origin)
-			vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
-			assert(api.nvim_get_current_buf() == buf)
-			assert_plain(origin, "editor after :edit")
-		end,
-	}
-	cases[#cases + 1] = {
-		"test_core_compare_worktree_picker_route_keeps_editor_options",
-		function()
-			local f, s, origin = fixture()
-			local buf = s.right
-			api.nvim_set_current_win(s.rightwin)
-			api.nvim_buf_set_lines(buf, 0, -1, false, { "keep this buffer" })
-			vim.wait(50)
-			vim.cmd.write()
-			navigate(s, "next", "b.txt")
-			local shown = s.right
-			-- A file picker replaces the focused pane; Compare routes the file.
-			api.nvim_set_current_win(s.rightwin)
-			vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
-			ctx.wait_for(function()
-				return api.nvim_get_current_win() == origin and api.nvim_win_get_buf(s.rightwin) == shown
-			end, "picker selection was not routed to the editor", 15000)
-			assert(api.nvim_win_get_buf(origin) == buf)
-			assert_plain(origin, "routed editor")
-			compare.close(s)
-			assert_plain(origin, "routed editor after close")
-		end,
-	}
-	cases[#cases + 1] = {
-		"test_core_compare_worktree_keeps_user_diff_windows",
-		function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
-			local f = h.make_git_fixture()
-			h.write_file(f.root .. "/a.txt", "first\n")
-			vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
-			local buf, mine = api.nvim_get_current_buf(), api.nvim_get_current_win()
-			vim.cmd("diffthis")
-			vim.cmd("vsplit " .. vim.fn.fnameescape(f.file))
-			local other = api.nvim_get_current_win()
-			vim.cmd("diffthis")
-			api.nvim_set_current_win(mine)
-			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-			ready(s)
-			assert(s.right == buf, "Compare did not borrow the user's buffer")
-			-- The user's own diff window returns to the buffer Compare displays.
-			api.nvim_set_current_win(mine)
-			vim.cmd.buffer(api.nvim_win_get_buf(other))
-			vim.cmd.buffer(buf)
-			assert(vim.wo[mine].diff and vim.wo[other].diff, "Compare turned off the user's diff")
-			compare.close(s)
-			assert(vim.wo[mine].diff and vim.wo[other].diff, "closing Compare turned off the user's diff")
-			vim.cmd("diffoff!")
-		end,
-	}
+	cases[#cases + 1] = h.case("test_core_compare_worktree_released_buffer_keeps_editor_options", function()
+		local f, s, origin = fixture()
+		local buf = s.right
+		api.nvim_set_current_win(s.rightwin)
+		api.nvim_buf_set_lines(buf, 0, -1, false, { "edited in compare" })
+		vim.wait(50)
+		vim.cmd.write()
+		navigate(s, "next", "b.txt")
+		assert(api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted, "saved buffer was not retained")
+		compare.close(s)
+		api.nvim_set_current_win(origin)
+		vim.cmd("vsplit")
+		vim.cmd.buffer(buf)
+		assert_plain(api.nvim_get_current_win(), "new split")
+		vim.cmd.close()
+		api.nvim_set_current_win(origin)
+		vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
+		assert(api.nvim_get_current_buf() == buf)
+		assert_plain(origin, "editor after :edit")
+	end)
+	cases[#cases + 1] = h.case("test_core_compare_worktree_picker_route_keeps_editor_options", function()
+		local f, s, origin = fixture()
+		local buf = s.right
+		api.nvim_set_current_win(s.rightwin)
+		api.nvim_buf_set_lines(buf, 0, -1, false, { "keep this buffer" })
+		vim.wait(50)
+		vim.cmd.write()
+		navigate(s, "next", "b.txt")
+		local shown = s.right
+		-- A file picker replaces the focused pane; Compare routes the file.
+		api.nvim_set_current_win(s.rightwin)
+		vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
+		ctx.wait_for(function()
+			return api.nvim_get_current_win() == origin and api.nvim_win_get_buf(s.rightwin) == shown
+		end, "picker selection was not routed to the editor", 15000)
+		assert(api.nvim_win_get_buf(origin) == buf)
+		assert_plain(origin, "routed editor")
+		compare.close(s)
+		assert_plain(origin, "routed editor after close")
+	end)
+	cases[#cases + 1] = h.case("test_core_compare_worktree_keeps_user_diff_windows", function()
+		h.setup({ blame = { persist = false } })
+		local f = h.make_git_fixture()
+		h.write_file(f.root .. "/a.txt", "first\n")
+		vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
+		local buf, mine = api.nvim_get_current_buf(), api.nvim_get_current_win()
+		vim.cmd("diffthis")
+		vim.cmd("vsplit " .. vim.fn.fnameescape(f.file))
+		local other = api.nvim_get_current_win()
+		vim.cmd("diffthis")
+		api.nvim_set_current_win(mine)
+		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
+		ready(s)
+		assert(s.right == buf, "Compare did not borrow the user's buffer")
+		-- The user's own diff window returns to the buffer Compare displays.
+		api.nvim_set_current_win(mine)
+		vim.cmd.buffer(api.nvim_win_get_buf(other))
+		vim.cmd.buffer(buf)
+		assert(vim.wo[mine].diff and vim.wo[other].diff, "Compare turned off the user's diff")
+		compare.close(s)
+		assert(vim.wo[mine].diff and vim.wo[other].diff, "closing Compare turned off the user's diff")
+		vim.cmd("diffoff!")
+	end)
 	-- Run in a fresh editor so the plugin's BufWinEnter handler precedes LazyVCS.
 	local function plugin_fixture(from, scenario)
 		local repo = vim.fs.normalize(
 			vim.fn.fnamemodify(assert(vim.api.nvim_get_runtime_file("lua/lazyvcs/compat.lua", false)[1]), ":p:h:h:h")
 		)
 		local output = vim.fs.normalize(vim.fn.tempname())
-		local result = vim.system({
-			vim.v.progpath,
-			"--headless",
-			"-u",
-			"NONE",
-			"-i",
-			"NONE",
-			"-l",
-			repo .. "/tests/fixtures/compare_winbar_plugin.lua",
-			repo,
-			output,
-			from,
-			scenario,
-		}, { text = true }):wait(60000)
+		local result = vim.system(
+			h.nvim("-l", repo .. "/tests/fixtures/compare_winbar_plugin.lua", repo, output, from, scenario),
+			{ text = true }
+		):wait(60000)
 		assert(result.code == 0, "nested editor failed: " .. tostring(result.stderr))
 		local values = vim.json.decode(table.concat(vim.fn.readfile(output), "\n"))
 		vim.fn.delete(output)
@@ -183,7 +164,7 @@ return function(ctx)
 	end
 	for _, variant in ipairs({ { "side", "edit" }, { "right", "edit" }, { "side", "peer" } }) do
 		local from, scenario = variant[1], variant[2]
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_compare_worktree_edit_from_"
 				.. from
 				.. (scenario == "peer" and "_beside_user_diff" or "")
@@ -197,100 +178,88 @@ return function(ctx)
 				if scenario == "peer" then
 					assert(vim.deep_equal(values.peers, { true, true }), "edit changed the user's diff pair")
 				end
-			end,
-		}
+			end
+		)
 	end
-	cases[#cases + 1] = {
-		"test_core_compare_worktree_keeps_single_window_user_diff_after_close",
-		function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
-			local f = h.make_git_fixture()
-			h.write_file(f.root .. "/a.txt", "first\n")
-			h.write_file(f.root .. "/b.txt", "second\n")
-			-- An existing buffer, so it survives Compare closing.
-			vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
-			local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-			ready(s)
-			assert(s.right == buf, "Compare did not show the existing buffer")
-			compare.close(s)
-			api.nvim_set_current_win(origin)
-			vim.cmd.buffer(buf)
-			-- A deliberate diff with no peer window in this tab.
-			vim.cmd("diffthis")
-			assert(vim.wo[origin].diff, "diffthis failed")
-			vim.cmd.edit(vim.fn.fnameescape(f.root .. "/b.txt"))
-			vim.cmd.buffer(buf)
-			assert(vim.wo[origin].diff, "returning to the buffer turned off the user's diff")
-			vim.cmd("diffoff")
-		end,
-	}
-	cases[#cases + 1] = {
-		"test_core_compare_worktree_keeps_single_window_user_diff_while_open",
-		function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
-			local f = h.make_git_fixture()
-			h.write_file(f.root .. "/a.txt", "first\n")
-			h.write_file(f.root .. "/b.txt", "second\n")
-			vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
-			local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-			-- A deliberate diff with no peer window, kept while Compare shows the buffer.
-			vim.cmd("diffthis")
-			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-			ready(s)
-			assert(s.right == buf and vim.wo[s.rightwin].diff, "Compare did not show the existing buffer")
-			api.nvim_set_current_win(origin)
-			vim.cmd.edit(vim.fn.fnameescape(f.root .. "/b.txt"))
-			vim.cmd.buffer(buf)
-			assert(vim.wo[origin].diff, "returning to the buffer turned off the user's diff")
-			compare.close(s)
-			assert(vim.wo[origin].diff, "closing Compare turned off the user's diff")
-			vim.cmd("diffoff")
-		end,
-	}
-	cases[#cases + 1] = {
-		"test_core_compare_worktree_reloading_keeps_user_diff",
-		function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
-			local f = h.make_git_fixture()
-			h.write_file(f.root .. "/z.txt", "later\n")
-			vim.cmd.edit(vim.fn.fnameescape(f.file))
-			local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-			ready(s)
-			assert(s.right == buf, "Compare did not show the editor's buffer")
-			-- The pane leaves the buffer and returns; the editor never switches.
-			navigate(s, "next", "z.txt")
-			navigate(s, "prev", "sample.txt")
-			api.nvim_set_current_win(origin)
-			vim.cmd("diffthis")
-			vim.cmd.edit()
-			assert(vim.wo[origin].diff, "reloading the buffer turned off the user's diff")
-			assert(vim.wo[origin].scrollbind, "reloading the buffer cleared the user's diff binding")
-			compare.close(s)
-			vim.cmd("diffoff")
-		end,
-	}
-	cases[#cases + 1] = {
-		"test_core_compare_worktree_pane_tab_split_keeps_later_user_diff",
-		function()
-			local _, s = fixture()
-			navigate(s, "next", "b.txt")
-			navigate(s, "prev", "a.txt")
-			api.nvim_set_current_win(s.rightwin)
-			-- A split of a live pane is in diff mode, as a split of any diff window is.
-			vim.cmd("tab split")
-			local win = api.nvim_get_current_win()
-			-- The user replaces that state with a diff of their own, then reloads.
-			vim.cmd("diffoff")
-			vim.cmd("diffthis")
-			vim.cmd.edit()
-			assert(vim.wo[win].diff, "reloading turned off the user's diff")
-			vim.cmd("diffoff")
-			api.nvim_win_close(win, true)
-			compare.close(s)
-		end,
-	}
+	cases[#cases + 1] = h.case("test_core_compare_worktree_keeps_single_window_user_diff_after_close", function()
+		h.setup({ blame = { persist = false } })
+		local f = h.make_git_fixture()
+		h.write_file(f.root .. "/a.txt", "first\n")
+		h.write_file(f.root .. "/b.txt", "second\n")
+		-- An existing buffer, so it survives Compare closing.
+		vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
+		local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
+		ready(s)
+		assert(s.right == buf, "Compare did not show the existing buffer")
+		compare.close(s)
+		api.nvim_set_current_win(origin)
+		vim.cmd.buffer(buf)
+		-- A deliberate diff with no peer window in this tab.
+		vim.cmd("diffthis")
+		assert(vim.wo[origin].diff, "diffthis failed")
+		vim.cmd.edit(vim.fn.fnameescape(f.root .. "/b.txt"))
+		vim.cmd.buffer(buf)
+		assert(vim.wo[origin].diff, "returning to the buffer turned off the user's diff")
+		vim.cmd("diffoff")
+	end)
+	cases[#cases + 1] = h.case("test_core_compare_worktree_keeps_single_window_user_diff_while_open", function()
+		h.setup({ blame = { persist = false } })
+		local f = h.make_git_fixture()
+		h.write_file(f.root .. "/a.txt", "first\n")
+		h.write_file(f.root .. "/b.txt", "second\n")
+		vim.cmd.edit(vim.fn.fnameescape(f.root .. "/a.txt"))
+		local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+		-- A deliberate diff with no peer window, kept while Compare shows the buffer.
+		vim.cmd("diffthis")
+		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
+		ready(s)
+		assert(s.right == buf and vim.wo[s.rightwin].diff, "Compare did not show the existing buffer")
+		api.nvim_set_current_win(origin)
+		vim.cmd.edit(vim.fn.fnameescape(f.root .. "/b.txt"))
+		vim.cmd.buffer(buf)
+		assert(vim.wo[origin].diff, "returning to the buffer turned off the user's diff")
+		compare.close(s)
+		assert(vim.wo[origin].diff, "closing Compare turned off the user's diff")
+		vim.cmd("diffoff")
+	end)
+	cases[#cases + 1] = h.case("test_core_compare_worktree_reloading_keeps_user_diff", function()
+		h.setup({ blame = { persist = false } })
+		local f = h.make_git_fixture()
+		h.write_file(f.root .. "/z.txt", "later\n")
+		vim.cmd.edit(vim.fn.fnameescape(f.file))
+		local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
+		ready(s)
+		assert(s.right == buf, "Compare did not show the editor's buffer")
+		-- The pane leaves the buffer and returns; the editor never switches.
+		navigate(s, "next", "z.txt")
+		navigate(s, "prev", "sample.txt")
+		api.nvim_set_current_win(origin)
+		vim.cmd("diffthis")
+		vim.cmd.edit()
+		assert(vim.wo[origin].diff, "reloading the buffer turned off the user's diff")
+		assert(vim.wo[origin].scrollbind, "reloading the buffer cleared the user's diff binding")
+		compare.close(s)
+		vim.cmd("diffoff")
+	end)
+	cases[#cases + 1] = h.case("test_core_compare_worktree_pane_tab_split_keeps_later_user_diff", function()
+		local _, s = fixture()
+		navigate(s, "next", "b.txt")
+		navigate(s, "prev", "a.txt")
+		api.nvim_set_current_win(s.rightwin)
+		-- A split of a live pane is in diff mode, as a split of any diff window is.
+		vim.cmd("tab split")
+		local win = api.nvim_get_current_win()
+		-- The user replaces that state with a diff of their own, then reloads.
+		vim.cmd("diffoff")
+		vim.cmd("diffthis")
+		vim.cmd.edit()
+		assert(vim.wo[win].diff, "reloading turned off the user's diff")
+		vim.cmd("diffoff")
+		api.nvim_win_close(win, true)
+		compare.close(s)
+	end)
 	-- User autocommands registered before LazyVCS run before its own handlers:
 	-- the :loadview auto-view pair, or one that sets 'foldignore' on entering.
 	local function user_fixture(scenario, step)
@@ -298,20 +267,10 @@ return function(ctx)
 			vim.fn.fnamemodify(assert(vim.api.nvim_get_runtime_file("lua/lazyvcs/compat.lua", false)[1]), ":p:h:h:h")
 		)
 		local output = vim.fs.normalize(vim.fn.tempname())
-		local result = vim.system({
-			vim.v.progpath,
-			"--headless",
-			"-u",
-			"NONE",
-			"-i",
-			"NONE",
-			"-l",
-			repo .. "/tests/fixtures/compare_user_autocmds.lua",
-			repo,
-			output,
-			scenario,
-			step,
-		}, { text = true }):wait(60000)
+		local result = vim.system(
+			h.nvim("-l", repo .. "/tests/fixtures/compare_user_autocmds.lua", repo, output, scenario, step),
+			{ text = true }
+		):wait(60000)
 		assert(result.code == 0, "nested editor failed: " .. tostring(result.stderr))
 		local values = vim.json.decode(table.concat(vim.fn.readfile(output), "\n"))
 		vim.fn.delete(output)
@@ -320,7 +279,7 @@ return function(ctx)
 	end
 	for _, scenario in ipairs({ "loadview", "bufenter" }) do
 		for _, step in ipairs({ "edit", "reopen", "saved" }) do
-			cases[#cases + 1] = {
+			cases[#cases + 1] = h.case(
 				"test_core_compare_worktree_" .. step .. "_after_user_" .. scenario .. "_keeps_editor_options",
 				function()
 					local values = user_fixture(scenario, step)
@@ -341,8 +300,8 @@ return function(ctx)
 							and not tostring(v.winbar):find("WORKTREE", 1, true),
 						step .. " with a user " .. scenario .. " autocommand inherited pane options: " .. vim.inspect(v)
 					)
-				end,
-			}
+				end
+			)
 		end
 	end
 	return cases

@@ -6,15 +6,11 @@ return function(ctx)
 	local session = require("lazyvcs.state")
 	local cases = {}
 	for _, stage_all in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_source_control_git_commit_overrides_legacy_message_encoding_"
 				.. (stage_all and "stage_all" or "staged"),
 			function()
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-					source_control = { confirm_mutations = false },
-				})
+				h.setup({ source_control = { confirm_mutations = false } })
 				local f = h.make_git_fixture()
 				h.exec({ "git", "config", "i18n.commitEncoding", "ISO-8859-1" }, f.root)
 				if not stage_all then
@@ -77,8 +73,8 @@ return function(ctx)
 				end, debug.traceback)
 				util.system_start, picker.select = start, select
 				assert(ok, err)
-			end,
-		}
+			end
+		)
 	end
 	return cases
 end

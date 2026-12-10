@@ -1,15 +1,13 @@
 return function(ctx)
 	local api, h = vim.api, ctx.helpers
 	local cases = {}
-	local function text(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local text = h.buf_text
 	local function wait(fn)
 		ctx.wait_for(fn, "patch fill precondition did not settle", 15000)
 	end
 	for _, mode in ipairs({ "noop", "close", "wipe" }) do
 		local close, wipe = mode == "close", mode == "wipe"
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_patch_fill_precondition_" .. (wipe and "on_cancel_wipe" or "composed_cancel_" .. mode),
 			function()
 				local handles, errors, notify = {}, {}, vim.notify
@@ -102,16 +100,12 @@ return function(ctx)
 				for _, task in ipairs(handles) do
 					task:cancel()
 				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
+				h.wipe_patch_buffers()
 				vim.notify = notify
 				assert(ok, err)
 				assert(#errors == 0, table.concat(errors, "; "))
-			end,
-		}
+			end
+		)
 	end
 	return cases
 end

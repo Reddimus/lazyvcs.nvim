@@ -29,13 +29,7 @@ return function(ctx)
 		assert(vim.wo[win].winhighlight:find(name .. ":" .. target, 1, true), vim.wo[win].winhighlight)
 	end
 	local function await(fn)
-		local done, result, failure
-		fn(function(value, err)
-			done, result, failure = true, value, err
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "diff style backend", 15000)
+		local result, failure = h.await(fn, "diff style backend", 15000)
 		return assert(result, failure)
 	end
 	local function attributes(ns, name)

@@ -6,13 +6,7 @@ package.path = root .. "/tests/?.lua;" .. package.path
 local function run()
 	local api = vim.api
 	local plugins = vim.env.LAZYVCS_INTEGRATION_PLUGINS or (vim.fn.stdpath("data") .. "/lazy")
-	for _, name in ipairs({
-		"plenary.nvim",
-		"nui.nvim",
-		"neo-tree.nvim",
-		"astrocore",
-		"AstroNvim",
-	}) do
+	for _, name in ipairs({ "plenary.nvim", "nui.nvim", "neo-tree.nvim", "astrocore", "AstroNvim" }) do
 		local path = plugins .. "/" .. name
 		assert(vim.fn.isdirectory(path) == 1, "missing preinstalled integration plugin: " .. name)
 		vim.opt.runtimepath:append(path)

@@ -3,12 +3,8 @@ return function(ctx)
 	local fs, identity = require("lazyvcs.file_io"), require("lazyvcs.backends.patch_path")
 	local cases, links = {}, {}
 	local function metadata(path)
-		local value, failure, done
-		fs.fs_lstat(path, function(err, entry)
-			failure, value, done = err, entry, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local failure, value = h.await(function(callback)
+			fs.fs_lstat(path, callback)
 		end, "physical case fixture metadata did not settle", 15000)
 		assert(value, failure)
 		return value
@@ -31,27 +27,24 @@ return function(ctx)
 		return out
 	end
 	local function add(name, flag, fn)
-		cases[#cases + 1] = {
-			"test_patch_physical_case_" .. name .. "_" .. tostring(flag),
-			function()
-				local saved, start = vim.o.fileignorecase, util.system_start
-				vim.o.fileignorecase = flag
-				local ok, err = xpcall(fn, function(e)
-					return type(e) == "table" and e or debug.traceback(e, 2)
-				end)
-				vim.o.fileignorecase, util.system_start = saved, start
-				for _, path in ipairs(links) do
-					if uv.fs_lstat(path) then
-						assert(uv.fs_unlink(path) or uv.fs_rmdir(path))
-					end
+		cases[#cases + 1] = h.case("test_patch_physical_case_" .. name .. "_" .. tostring(flag), function()
+			local saved, start = vim.o.fileignorecase, util.system_start
+			vim.o.fileignorecase = flag
+			local ok, err = xpcall(fn, function(e)
+				return type(e) == "table" and e or debug.traceback(e, 2)
+			end)
+			vim.o.fileignorecase, util.system_start = saved, start
+			for _, path in ipairs(links) do
+				if uv.fs_lstat(path) then
+					assert(uv.fs_unlink(path) or uv.fs_rmdir(path))
 				end
-				links = {}
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+			end
+			links = {}
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	for _, flag in ipairs({ false, true }) do
 		add("changed_case_parent", flag, function()
@@ -61,9 +54,7 @@ return function(ctx)
 			local other = parent .. "/OWNED"
 			local made, why = uv.fs_mkdir(other, 448)
 			local first, second = metadata(f.root), metadata(other)
-			if identity.same(first, second) then
-				error({ lazyvcs_skip = "fixture filesystem cannot create distinct case-only directories" }, 0)
-			end
+			h.skip_if(identity.same(first, second), "fixture filesystem cannot create distinct case-only directories")
 			assert(made, why)
 			assert(identity.identity(first) and identity.identity(second) and not identity.same(first, second))
 			vim.fn.mkdir(f.root .. "/loose")

@@ -16,20 +16,11 @@ local run_file = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p")
 local repo_root = vim.fn.fnamemodify(run_file, ":h:h")
 
 vim.opt.runtimepath:prepend(repo_root)
-package.path = table.concat({
-	repo_root .. "/lua/?.lua",
-	repo_root .. "/lua/?/init.lua",
-	package.path,
-}, ";")
+package.path = table.concat({ repo_root .. "/lua/?.lua", repo_root .. "/lua/?/init.lua", package.path }, ";")
 
 vim.cmd.runtime("plugin/lazyvcs.lua")
 require("lazyvcs").setup({
-	source_control = {
-		ui = "native",
-		show_clean = true,
-		remote_refresh = "manual",
-		confirm_mutations = false,
-	},
+	source_control = { ui = "native", show_clean = true, remote_refresh = "manual", confirm_mutations = false },
 })
 
 assert(vim.fn.exists(":LazyVCS") == 2, "LazyVCS command was not created")

@@ -1,15 +1,9 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local cases = {}
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(bytes))
-		assert(file:close())
-	end
+	local write = h.write_bytes
 	local function setup(collapse)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
+		h.setup({
 			blame = { persist = false },
 			base_window = { collapse_absent = collapse },
 			compare = { collapse_absent = collapse },
@@ -38,7 +32,7 @@ return function(ctx)
 		return assert(result, failure)
 	end
 	for _, collapse in ipairs({ true, false }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_diff_style_readonly_refresh_eligibility_" .. tostring(collapse),
 			function()
 				setup(collapse)
@@ -73,10 +67,10 @@ return function(ctx)
 				settle()
 				assert(s.rail_text and (s.rail ~= nil) == collapse, "readonly recovery kept old binary eligibility")
 				actions.close(s)
-			end,
-		}
+			end
+		)
 		for _, mode in ipairs({ "binary", "size" }) do
-			cases[#cases + 1] = {
+			cases[#cases + 1] = h.case(
 				"test_core_diff_style_editable_capture_eligibility_" .. mode .. "_" .. tostring(collapse),
 				function()
 					setup(collapse)
@@ -133,36 +127,33 @@ return function(ctx)
 					assert((s.rail ~= nil) == collapse, "recovered editable text did not regain eligibility")
 					assert(not s.right_label:find("hunks unavailable", 1, true))
 					compare.close(s)
-				end,
-			}
+				end
+			)
 		end
 	end
 	for _, mode in ipairs({ "binary", "size" }) do
-		cases[#cases + 1] = {
-			"test_core_diff_style_fresh_unsupported_eligibility_" .. mode,
-			function()
-				setup(true)
-				local f = h.make_git_fixture()
-				h.exec({ "git", "config", "core.autocrlf", "false" }, f.root)
-				local path = f.root .. "/a_added.txt"
-				write(path, mode == "binary" and "binary\0payload\n" or string.rep("x", 1024 * 1024 + 1))
-				local compare = require("lazyvcs.compare")
-				local s = assert(compare.open({ path = f.root, base = "HEAD", editable = true }))
-				ctx.wait_for(function()
-					return not s.preview_job and s.shown_item and s.shown_item.relpath == "a_added.txt"
-				end, "fresh unsupported preview", 15000)
-				settle()
-				assert(not s.rail and s.mode ~= "text", "fresh unsupported preview collapsed")
-				write(path, "recovered text\n")
-				compare.refresh(s)
-				ctx.wait_for(function()
-					return s.preview_result and not s.preview_job and s.mode == "text"
-				end, "fresh preview recovery", 15000)
-				settle()
-				assert(s.rail, "fresh recovered text did not regain eligibility")
-				compare.close(s)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_core_diff_style_fresh_unsupported_eligibility_" .. mode, function()
+			setup(true)
+			local f = h.make_git_fixture()
+			h.exec({ "git", "config", "core.autocrlf", "false" }, f.root)
+			local path = f.root .. "/a_added.txt"
+			write(path, mode == "binary" and "binary\0payload\n" or string.rep("x", 1024 * 1024 + 1))
+			local compare = require("lazyvcs.compare")
+			local s = assert(compare.open({ path = f.root, base = "HEAD", editable = true }))
+			ctx.wait_for(function()
+				return not s.preview_job and s.shown_item and s.shown_item.relpath == "a_added.txt"
+			end, "fresh unsupported preview", 15000)
+			settle()
+			assert(not s.rail and s.mode ~= "text", "fresh unsupported preview collapsed")
+			write(path, "recovered text\n")
+			compare.refresh(s)
+			ctx.wait_for(function()
+				return s.preview_result and not s.preview_job and s.mode == "text"
+			end, "fresh preview recovery", 15000)
+			settle()
+			assert(s.rail, "fresh recovered text did not regain eligibility")
+			compare.close(s)
+		end)
 	end
 	return cases
 end

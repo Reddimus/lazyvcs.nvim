@@ -2,23 +2,12 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local util = require("lazyvcs.util")
 	local cases = {}
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		assert(fd:close())
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local text = fd:read("*a")
-		assert(fd:close())
-		return text
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "patch lifecycle/path regression did not settle", 15000)
 	end
-	local function keys(text)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(text, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local group, handles
 	local function open(opts)
 		local task = require("lazyvcs").patch(opts)
@@ -26,26 +15,19 @@ return function(ctx)
 		return task
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_lifecycle_paths_" .. name,
-			function()
-				local start = util.system_start
-				group = api.nvim_create_augroup("lazyvcs_patch_lifecycle_paths", { clear = true })
-				handles = {}
-				local ok, err = xpcall(fn, debug.traceback)
-				api.nvim_del_augroup_by_id(group)
-				util.system_start = start
-				for _, task in ipairs(handles) do
-					task:cancel()
-				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_lifecycle_paths_" .. name, function()
+			local start = util.system_start
+			group = api.nvim_create_augroup("lazyvcs_patch_lifecycle_paths", { clear = true })
+			handles = {}
+			local ok, err = xpcall(fn, debug.traceback)
+			api.nvim_del_augroup_by_id(group)
+			util.system_start = start
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			h.wipe_patch_buffers()
+			assert(ok, err)
+		end)
 	end
 	for _, close in ipairs({ false, true }) do
 		case(close and "filetype_close_constructor" or "filetype_constructor_normal", function()

@@ -4,58 +4,40 @@ return function(ctx)
 	local function wait(fn)
 		ctx.wait_for(fn, "patch reuse lifetime did not settle", 15000)
 	end
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local bytes = fd:read("*a")
-		assert(fd:close())
-		return bytes
-	end
-	local function text(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
+	local text = h.buf_text
 	local function open(opts)
 		local task = require("lazyvcs").patch(opts)
 		handles[#handles + 1] = task
 		return task
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_reuse_lifetime_" .. name,
-			function()
-				local start, ignorecase, notify = util.system_start, vim.o.fileignorecase, vim.notify
-				local errors = {}
-				vim.notify = function(message, level)
-					if level == vim.log.levels.ERROR then
-						errors[#errors + 1] = tostring(message)
-					end
+		cases[#cases + 1] = h.case("test_patch_reuse_lifetime_" .. name, function()
+			local start, ignorecase, notify = util.system_start, vim.o.fileignorecase, vim.notify
+			local errors = {}
+			vim.notify = function(message, level)
+				if level == vim.log.levels.ERROR then
+					errors[#errors + 1] = tostring(message)
 				end
-				handles = {}
-				group = api.nvim_create_augroup("lazyvcs_patch_reuse_lifetime", { clear = true })
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				api.nvim_del_augroup_by_id(group)
-				util.system_start, vim.o.fileignorecase, vim.notify = start, ignorecase, notify
-				for _, task in ipairs(handles) do
-					task:cancel()
-				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-				assert(#errors == 0, table.concat(errors, "; "))
-			end,
-		}
+			end
+			handles = {}
+			group = api.nvim_create_augroup("lazyvcs_patch_reuse_lifetime", { clear = true })
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			api.nvim_del_augroup_by_id(group)
+			util.system_start, vim.o.fileignorecase, vim.notify = start, ignorecase, notify
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			h.wipe_patch_buffers()
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+			assert(#errors == 0, table.concat(errors, "; "))
+		end)
 	end
 	local function fixture()
 		local f = h.make_git_fixture()
@@ -159,9 +141,10 @@ return function(ctx)
 		"modified",
 	}) do
 		case("fill_close_" .. option, function()
-			if option == "modified" and not require("lazyvcs.compat").buf_modified_set then
-				error({ lazyvcs_skip = "Neovim 0.13 sends no OptionSet 'modified' for unlisted nofile buffers" })
-			end
+			h.skip_if(
+				option == "modified" and not require("lazyvcs.compat").buf_modified_set,
+				"Neovim 0.13 sends no OptionSet 'modified' for unlisted nofile buffers"
+			)
 			local f, fired = fixture(), 0
 			api.nvim_create_autocmd("OptionSet", {
 				group = group,

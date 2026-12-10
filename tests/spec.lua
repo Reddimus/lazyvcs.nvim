@@ -30,17 +30,13 @@ end
 local function async_command_runner(cwd)
 	return function(args, opts, on_done)
 		opts = opts or {}
-		return require("lazyvcs.util").system_start(args, {
-			cwd = opts.cwd or cwd,
-			timeout = opts.timeout_ms,
-		}, on_done)
+		return require("lazyvcs.util").system_start(args, { cwd = opts.cwd or cwd, timeout = opts.timeout_ms }, on_done)
 	end
 end
 
 local function await_repo_loader(loader, repo, opts)
 	local completed = false
-	local loaded
-	local err
+	local loaded, err
 	loader(repo, opts or {}, async_command_runner(repo.root), function(result, load_err)
 		loaded = result
 		err = load_err
@@ -62,8 +58,7 @@ end
 
 local function collect_switch_targets(switch, repo)
 	local completed = false
-	local context
-	local err
+	local context, err
 	switch.collect_async(repo, async_command_runner(repo.root), function(result, collect_err)
 		context = result
 		err = collect_err
@@ -101,8 +96,7 @@ end
 
 local function refresh_signs(signs, bufnr)
 	local completed = false
-	local state
-	local err
+	local state, err
 	signs.refresh(bufnr, true, function(loaded, load_err)
 		state = loaded
 		err = load_err
@@ -270,77 +264,49 @@ local function assert_transfer_session_matches(session, expected)
 	eq(diff_hl_id(session.base_win, expected.unchanged_line), 0, "unchanged base line should not be highlighted")
 end
 
-local function test_diff_reset()
-	local diff = require("lazyvcs.diff")
-	local current = { "one", "changed", "three" }
-	local base = { "one", "two", "three" }
-	local hunks = diff.compute_hunks(base, current)
+-- Cases defined in this file, keyed by name; `cases` below sets their run order.
+local tests = {}
 
-	eq(#hunks, 1, "expected one hunk")
-
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
-	local base_doc = { lines = base, eol = true, empty = #base == 0 }
-	local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
-	diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
-	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore base lines")
+-- Resetting the only hunk between base and current restores base.
+for name, row in pairs({
+	test_diff_reset = { { "one", "two", "three" }, { "one", "changed", "three" }, "hunk", "restore base lines" },
+	test_diff_reset_for_insertion = {
+		{ "one", "two", "three" },
+		{ "one", "inserted", "two", "three" },
+		"insertion hunk",
+		"remove inserted lines",
+	},
+	test_diff_reset_for_deletion = {
+		{ "one", "two", "three" },
+		{ "one", "three" },
+		"deletion hunk",
+		"restore deleted lines",
+	},
+	test_diff_reset_for_top_deletion = {
+		{ "zero", "one", "two" },
+		{ "one", "two" },
+		"top deletion hunk",
+		"restore top-of-file deletions",
+	},
+}) do
+	local base, current, kind, restored = unpack(row)
+	tests[name] = function()
+		local diff = require("lazyvcs.diff")
+		eq(#diff.compute_hunks(base, current), 1, "expected one " .. kind)
+		local buf = vim.api.nvim_create_buf(false, true)
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
+		local base_doc = { lines = base, eol = true, empty = #base == 0 }
+		local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
+		diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
+		eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should " .. restored)
+	end
 end
 
-local function test_diff_reset_for_insertion()
-	local diff = require("lazyvcs.diff")
-	local current = { "one", "inserted", "two", "three" }
-	local base = { "one", "two", "three" }
-	local hunks = diff.compute_hunks(base, current)
-
-	eq(#hunks, 1, "expected one insertion hunk")
-
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
-	local base_doc = { lines = base, eol = true, empty = #base == 0 }
-	local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
-	diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
-	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should remove inserted lines")
-end
-
-local function test_diff_reset_for_deletion()
-	local diff = require("lazyvcs.diff")
-	local current = { "one", "three" }
-	local base = { "one", "two", "three" }
-	local hunks = diff.compute_hunks(base, current)
-
-	eq(#hunks, 1, "expected one deletion hunk")
-
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
-	local base_doc = { lines = base, eol = true, empty = #base == 0 }
-	local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
-	diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
-	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore deleted lines")
-end
-
-local function test_diff_reset_for_top_deletion()
-	local diff = require("lazyvcs.diff")
-	local current = { "one", "two" }
-	local base = { "zero", "one", "two" }
-	local hunks = diff.compute_hunks(base, current)
-
-	eq(#hunks, 1, "expected one top deletion hunk")
-
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
-	local base_doc = { lines = base, eol = true, empty = #base == 0 }
-	local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
-	diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
-	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore top-of-file deletions")
-end
-
-local function test_config_normalization()
+function tests.test_config_normalization()
 	local config = require("lazyvcs.config")
 	local opts = config.setup({
 		debounce_ms = 12.9,
-		base_window = {
-			width = 40,
-		},
+		base_window = { width = 40 },
 		source_control = {
 			scan_depth = 4.9,
 			selection_mode = "single",
@@ -379,34 +345,20 @@ local function test_config_normalization()
 	eq(opts.blame.split_min_width, 20)
 	eq(opts.blame.split_max_width, 37)
 
-	local ok, err = pcall(config.setup, {
-		base_window = {
-			width = 0,
-		},
-	})
+	local ok, err = pcall(config.setup, { base_window = { width = 0 } })
 	assert(ok == false and tostring(err):match("base_window.width"), "invalid width should fail validation")
 
-	ok, err = pcall(config.setup, {
-		blame = {
-			mode = "bad",
-		},
-	})
+	ok, err = pcall(config.setup, { blame = { mode = "bad" } })
 	assert(ok == false and tostring(err):match("blame.mode"), "invalid blame mode should fail validation")
 
-	ok, err = pcall(config.setup, {
-		ai = {
-			commit_message = {
-				provider = "bad",
-			},
-		},
-	})
+	ok, err = pcall(config.setup, { ai = { commit_message = { provider = "bad" } } })
 	assert(
 		ok == false and tostring(err):match("ai.commit_message.provider"),
 		"invalid AI provider should fail validation"
 	)
 end
 
-local function test_source_control_auto_remote_refresh_is_throttled_per_root()
+function tests.test_source_control_auto_remote_refresh_is_throttled_per_root()
 	local refresh = require("lazyvcs.source_control.remote_refresh")
 	local root = helpers.tempdir()
 	local now = vim.uv.now()
@@ -423,16 +375,11 @@ local function test_source_control_auto_remote_refresh_is_throttled_per_root()
 	eq(refresh.claim(root, 0, now + 180000), true)
 end
 
-local function test_source_control_rejects_removed_neotree_ui()
+function tests.test_source_control_rejects_removed_neotree_ui()
 	local config = require("lazyvcs.config")
 	-- The Neo-tree adapter was removed; the option value must be rejected outright
 	-- rather than silently accepted and ignored.
-	local ok, err = pcall(config.setup, {
-		source_control = {
-			ui = "neo-tree",
-			remote_refresh = "manual",
-		},
-	})
+	local ok, err = pcall(config.setup, { source_control = { ui = "neo-tree", remote_refresh = "manual" } })
 	assert(not ok, "source_control.ui = 'neo-tree' should be rejected")
 	assert(tostring(err):match("'auto' or 'native'"), tostring(err))
 
@@ -441,7 +388,7 @@ local function test_source_control_rejects_removed_neotree_ui()
 	assert(require("lazyvcs.source_control.native")._test_should_remote_refresh({ path = "/tmp/workspace" }) == false)
 end
 
-local function test_optional_integrations_detect_vanilla_and_enhanced_modes()
+function tests.test_optional_integrations_detect_vanilla_and_enhanced_modes()
 	package.loaded["lazyvcs.integrations.optional"] = nil
 
 	local optional = require("lazyvcs.integrations.optional")
@@ -478,14 +425,8 @@ local function test_optional_integrations_detect_vanilla_and_enhanced_modes()
 	end
 end
 
-local function test_commit_input_generates_message_from_popup()
-	require("lazyvcs").setup({
-		ai = {
-			commit_message = {
-				provider = "off",
-			},
-		},
-	})
+function tests.test_commit_input_generates_message_from_popup()
+	require("lazyvcs").setup({ ai = { commit_message = { provider = "off" } } })
 
 	local input = require("lazyvcs.source_control.input")
 	local submitted
@@ -512,7 +453,7 @@ local function test_commit_input_generates_message_from_popup()
 	eq(submitted, "Add generated commit message")
 end
 
-local function test_ai_commit_message_auto_falls_back_to_next_cli_provider()
+function tests.test_ai_commit_message_auto_falls_back_to_next_cli_provider()
 	require("lazyvcs").setup({
 		ai = {
 			commit_message = {
@@ -554,10 +495,7 @@ local function test_ai_commit_message_auto_falls_back_to_next_cli_provider()
 		return {}
 	end
 
-	local message
-	local err
-	local provider
-	local ok
+	local message, err, provider, ok
 	ok, err = pcall(function()
 		assert(
 			ai.generate({
@@ -590,97 +528,60 @@ local function test_ai_commit_message_auto_falls_back_to_next_cli_provider()
 	assert(ok, err)
 end
 
-local function test_picker_uses_snacks_select_module_when_available()
-	local previous_picker = package.loaded["lazyvcs.picker"]
-	local previous_snacks = package.loaded["snacks.picker.select"]
-	package.loaded["lazyvcs.picker"] = nil
+function tests.test_picker_uses_snacks_select_module_when_available()
+	helpers.stub(package.loaded, "lazyvcs.picker", nil)
 
 	local calls = {}
-	package.loaded["snacks.picker.select"] = {
+	helpers.stub(package.loaded, "snacks.picker.select", {
 		select = function(items, opts, on_choice)
-			calls[#calls + 1] = {
-				items = items,
-				opts = opts,
-			}
+			calls[#calls + 1] = { items = items, opts = opts }
 			on_choice(items[1])
 		end,
-	}
+	})
 
-	local ok, err = xpcall(function()
-		local selected
-		require("lazyvcs.picker").select({
-			{ label = "first" },
-		}, {
-			prompt = "Pick",
-			snacks = {
-				layout = "select",
-				matcher = { sort_empty = true },
-			},
-		}, function(item)
-			selected = item
-		end)
+	local selected
+	require("lazyvcs.picker").select({ { label = "first" } }, {
+		prompt = "Pick",
+		snacks = { layout = "select", matcher = { sort_empty = true } },
+	}, function(item)
+		selected = item
+	end)
 
-		eq(#calls, 1)
-		eq(calls[1].opts.prompt, "Pick")
-		eq(calls[1].opts.snacks, {
-			layout = "select",
-			matcher = { sort_empty = true },
-		})
-		eq(selected, { label = "first" })
-	end, debug.traceback)
-
-	package.loaded["lazyvcs.picker"] = previous_picker
-	package.loaded["snacks.picker.select"] = previous_snacks
-	assert(ok, err)
+	eq(#calls, 1)
+	eq(calls[1].opts.prompt, "Pick")
+	eq(calls[1].opts.snacks, { layout = "select", matcher = { sort_empty = true } })
+	eq(selected, { label = "first" })
 end
 
-local function test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
-	local previous_picker = package.loaded["lazyvcs.picker"]
-	local previous_snacks = package.loaded["snacks.picker.select"]
-	local previous_fzf = package.loaded["fzf-lua"]
-	package.loaded["lazyvcs.picker"] = nil
-	package.loaded["snacks.picker.select"] = {}
+function tests.test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
+	helpers.stub(package.loaded, "lazyvcs.picker", nil)
+	helpers.stub(package.loaded, "snacks.picker.select", {})
 
 	local captured
-	package.loaded["fzf-lua"] = {
+	helpers.stub(package.loaded, "fzf-lua", {
 		fzf_exec = function(entries, opts)
-			captured = {
-				entries = entries,
-				opts = opts,
-			}
+			captured = { entries = entries, opts = opts }
 			opts.actions.default({ entries[2] })
 		end,
-	}
+	})
 
-	local ok, err = xpcall(function()
-		local selected
-		require("lazyvcs.picker").select({
-			{ label = "first" },
-			{ label = "second" },
-		}, {
-			prompt = "Choose> ",
-		}, function(item)
-			selected = item
-		end)
+	local selected
+	require("lazyvcs.picker").select({ { label = "first" }, { label = "second" } }, {
+		prompt = "Choose> ",
+	}, function(item)
+		selected = item
+	end)
 
-		assert(captured, "fzf-lua should receive the shared picker request")
-		eq(captured.opts.prompt, "Choose> ")
-		assert(captured.entries[1]:match("^00000001\tfirst$"), captured.entries[1])
-		assert(captured.entries[2]:match("^00000002\tsecond$"), captured.entries[2])
-		eq(selected, { label = "second" })
-	end, debug.traceback)
-
-	package.loaded["lazyvcs.picker"] = previous_picker
-	package.loaded["snacks.picker.select"] = previous_snacks
-	package.loaded["fzf-lua"] = previous_fzf
-	assert(ok, err)
+	assert(captured, "fzf-lua should receive the shared picker request")
+	eq(captured.opts.prompt, "Choose> ")
+	assert(captured.entries[1]:match("^00000001\tfirst$"), captured.entries[1])
+	assert(captured.entries[2]:match("^00000002\tsecond$"), captured.entries[2])
+	eq(selected, { label = "second" })
 end
 
-local function test_core_backend_task_cancellation_finish_and_late_add()
+function tests.test_core_backend_task_cancellation_finish_and_late_add()
 	local Task = require("lazyvcs.backends.task")
-	local cancelled_ids = {}
-	local first_signals = {}
-	local second_signals = {}
+	local cancelled_ids, first_signals, second_signals = {}, {}, {}
 	local task = Task.new(function()
 		error("a cancelled task must not finish")
 	end, {
@@ -724,7 +625,7 @@ local function test_core_backend_task_cancellation_finish_and_late_add()
 	eq(finished, { "first" })
 end
 
-local function test_svn_xml_parses_info_status_list_and_entities()
+function tests.test_svn_xml_parses_info_status_list_and_entities()
 	local xml = require("lazyvcs.backends.xml")
 	eq(xml.decode("A&amp;B &lt;x&gt; &quot;q&quot; &apos;s&apos; &#65; &#x42;"), "A&B <x> \"q\" 's' A B")
 
@@ -786,7 +687,7 @@ local function test_svn_xml_parses_info_status_list_and_entities()
 	})
 end
 
-local function test_core_json_file_migration_atomic_replace_and_invalid_reads()
+function tests.test_core_json_file_migration_atomic_replace_and_invalid_reads()
 	local json_file = require("lazyvcs.json_file")
 	local root = vim.fs.normalize(vim.fn.tempname())
 	local path = root .. "/state.json"
@@ -847,7 +748,7 @@ local function test_core_json_file_migration_atomic_replace_and_invalid_reads()
 	end
 end
 
-local function test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view()
+function tests.test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view()
 	local modal = require("lazyvcs.source_control.modal")
 	local compat = require("lazyvcs.compat")
 
@@ -903,14 +804,13 @@ local function test_source_control_modal_escape_q_and_wipe_finish_once_and_resto
 	end)
 end
 
-local function test_core_compat_routes_neovim_011_and_012_apis()
+function tests.test_core_compat_routes_neovim_011_and_012_apis()
 	local compat = require("lazyvcs.compat")
 	local previous_fn = vim.fn
 	local previous_keymap = vim.keymap
 	local previous_text = vim.text
 	local previous_diff = vim.diff
-	local version = 12
-	local calls = {}
+	local version, calls = 12, {}
 	vim.fn = setmetatable({
 		has = function(name)
 			eq(name, "nvim-0.12")
@@ -965,19 +865,14 @@ local function test_core_compat_routes_neovim_011_and_012_apis()
 	end
 end
 
-local function test_source_control_persist_owns_state_serialization_and_apply()
+function tests.test_source_control_persist_owns_state_serialization_and_apply()
 	local persist = require("lazyvcs.source_control.persist")
-	local previous_save = persist.save
-	local previous_load = persist.load
-	local saved_root
-	local saved_value
-	---@diagnostic disable-next-line: duplicate-set-field
-	persist.save = function(root, value)
+	local saved_root, saved_value
+	helpers.stub(persist, "save", function(root, value)
 		saved_root = root
 		saved_value = value
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	persist.load = function(root)
+	end)
+	helpers.stub(persist, "load", function(root)
 		eq(root, "/workspace")
 		return {
 			visible_repos = { "/repo/a" },
@@ -988,69 +883,55 @@ local function test_source_control_persist_owns_state_serialization_and_apply()
 			changes_view_mode = "list",
 			changes_sort = "status",
 		}
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		persist.save_state({
-			path = "/workspace",
-			lazyvcs_repo_visibility_overrides = {
-				["/repo/z"] = true,
-				["/repo/a"] = true,
-				["/repo/b"] = false,
-			},
-			lazyvcs_focused_repo = "/repo/z",
-			lazyvcs_show_clean = false,
-			lazyvcs_selection_mode = "single",
-			lazyvcs_changes_view_mode = "tree",
-			lazyvcs_changes_sort = "path",
-		})
-		eq(saved_root, "/workspace")
-		eq(saved_value, {
-			visible_repos = { "/repo/a", "/repo/z" },
-			hidden_repos = { "/repo/b" },
-			focused_repo = "/repo/z",
-			show_clean = false,
-			changes_view_mode = "tree",
-			changes_sort = "path",
-		})
+	persist.save_state({
+		path = "/workspace",
+		lazyvcs_repo_visibility_overrides = { ["/repo/z"] = true, ["/repo/a"] = true, ["/repo/b"] = false },
+		lazyvcs_focused_repo = "/repo/z",
+		lazyvcs_show_clean = false,
+		lazyvcs_selection_mode = "single",
+		lazyvcs_changes_view_mode = "tree",
+		lazyvcs_changes_sort = "path",
+	})
+	eq(saved_root, "/workspace")
+	eq(saved_value, {
+		visible_repos = { "/repo/a", "/repo/z" },
+		hidden_repos = { "/repo/b" },
+		focused_repo = "/repo/z",
+		show_clean = false,
+		changes_view_mode = "tree",
+		changes_sort = "path",
+	})
 
-		local state = {}
-		persist.apply_state(state, "/workspace")
-		eq(state.lazyvcs_repo_visibility, {})
-		eq(state.lazyvcs_repo_visibility_overrides, {
-			["/repo/a"] = true,
-			["/repo/b"] = false,
-		})
-		eq(state.lazyvcs_focused_repo, "/repo/a")
-		eq(state.lazyvcs_show_clean, true)
-		eq(state.lazyvcs_selection_mode, nil)
-		eq(state.lazyvcs_changes_view_mode, "list")
-		eq(state.lazyvcs_changes_sort, "status")
-	end, debug.traceback)
-	persist.save = previous_save
-	persist.load = previous_load
-	if not ok then
-		error(err, 0)
-	end
+	local state = {}
+	persist.apply_state(state, "/workspace")
+	eq(state.lazyvcs_repo_visibility, {})
+	eq(state.lazyvcs_repo_visibility_overrides, { ["/repo/a"] = true, ["/repo/b"] = false })
+	eq(state.lazyvcs_focused_repo, "/repo/a")
+	eq(state.lazyvcs_show_clean, true)
+	eq(state.lazyvcs_selection_mode, nil)
+	eq(state.lazyvcs_changes_view_mode, "list")
+	eq(state.lazyvcs_changes_sort, "status")
 end
 
-local function test_source_control_discovery_error_is_rendered_in_sidebar()
-	require("lazyvcs").setup({
-		source_control = {
-			remote_refresh = "manual",
-			width = 100,
-		},
-	})
+-- A sidebar state over discovered `specs` rooted at `root`, plus `fields`.
+local function sidebar_state(root, specs, fields)
+	return vim.tbl_extend(
+		"force",
+		{ path = root, lazyvcs_commit_drafts = {}, lazyvcs_repo_specs = specs, lazyvcs_repo_cache = {} },
+		fields or {}
+	)
+end
+
+function tests.test_source_control_discovery_error_is_rendered_in_sidebar()
+	require("lazyvcs").setup({ source_control = { remote_refresh = "manual", width = 100 } })
 	local native = require("lazyvcs.source_control.native")
-	local state = {
-		path = "/workspace",
+	local state = sidebar_state("/workspace", {}, {
 		bufnr = vim.api.nvim_create_buf(false, true),
 		lazyvcs_expanded = {},
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = {},
-		lazyvcs_repo_cache = {},
 		lazyvcs_discovery_error = "simulated scan failure",
-	}
+	})
 	native.render(state)
 	local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), "\n")
 	assert(
@@ -1063,7 +944,7 @@ local function test_source_control_discovery_error_is_rendered_in_sidebar()
 	eq(error_node.extra.discovery_error, true)
 end
 
-local function test_source_control_confirm_popup_key_paths()
+function tests.test_source_control_confirm_popup_key_paths()
 	local confirm = require("lazyvcs.source_control.confirm")
 	vim.cmd.enew()
 	vim.api.nvim_buf_set_lines(0, 0, -1, false, { "source" })
@@ -1072,9 +953,7 @@ local function test_source_control_confirm_popup_key_paths()
 
 	local function choose(keys)
 		local choice
-		local handle = confirm.open({
-			prompt = "Sync example?",
-		}, function(result)
+		local handle = confirm.open({ prompt = "Sync example?" }, function(result)
 			choice = result
 		end)
 		eq(vim.api.nvim_buf_get_lines(handle.bufnr, 0, -1, false), {
@@ -1103,7 +982,7 @@ local function test_source_control_confirm_popup_key_paths()
 	eq(choose("<Esc>"), "cancel")
 end
 
-local function test_svn_async_blame_cancels_active_child_process()
+function tests.test_svn_async_blame_cancels_active_child_process()
 	helpers.require_svn("svn not installed — SVN tests skipped")
 
 	local backend = require("lazyvcs.backends.svn")
@@ -1116,8 +995,7 @@ local function test_svn_async_blame_cancels_active_child_process()
 	-- Guarantee the global monkey-patch is restored even if an assertion
 	-- fails, so a failure here cannot contaminate later tests.
 	local ok, err = pcall(function()
-		local handles = {}
-		local callbacks = {}
+		local handles, callbacks = {}, {}
 
 		---@diagnostic disable-next-line: duplicate-set-field
 		util.system_start = function(args, opts, on_exit)
@@ -1196,34 +1074,26 @@ local function test_svn_async_blame_cancels_active_child_process()
 	end
 end
 
-local function test_source_control_collects_dirty_nested_repos()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
+-- Sets up a depth-3 scan that hides clean repositories, builds make()'s fixture, and
+-- discovers it. Returns the fixture and its repository specs.
+local function discovered(make)
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
+	local fixture = make()
+	return fixture, helpers.discover(fixture.root, 3)
+end
 
-	local fixture = helpers.make_mixed_source_control_fixture()
+function tests.test_source_control_collects_dirty_nested_repos()
+	local fixture, specs = discovered(helpers.make_mixed_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
-	local specs = helpers.discover(fixture.root, 3)
 	local by_root = {}
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
 	end
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs)
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_details(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
 	state.lazyvcs_repo_cache[fixture.svn_wc] = assert(load_repo_details(model, by_root[fixture.svn_wc], {}))
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 
 	eq(#root.children, 2, "source control should render repositories and changes sections")
 	eq(root.children[1].type, "view_section")
@@ -1250,27 +1120,11 @@ local function test_source_control_collects_dirty_nested_repos()
 	eq(root.children[2].children[2].extra.counts.local_changes, 1)
 end
 
-local function test_source_control_progressive_collect_shows_unhydrated_repos()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
-
-	local fixture = helpers.make_git_source_control_fixture()
+function tests.test_source_control_progressive_collect_shows_unhydrated_repos()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
-	local specs = helpers.discover(fixture.root, 3)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local state = sidebar_state(fixture.root, specs)
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	eq(root.children[1].name, "Repositories (2)")
 	eq(root.children[2].name, "Changes (2)")
 	for _, node in ipairs(root.children[1].children) do
@@ -1279,32 +1133,21 @@ local function test_source_control_progressive_collect_shows_unhydrated_repos()
 	end
 end
 
-local function test_source_control_busy_repo_marks_nodes_disabled()
+function tests.test_source_control_busy_repo_marks_nodes_disabled()
 	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-			always_show_repositories = true,
-		},
+		source_control = { scan_depth = 1, show_clean = true, always_show_repositories = true },
 	})
 
 	local model = require("lazyvcs.source_control.model")
 	local state_mod = require("lazyvcs.state")
 	local fixture = helpers.make_git_fixture()
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
-	}
-	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
+	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 	state_mod.set_repo_job(fixture.root, {
 		status = "running",
 		action = "sync",
@@ -1312,10 +1155,7 @@ local function test_source_control_busy_repo_marks_nodes_disabled()
 		sync_text = "Sync",
 	})
 
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 1 })
 
 	local repo_selector = assert(find_first_node(root, "repo_selector"))
 	local repo_changes = assert(find_first_node(root, "repo_changes"))
@@ -1330,14 +1170,9 @@ local function test_source_control_busy_repo_marks_nodes_disabled()
 	state_mod.clear_repo_job(fixture.root)
 end
 
-local function test_source_control_async_summary_waits_for_command_callback()
+function tests.test_source_control_async_summary_waits_for_command_callback()
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-	}
+	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
 	local pending = {}
 	local summary
 	model.load_repo_summary_async(repo, {}, function(args, opts, on_done)
@@ -1356,25 +1191,12 @@ local function test_source_control_async_summary_waits_for_command_callback()
 	eq(summary.sync.status, "outgoing")
 end
 
-local function test_source_control_background_refresh_preserves_cached_badges()
-	require("lazyvcs").setup({
-		source_control = {
-			show_clean = true,
-			always_show_repositories = true,
-		},
-	})
+function tests.test_source_control_background_refresh_preserves_cached_badges()
+	require("lazyvcs").setup({ source_control = { show_clean = true, always_show_repositories = true } })
 
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-	}
-	local state = {
-		path = "/tmp",
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = { repo },
+	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
+	local state = sidebar_state("/tmp", { repo }, {
 		lazyvcs_hydration_active = true,
 		lazyvcs_hydration_pending = 1,
 		lazyvcs_repo_cache = {
@@ -1390,12 +1212,9 @@ local function test_source_control_background_refresh_preserves_cached_badges()
 				loading_summary = true,
 			},
 		},
-	}
-
-	local root = model.collect(state, {
-		root = "/tmp",
-		scan_depth = 1,
 	})
+
+	local root = model.collect(state, { root = "/tmp", scan_depth = 1 })
 	local repo_selector = assert(find_first_node(root, "repo_selector"))
 	eq(repo_selector.extra.sync.text, "2↓")
 	eq(repo_selector.extra.sync.status, "incoming")
@@ -1405,61 +1224,31 @@ local function test_source_control_background_refresh_preserves_cached_badges()
 	eq(root.children[2].extra.hydration_pending, nil)
 end
 
-local function test_source_control_unloaded_repo_still_shows_loading_badge()
-	require("lazyvcs").setup({
-		source_control = {
-			show_clean = true,
-			always_show_repositories = true,
-		},
-	})
+function tests.test_source_control_unloaded_repo_still_shows_loading_badge()
+	require("lazyvcs").setup({ source_control = { show_clean = true, always_show_repositories = true } })
 
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-	}
-	local state = {
-		path = "/tmp",
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = { repo },
+	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
+	local state = sidebar_state("/tmp", { repo }, {
 		lazyvcs_repo_cache = {
-			[repo.root] = vim.tbl_extend("force", model.make_placeholder(repo, {}), {
-				loading_summary = true,
-			}),
+			[repo.root] = vim.tbl_extend("force", model.make_placeholder(repo, {}), { loading_summary = true }),
 		},
-	}
-
-	local root = model.collect(state, {
-		root = "/tmp",
-		scan_depth = 1,
 	})
+
+	local root = model.collect(state, { root = "/tmp", scan_depth = 1 })
 	local repo_selector = assert(find_first_node(root, "repo_selector"))
 	eq(repo_selector.extra.sync.text, "…")
 	eq(repo_selector.extra.sync.status, "loading")
 	eq(repo_selector.extra.refreshing_summary, false)
 end
 
-local function test_source_control_jobs_prioritize_user_work_over_background_refresh()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 1,
-			},
-		},
-	})
+function tests.test_source_control_jobs_prioritize_user_work_over_background_refresh()
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	jobs.clear_history()
-	local repo = {
-		root = vim.fn.getcwd(),
-		name = "repo",
-		vcs = "git",
-	}
-	local started = {}
-	local pending = {}
-	local order = {}
+	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "git" }
+	local started, pending, order = {}, {}, {}
 	local function fake_start(args, _, on_done)
 		local name = args[1]
 		started[#started + 1] = name
@@ -1494,14 +1283,8 @@ end
 local function fake_process_start(processes, started)
 	return function(args, opts, on_exit)
 		local name = args[1]
-		local process = {
-			name = name,
-			signals = {},
-			exited = false,
-		}
-		local timeout_timer
-		local kill_timer
-		local forced
+		local process = { name = name, signals = {}, exited = false }
+		local timeout_timer, kill_timer, forced
 		local function close_timer(timer)
 			if timer and not timer:is_closing() then
 				timer:stop()
@@ -1512,26 +1295,13 @@ local function fake_process_start(processes, started)
 			if process.exited or forced then
 				return false
 			end
-			local message
-			local raw
+			local message, raw
 			if kind == "timeout" then
 				message = string.format("Timed out after %dms: %s", opts.timeout, name)
-				raw = {
-					code = 124,
-					stdout = "",
-					stderr = message,
-					timed_out = true,
-					reason = "timeout",
-				}
+				raw = { code = 124, stdout = "", stderr = message, timed_out = true, reason = "timeout" }
 			else
 				message = "Cancelled: " .. tostring(reason or "cancelled")
-				raw = {
-					code = 130,
-					stdout = "",
-					stderr = message,
-					cancelled = true,
-					reason = reason or "cancelled",
-				}
+				raw = { code = 130, stdout = "", stderr = message, cancelled = true, reason = reason or "cancelled" }
 			end
 			forced = { err = message, raw = raw }
 			process.signals[#process.signals + 1] = 15
@@ -1579,27 +1349,16 @@ local function fake_process_start(processes, started)
 end
 
 local function enqueue_fake_svn_job(jobs, repo, start, name, opts, on_done)
-	opts = vim.tbl_extend("force", {
-		start = start,
-		scope = name,
-	}, opts or {})
+	opts = vim.tbl_extend("force", { start = start, scope = name }, opts or {})
 	return jobs.command(repo, name, { name }, opts, on_done)
 end
 
-local function test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				svn_workers = 1,
-			},
-		},
-	})
+function tests.test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
+	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
-	local processes = {}
-	local started = {}
-	local done = 0
+	local processes, started, done = {}, {}, 0
 	local callback_err, callback_raw
 	local start = fake_process_start(processes, started)
 	enqueue_fake_svn_job(jobs, repo, start, "cancel-delayed", { kill_grace_ms = 100 }, function(_, err, raw)
@@ -1632,20 +1391,12 @@ local function test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
 	processes["after-cancel-delayed"]:exit()
 end
 
-local function test_source_control_jobs_cancel_forces_kill_after_grace_before_reap()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				svn_workers = 1,
-			},
-		},
-	})
+function tests.test_source_control_jobs_cancel_forces_kill_after_grace_before_reap()
+	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
-	local processes = {}
-	local started = {}
-	local done = 0
+	local processes, started, done = {}, {}, 0
 	local start = fake_process_start(processes, started)
 	enqueue_fake_svn_job(jobs, repo, start, "cancel-kill", { kill_grace_ms = 10 }, function()
 		done = done + 1
@@ -1667,20 +1418,12 @@ local function test_source_control_jobs_cancel_forces_kill_after_grace_before_re
 	processes["after-cancel-kill"]:exit()
 end
 
-local function test_source_control_jobs_timeout_racing_late_exit_completes_once()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				svn_workers = 1,
-			},
-		},
-	})
+function tests.test_source_control_jobs_timeout_racing_late_exit_completes_once()
+	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
-	local processes = {}
-	local started = {}
-	local done = 0
+	local processes, started, done = {}, {}, 0
 	local forced, callback_err
 	local start = fake_process_start(processes, started)
 	enqueue_fake_svn_job(
@@ -1708,20 +1451,12 @@ local function test_source_control_jobs_timeout_racing_late_exit_completes_once(
 	processes["after-timeout-late"]:exit()
 end
 
-local function test_source_control_jobs_cancel_racing_late_exit_completes_once()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				svn_workers = 1,
-			},
-		},
-	})
+function tests.test_source_control_jobs_cancel_racing_late_exit_completes_once()
+	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
-	local processes = {}
-	local started = {}
-	local done = 0
+	local processes, started, done = {}, {}, 0
 	local start = fake_process_start(processes, started)
 	enqueue_fake_svn_job(jobs, repo, start, "cancel-race", { kill_grace_ms = 100 }, function()
 		done = done + 1
@@ -1742,7 +1477,7 @@ local function test_source_control_jobs_cancel_racing_late_exit_completes_once()
 	processes["after-cancel-race"]:exit()
 end
 
-local function test_source_control_jobs_generation_isolated_for_equal_tostring_owners()
+function tests.test_source_control_jobs_generation_isolated_for_equal_tostring_owners()
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "git" }
 	local owner_meta = {
@@ -1781,20 +1516,15 @@ local function test_source_control_jobs_generation_isolated_for_equal_tostring_o
 	assert(not results[2].raw.cancelled, "the second owner's lower generation must not be considered stale")
 end
 
-local function with_fake_details_jobs(run)
+-- Stubs the details loader with fake children, which exit when the case ends.
+local function fake_details_jobs()
 	local util = require("lazyvcs.util")
 	local model = require("lazyvcs.source_control.model")
-	local previous_system_start = util.system_start
-	local previous_load_details = model.load_repo_details_async
 	local processes = {}
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _, on_exit)
+	helpers.stub(util, "system_start", function(args, _, on_exit)
 		local root = args[2]
-		local process = {
-			cancel_count = 0,
-			exited = false,
-		}
+		local process = { cancel_count = 0, exited = false }
 		function process:cancel(reason)
 			self.cancel_count = self.cancel_count + 1
 			self.cancel_reason = reason
@@ -1808,154 +1538,140 @@ local function with_fake_details_jobs(run)
 		processes[root] = processes[root] or {}
 		processes[root][#processes[root] + 1] = process
 		return process
-	end
+	end)
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	model.load_repo_details_async = function(repo, _, run_command, on_done)
+	helpers.stub(model, "load_repo_details_async", function(repo, _, run_command, on_done)
 		return run_command({ "details", repo.root }, { kind = "details", timeout_ms = 0 }, function(_, err)
 			if err then
 				return on_done(nil, err)
 			end
-			on_done(vim.tbl_extend("force", repo, {
-				details_loaded = true,
-				loading_details = false,
-				sections = {},
-			}))
+			on_done(vim.tbl_extend("force", repo, { details_loaded = true, loading_details = false, sections = {} }))
 		end)
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		run(processes)
-	end, debug.traceback)
-	for _, children in pairs(processes) do
-		for _, process in ipairs(children) do
-			if not process.exited then
-				pcall(process.exit, process)
+	helpers.defer(function()
+		for _, children in pairs(processes) do
+			for _, process in ipairs(children) do
+				if not process.exited then
+					pcall(process.exit, process)
+				end
 			end
 		end
-	end
-	util.system_start = previous_system_start
-	model.load_repo_details_async = previous_load_details
-	if not ok then
-		error(err, 0)
-	end
+	end)
+	return processes
+end
+
+-- The sidebar node for a repository's Changes row, plus `fields`.
+local function repo_changes_node(root, fields)
+	return vim.tbl_extend("force", {
+		type = "repo_changes",
+		path = root,
+		extra = { repo_root = root },
+		get_id = function()
+			return root
+		end,
+	}, fields or {})
+end
+
+-- A dirty cached Git repository at /tmp/repo for open_repo cases.
+local function dirty_tmp_repo(details_loaded)
+	return {
+		root = "/tmp/repo",
+		name = "repo",
+		vcs = "git",
+		order = 1,
+		counts = { local_changes = 1, staged = 0, remote = 0 },
+		sync = { status = "dirty" },
+		details_loaded = details_loaded,
+	}
 end
 
 local function fake_details_state(repo)
 	local state = {
-		lazyvcs_repo_cache = {
-			[repo.root] = vim.tbl_extend("force", {}, repo),
-		},
+		lazyvcs_repo_cache = { [repo.root] = vim.tbl_extend("force", {}, repo) },
 		lazyvcs_repo_generations = {},
 		lazyvcs_loading_details = {},
 	}
 	state.lazyvcs_get_node = function()
-		return {
-			type = "repo_changes",
-			path = repo.root,
-			extra = { repo_root = repo.root },
-			get_id = function()
-				return repo.root
-			end,
-		}
+		return repo_changes_node(repo.root)
 	end
 	return state
 end
 
-local function test_source_control_details_cancel_clears_cached_loading_flag_and_requeues()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 4,
-			},
-		},
-	})
+function tests.test_source_control_details_cancel_clears_cached_loading_flag_and_requeues()
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
-	with_fake_details_jobs(function(processes)
-		local ops = require("lazyvcs.source_control.ops")
-		local repo = {
-			root = vim.fs.joinpath(vim.fn.getcwd(), "details-requeue"),
-			name = "details-requeue",
-			vcs = "git",
-			details_loaded = false,
-		}
-		local state = fake_details_state(repo)
+	local processes = fake_details_jobs()
+	local ops = require("lazyvcs.source_control.ops")
+	local repo = {
+		root = vim.fs.joinpath(vim.fn.getcwd(), "details-requeue"),
+		name = "details-requeue",
+		vcs = "git",
+		details_loaded = false,
+	}
+	local state = fake_details_state(repo)
 
-		ops.open_repo(state)
-		eq(#processes[repo.root], 1)
-		assert(state.lazyvcs_repo_cache[repo.root].loading_details)
-		assert(state.lazyvcs_loading_details[repo.root])
+	ops.open_repo(state)
+	eq(#processes[repo.root], 1)
+	assert(state.lazyvcs_repo_cache[repo.root].loading_details)
+	assert(state.lazyvcs_loading_details[repo.root])
 
-		eq(ops.cancel_repo(state), 1)
-		eq(state.lazyvcs_repo_cache[repo.root].loading_details, false)
-		eq(state.lazyvcs_loading_details[repo.root], nil)
+	eq(ops.cancel_repo(state), 1)
+	eq(state.lazyvcs_repo_cache[repo.root].loading_details, false)
+	eq(state.lazyvcs_loading_details[repo.root], nil)
 
-		ops.open_repo(state)
-		eq(#processes[repo.root], 2, "expanding after cancellation must queue a replacement details load")
-		assert(state.lazyvcs_repo_cache[repo.root].loading_details)
+	ops.open_repo(state)
+	eq(#processes[repo.root], 2, "expanding after cancellation must queue a replacement details load")
+	assert(state.lazyvcs_repo_cache[repo.root].loading_details)
 
-		processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-		assert(
-			state.lazyvcs_repo_cache[repo.root].loading_details,
-			"the cancelled child's late exit must not clear its replacement loading state"
-		)
-		processes[repo.root][2]:exit()
-		assert(state.lazyvcs_repo_cache[repo.root].details_loaded)
-	end)
+	processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+	assert(
+		state.lazyvcs_repo_cache[repo.root].loading_details,
+		"the cancelled child's late exit must not clear its replacement loading state"
+	)
+	processes[repo.root][2]:exit()
+	assert(state.lazyvcs_repo_cache[repo.root].details_loaded)
 end
 
-local function test_source_control_details_cancel_isolated_between_sidebar_owners()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 4,
-			},
-		},
-	})
+function tests.test_source_control_details_cancel_isolated_between_sidebar_owners()
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
-	with_fake_details_jobs(function(processes)
-		local ops = require("lazyvcs.source_control.ops")
-		local repo = {
-			root = vim.fs.joinpath(vim.fn.getcwd(), "shared-details"),
-			name = "shared-details",
-			vcs = "git",
-			details_loaded = false,
-		}
-		local first = fake_details_state(repo)
-		local second = fake_details_state(repo)
+	local processes = fake_details_jobs()
+	local ops = require("lazyvcs.source_control.ops")
+	local repo = {
+		root = vim.fs.joinpath(vim.fn.getcwd(), "shared-details"),
+		name = "shared-details",
+		vcs = "git",
+		details_loaded = false,
+	}
+	local first = fake_details_state(repo)
+	local second = fake_details_state(repo)
 
-		ops.open_repo(first)
-		ops.open_repo(second)
-		eq(#processes[repo.root], 2)
+	ops.open_repo(first)
+	ops.open_repo(second)
+	eq(#processes[repo.root], 2)
 
-		eq(ops.cancel_repo(first), 1, "cancelling one sidebar must select only its details job")
-		eq(processes[repo.root][1].cancel_count, 1)
-		eq(processes[repo.root][2].cancel_count, 0, "the sibling sidebar's child must not be cancelled")
-		eq(first.lazyvcs_repo_cache[repo.root].loading_details, false)
-		assert(second.lazyvcs_repo_cache[repo.root].loading_details)
+	eq(ops.cancel_repo(first), 1, "cancelling one sidebar must select only its details job")
+	eq(processes[repo.root][1].cancel_count, 1)
+	eq(processes[repo.root][2].cancel_count, 0, "the sibling sidebar's child must not be cancelled")
+	eq(first.lazyvcs_repo_cache[repo.root].loading_details, false)
+	assert(second.lazyvcs_repo_cache[repo.root].loading_details)
 
-		processes[repo.root][2]:exit()
-		assert(second.lazyvcs_repo_cache[repo.root].details_loaded)
-		eq(second.lazyvcs_repo_cache[repo.root].error, nil)
-		processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-	end)
+	processes[repo.root][2]:exit()
+	assert(second.lazyvcs_repo_cache[repo.root].details_loaded)
+	eq(second.lazyvcs_repo_cache[repo.root].error, nil)
+	processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
 end
 
-local function with_fake_summary_hydration(run)
+-- Stubs the summary loader with fake children, which exit when the case ends.
+local function fake_summary_hydration()
 	local util = require("lazyvcs.util")
 	local model = require("lazyvcs.source_control.model")
-	local previous_system_start = util.system_start
-	local previous_load_summary = model.load_repo_summary_async
 	local processes = {}
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _, on_exit)
+	helpers.stub(util, "system_start", function(args, _, on_exit)
 		local root = args[2]
-		local process = {
-			root = root,
-			signals = {},
-			exited = false,
-		}
+		local process = { root = root, signals = {}, exited = false }
 		function process:kill(signal)
 			self.signals[#self.signals + 1] = signal
 			return true
@@ -1968,10 +1684,9 @@ local function with_fake_summary_hydration(run)
 		processes[root] = processes[root] or {}
 		processes[root][#processes[root] + 1] = process
 		return process
-	end
+	end)
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	model.load_repo_summary_async = function(repo, _, run_command, on_done)
+	helpers.stub(model, "load_repo_summary_async", function(repo, _, run_command, on_done)
 		return run_command({ "hydrate", repo.root }, { kind = "summary", timeout_ms = 0 }, function(_, err)
 			if err then
 				return on_done(nil, err)
@@ -1985,23 +1700,18 @@ local function with_fake_summary_hydration(run)
 				nil
 			)
 		end)
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		run(processes)
-	end, debug.traceback)
-	for _, children in pairs(processes) do
-		for _, process in ipairs(children) do
-			if not process.exited then
-				pcall(process.exit, process)
+	helpers.defer(function()
+		for _, children in pairs(processes) do
+			for _, process in ipairs(children) do
+				if not process.exited then
+					pcall(process.exit, process)
+				end
 			end
 		end
-	end
-	util.system_start = previous_system_start
-	model.load_repo_summary_async = previous_load_summary
-	if not ok then
-		error(err, 0)
-	end
+	end)
+	return processes
 end
 
 local function fake_hydration_state(native, repos)
@@ -2022,103 +1732,80 @@ local function fake_hydration_state(native, repos)
 	return state
 end
 
-local function test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 4,
-			},
-		},
-	})
+function tests.test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding()
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
-	with_fake_summary_hydration(function(processes)
-		local native = require("lazyvcs.source_control.native")
-		local ops = require("lazyvcs.source_control.ops")
-		local root = vim.fn.getcwd()
-		local repo_a = { root = vim.fs.joinpath(root, "repo-a"), name = "repo-a", vcs = "git" }
-		local repo_b = { root = vim.fs.joinpath(root, "repo-b"), name = "repo-b", vcs = "git" }
-		local state = fake_hydration_state(native, { repo_a, repo_b })
+	local processes = fake_summary_hydration()
+	local native = require("lazyvcs.source_control.native")
+	local ops = require("lazyvcs.source_control.ops")
+	local root = vim.fn.getcwd()
+	local repo_a = { root = vim.fs.joinpath(root, "repo-a"), name = "repo-a", vcs = "git" }
+	local repo_b = { root = vim.fs.joinpath(root, "repo-b"), name = "repo-b", vcs = "git" }
+	local state = fake_hydration_state(native, { repo_a, repo_b })
 
-		native._test_start_summary_hydration(state, false)
-		eq(#processes[repo_a.root], 1)
-		eq(#processes[repo_b.root], 1)
-		assert(state.lazyvcs_repo_cache[repo_a.root].loading_summary)
-		assert(state.lazyvcs_repo_cache[repo_b.root].loading_summary)
+	native._test_start_summary_hydration(state, false)
+	eq(#processes[repo_a.root], 1)
+	eq(#processes[repo_b.root], 1)
+	assert(state.lazyvcs_repo_cache[repo_a.root].loading_summary)
+	assert(state.lazyvcs_repo_cache[repo_b.root].loading_summary)
 
-		state.lazyvcs_get_node = function()
-			return { path = repo_a.root }
-		end
-		ops.cancel_repo(state)
-		eq(#processes[repo_a.root], 1, "the cancelled repository must not restart hydration")
-		eq(#processes[repo_b.root], 1, "the other repository must keep its original hydration")
-		eq(processes[repo_a.root][1].signals, { 15 })
-		eq(processes[repo_b.root][1].signals, {}, "cancelling repo A must not signal repo B")
-		assert(state.lazyvcs_repo_cache[repo_b.root].loading_summary, "repo B must remain in flight")
+	state.lazyvcs_get_node = function()
+		return { path = repo_a.root }
+	end
+	ops.cancel_repo(state)
+	eq(#processes[repo_a.root], 1, "the cancelled repository must not restart hydration")
+	eq(#processes[repo_b.root], 1, "the other repository must keep its original hydration")
+	eq(processes[repo_a.root][1].signals, { 15 })
+	eq(processes[repo_b.root][1].signals, {}, "cancelling repo A must not signal repo B")
+	assert(state.lazyvcs_repo_cache[repo_b.root].loading_summary, "repo B must remain in flight")
 
-		processes[repo_b.root][1]:exit()
-		assert(state.lazyvcs_repo_cache[repo_b.root].summary_loaded, "repo B should finish normally")
-		processes[repo_a.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-		assert(not state.lazyvcs_repo_cache[repo_a.root].loading_summary, "repo A must remain stopped")
-		assert(not state.lazyvcs_repo_cache[repo_a.root].summary_loaded, "repo A's stale exit must not load status")
-		native._test_start_summary_hydration(state, false)
-		eq(#processes[repo_a.root], 1, "navigation must not retry repo A")
-		eq(state.lazyvcs_hydration_pending, 0)
-		eq(state.lazyvcs_hydration_active, false)
-	end)
+	processes[repo_b.root][1]:exit()
+	assert(state.lazyvcs_repo_cache[repo_b.root].summary_loaded, "repo B should finish normally")
+	processes[repo_a.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+	assert(not state.lazyvcs_repo_cache[repo_a.root].loading_summary, "repo A must remain stopped")
+	assert(not state.lazyvcs_repo_cache[repo_a.root].summary_loaded, "repo A's stale exit must not load status")
+	native._test_start_summary_hydration(state, false)
+	eq(#processes[repo_a.root], 1, "navigation must not retry repo A")
+	eq(state.lazyvcs_hydration_pending, 0)
+	eq(state.lazyvcs_hydration_active, false)
 end
 
-local function test_source_control_hydration_cancel_isolated_between_sidebar_owners()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 4,
-			},
-		},
-	})
+function tests.test_source_control_hydration_cancel_isolated_between_sidebar_owners()
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
-	with_fake_summary_hydration(function(processes)
-		local native = require("lazyvcs.source_control.native")
-		local ops = require("lazyvcs.source_control.ops")
-		local repo = {
-			root = vim.fs.joinpath(vim.fn.getcwd(), "shared-repo"),
-			name = "shared-repo",
-			vcs = "git",
-		}
-		local first = fake_hydration_state(native, { repo })
-		local second = fake_hydration_state(native, { repo })
-		first.lazyvcs_get_node = function()
-			return { path = repo.root }
-		end
+	local processes = fake_summary_hydration()
+	local native = require("lazyvcs.source_control.native")
+	local ops = require("lazyvcs.source_control.ops")
+	local repo = { root = vim.fs.joinpath(vim.fn.getcwd(), "shared-repo"), name = "shared-repo", vcs = "git" }
+	local first = fake_hydration_state(native, { repo })
+	local second = fake_hydration_state(native, { repo })
+	first.lazyvcs_get_node = function()
+		return { path = repo.root }
+	end
 
-		native._test_start_summary_hydration(first, false)
-		native._test_start_summary_hydration(second, false)
-		eq(#processes[repo.root], 2)
-		ops.cancel_repo(first)
-		eq(#processes[repo.root], 2, "the cancelled owner must not enqueue a replacement")
-		eq(processes[repo.root][1].signals, { 15 })
-		eq(processes[repo.root][2].signals, {}, "the second sidebar owner's child must not be signalled")
-		assert(second.lazyvcs_repo_cache[repo.root].loading_summary)
+	native._test_start_summary_hydration(first, false)
+	native._test_start_summary_hydration(second, false)
+	eq(#processes[repo.root], 2)
+	ops.cancel_repo(first)
+	eq(#processes[repo.root], 2, "the cancelled owner must not enqueue a replacement")
+	eq(processes[repo.root][1].signals, { 15 })
+	eq(processes[repo.root][2].signals, {}, "the second sidebar owner's child must not be signalled")
+	assert(second.lazyvcs_repo_cache[repo.root].loading_summary)
 
-		processes[repo.root][2]:exit()
-		assert(second.lazyvcs_repo_cache[repo.root].summary_loaded)
-		eq(second.lazyvcs_hydration_pending, 0)
-		processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-		assert(not first.lazyvcs_repo_cache[repo.root].summary_loaded, "stale owner result was accepted")
-		native._test_start_summary_hydration(first, false)
-		eq(#processes[repo.root], 2, "the first owner must stay cancelled")
-		eq(first.lazyvcs_hydration_pending, 0)
-		eq(first.lazyvcs_hydration_active, false)
-	end)
+	processes[repo.root][2]:exit()
+	assert(second.lazyvcs_repo_cache[repo.root].summary_loaded)
+	eq(second.lazyvcs_hydration_pending, 0)
+	processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+	assert(not first.lazyvcs_repo_cache[repo.root].summary_loaded, "stale owner result was accepted")
+	native._test_start_summary_hydration(first, false)
+	eq(#processes[repo.root], 2, "the first owner must stay cancelled")
+	eq(first.lazyvcs_hydration_pending, 0)
+	eq(first.lazyvcs_hydration_active, false)
 end
 
-local function test_source_control_svn_summary_uses_compact_branch_label()
+function tests.test_source_control_svn_summary_uses_compact_branch_label()
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/projects",
-		name = "projects",
-		vcs = "svn",
-		order = 1,
-	}
+	local repo = { root = "/tmp/projects", name = "projects", vcs = "svn", order = 1 }
 	local pending = {}
 	local summary
 	model.load_repo_summary_async(repo, {}, function(args, opts, on_done)
@@ -2143,32 +1830,18 @@ local function test_source_control_svn_summary_uses_compact_branch_label()
 	eq(summary.branch, "private/devuser/RP-2927")
 end
 
-local function test_source_control_single_repo_root_uses_unique_node_ids()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+function tests.test_source_control_single_repo_root_uses_unique_node_ids()
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
 	local model = require("lazyvcs.source_control.model")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs)
 	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_summary(model, specs[1], {}))
 
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 1 })
 
-	local seen = {}
-	local duplicates = {}
+	local seen, duplicates = {}, {}
 	local function walk(node)
 		if seen[node.id] then
 			duplicates[node.id] = true
@@ -2188,13 +1861,8 @@ local function test_source_control_single_repo_root_uses_unique_node_ids()
 	assert(root.children[1].id ~= root.children[1].children[1].id, "view section and repo node ids must differ")
 end
 
-local function test_source_control_duplicate_repo_names_use_root_identity()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = true,
-		},
-	})
+function tests.test_source_control_duplicate_repo_names_use_root_identity()
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = true } })
 
 	-- Resolve fixture paths once so macOS symlinks match canonical repository identities.
 	local workspace = helpers.tempdir()
@@ -2217,27 +1885,18 @@ local function test_source_control_duplicate_repo_names_use_root_identity()
 	eq(specs[1].path_label, "team-a/service")
 	eq(specs[2].path_label, "team-b/service")
 
-	local state = {
-		path = workspace,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_repo_visibility = {
-			[specs[1].root] = true,
-			[specs[2].root] = true,
-		},
-	}
+	local state = sidebar_state(
+		workspace,
+		specs,
+		{ lazyvcs_repo_visibility = { [specs[1].root] = true, [specs[2].root] = true } }
+	)
 	for _, spec in ipairs(specs) do
 		state.lazyvcs_repo_cache[spec.root] = model.make_placeholder(spec, {})
 	end
 
-	local root = model.collect(state, {
-		root = workspace,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = workspace, scan_depth = 3 })
 
-	local seen = {}
-	local duplicates = {}
+	local seen, duplicates = {}, {}
 	local function walk(node)
 		if seen[node.id] then
 			duplicates[node.id] = true
@@ -2269,62 +1928,29 @@ local function test_source_control_duplicate_repo_names_use_root_identity()
 	end
 end
 
-local function test_source_control_can_show_clean_repos()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
-
-	local fixture = helpers.make_git_source_control_fixture()
+function tests.test_source_control_can_show_clean_repos()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
-	local specs = helpers.discover(fixture.root, 3)
 	local by_root = {}
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
 	end
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_show_clean = true,
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs, { lazyvcs_show_clean = true })
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_summary(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	eq(root.children[1].name, "Repositories (2)")
 	eq(root.children[2].name, "Changes (2)")
 	eq(root.children[2].children[1].name, "git-dirty")
 	eq(root.children[2].children[2].name, "git-clean")
 end
 
-local function test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
-
-	local fixture = helpers.make_git_source_control_fixture()
+function tests.test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
-	local specs = helpers.discover(fixture.root, 3)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local state = sidebar_state(fixture.root, specs)
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local first_repo = root.children[1].children[1]
 
 	state.lazyvcs_get_node = function()
@@ -2342,29 +1968,12 @@ local function test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
 	assert(visible >= 1, "at least one repository should stay visible")
 end
 
-local function test_source_control_toggle_repo_visibility_ignores_section_rows()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
-
-	local fixture = helpers.make_git_source_control_fixture()
+function tests.test_source_control_toggle_repo_visibility_ignores_section_rows()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
-	local specs = helpers.discover(fixture.root, 3)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_render = function() end,
-	}
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local state = sidebar_state(fixture.root, specs, { lazyvcs_render = function() end })
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local repositories = assert(find_view_section(root, "repositories"))
 	local changes = assert(find_view_section(root, "changes"))
 	local visibility_before = vim.deepcopy(state.lazyvcs_repo_visibility)
@@ -2376,29 +1985,12 @@ local function test_source_control_toggle_repo_visibility_ignores_section_rows()
 	eq(state.lazyvcs_repo_visibility, visibility_before)
 end
 
-local function test_source_control_repo_actions_ignore_non_repo_rows()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
-
-	local fixture = helpers.make_git_source_control_fixture()
+function tests.test_source_control_repo_actions_ignore_non_repo_rows()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
-	local specs = helpers.discover(fixture.root, 3)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_render = function() end,
-	}
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local state = sidebar_state(fixture.root, specs, { lazyvcs_render = function() end })
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local section = assert(find_view_section(root, "repositories"))
 	local actions = {
 		ops.focus_repo,
@@ -2421,14 +2013,8 @@ local function test_source_control_repo_actions_ignore_non_repo_rows()
 	end
 end
 
-local function test_source_control_confirm_session_choice_disables_more_prompts()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-			confirm_mutations = true,
-		},
-	})
+function tests.test_source_control_confirm_session_choice_disables_more_prompts()
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true, confirm_mutations = true } })
 
 	local root = helpers.tempdir()
 	helpers.exec({ "git", "init" }, root)
@@ -2443,10 +2029,7 @@ local function test_source_control_confirm_session_choice_disables_more_prompts(
 	local node = {
 		type = "file",
 		path = root .. "/changed.txt",
-		extra = {
-			repo_root = repo_root,
-			relpath = "changed.txt",
-		},
+		extra = { repo_root = repo_root, relpath = "changed.txt" },
 	}
 
 	require("lazyvcs.source_control.ops").stage_file(state, node)
@@ -2468,7 +2051,7 @@ local function test_source_control_confirm_session_choice_disables_more_prompts(
 	end, "session confirmation prompted again or skipped the second mutation", ASYNC_TIMEOUT_MS)
 end
 
-local function test_source_control_confirm_session_with_aliased_temp_root()
+function tests.test_source_control_confirm_session_with_aliased_temp_root()
 	local parent = helpers.tempdir()
 	vim.fn.mkdir(parent .. "/real", "p")
 	local alias = parent .. "/alias"
@@ -2485,26 +2068,18 @@ local function test_source_control_confirm_session_with_aliased_temp_root()
 		end
 		return tempname()
 	end
-	local ok, err = xpcall(test_source_control_confirm_session_choice_disables_more_prompts, debug.traceback)
+	local ok, err = xpcall(tests.test_source_control_confirm_session_choice_disables_more_prompts, debug.traceback)
 	vim.fn.tempname = tempname
 	assert(calls > 0, "fixture did not use the aliased temporary path")
 	assert(ok, err)
 end
 
-local function test_source_control_tree_view_groups_files_into_folders()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = true,
-			changes_view_mode = "tree",
-		},
-	})
+function tests.test_source_control_tree_view_groups_files_into_folders()
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = true, changes_view_mode = "tree" } })
 
 	-- Resolved at creation; see the note in the duplicate-repo-names spec.
 	local root = helpers.tempdir()
-	helpers.exec({ "git", "init" }, root)
-	helpers.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-	helpers.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+	helpers.git_init(root)
 	vim.fn.mkdir(root .. "/src/module", "p")
 	helpers.write_file(root .. "/src/module/app.lua", "return 1\n")
 	helpers.exec({ "git", "add", "src/module/app.lua" }, root)
@@ -2513,20 +2088,10 @@ local function test_source_control_tree_view_groups_files_into_folders()
 
 	local model = require("lazyvcs.source_control.model")
 	local specs = helpers.discover(root, 1)
-	local state = {
-		path = root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
-	state.lazyvcs_repo_cache[root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	local state = sidebar_state(root, specs)
+	state.lazyvcs_repo_cache[root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
-	local tree = model.collect(state, {
-		root = root,
-		scan_depth = 1,
-	})
+	local tree = model.collect(state, { root = root, scan_depth = 1 })
 	local changes = tree.children[1]
 	eq(changes.name, "Changes (1)")
 	local repo = changes.children[1]
@@ -2534,13 +2099,8 @@ local function test_source_control_tree_view_groups_files_into_folders()
 	eq(section.type, "section")
 	eq(section.children[1].type, "lazy_placeholder")
 
-	state.lazyvcs_expanded = {
-		[section.id] = true,
-	}
-	tree = model.collect(state, {
-		root = root,
-		scan_depth = 1,
-	})
+	state.lazyvcs_expanded = { [section.id] = true }
+	tree = model.collect(state, { root = root, scan_depth = 1 })
 	changes = tree.children[1]
 	repo = changes.children[1]
 	section = repo.children[3]
@@ -2550,164 +2110,85 @@ local function test_source_control_tree_view_groups_files_into_folders()
 	eq(section.children[1].children[1].extra.relpath, "src/module/app.lua")
 end
 
-local function test_source_control_hides_clean_repo_after_summary_hydration()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
-
-	local fixture = helpers.make_git_source_control_fixture()
+function tests.test_source_control_hides_clean_repo_after_summary_hydration()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
-	local specs = helpers.discover(fixture.root, 3)
 	local by_root = {}
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
 	end
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
+	local state = sidebar_state(fixture.root, specs)
 
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_summary(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
 
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	eq(root.children[1].name, "Repositories (2)")
 	eq(root.children[2].name, "Changes (1)")
 	eq(root.children[2].children[1].name, "git-dirty")
 	eq(#root.children[2].children, 1)
 end
 
-local function test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate()
+function tests.test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
 
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-		counts = { local_changes = 1, staged = 0, remote = 0 },
-		sync = { status = "dirty" },
-		details_loaded = false,
-	}
-	local state = {
-		path = "/tmp",
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-	}
+	local repo = dirty_tmp_repo(false)
+	local state = { path = "/tmp", lazyvcs_repo_cache = { [repo.root] = repo } }
 	state.lazyvcs_get_node = function()
-		return {
-			type = "repo_changes",
-			path = repo.root,
-			extra = { repo_root = repo.root },
-			get_id = function()
-				return repo.root
-			end,
-		}
+		return repo_changes_node(repo.root)
 	end
 
-	local previous_load = model.load_repo_details_async
 	local navigate_count = 0
 	state.lazyvcs_render = function()
 		navigate_count = navigate_count + 1
 	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	model.load_repo_details_async = function(_, _, _, on_done)
-		on_done(vim.tbl_extend("force", repo, {
-			details_loaded = true,
-			sections = {},
-		}))
-	end
+	helpers.stub(model, "load_repo_details_async", function(_, _, _, on_done)
+		on_done(vim.tbl_extend("force", repo, { details_loaded = true, sections = {} }))
+	end)
 
 	ops.open_repo(state)
 
 	eq(state.lazyvcs_repo_cache[repo.root].details_loaded, true)
 	assert(navigate_count >= 1, "open_repo should render after details load")
 	assert(state.lazyvcs_force_expand[model.repo_changes_id(repo.root)], "open_repo should keep force-expand state")
-
-	model.load_repo_details_async = previous_load
 end
 
-local function test_source_control_open_repo_loads_expanded_stale_node()
+function tests.test_source_control_open_repo_loads_expanded_stale_node()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-		counts = { local_changes = 1, staged = 0, remote = 0 },
-		sync = { status = "dirty" },
-		details_loaded = false,
-	}
+	local repo = dirty_tmp_repo(false)
 	local state = {
 		path = "/tmp",
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-		lazyvcs_expanded = {
-			[model.repo_changes_id(repo.root)] = true,
-		},
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(repo.root)] = true,
-		},
+		lazyvcs_repo_cache = { [repo.root] = repo },
+		lazyvcs_expanded = { [model.repo_changes_id(repo.root)] = true },
+		lazyvcs_force_expand = { [model.repo_changes_id(repo.root)] = true },
 	}
-	local node = {
-		type = "repo_changes",
-		path = repo.root,
-		extra = { repo_root = repo.root },
+	local node = repo_changes_node(repo.root, {
 		is_expanded = function()
 			return true
 		end,
-		get_id = function()
-			return repo.root
-		end,
-	}
-	local previous_load = model.load_repo_details_async
+	})
 	local loaded = false
-	---@diagnostic disable-next-line: duplicate-set-field
-	model.load_repo_details_async = function()
+	helpers.stub(model, "load_repo_details_async", function()
 		loaded = true
-	end
+	end)
 
 	ops.open_repo(state, node)
 
 	eq(state.lazyvcs_expanded[model.repo_changes_id(repo.root)], true)
 	eq(state.lazyvcs_force_expand[model.repo_changes_id(repo.root)], true)
 	eq(loaded, true)
-
-	model.load_repo_details_async = previous_load
 end
 
-local function test_source_control_open_repo_expands_loaded_collapsed_node()
+function tests.test_source_control_open_repo_expands_loaded_collapsed_node()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-		counts = { local_changes = 1, staged = 0, remote = 0 },
-		sync = { status = "dirty" },
-		details_loaded = true,
-	}
+	local repo = dirty_tmp_repo(true)
 	local state = {
 		path = "/tmp",
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-		lazyvcs_expanded = {
-			[model.repo_changes_id(repo.root)] = false,
-		},
+		lazyvcs_repo_cache = { [repo.root] = repo },
+		lazyvcs_expanded = { [model.repo_changes_id(repo.root)] = false },
 	}
 	local node = {
 		type = "repo_changes",
@@ -2728,84 +2209,45 @@ local function test_source_control_open_repo_expands_loaded_collapsed_node()
 	eq(render_count, 1)
 end
 
-local function test_source_control_open_repo_can_collapse_while_busy()
+function tests.test_source_control_open_repo_can_collapse_while_busy()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
 	local state_mod = require("lazyvcs.state")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-		counts = { local_changes = 1, staged = 0, remote = 0 },
-		sync = { status = "dirty" },
-		details_loaded = true,
-	}
+	local repo = dirty_tmp_repo(true)
 	local state = {
 		path = "/tmp",
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-		lazyvcs_expanded = {
-			[model.repo_changes_id(repo.root)] = true,
-		},
+		lazyvcs_repo_cache = { [repo.root] = repo },
+		lazyvcs_expanded = { [model.repo_changes_id(repo.root)] = true },
 	}
-	local node = {
-		type = "repo_changes",
-		path = repo.root,
-		extra = { repo_root = repo.root },
+	local node = repo_changes_node(repo.root, {
 		is_expanded = function()
 			return true
 		end,
-		get_id = function()
-			return repo.root
-		end,
-	}
-
-	state_mod.set_repo_job(repo.root, {
-		status = "running",
-		action = "sync",
-		label = "Syncing...",
-		sync_text = "Sync",
 	})
+
+	state_mod.set_repo_job(repo.root, { status = "running", action = "sync", label = "Syncing...", sync_text = "Sync" })
 	ops.open_repo(state, node)
 
 	eq(state.lazyvcs_expanded[model.repo_changes_id(repo.root)], false)
 	state_mod.clear_repo_job(repo.root)
 end
 
-local function test_source_control_native_render_consumes_force_expand()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+function tests.test_source_control_native_render_consumes_force_expand()
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
 	local model = require("lazyvcs.source_control.model")
 	local native = require("lazyvcs.source_control.native")
 	local specs = helpers.discover(fixture.root, 1)
-	local repo = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	local repo = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 	local repo_id = model.repo_changes_id(repo.root)
-	local state = {
-		path = fixture.root,
+	local state = sidebar_state(fixture.root, specs, {
 		bufnr = vim.api.nvim_create_buf(false, true),
 		lazyvcs_expanded = {},
-		lazyvcs_force_expand = {
-			[repo_id] = true,
-		},
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-		lazyvcs_repo_visibility = {
-			[repo.root] = true,
-		},
-	}
+		lazyvcs_force_expand = { [repo_id] = true },
+		lazyvcs_repo_cache = { [repo.root] = repo },
+		lazyvcs_repo_visibility = { [repo.root] = true },
+	})
 
 	native.render(state)
 
@@ -2816,14 +2258,9 @@ local function test_source_control_native_render_consumes_force_expand()
 	eq(state.lazyvcs_force_expand[repo_id], nil)
 end
 
-local function test_source_control_native_open_can_preserve_current_window()
+function tests.test_source_control_native_open_can_preserve_current_window()
 	require("lazyvcs").setup({
-		source_control = {
-			ui = "native",
-			scan_depth = 1,
-			show_clean = true,
-			remote_refresh = "manual",
-		},
+		source_control = { ui = "native", scan_depth = 1, show_clean = true, remote_refresh = "manual" },
 	})
 
 	local fixture = helpers.make_git_fixture()
@@ -2837,7 +2274,7 @@ local function test_source_control_native_open_can_preserve_current_window()
 	assert(not vim.api.nvim_win_is_valid(sidebar_winid), "sidebar window should close")
 end
 
-local function test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor()
+function tests.test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor()
 	require("lazyvcs").setup({
 		source_control = {
 			ui = "native",
@@ -2849,8 +2286,7 @@ local function test_source_control_native_smart_e_toggles_auto_width_and_restore
 		},
 	})
 
-	local previous_columns = vim.o.columns
-	vim.o.columns = 100
+	helpers.stub(vim.o, "columns", 100)
 	local fixture = helpers.make_git_fixture()
 	local native = require("lazyvcs.source_control.native")
 	require("lazyvcs").source_control_open({ path = fixture.root })
@@ -2869,18 +2305,11 @@ local function test_source_control_native_smart_e_toggles_auto_width_and_restore
 	eq(vim.api.nvim_win_get_width(state.winid), 24, "auto-fit should restore the previous user width")
 
 	require("lazyvcs").source_control_close()
-	vim.o.columns = previous_columns
 end
 
-local function test_source_control_native_render_preserves_active_window_and_repo_meta_spacing()
+function tests.test_source_control_native_render_preserves_active_window_and_repo_meta_spacing()
 	require("lazyvcs").setup({
-		source_control = {
-			ui = "native",
-			scan_depth = 1,
-			show_clean = true,
-			remote_refresh = "manual",
-			width = 80,
-		},
+		source_control = { ui = "native", scan_depth = 1, show_clean = true, remote_refresh = "manual", width = 80 },
 	})
 
 	local fixture = helpers.make_git_fixture()
@@ -2898,16 +2327,8 @@ local function test_source_control_native_render_preserves_active_window_and_rep
 		path_label = spec.path_label,
 		branch = "feature/spacing-check",
 		sections = {},
-		counts = {
-			local_changes = 2,
-			staged = 0,
-			remote = 0,
-		},
-		sync = {
-			text = "Publish Branch",
-			status = "publish",
-			highlight = "DiagnosticInfo",
-		},
+		counts = { local_changes = 2, staged = 0, remote = 0 },
+		sync = { text = "Publish Branch", status = "publish", highlight = "DiagnosticInfo" },
 		summary_loaded = true,
 		details_loaded = true,
 		loading_details = false,
@@ -2932,7 +2353,7 @@ local function test_source_control_native_render_preserves_active_window_and_rep
 	require("lazyvcs").source_control_close()
 end
 
-local function test_source_control_native_invalidated_cache_rehydrates()
+function tests.test_source_control_native_invalidated_cache_rehydrates()
 	require("lazyvcs").setup({
 		source_control = {
 			ui = "native",
@@ -2970,7 +2391,7 @@ local function test_source_control_native_invalidated_cache_rehydrates()
 	require("lazyvcs").source_control_close()
 end
 
-local function test_svn_status_xml_ignores_external_banner_noise()
+function tests.test_svn_status_xml_ignores_external_banner_noise()
 	local model = require("lazyvcs.source_control.model")
 	local status_xml = [[<?xml version="1.0" encoding="UTF-8"?>
 <status>
@@ -2997,12 +2418,8 @@ local function test_svn_status_xml_ignores_external_banner_noise()
 		path_label = "platform",
 	}
 	local completed = false
-	local detail
-	local load_err
-	model.load_repo_details_async(repo, {
-		remote_refresh = true,
-		changes_sort = "path",
-	}, function(args, _, on_done)
+	local detail, load_err
+	model.load_repo_details_async(repo, { remote_refresh = true, changes_sort = "path" }, function(args, _, on_done)
 		local stdout = args[2] == "status" and status_xml or ""
 		on_done({ code = 0, stdout = stdout, stderr = "" })
 		return { kill = function() end }
@@ -3022,14 +2439,8 @@ local function test_svn_status_xml_ignores_external_banner_noise()
 	eq(detail.sections[1].items[1].extra.relpath, "src/local/config/rdu-armv8.config")
 end
 
-local function test_source_control_open_change_reopens_without_base_buffer_collision()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+function tests.test_source_control_open_change_reopens_without_base_buffer_collision()
+	require("lazyvcs").setup({ debounce_ms = 10, source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -3038,24 +2449,14 @@ local function test_source_control_open_change_reopens_without_base_buffer_colli
 	local state_mod = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
-	}
-	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
+	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
-	local tree = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
 	local file_node = assert(find_first_node(tree, "file"))
 
 	ops.open_change(state, file_node)
@@ -3081,14 +2482,8 @@ local function test_source_control_open_change_reopens_without_base_buffer_colli
 	actions.close()
 end
 
-local function test_source_control_open_change_reuses_active_diff_window()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+function tests.test_source_control_open_change_reuses_active_diff_window()
+	require("lazyvcs").setup({ debounce_ms = 10, source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_transfer_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -3096,24 +2491,14 @@ local function test_source_control_open_change_reuses_active_diff_window()
 	local state_mod = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
-	}
-	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
+	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
-	local tree = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
 	local files = {}
 	local function collect_files(node)
 		if node.type == "file" then
@@ -3151,7 +2536,7 @@ local function test_source_control_open_change_reuses_active_diff_window()
 	require("lazyvcs.actions").close()
 end
 
-local function test_aerial_integration_suspends_window_and_restores_buffer_state()
+function tests.test_aerial_integration_suspends_window_and_restores_buffer_state()
 	local refetch_calls, util_stub, cleanup = install_aerial_stubs()
 	local aerial = require("lazyvcs.integrations.aerial")
 	local current_buf = vim.api.nvim_get_current_buf()
@@ -3182,66 +2567,31 @@ local function test_aerial_integration_suspends_window_and_restores_buffer_state
 	cleanup()
 end
 
-local function test_compute_target_view_centered_hunk()
-	local diff = require("lazyvcs.diff")
-	local view = diff.compute_target_view({
-		current_start = 100,
-		current_count = 3,
-		base_start = 100,
-		base_count = 3,
-	}, 22, 200)
-
-	eq(view.lnum, 100)
-	eq(view.topline, 91)
+-- Each row is { current_start, current_count, base_start, base_count, lnum?, topline } in a
+-- 22-row window over 200 lines.
+for name, rows in pairs({
+	test_compute_target_view_centered_hunk = { { 100, 3, 100, 3, 100, 91 } },
+	test_compute_target_view_large_hunk = { { 100, 40, 100, 40, 100, 100 } },
+	test_compute_target_view_start_and_end_clamping = { { 3, 2, 3, 2, nil, 1 }, { 198, 2, 198, 2, nil, 179 } },
+	test_compute_target_view_for_deletion_hunk = { { 50, 0, 51, 1, 50, 40 } },
+}) do
+	tests[name] = function()
+		for _, row in ipairs(rows) do
+			local view = require("lazyvcs.diff").compute_target_view({
+				current_start = row[1],
+				current_count = row[2],
+				base_start = row[3],
+				base_count = row[4],
+			}, 22, 200)
+			if row[5] then
+				eq(view.lnum, row[5])
+			end
+			eq(view.topline, row[6])
+		end
+	end
 end
 
-local function test_compute_target_view_large_hunk()
-	local diff = require("lazyvcs.diff")
-	local view = diff.compute_target_view({
-		current_start = 100,
-		current_count = 40,
-		base_start = 100,
-		base_count = 40,
-	}, 22, 200)
-
-	eq(view.lnum, 100)
-	eq(view.topline, 100)
-end
-
-local function test_compute_target_view_start_and_end_clamping()
-	local diff = require("lazyvcs.diff")
-
-	local start_view = diff.compute_target_view({
-		current_start = 3,
-		current_count = 2,
-		base_start = 3,
-		base_count = 2,
-	}, 22, 200)
-	eq(start_view.topline, 1)
-
-	local end_view = diff.compute_target_view({
-		current_start = 198,
-		current_count = 2,
-		base_start = 198,
-		base_count = 2,
-	}, 22, 200)
-	eq(end_view.topline, 179)
-end
-
-local function test_compute_target_view_for_deletion_hunk()
-	local diff = require("lazyvcs.diff")
-	local view = diff.compute_target_view({
-		current_start = 50,
-		current_count = 0,
-		base_start = 51,
-		base_count = 1,
-	}, 22, 200)
-
-	eq(view.lnum, 50)
-	eq(view.topline, 40)
-end
-
-local function test_git_backend()
+function tests.test_git_backend()
 	local backend = require("lazyvcs.backends.git")
 	local fixture = helpers.make_git_fixture()
 	local info = assert(backend.load(fixture.file))
@@ -3251,10 +2601,9 @@ local function test_git_backend()
 	eq(info.base_bytes, "one\ntwo\nthree\n")
 end
 
-local function test_async_system_reports_missing_executable()
+function tests.test_async_system_reports_missing_executable()
 	local util = require("lazyvcs.util")
-	local callback_err
-	local callback_result
+	local callback_err, callback_result
 	util.system_start({ "lazyvcs-definitely-missing-executable" }, {}, function(result, err)
 		callback_result = result
 		callback_err = err
@@ -3266,56 +2615,43 @@ local function test_async_system_reports_missing_executable()
 	assert(callback_err:match("lazyvcs%-definitely%-missing%-executable"), callback_err)
 end
 
-local function test_async_system_cancel_waits_for_real_process_exit()
+function tests.test_async_system_cancel_waits_for_real_process_exit()
 	local util = require("lazyvcs.util")
-	local previous_system = vim.system
 	local process_exit
-	local signals = {}
-	local callback_count = 0
+	local signals, callback_count = {}, 0
 	local callback_raw
-	---@diagnostic disable-next-line: duplicate-set-field
-	vim.system = function(_, _, on_exit)
+	helpers.stub(vim, "system", function(_, _, on_exit)
 		process_exit = on_exit
 		return {
 			kill = function(_, signal)
 				signals[#signals + 1] = signal
 			end,
 		}
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		local handle = assert(util.system_start({ "fake-process" }, { kill_grace_ms = 100 }, function(_, _, raw)
-			callback_count = callback_count + 1
-			callback_raw = raw
-		end))
-		assert(handle:kill(15))
-		eq(signals, { 15 })
-		eq(callback_count, 0, "logical cancellation must not masquerade as a process exit")
-		process_exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-		wait_for(function()
-			return callback_count == 1
-		end, "system callback should run after the fake child exits")
-		assert(callback_raw and callback_raw.cancelled)
-		eq(callback_count, 1)
-	end, debug.traceback)
-	vim.system = previous_system
-	if not ok then
-		error(err, 0)
-	end
+	local handle = assert(util.system_start({ "fake-process" }, { kill_grace_ms = 100 }, function(_, _, raw)
+		callback_count = callback_count + 1
+		callback_raw = raw
+	end))
+	assert(handle:kill(15))
+	eq(signals, { 15 })
+	eq(callback_count, 0, "logical cancellation must not masquerade as a process exit")
+	process_exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+	wait_for(function()
+		return callback_count == 1
+	end, "system callback should run after the fake child exits")
+	assert(callback_raw and callback_raw.cancelled)
+	eq(callback_count, 1)
 end
 
-local function test_async_system_owns_timeout_escalation_and_bounded_output()
+function tests.test_async_system_owns_timeout_escalation_and_bounded_output()
 	local util = require("lazyvcs.util")
-	local previous_system = vim.system
-	local process_exit
-	local system_opts
-	local signals = {}
-	local termination_count = 0
+	local process_exit, system_opts
+	local signals, termination_count = {}, 0
 	local termination_err, termination_raw
 	local callback_count = 0
 	local callback_raw
-	---@diagnostic disable-next-line: duplicate-set-field
-	vim.system = function(_, opts, on_exit)
+	helpers.stub(vim, "system", function(_, opts, on_exit)
 		system_opts = opts
 		process_exit = on_exit
 		return {
@@ -3323,63 +2659,52 @@ local function test_async_system_owns_timeout_escalation_and_bounded_output()
 				signals[#signals + 1] = signal
 			end,
 		}
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		assert(util.system_start({
-			"fake-timeout",
-		}, {
-			timeout = 10,
-			kill_grace_ms = 10,
-			output_limit = 256,
-			on_terminate = function(_, terminate_err, raw)
-				termination_count = termination_count + 1
-				termination_err, termination_raw = terminate_err, raw
-			end,
-		}, function(_, _, raw)
-			callback_count = callback_count + 1
-			callback_raw = raw
-		end))
-		eq(system_opts.timeout, nil)
-		eq(system_opts.output_limit, nil)
-		eq(system_opts.kill_grace_ms, nil)
-		eq(system_opts.on_terminate, nil)
-		assert(type(system_opts.stdout) == "function")
-		assert(type(system_opts.stderr) == "function")
-		system_opts.stdout(nil, string.rep("x", 400))
-		system_opts.stderr(nil, string.rep("y", 400))
+	assert(util.system_start({ "fake-timeout" }, {
+		timeout = 10,
+		kill_grace_ms = 10,
+		output_limit = 256,
+		on_terminate = function(_, terminate_err, raw)
+			termination_count = termination_count + 1
+			termination_err, termination_raw = terminate_err, raw
+		end,
+	}, function(_, _, raw)
+		callback_count = callback_count + 1
+		callback_raw = raw
+	end))
+	eq(system_opts.timeout, nil)
+	eq(system_opts.output_limit, nil)
+	eq(system_opts.kill_grace_ms, nil)
+	eq(system_opts.on_terminate, nil)
+	assert(type(system_opts.stdout) == "function")
+	assert(type(system_opts.stderr) == "function")
+	system_opts.stdout(nil, string.rep("x", 400))
+	system_opts.stderr(nil, string.rep("y", 400))
 
-		wait_for(function()
-			return termination_count == 1
-		end, "system timeout should report logical termination")
-		assert(termination_err and termination_err:match("Timed out"), "logical timeout should report an error")
-		assert(
-			termination_raw and termination_raw.timed_out,
-			"the logical timeout should be reported by the process owner"
-		)
-		eq(signals, { 15 })
-		eq(callback_count, 0, "physical completion must wait for the child exit")
-		wait_for(function()
-			return vim.deep_equal(signals, { 15, 9 })
-		end, "the process owner should escalate TERM to KILL")
-		eq(callback_count, 0, "KILL delivery must not masquerade as physical completion")
+	wait_for(function()
+		return termination_count == 1
+	end, "system timeout should report logical termination")
+	assert(termination_err and termination_err:match("Timed out"), "logical timeout should report an error")
+	assert(termination_raw and termination_raw.timed_out, "the logical timeout should be reported by the process owner")
+	eq(signals, { 15 })
+	eq(callback_count, 0, "physical completion must wait for the child exit")
+	wait_for(function()
+		return vim.deep_equal(signals, { 15, 9 })
+	end, "the process owner should escalate TERM to KILL")
+	eq(callback_count, 0, "KILL delivery must not masquerade as physical completion")
 
-		process_exit({ code = 137, signal = 9, stdout = "", stderr = "" })
-		wait_for(function()
-			return callback_count == 1
-		end, "the timeout callback should run after physical exit")
-		assert(callback_raw and callback_raw.timed_out)
-		assert(#callback_raw.stdout <= 128, "bounded stdout should honor half the total output limit")
-		assert(callback_raw.stdout:match("truncated"), callback_raw.stdout)
-		eq(callback_count, 1)
-	end, debug.traceback)
-	vim.system = previous_system
-	if not ok then
-		error(err, 0)
-	end
+	process_exit({ code = 137, signal = 9, stdout = "", stderr = "" })
+	wait_for(function()
+		return callback_count == 1
+	end, "the timeout callback should run after physical exit")
+	assert(callback_raw and callback_raw.timed_out)
+	assert(#callback_raw.stdout <= 128, "bounded stdout should honor half the total output limit")
+	assert(callback_raw.stdout:match("truncated"), callback_raw.stdout)
+	eq(callback_count, 1)
 end
 
-local function test_svn_backend()
+function tests.test_svn_backend()
 	local backend = require("lazyvcs.backends.svn")
 	local fixture = helpers.make_svn_fixture()
 	local info = assert(backend.load(fixture.file))
@@ -3389,7 +2714,7 @@ local function test_svn_backend()
 	eq(info.base_bytes, "one\ntwo\nthree\n")
 end
 
-local function test_svn_backend_added_file_uses_empty_base()
+function tests.test_svn_backend_added_file_uses_empty_base()
 	local backend = require("lazyvcs.backends.svn")
 	local fixture = helpers.make_svn_added_fixture()
 	local info = assert(backend.load(fixture.file))
@@ -3403,8 +2728,7 @@ local function test_svn_backend_added_file_uses_empty_base()
 	eq(base.base_label, "EMPTY")
 	eq(base.base_bytes, "")
 
-	local async_result
-	local async_err
+	local async_result, async_err
 	backend.load_base_async(fixture.file, function(result, err)
 		async_result = result
 		async_err = err
@@ -3417,15 +2741,14 @@ local function test_svn_backend_added_file_uses_empty_base()
 	eq(async_result.base_bytes, "")
 end
 
-local function test_svn_added_file_blame_uses_uncommitted_lines()
+function tests.test_svn_added_file_blame_uses_uncommitted_lines()
 	local backend = require("lazyvcs.backends.svn")
 	local fixture = helpers.make_svn_added_fixture()
 
 	local lines = assert(backend.blame_lines(fixture.file))
 	eq(backend.parse_blame_metadata(lines), { "Uncommitted line", "Uncommitted line" })
 
-	local async_lines
-	local async_err
+	local async_lines, async_err
 	backend.blame_lines_async(fixture.file, function(result, err)
 		async_lines = result
 		async_err = err
@@ -3437,7 +2760,7 @@ local function test_svn_added_file_blame_uses_uncommitted_lines()
 	eq(backend.parse_blame_metadata(async_lines), { "Uncommitted line", "Uncommitted line" })
 end
 
-local function test_svn_status_and_blame_parsers()
+function tests.test_svn_status_and_blame_parsers()
 	local backend = require("lazyvcs.backends.svn")
 	local items = backend.parse_status(
 		[[<status><target path=".">
@@ -3460,11 +2783,7 @@ local function test_svn_status_and_blame_parsers()
 		"    12 bob          2026-04-02 12:34:56 +0000 (Wed, 01 Apr 2026) line two",
 		"      -          -                                            -     local line",
 	})
-	eq(blame, {
-		"     7           alice 2026-04-01",
-		"    12             bob 2026-04-02",
-		"Uncommitted line",
-	})
+	eq(blame, { "     7           alice 2026-04-01", "    12             bob 2026-04-02", "Uncommitted line" })
 	local entries = backend.parse_blame_entries({
 		"     7 alice        2026-04-01 12:34:56 +0000 (Wed, 01 Apr 2026) line one",
 		"    12 bob          2026-04-02 12:34:56 +0000 (Wed, 01 Apr 2026) line two",
@@ -3477,7 +2796,7 @@ local function test_svn_status_and_blame_parsers()
 	})
 end
 
-local function test_git_blame_parser()
+function tests.test_git_blame_parser()
 	local backend = require("lazyvcs.backends.git")
 	local entries = backend.parse_blame_entries({
 		"0123456789abcdef0123456789abcdef01234567 1 1 1",
@@ -3502,94 +2821,77 @@ local function test_git_blame_parser()
 	eq(entries[2].uncommitted, true)
 end
 
-local function test_git_blame_inline_virtual_text()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			format = "{author} {revision}",
-			max_width = 40,
-		},
-	})
-
-	local fixture = helpers.make_git_fixture()
+-- Opens the fixture with inline blame on `line` through `entry` (lazyvcs or lazyvcs.blame),
+-- waits for its single annotation, and returns the source window and a clear-and-check step.
+local function check_inline_blame(fixture, line, entry, msg)
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 	local source_win = vim.api.nvim_get_current_win()
 	local source_buf = vim.api.nvim_get_current_buf()
-	vim.api.nvim_win_set_cursor(source_win, { 1, 0 })
-
-	assert(require("lazyvcs").blame())
-	wait_for(function()
-		local test_state = require("lazyvcs.blame")._test_inline_state()
-		local marks = vim.api.nvim_buf_get_extmarks(source_buf, test_state.namespace, 0, -1, { details = true })
-		return #marks == 1 and marks[1][4].virt_text and marks[1][4].virt_text[1][2] == "LazyVcsBlame"
-	end, "git inline blame virtual text should render", 5000)
-	eq(vim.api.nvim_get_current_win(), source_win)
-
-	require("lazyvcs").blame_clear()
-	local test_state = require("lazyvcs.blame")._test_inline_state()
-	local marks = vim.api.nvim_buf_get_extmarks(source_buf, test_state.namespace, 0, -1, { details = true })
-	eq(#marks, 0)
-end
-
-local function test_svn_blame_inline_virtual_text()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			format = "{author} r{revision}",
-			max_width = 40,
-		},
-		signs = {
-			debounce_ms = 10,
-		},
-	})
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_win = vim.api.nvim_get_current_win()
-	local source_buf = vim.api.nvim_get_current_buf()
-	vim.api.nvim_win_set_cursor(source_win, { 2, 0 })
-
-	assert(require("lazyvcs.blame").blame())
-	wait_for(function()
-		local test_state = require("lazyvcs.blame")._test_inline_state()
-		local marks = vim.api.nvim_buf_get_extmarks(source_buf, test_state.namespace, 0, -1, { details = true })
-		return #marks == 1 and marks[1][4].virt_text and marks[1][4].virt_text[1][2] == "LazyVcsBlame"
-	end, "inline blame virtual text should render", 5000)
-	eq(vim.api.nvim_get_current_win(), source_win)
-	eq(vim.api.nvim_win_get_cursor(source_win), { 2, 0 })
-
-	require("lazyvcs.blame").blame_clear()
-	local test_state = require("lazyvcs.blame")._test_inline_state()
-	local marks = vim.api.nvim_buf_get_extmarks(source_buf, test_state.namespace, 0, -1, { details = true })
-	eq(#marks, 0)
-end
-
-local function test_svn_blame_inline_delays_loading_indicator()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			loading_delay_ms = 1000,
-		},
-	})
-
-	local backend = require("lazyvcs.backends.svn")
-	local original_blame_lines_async = backend.blame_lines_async
-	local callback
-	---@diagnostic disable-next-line: duplicate-set-field
-	backend.blame_lines_async = function(_, on_done)
-		callback = on_done
-		return {
-			kill = function() end,
-		}
+	vim.api.nvim_win_set_cursor(source_win, { line, 0 })
+	local function marks()
+		local namespace = require("lazyvcs.blame")._test_inline_state().namespace
+		return vim.api.nvim_buf_get_extmarks(source_buf, namespace, 0, -1, { details = true })
 	end
+	assert(entry.blame())
+	wait_for(function()
+		local found = marks()
+		return #found == 1 and found[1][4].virt_text and found[1][4].virt_text[1][2] == "LazyVcsBlame"
+	end, msg, 5000)
+	eq(vim.api.nvim_get_current_win(), source_win)
+	return source_win, function()
+		entry.blame_clear()
+		eq(#marks(), 0)
+	end
+end
 
+-- Opens the SVN fixture with blame_lines_async replaced by `fake` and starts inline blame.
+local function svn_inline_blame(opts, fake, line)
+	require("lazyvcs").setup({ blame = vim.tbl_extend("force", { persist = false, delay_ms = 0 }, opts) })
+	helpers.stub(require("lazyvcs.backends.svn"), "blame_lines_async", fake)
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_buf = vim.api.nvim_get_current_buf()
+	if line then
+		vim.api.nvim_win_set_cursor(0, { line, 0 })
+	end
+	local source_buf, source_win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
 	assert(require("lazyvcs.blame").blame())
+	return source_buf, source_win
+end
+
+function tests.test_git_blame_inline_virtual_text()
+	require("lazyvcs").setup({
+		blame = { persist = false, delay_ms = 0, format = "{author} {revision}", max_width = 40 },
+	})
+	local _, clear = check_inline_blame(
+		helpers.make_git_fixture(),
+		1,
+		require("lazyvcs"),
+		"git inline blame virtual text should render"
+	)
+	clear()
+end
+
+function tests.test_svn_blame_inline_virtual_text()
+	require("lazyvcs").setup({
+		blame = { persist = false, delay_ms = 0, format = "{author} r{revision}", max_width = 40 },
+		signs = { debounce_ms = 10 },
+	})
+	local source_win, clear = check_inline_blame(
+		helpers.make_svn_fixture(),
+		2,
+		require("lazyvcs.blame"),
+		"inline blame virtual text should render"
+	)
+	eq(vim.api.nvim_win_get_cursor(source_win), { 2, 0 })
+	clear()
+end
+
+function tests.test_svn_blame_inline_delays_loading_indicator()
+	local callback
+	local source_buf = svn_inline_blame({ loading_delay_ms = 1000 }, function(_, on_done)
+		callback = on_done
+		return { kill = function() end }
+	end)
 	wait_for(function()
 		local view = require("lazyvcs.blame")._test_inline_state().views[source_buf]
 		return view and view.loading and callback
@@ -3602,38 +2904,20 @@ local function test_svn_blame_inline_delays_loading_indicator()
 	end, "inline blame result should render", ASYNC_TIMEOUT_MS)
 
 	require("lazyvcs.blame").blame_clear()
-	backend.blame_lines_async = original_blame_lines_async
 end
 
-local function test_svn_blame_inline_loading_indicator_and_uncommitted_line()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			loading_delay_ms = 10,
-			loading_text = "Blame loading...",
-			uncommitted_text = "Uncommitted line",
-			format = "{author} r{revision}",
-			max_width = 40,
-		},
-	})
-
-	local backend = require("lazyvcs.backends.svn")
-	local original_blame_lines_async = backend.blame_lines_async
+function tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line()
 	local callback
-	---@diagnostic disable-next-line: duplicate-set-field
-	backend.blame_lines_async = function(_, on_done)
+	local source_buf = svn_inline_blame({
+		loading_delay_ms = 10,
+		loading_text = "Blame loading...",
+		uncommitted_text = "Uncommitted line",
+		format = "{author} r{revision}",
+		max_width = 40,
+	}, function(_, on_done)
 		callback = on_done
-		return {
-			kill = function() end,
-		}
-	end
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_buf = vim.api.nvim_get_current_buf()
-	vim.api.nvim_win_set_cursor(0, { 2, 0 })
-	assert(require("lazyvcs.blame").blame())
+		return { kill = function() end }
+	end, 2)
 	wait_for(function()
 		return inline_blame_text(source_buf) == "  Blame loading..."
 	end, "inline blame loading indicator should render after delay", ASYNC_TIMEOUT_MS)
@@ -3647,34 +2931,16 @@ local function test_svn_blame_inline_loading_indicator_and_uncommitted_line()
 	end, "inline blame should render a friendly uncommitted label", ASYNC_TIMEOUT_MS)
 
 	require("lazyvcs.blame").blame_clear()
-	backend.blame_lines_async = original_blame_lines_async
 end
 
-local function test_svn_blame_inline_loading_indicator_follows_cursor()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			loading_delay_ms = 10,
-			loading_text = "Blame loading...",
-		},
-	})
-
-	local backend = require("lazyvcs.backends.svn")
-	local original_blame_lines_async = backend.blame_lines_async
-	---@diagnostic disable-next-line: duplicate-set-field
-	backend.blame_lines_async = function()
-		return {
-			kill = function() end,
-		}
-	end
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_buf = vim.api.nvim_get_current_buf()
-	local source_win = vim.api.nvim_get_current_win()
-	vim.api.nvim_win_set_cursor(source_win, { 1, 0 })
-	assert(require("lazyvcs.blame").blame())
+function tests.test_svn_blame_inline_loading_indicator_follows_cursor()
+	local source_buf, source_win = svn_inline_blame(
+		{ loading_delay_ms = 10, loading_text = "Blame loading..." },
+		function()
+			return { kill = function() end }
+		end,
+		1
+	)
 	wait_for(function()
 		return inline_blame_text(source_buf) == "  Blame loading..."
 	end, "inline blame loading indicator should render after delay", ASYNC_TIMEOUT_MS)
@@ -3687,40 +2953,18 @@ local function test_svn_blame_inline_loading_indicator_follows_cursor()
 	eq(marks[1][2] + 1, 3, "loading inline blame should follow the cursor immediately once visible")
 
 	require("lazyvcs.blame").blame_clear()
-	backend.blame_lines_async = original_blame_lines_async
 end
 
-local function test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-		},
-	})
-
-	local backend = require("lazyvcs.backends.svn")
-	local original_blame_lines_async = backend.blame_lines_async
-	local util = require("lazyvcs.util")
-	local original_notify = util.notify
+function tests.test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
 	local calls = 0
-	---@diagnostic disable-next-line: duplicate-set-field
-	backend.blame_lines_async = function(_, on_done)
+	helpers.stub(require("lazyvcs.util"), "notify", function() end)
+	local source_buf, source_win = svn_inline_blame({}, function(_, on_done)
 		calls = calls + 1
 		vim.schedule(function()
 			on_done(nil, "simulated blame failure")
 		end)
-		return {
-			kill = function() end,
-		}
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.notify = function() end
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_buf = vim.api.nvim_get_current_buf()
-	local source_win = vim.api.nvim_get_current_win()
-	assert(require("lazyvcs.blame").blame())
+		return { kill = function() end }
+	end)
 	wait_for(function()
 		local view = require("lazyvcs.blame")._test_inline_state().views[source_buf]
 		return view and view.error
@@ -3735,18 +2979,11 @@ local function test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
 	eq(calls, 1, "failed inline blame should not refetch until the buffer is invalidated")
 
 	require("lazyvcs.blame").blame_clear()
-	backend.blame_lines_async = original_blame_lines_async
-	util.notify = original_notify
 end
 
-local function test_svn_blame_split_is_fixed_width_and_muted()
+function tests.test_svn_blame_split_is_fixed_width_and_muted()
 	require("lazyvcs").setup({
-		blame = {
-			mode = "split",
-			uncommitted_text = "Uncommitted line",
-			split_min_width = 20,
-			split_max_width = 24,
-		},
+		blame = { mode = "split", uncommitted_text = "Uncommitted line", split_min_width = 20, split_max_width = 24 },
 	})
 
 	local fixture = helpers.make_svn_fixture()
@@ -3797,7 +3034,7 @@ local function test_svn_blame_split_is_fixed_width_and_muted()
 	assert(ok, err)
 end
 
-local function test_live_diff_places_base_window_on_the_left()
+function tests.test_live_diff_places_base_window_on_the_left()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_fixture()
@@ -3816,20 +3053,14 @@ local function test_live_diff_places_base_window_on_the_left()
 	actions.close()
 end
 
-local function test_live_diff_scrollbinds_panes_and_restores_editable_window()
+function tests.test_live_diff_scrollbinds_panes_and_restores_editable_window()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	vim.cmd.enew()
 	local editable_buf = vim.api.nvim_get_current_buf()
 	local editable_win = vim.api.nvim_get_current_win()
 	vim.api.nvim_buf_set_name(editable_buf, vim.fs.normalize(vim.fn.tempname()) .. "/scrollbind-sample.txt")
-	vim.api.nvim_buf_set_lines(editable_buf, 0, -1, false, {
-		"one",
-		"two changed",
-		"three",
-		"four",
-		"five",
-	})
+	vim.api.nvim_buf_set_lines(editable_buf, 0, -1, false, { "one", "two changed", "three", "four", "five" })
 	require("lazyvcs.util").set_win_option(editable_win, "scrollbind", false)
 
 	local config = require("lazyvcs.config")
@@ -3841,13 +3072,7 @@ local function test_live_diff_scrollbinds_panes_and_restores_editable_window()
 		root = vim.fs.normalize(vim.fn.tempname()),
 		relpath = "scrollbind-sample.txt",
 		base_label = "base",
-		base_lines = {
-			"one",
-			"two",
-			"three",
-			"four",
-			"five",
-		},
+		base_lines = { "one", "two", "three", "four", "five" },
 		opts = vim.deepcopy(config.get()),
 	}
 
@@ -3899,11 +3124,7 @@ local function assert_live_diff_wrap_behavior(followwrap)
 			root = vim.fs.normalize(vim.fn.tempname()),
 			relpath = "wrap-sample.txt",
 			base_label = "base",
-			base_lines = {
-				"a long base line that can wrap in a narrow live diff window",
-				"two",
-				"three",
-			},
+			base_lines = { "a long base line that can wrap in a narrow live diff window", "two", "three" },
 			opts = vim.deepcopy(require("lazyvcs.config").get()),
 		}
 
@@ -3934,27 +3155,24 @@ local function assert_live_diff_wrap_behavior(followwrap)
 	end)
 end
 
-local function test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window()
+function tests.test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window()
 	assert_live_diff_wrap_behavior(true)
 end
 
-local function test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window()
+function tests.test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window()
 	assert_live_diff_wrap_behavior(false)
 end
 
-local function test_live_diff_sync_scroll_catches_unfocused_pane()
+function tests.test_live_diff_sync_scroll_catches_unfocused_pane()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local session
 	local ok, err = pcall(function()
 		local root = vim.fs.normalize(vim.fn.tempname())
 		vim.fn.mkdir(root, "p")
-		helpers.exec({ "git", "init" }, root)
-		helpers.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-		helpers.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+		helpers.git_init(root)
 
-		local base = {}
-		local current = {}
+		local base, current = {}, {}
 		for i = 1, 120 do
 			base[i] = string.format("line %03d base", i)
 			current[i] = string.format("line %03d current", i)
@@ -4082,9 +3300,7 @@ end
 function align_specs.open_wrapped_mismatch_session()
 	local root = vim.fs.normalize(vim.fn.tempname())
 	vim.fn.mkdir(root, "p")
-	helpers.exec({ "git", "init" }, root)
-	helpers.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-	helpers.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+	helpers.git_init(root)
 
 	local long_a = "AAAA " .. string.rep("alpha beta gamma delta ", 20)
 	local long_b = "BBBB " .. string.rep("omega psi chi phi ", 20)
@@ -4225,7 +3441,7 @@ function align_specs.native_binding()
 	end
 end
 
-local function test_store_persists_values_across_reload()
+function tests.test_store_persists_values_across_reload()
 	store._test_set_dir(STORE_DIR)
 	store.set("lazyvcs_test_flag", true)
 	store.set("lazyvcs_test_name", "sample")
@@ -4245,7 +3461,7 @@ local function test_store_persists_values_across_reload()
 	store.set("lazyvcs_test_name", nil)
 end
 
-local function test_blame_inline_toggle_persists_across_setup()
+function tests.test_blame_inline_toggle_persists_across_setup()
 	store._test_set_dir(STORE_DIR)
 	store.set("blame_inline_enabled", true)
 
@@ -4263,15 +3479,9 @@ local function test_blame_inline_toggle_persists_across_setup()
 	assert(not blame._test_inline_enabled(), "inline blame should be off once the flag is cleared")
 end
 
-local function test_blame_inline_follows_cursor_without_waiting()
+function tests.test_blame_inline_follows_cursor_without_waiting()
 	-- persist = false keeps this responsiveness test from touching the toggle store.
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			format = "{author} r{revision}",
-		},
-	})
+	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0, format = "{author} r{revision}" } })
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -4307,13 +3517,11 @@ local function test_blame_inline_follows_cursor_without_waiting()
 	eq(#mark_lines(), 0)
 end
 
-local function test_svn_signs_render_and_revert_without_live_diff()
+function tests.test_svn_signs_render_and_revert_without_live_diff()
 	require("lazyvcs").setup({
 		debounce_ms = 10,
 		source_control = { confirm_mutations = false },
-		signs = {
-			debounce_ms = 10,
-		},
+		signs = { debounce_ms = 10 },
 	})
 
 	local fixture = helpers.make_svn_fixture()
@@ -4338,12 +3546,8 @@ local function test_svn_signs_render_and_revert_without_live_diff()
 	eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "one", "two", "three" })
 end
 
-local function test_svn_signs_preview_diff_window()
-	require("lazyvcs").setup({
-		signs = {
-			debounce_ms = 10,
-		},
-	})
+function tests.test_svn_signs_preview_diff_window()
+	require("lazyvcs").setup({ signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -4358,14 +3562,8 @@ local function test_svn_signs_preview_diff_window()
 	vim.cmd.close()
 end
 
-local function test_svn_added_file_signs_and_live_diff()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		use_gitsigns = false,
-		signs = {
-			debounce_ms = 10,
-		},
-	})
+function tests.test_svn_added_file_signs_and_live_diff()
+	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_added_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -4390,14 +3588,8 @@ local function test_svn_added_file_signs_and_live_diff()
 	actions.close()
 end
 
-local function test_svn_signs_ignore_untracked_files()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		use_gitsigns = false,
-		signs = {
-			debounce_ms = 10,
-		},
-	})
+function tests.test_svn_signs_ignore_untracked_files()
+	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_transfer_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.untracked))
@@ -4417,7 +3609,7 @@ local function test_svn_signs_ignore_untracked_files()
 	eq(#marks, 0, "SVN untracked files should not render signs or load a base")
 end
 
-local function test_backend_resolves_directory_arguments()
+function tests.test_backend_resolves_directory_arguments()
 	local helpers_fixture = helpers.make_git_fixture()
 	local backends = require("lazyvcs.backends")
 	backends.invalidate()
@@ -4437,7 +3629,7 @@ local function test_backend_resolves_directory_arguments()
 	eq(file_root, root)
 end
 
-local function test_git_status_decodes_quoted_paths()
+function tests.test_git_status_decodes_quoted_paths()
 	local git = require("lazyvcs.backends.git")
 
 	local items = assert(git.parse_status("?? café.txt\0 M a -> b.txt\0R  new.txt\0old.txt\0", "/repo"))
@@ -4447,7 +3639,7 @@ local function test_git_status_decodes_quoted_paths()
 	eq(items[3].path, "new.txt")
 end
 
-local function test_relpath_rejects_unverified_entries()
+function tests.test_relpath_rejects_unverified_entries()
 	local util = require("lazyvcs.util")
 
 	local root = helpers.tempdir()
@@ -4460,7 +3652,7 @@ local function test_relpath_rejects_unverified_entries()
 	eq(util.relpath(root .. "/missing-root", root .. "/a.txt"), nil)
 end
 
-local function test_single_command_replaces_legacy_surface()
+function tests.test_single_command_replaces_legacy_surface()
 	require("lazyvcs").setup({})
 
 	eq(vim.fn.exists(":LazyVCS"), 2)
@@ -4482,7 +3674,7 @@ local function test_single_command_replaces_legacy_surface()
 	end
 end
 
-local function test_command_completion_is_two_level()
+function tests.test_command_completion_is_two_level()
 	require("lazyvcs").setup({})
 	local complete = require("lazyvcs.commands")._complete
 
@@ -4508,7 +3700,7 @@ local function test_command_completion_is_two_level()
 	eq(complete("", "LazyVCS nope "), {})
 end
 
-local function test_unknown_subcommand_reports_valid_options()
+function tests.test_unknown_subcommand_reports_valid_options()
 	require("lazyvcs").setup({})
 
 	-- Stub util.notify rather than vim.notify: it is what the dispatcher calls,
@@ -4531,29 +3723,17 @@ local function test_unknown_subcommand_reports_valid_options()
 	assert(joined:match("blame"), "the error should list valid subcommands: " .. joined)
 end
 
-local function test_setup_is_idempotent_and_respects_sign_toggle()
-	require("lazyvcs").setup({
-		signs = {
-			enabled = true,
-		},
-	})
-	require("lazyvcs").setup({
-		signs = {
-			enabled = false,
-		},
-	})
+function tests.test_setup_is_idempotent_and_respects_sign_toggle()
+	require("lazyvcs").setup({ signs = { enabled = true } })
+	require("lazyvcs").setup({ signs = { enabled = false } })
 
 	eq(vim.fn.exists(":LazyVCS"), 2)
 
-	require("lazyvcs").setup({
-		signs = {
-			enabled = true,
-		},
-	})
+	require("lazyvcs").setup({ signs = { enabled = true } })
 	eq(vim.fn.exists(":LazyVCS"), 2)
 end
 
-local function test_git_integration()
+function tests.test_git_integration()
 	require("lazyvcs").setup({ debounce_ms = 10, source_control = { confirm_mutations = false } })
 
 	local fixture = helpers.make_git_fixture()
@@ -4579,7 +3759,7 @@ local function test_git_integration()
 	assert(state.get(session.editable_bufnr) == nil, "session should be cleared after close")
 end
 
-local function test_git_reopen_tolerates_stale_base_buffer_name()
+function tests.test_git_reopen_tolerates_stale_base_buffer_name()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_fixture()
@@ -4603,7 +3783,7 @@ local function test_git_reopen_tolerates_stale_base_buffer_name()
 	actions.close()
 end
 
-local function test_git_sessions_with_same_relpath_in_different_repos_do_not_collide()
+function tests.test_git_sessions_with_same_relpath_in_different_repos_do_not_collide()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local first_fixture = helpers.make_git_fixture()
@@ -4638,16 +3818,8 @@ local function comparison_for_file(path, root)
 		root = root,
 		relpath = vim.fs.basename(path),
 		editable_side = "right",
-		left = {
-			label = "BASE",
-			lines = { "base" },
-			modifiable = false,
-		},
-		right = {
-			label = "WORKING",
-			path = path,
-			modifiable = true,
-		},
+		left = { label = "BASE", lines = { "base" }, modifiable = false },
+		right = { label = "WORKING", path = path, modifiable = true },
 	}
 end
 
@@ -4663,7 +3835,33 @@ local function fake_git_load_result(path, root)
 	}
 end
 
-local function test_live_diff_async_open_does_not_reclaim_navigated_window()
+-- Closes the live diff on bufnr() when the case ends, if one is still open.
+local function close_live_at_end(bufnr)
+	helpers.defer(function()
+		local target = bufnr()
+		if target and require("lazyvcs.state").get(target) then
+			pcall(require("lazyvcs.actions").close, target)
+		end
+	end)
+end
+
+-- Opens a scratch tab whose window starts in diff mode with `path`, closed when the case ends.
+local function diff_tab_with(path)
+	vim.cmd.tabnew()
+	local tab = vim.api.nvim_get_current_tabpage()
+	helpers.defer(function()
+		if vim.api.nvim_tabpage_is_valid(tab) then
+			pcall(vim.api.nvim_set_current_tabpage, tab)
+			pcall(function()
+				vim.cmd("tabclose!")
+			end)
+		end
+	end)
+	vim.cmd.edit(vim.fn.fnameescape(path))
+	vim.cmd("diffthis")
+end
+
+function tests.test_live_diff_async_open_does_not_reclaim_navigated_window()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	local root = helpers.tempdir()
@@ -4677,37 +3875,29 @@ local function test_live_diff_async_open_does_not_reclaim_navigated_window()
 	local backends = require("lazyvcs.backends")
 	local state = require("lazyvcs.state")
 	local Task = require("lazyvcs.backends.task")
-	local previous_load_async = backends.load_async
 	local deferred
 	local first_bufnr = vim.api.nvim_get_current_buf()
-	local ok, err = xpcall(function()
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(_, on_done)
-			deferred = Task.new(on_done)
-			return deferred
-		end
+	close_live_at_end(function()
+		return first_bufnr
+	end)
+	helpers.stub(backends, "load_async", function(_, on_done)
+		deferred = Task.new(on_done)
+		return deferred
+	end)
 
-		local task = assert(actions.open({ silent = true }))
-		assert(task ~= deferred and task:is_active(), "open should own its backend read")
-		vim.cmd.edit(vim.fn.fnameescape(second))
-		local second_bufnr = vim.api.nvim_get_current_buf()
+	local task = assert(actions.open({ silent = true }))
+	assert(task ~= deferred and task:is_active(), "open should own its backend read")
+	vim.cmd.edit(vim.fn.fnameescape(second))
+	local second_bufnr = vim.api.nvim_get_current_buf()
 
-		deferred:finish(fake_git_load_result(first, root))
-		assert(not task:is_active() and not deferred:is_active(), "obsolete open should cancel its read owner")
-		eq(vim.api.nvim_get_current_buf(), second_bufnr, "async completion must not restore the source buffer")
-		eq(state.get(first_bufnr), nil, "navigation must prevent the stale diff session from opening")
-		eq(diff_window_count(), 0)
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if state.get(first_bufnr) then
-		pcall(actions.close, first_bufnr)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	deferred:finish(fake_git_load_result(first, root))
+	assert(not task:is_active() and not deferred:is_active(), "obsolete open should cancel its read owner")
+	eq(vim.api.nvim_get_current_buf(), second_bufnr, "async completion must not restore the source buffer")
+	eq(state.get(first_bufnr), nil, "navigation must prevent the stale diff session from opening")
+	eq(diff_window_count(), 0)
 end
 
-local function test_live_diff_cancelled_open_task_allows_future_open()
+function tests.test_live_diff_cancelled_open_task_allows_future_open()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	local root = helpers.tempdir()
@@ -4717,42 +3907,33 @@ local function test_live_diff_cancelled_open_task_allows_future_open()
 
 	local actions = require("lazyvcs.actions")
 	local backends = require("lazyvcs.backends")
-	local state = require("lazyvcs.state")
 	local Task = require("lazyvcs.backends.task")
-	local previous_load_async = backends.load_async
 	local tasks = {}
 	local opened
-	local ok, err = xpcall(function()
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(_, on_done)
-			local task = Task.new(on_done)
-			tasks[#tasks + 1] = task
-			return task
-		end
+	close_live_at_end(function()
+		return opened and opened.editable_bufnr
+	end)
+	helpers.stub(backends, "load_async", function(_, on_done)
+		local task = Task.new(on_done)
+		tasks[#tasks + 1] = task
+		return task
+	end)
 
-		local first_task = actions.open({ silent = true })
-		assert(assert(first_task):kill(), "the first open task should be cancellable")
-		local second_task = actions.open({
-			silent = true,
-			on_open = function(session)
-				opened = session
-			end,
-		})
-		assert(second_task ~= first_task, "a cancelled task must not remain cached as the pending open")
-		eq(#tasks, 2, "a later open must start a fresh backend request")
-		assert(assert(second_task):finish(fake_git_load_result(path, root)))
-		assert(opened, "the replacement open should create a live diff session")
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if opened and state.get(opened.editable_bufnr) then
-		pcall(actions.close, opened.editable_bufnr)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	local first_task = actions.open({ silent = true })
+	assert(assert(first_task):kill(), "the first open task should be cancellable")
+	local second_task = actions.open({
+		silent = true,
+		on_open = function(session)
+			opened = session
+		end,
+	})
+	assert(second_task ~= first_task, "a cancelled task must not remain cached as the pending open")
+	eq(#tasks, 2, "a later open must start a fresh backend request")
+	assert(assert(second_task):finish(fake_git_load_result(path, root)))
+	assert(opened, "the replacement open should create a live diff session")
 end
 
-local function test_live_diff_close_during_inflight_transfer_does_not_reopen()
+function tests.test_live_diff_close_during_inflight_transfer_does_not_reopen()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	local root = helpers.tempdir()
@@ -4765,54 +3946,42 @@ local function test_live_diff_close_during_inflight_transfer_does_not_reopen()
 	local actions = require("lazyvcs.actions")
 	local backends = require("lazyvcs.backends")
 	local state = require("lazyvcs.state")
-	local previous_load_async = backends.load_async
 	local pending
 	local session = assert(actions.open_target(comparison_for_file(first, root)))
-	local ok, err = xpcall(function()
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(path, on_done)
-			pending = {
-				path = path,
-				on_done = on_done,
-				killed = false,
-			}
-			function pending:kill()
-				self.killed = true
-				return true
-			end
-			return pending
+	close_live_at_end(function()
+		return session.editable_bufnr
+	end)
+	helpers.stub(backends, "load_async", function(path, on_done)
+		pending = { path = path, on_done = on_done, killed = false }
+		function pending:kill()
+			self.killed = true
+			return true
 		end
+		return pending
+	end)
 
-		vim.api.nvim_set_current_win(session.editable_win)
-		vim.cmd.badd(vim.fn.fnameescape(second))
-		vim.cmd.buffer(vim.fn.fnameescape(second))
-		wait_for(function()
-			return pending ~= nil
-		end, "transfer should start a deferred backend request")
-		local owner = state.peek_pending_transfer(session.editable_win).handle
-		assert(owner ~= pending and owner:is_active(), "transfer should own its backend read")
+	vim.api.nvim_set_current_win(session.editable_win)
+	vim.cmd.badd(vim.fn.fnameescape(second))
+	vim.cmd.buffer(vim.fn.fnameescape(second))
+	wait_for(function()
+		return pending ~= nil
+	end, "transfer should start a deferred backend request")
+	local owner = state.peek_pending_transfer(session.editable_win).handle
+	assert(owner ~= pending and owner:is_active(), "transfer should own its backend read")
 
-		actions.close()
-		assert(owner.cancelled and pending.killed, "closing the session must cancel its owner and in-flight transfer")
-		eq(state.get(session.editable_bufnr), nil)
-		eq(state.peek_pending_transfer(session.editable_win), nil)
-		eq(diff_window_count(), 0)
+	actions.close()
+	assert(owner.cancelled and pending.killed, "closing the session must cancel its owner and in-flight transfer")
+	eq(state.get(session.editable_bufnr), nil)
+	eq(state.peek_pending_transfer(session.editable_win), nil)
+	eq(diff_window_count(), 0)
 
-		pending.on_done(fake_git_load_result(second, root))
-		eq(state.current(), nil, "a late transfer callback must not register a replacement session")
-		eq(diff_window_count(), 0, "a late transfer callback must not resurrect the diff layout")
-		eq(#vim.api.nvim_tabpage_list_wins(0), 1)
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if state.get(session.editable_bufnr) then
-		pcall(actions.close, session.editable_bufnr)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	pending.on_done(fake_git_load_result(second, root))
+	eq(state.current(), nil, "a late transfer callback must not register a replacement session")
+	eq(diff_window_count(), 0, "a late transfer callback must not resurrect the diff layout")
+	eq(#vim.api.nvim_tabpage_list_wins(0), 1)
 end
 
-local function test_live_diff_close_restores_exact_buffer_mapping()
+function tests.test_live_diff_close_restores_exact_buffer_mapping()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	local fixture = helpers.make_git_fixture()
@@ -4850,7 +4019,7 @@ local function test_live_diff_close_restores_exact_buffer_mapping()
 	end
 end
 
-local function test_live_diff_failed_transfer_resets_preexisting_diff_state()
+function tests.test_live_diff_failed_transfer_resets_preexisting_diff_state()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	local root = helpers.tempdir()
 	local first = vim.fs.joinpath(root, "first.txt")
@@ -4858,54 +4027,36 @@ local function test_live_diff_failed_transfer_resets_preexisting_diff_state()
 	helpers.write_file(first, "first\n")
 	helpers.write_file(second, "second\n")
 
-	vim.cmd.tabnew()
-	local test_tab = vim.api.nvim_get_current_tabpage()
-	vim.cmd.edit(vim.fn.fnameescape(first))
-	vim.cmd("diffthis")
+	diff_tab_with(first)
 	local actions = require("lazyvcs.actions")
 	local state = require("lazyvcs.state")
 	local backends = require("lazyvcs.backends")
-	local previous_load_async = backends.load_async
-	local pending
-	local session
-	local ok, err = xpcall(function()
-		session = assert(actions.open_target(comparison_for_file(first, root)))
-		assert(session.editable_had_diff, "the transfer fixture should capture a preexisting diff window")
+	local pending, session
+	close_live_at_end(function()
+		return session and session.editable_bufnr
+	end)
+	session = assert(actions.open_target(comparison_for_file(first, root)))
+	assert(session.editable_had_diff, "the transfer fixture should capture a preexisting diff window")
 
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(path, on_done)
-			pending = { path = path, on_done = on_done }
-			return { kill = function() end }
-		end
-		vim.api.nvim_set_current_win(session.editable_win)
-		vim.cmd.badd(vim.fn.fnameescape(second))
-		vim.cmd.buffer(vim.fn.fnameescape(second))
-		wait_for(function()
-			return pending ~= nil
-		end, "failed transfer should start an async backend request")
-		eq(pending.path, second)
-		pending.on_done(nil, "not tracked")
-		wait_for(function()
-			return state.get(session.editable_bufnr) == nil
-		end, "failed transfer should close the stale session", ASYNC_TIMEOUT_MS)
-		eq(diff_window_count(), 0, "failed transfer should clear captured diff state")
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if session and state.get(session.editable_bufnr) then
-		pcall(actions.close, session.editable_bufnr)
-	end
-	if vim.api.nvim_tabpage_is_valid(test_tab) then
-		pcall(vim.api.nvim_set_current_tabpage, test_tab)
-		pcall(function()
-			vim.cmd("tabclose!")
-		end)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	helpers.stub(backends, "load_async", function(path, on_done)
+		pending = { path = path, on_done = on_done }
+		return { kill = function() end }
+	end)
+	vim.api.nvim_set_current_win(session.editable_win)
+	vim.cmd.badd(vim.fn.fnameescape(second))
+	vim.cmd.buffer(vim.fn.fnameescape(second))
+	wait_for(function()
+		return pending ~= nil
+	end, "failed transfer should start an async backend request")
+	eq(pending.path, second)
+	pending.on_done(nil, "not tracked")
+	wait_for(function()
+		return state.get(session.editable_bufnr) == nil
+	end, "failed transfer should close the stale session", ASYNC_TIMEOUT_MS)
+	eq(diff_window_count(), 0, "failed transfer should clear captured diff state")
 end
 
-local function test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state()
+function tests.test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	local root = helpers.tempdir()
 	local first = vim.fs.joinpath(root, "first.txt")
@@ -4915,77 +4066,43 @@ local function test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_s
 	helpers.write_file(second, "second\n")
 	helpers.write_file(third, "third\n")
 
-	vim.cmd.tabnew()
-	local test_tab = vim.api.nvim_get_current_tabpage()
-	vim.cmd.edit(vim.fn.fnameescape(first))
-	vim.cmd("diffthis")
+	diff_tab_with(first)
 	local actions = require("lazyvcs.actions")
 	local state = require("lazyvcs.state")
 	local backends = require("lazyvcs.backends")
-	local previous_load_async = backends.load_async
-	local pending
-	local session
-	local ok, err = xpcall(function()
-		session = assert(actions.open_target(comparison_for_file(first, root)))
-		assert(session.editable_had_diff, "the transfer fixture should capture a preexisting diff window")
+	local pending, session
+	close_live_at_end(function()
+		return session and session.editable_bufnr
+	end)
+	session = assert(actions.open_target(comparison_for_file(first, root)))
+	assert(session.editable_had_diff, "the transfer fixture should capture a preexisting diff window")
 
-		---@diagnostic disable-next-line: duplicate-set-field
-		backends.load_async = function(path, on_done)
-			pending = { path = path, on_done = on_done }
-			return { kill = function() end }
-		end
-		vim.api.nvim_set_current_win(session.editable_win)
-		vim.cmd.badd(vim.fn.fnameescape(second))
-		vim.cmd.buffer(vim.fn.fnameescape(second))
-		wait_for(function()
-			return pending ~= nil
-		end, "rapid transfer should start an async backend request")
-		local stale = pending
-		vim.cmd.badd(vim.fn.fnameescape(third))
-		vim.cmd.buffer(vim.fn.fnameescape(third))
-		wait_for(function()
-			return pending ~= stale
-		end, "latest target should start another load")
-		stale.on_done({
-			name = "git",
-			impl = require("lazyvcs.backends.git"),
-			root = root,
-			relpath = "second.txt",
-			tracked = true,
-			base_label = "BASE",
-			base_lines = { "base" },
-		})
-		assert(state.get(session.editable_bufnr) == session, "stale result must not retire current owner")
-		pending.on_done({
-			name = "git",
-			impl = require("lazyvcs.backends.git"),
-			root = root,
-			relpath = "third.txt",
-			tracked = true,
-			base_label = "BASE",
-			base_lines = { "base" },
-		})
-		wait_for(function()
-			local live = state.current()
-			return live and live.source_path == third
-		end, "latest target should win", ASYNC_TIMEOUT_MS)
-		eq(state.current().base_win, session.base_win, "transfer should reuse base pane")
-		eq(diff_window_count(), 2, "latest target should preserve diff binding")
-		actions.close()
-	end, debug.traceback)
-	backends.load_async = previous_load_async
-	if session and state.get(session.editable_bufnr) then
-		pcall(actions.close, session.editable_bufnr)
-	end
-	if vim.api.nvim_tabpage_is_valid(test_tab) then
-		pcall(vim.api.nvim_set_current_tabpage, test_tab)
-		pcall(function()
-			vim.cmd("tabclose!")
-		end)
-	end
-	if not ok then
-		error(err, 0)
-	end
+	helpers.stub(backends, "load_async", function(path, on_done)
+		pending = { path = path, on_done = on_done }
+		return { kill = function() end }
+	end)
+	vim.api.nvim_set_current_win(session.editable_win)
+	vim.cmd.badd(vim.fn.fnameescape(second))
+	vim.cmd.buffer(vim.fn.fnameescape(second))
+	wait_for(function()
+		return pending ~= nil
+	end, "rapid transfer should start an async backend request")
+	local stale = pending
+	vim.cmd.badd(vim.fn.fnameescape(third))
+	vim.cmd.buffer(vim.fn.fnameescape(third))
+	wait_for(function()
+		return pending ~= stale
+	end, "latest target should start another load")
+	stale.on_done(fake_git_load_result(second, root))
+	assert(state.get(session.editable_bufnr) == session, "stale result must not retire current owner")
+	pending.on_done(fake_git_load_result(third, root))
+	wait_for(function()
+		local live = state.current()
+		return live and live.source_path == third
+	end, "latest target should win", ASYNC_TIMEOUT_MS)
+	eq(state.current().base_win, session.base_win, "transfer should reuse base pane")
+	eq(diff_window_count(), 2, "latest target should preserve diff binding")
+	actions.close()
 end
 
 local function readonly_comparison(root)
@@ -4994,20 +4111,12 @@ local function readonly_comparison(root)
 		kind = "commit",
 		root = root,
 		relpath = "sample.txt",
-		left = {
-			label = "LEFT",
-			lines = { "left" },
-			modifiable = false,
-		},
-		right = {
-			label = "RIGHT",
-			lines = { "right" },
-			modifiable = false,
-		},
+		left = { label = "LEFT", lines = { "left" }, modifiable = false },
+		right = { label = "RIGHT", lines = { "right" }, modifiable = false },
 	}
 end
 
-local function test_source_control_comparison_closes_plugin_created_editor_split()
+function tests.test_source_control_comparison_closes_plugin_created_editor_split()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	vim.cmd.enew()
@@ -5023,7 +4132,7 @@ local function test_source_control_comparison_closes_plugin_created_editor_split
 	eq(vim.api.nvim_get_current_buf(), sidebar_buf)
 end
 
-local function test_source_control_comparison_failure_closes_plugin_created_editor_split()
+function tests.test_source_control_comparison_failure_closes_plugin_created_editor_split()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	vim.cmd.enew()
@@ -5045,7 +4154,7 @@ local function test_source_control_comparison_failure_closes_plugin_created_edit
 	eq(vim.api.nvim_get_current_buf(), sidebar_buf)
 end
 
-local function test_source_control_comparison_bufread_error_closes_plugin_created_editor_split()
+function tests.test_source_control_comparison_bufread_error_closes_plugin_created_editor_split()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	vim.cmd.enew()
@@ -5073,7 +4182,25 @@ local function test_source_control_comparison_bufread_error_closes_plugin_create
 	eq(vim.api.nvim_get_current_buf(), sidebar_buf)
 end
 
-local function test_git_buffer_transfer_reopens_session()
+-- Shows `path` in the editable window and returns the live session that follows it,
+-- checking its backend when one is given.
+local function transfer_to(path, backend, msg)
+	local state = require("lazyvcs.state")
+	vim.cmd.badd(vim.fn.fnameescape(path))
+	vim.cmd.buffer(vim.fn.fnameescape(path))
+	wait_for(function()
+		local live = state.current()
+		return live ~= nil and live.source_path == path
+	end, msg, ASYNC_TIMEOUT_MS)
+	local live = assert(state.current())
+	if backend then
+		eq(live.backend, backend)
+	end
+	eq(live.source_path, path)
+	return live
+end
+
+function tests.test_git_buffer_transfer_reopens_session()
 	with_diffopt_flag("followwrap", true, function()
 		require("lazyvcs").setup({ debounce_ms = 10 })
 
@@ -5098,17 +4225,9 @@ local function test_git_buffer_transfer_reopens_session()
 			session = first_session
 			assert_live_diff_window_options(first_session, true)
 
-			vim.cmd.badd(vim.fn.fnameescape(fixture.file2))
-			vim.cmd.buffer(vim.fn.fnameescape(fixture.file2))
-			wait_for(function()
-				local live = state.current()
-				return live ~= nil and live.source_path == fixture.file2
-			end, "live diff should transfer to the second Git buffer", ASYNC_TIMEOUT_MS)
-
-			local second_session = assert(state.current())
+			local second_session =
+				transfer_to(fixture.file2, "git", "live diff should transfer to the second Git buffer")
 			session = second_session
-			eq(second_session.backend, "git")
-			eq(second_session.source_path, fixture.file2)
 			assert(second_session.editable_bufnr ~= first_session.editable_bufnr, "should reopen on the new buffer")
 			assert_transfer_session_matches(second_session, {
 				base_lines = fixture.base2,
@@ -5117,16 +4236,9 @@ local function test_git_buffer_transfer_reopens_session()
 			})
 			assert_live_diff_window_options(second_session, true)
 
-			vim.cmd.buffer(vim.fn.fnameescape(fixture.file1))
-			wait_for(function()
-				local live = state.current()
-				return live ~= nil and live.source_path == fixture.file1
-			end, "live diff should transfer back to the first Git buffer", ASYNC_TIMEOUT_MS)
-
-			local third_session = assert(state.current())
+			local third_session =
+				transfer_to(fixture.file1, "git", "live diff should transfer back to the first Git buffer")
 			session = third_session
-			eq(third_session.backend, "git")
-			eq(third_session.source_path, fixture.file1)
 			assert_transfer_session_matches(third_session, {
 				base_lines = fixture.base1,
 				changed_line = 2,
@@ -5155,7 +4267,7 @@ local function test_git_buffer_transfer_reopens_session()
 	end)
 end
 
-local function test_git_buffer_transfer_refetches_aerial_after_reopen()
+function tests.test_git_buffer_transfer_refetches_aerial_after_reopen()
 	local refetch_calls, util_stub, cleanup = install_aerial_stubs()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
@@ -5194,7 +4306,7 @@ local function test_git_buffer_transfer_refetches_aerial_after_reopen()
 	cleanup()
 end
 
-local function test_git_rebalance_restores_configured_width()
+function tests.test_git_rebalance_restores_configured_width()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_fixture()
@@ -5215,7 +4327,7 @@ local function test_git_rebalance_restores_configured_width()
 	actions.close()
 end
 
-local function test_git_win_resized_rebalances_active_diff_pair()
+function tests.test_git_win_resized_rebalances_active_diff_pair()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_fixture()
@@ -5246,9 +4358,8 @@ local function test_git_win_resized_rebalances_active_diff_pair()
 	actions.close()
 end
 
-local function test_git_base_window_leader_q_closes_session()
-	local previous_leader = vim.g.mapleader
-	vim.g.mapleader = " "
+function tests.test_git_base_window_leader_q_closes_session()
+	helpers.stub(vim.g, "mapleader", " ")
 
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
@@ -5277,47 +4388,30 @@ local function test_git_base_window_leader_q_closes_session()
 	end)
 
 	eq(state.get(session.base_bufnr), nil)
-	vim.g.mapleader = previous_leader
 end
 
-local function test_markdown_transfer_sets_editor_guards_and_reopens_cleanly()
+function tests.test_markdown_transfer_sets_editor_guards_and_reopens_cleanly()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_markdown_transfer_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file1))
 
 	local actions = require("lazyvcs.actions")
-	local state = require("lazyvcs.state")
 	local first_session = open_diff()
 	eq(first_session.source_path, fixture.file1)
 
-	vim.cmd.badd(vim.fn.fnameescape(fixture.file2))
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file2))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file2
-	end)
-
-	local markdown_session = assert(state.current())
-	eq(markdown_session.source_path, fixture.file2)
+	local markdown_session = transfer_to(fixture.file2, nil, "live diff should transfer to the Markdown buffer")
 	eq(vim.b[markdown_session.editable_bufnr].snacks_scope, false)
 	eq(vim.b[markdown_session.editable_bufnr].snacks_indent, false)
 	assert(diff_window_count() == 2, "markdown transfer should keep a two-window diff layout")
 
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file1))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file1
-	end)
-
-	local lua_session = assert(state.current())
-	eq(lua_session.source_path, fixture.file1)
+	transfer_to(fixture.file1, nil, "live diff should transfer back to the Lua buffer")
 	assert(diff_window_count() == 2, "switching back from markdown should keep the diff layout stable")
 
 	actions.close()
 end
 
-local function test_source_control_git_file_actions_commit_and_sync()
+function tests.test_source_control_git_file_actions_commit_and_sync()
 	require("lazyvcs").setup({
 		debounce_ms = 10,
 		source_control = {
@@ -5334,26 +4428,16 @@ local function test_source_control_git_file_actions_commit_and_sync()
 	local session_state = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
-	}
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
 	state.lazyvcs_render = function() end
 
 	local function reload_tree()
-		state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-			changes_sort = "path",
-		}))
-		return model.collect(state, {
-			root = fixture.root,
-			scan_depth = 1,
-		})
+		state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
+		return model.collect(state, { root = fixture.root, scan_depth = 1 })
 	end
 
 	local tree = reload_tree()
@@ -5413,23 +4497,11 @@ local function test_source_control_git_file_actions_commit_and_sync()
 
 	local remote_fixture = helpers.make_git_remote_fixture()
 	local remote_specs = helpers.discover(remote_fixture.root, 1)
-	local remote_state = {
-		path = remote_fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = remote_specs,
-		lazyvcs_repo_cache = {},
-	}
+	local remote_state = sidebar_state(remote_fixture.root, remote_specs)
 	remote_state.lazyvcs_repo_cache[remote_fixture.root] = assert(load_repo_summary(model, remote_specs[1], {
 		remote_refresh = false,
 	}))
-	local remote_node = {
-		type = "repo_changes",
-		path = remote_fixture.root,
-		extra = { repo_root = remote_fixture.root },
-		get_id = function()
-			return remote_fixture.root
-		end,
-	}
+	local remote_node = repo_changes_node(remote_fixture.root)
 	ops.sync_repo(remote_state, remote_node)
 	wait_for(function()
 		return util.trim(
@@ -5452,747 +4524,248 @@ local function test_source_control_git_file_actions_commit_and_sync()
 	)
 end
 
-local function test_source_control_git_sync_uses_explicit_upstream_fast_forward()
-	require("lazyvcs").setup({
-		source_control = {
-			confirm_mutations = false,
-			sync_button_behavior = "direct",
-		},
-	})
+-- Git sync, pull, push, and publish cases share this harness.
+local git_sync = {}
 
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "develop",
-				counts = { local_changes = 0, staged = 0, remote = 1 },
-				sync = { status = "incoming" },
-			},
-		},
+-- The query lazyvcs runs to read a branch's upstream.
+function git_sync.upstream(branch)
+	return "git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/"
+		.. branch
+end
+
+-- Runs one Git sync (no action) or sidebar action against canned replies keyed by the
+-- joined argv. Returns the commands it ran, the repository job, and notifications.
+function git_sync.run(opts)
+	require("lazyvcs").setup({
+		source_control = { confirm_mutations = false, sync_button_behavior = opts.action == nil and "direct" or nil },
+	})
+	local util, session_state = require("lazyvcs.util"), require("lazyvcs.state")
+	local root = vim.fs.normalize(vim.fn.tempname())
+	local notices = {}
+	local repo = {
+		root = root,
+		name = "repo",
+		vcs = "git",
+		branch = opts.branch,
+		counts = { local_changes = 0, staged = 0, remote = opts.remote or 0 },
+		sync = { status = opts.status },
 	}
+	local state = { path = root, lazyvcs_commit_drafts = {}, lazyvcs_repo_cache = { [root] = repo } }
 	local node = {
-		type = "repo_changes",
-		path = repo_root,
-		extra = { repo_root = repo_root },
+		type = opts.action and "action_button" or "repo_changes",
+		path = root,
+		extra = { repo_root = root, action = opts.action },
 		get_id = function()
-			return repo_root
+			return root
 		end,
 	}
-	local responses = {
-		["git rev-parse --verify refs/remotes/origin/develop^{commit}"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
-		["git branch --show-current"] = "develop\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/develop\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop"] = "refs/heads/develop\0refs/remotes/origin/develop\0origin\0refs/heads/develop\n",
-		["git fetch --prune --quiet -- origin"] = "",
-		["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## develop...origin/develop [behind 1]\n",
-		["git merge --ff-only aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
+	local calls = helpers.stub_replies(opts.responses)
+	helpers.stub(util, "notify", function(message)
+		notices[#notices + 1] = message
+	end)
+	helpers.defer(function()
+		session_state.clear_repo_job(root)
+	end)
+	local ops = require("lazyvcs.source_control.ops")
+	if opts.action then
+		ops.run_primary_action(state, node)
+	else
+		ops.sync_repo(state, node)
 	end
+	return calls, session_state.get_repo_job(root), notices
+end
 
-	ops.sync_repo(state, node)
+function git_sync.check_fast_forward(action)
+	local tip = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	local calls, job = git_sync.run({
+		action = action,
+		branch = "develop",
+		remote = 1,
+		status = "incoming",
+		responses = {
+			["git rev-parse --verify refs/remotes/origin/develop^{commit}"] = tip .. "\n",
+			["git branch --show-current"] = "develop\n",
+			["git symbolic-ref --quiet HEAD"] = "refs/heads/develop\n",
+			[git_sync.upstream("develop")] = "refs/heads/develop\0refs/remotes/origin/develop\0origin\0refs/heads/develop\n",
+			["git fetch --prune --quiet -- origin"] = "",
+			["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## develop...origin/develop [behind 1]\n",
+			["git merge --ff-only " .. tip] = "",
+		},
+	})
 	eq(calls, {
 		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop",
+		git_sync.upstream("develop"),
 		"git fetch --prune --quiet -- origin",
 		"git branch --show-current",
 		"git status --branch --porcelain=v1 --untracked-files=no --ignored=no",
 		"git rev-parse --verify refs/remotes/origin/develop^{commit}",
 		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop",
+		git_sync.upstream("develop"),
 		"git rev-parse --verify refs/remotes/origin/develop^{commit}",
 		"git symbolic-ref --quiet HEAD",
-		"git merge --ff-only aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"git merge --ff-only " .. tip,
 	})
-	assert(not table.concat(calls, "\n"):match("git pull"), "sync should not run bare git pull")
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+	local label = action and "pull action" or "sync"
+	assert(not table.concat(calls, "\n"):match("git pull"), label .. " should not run bare git pull")
+	eq(job, nil)
 end
 
-local function test_source_control_git_pull_action_uses_explicit_upstream_fast_forward()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "develop",
-				counts = { local_changes = 0, staged = 0, remote = 1 },
-				sync = { status = "incoming" },
-			},
+-- Publishing a branch without an upstream pushes it to `remote`, chosen from `remotes`.
+function git_sync.check_publish(action, remotes, remote)
+	local push = "git push --set-upstream -- " .. remote .. " refs/heads/feature/new:refs/heads/feature/new"
+	local calls, job = git_sync.run({
+		action = action,
+		branch = "feature/new",
+		status = "publish",
+		responses = {
+			["git config --get --default simple push.default"] = "simple\n",
+			["git branch --show-current"] = "feature/new\n",
+			["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/new\n",
+			[git_sync.upstream("feature/new")] = "refs/heads/feature/new\0\0\0\n",
+			["git remote"] = remotes,
+			[push] = "",
 		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "pull",
-		},
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git rev-parse --verify refs/remotes/origin/develop^{commit}"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
-		["git branch --show-current"] = "develop\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/develop\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop"] = "refs/heads/develop\0refs/remotes/origin/develop\0origin\0refs/heads/develop\n",
-		["git fetch --prune --quiet -- origin"] = "",
-		["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## develop...origin/develop [behind 1]\n",
-		["git merge --ff-only aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.run_primary_action(state, node)
+	})
 	eq(calls, {
 		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop",
-		"git fetch --prune --quiet -- origin",
+		git_sync.upstream("feature/new"),
+		"git remote",
 		"git branch --show-current",
-		"git status --branch --porcelain=v1 --untracked-files=no --ignored=no",
-		"git rev-parse --verify refs/remotes/origin/develop^{commit}",
+		git_sync.upstream("feature/new"),
+		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/develop",
-		"git rev-parse --verify refs/remotes/origin/develop^{commit}",
+		git_sync.upstream("feature/new"),
+		"git remote",
+		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
-		"git merge --ff-only aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		push,
 	})
-	assert(not table.concat(calls, "\n"):match("git pull"), "pull action should not run bare git pull")
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+	eq(job, nil)
 end
 
-local function test_source_control_git_sync_pushes_to_configured_upstream()
-	require("lazyvcs").setup({
-		source_control = {
-			confirm_mutations = false,
-			sync_button_behavior = "direct",
+-- A branch without an upstream whose remotes leave no push target fails before pushing.
+function git_sync.publish_failure(remotes)
+	local calls, job, notices = git_sync.run({
+		action = "push",
+		branch = "feature/new",
+		status = "publish",
+		responses = {
+			["git branch --show-current"] = "feature/new\n",
+			[git_sync.upstream("feature/new")] = "",
+			["git remote"] = remotes,
 		},
 	})
+	eq(calls, { "git branch --show-current", git_sync.upstream("feature/new"), "git remote" })
+	job = assert(job)
+	eq(job.status, "error")
+	return job, notices
+end
 
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/local",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "outgoing" },
-			},
+function tests.test_source_control_git_sync_uses_explicit_upstream_fast_forward()
+	git_sync.check_fast_forward(nil)
+end
+
+function tests.test_source_control_git_pull_action_uses_explicit_upstream_fast_forward()
+	git_sync.check_fast_forward("pull")
+end
+
+function tests.test_source_control_git_sync_pushes_to_configured_upstream()
+	local calls, job = git_sync.run({
+		branch = "feature/local",
+		status = "outgoing",
+		responses = {
+			["git config --get --default simple push.default"] = "upstream\n",
+			["git branch --show-current"] = "feature/local\n",
+			["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/local\n",
+			[git_sync.upstream("feature/local")] = "refs/heads/feature/local\0refs/remotes/fork/feature/shared\0fork\0refs/heads/feature/shared\n",
+			["git fetch --prune --quiet -- fork"] = "",
+			["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## feature/local...fork/feature/shared [ahead 2]\n",
+			["git push -- fork refs/heads/feature/local:refs/heads/feature/shared"] = "",
 		},
-	}
-	local node = {
-		type = "repo_changes",
-		path = repo_root,
-		extra = { repo_root = repo_root },
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "upstream\n",
-		["git branch --show-current"] = "feature/local\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/local\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local"] = "refs/heads/feature/local\0refs/remotes/fork/feature/shared\0fork\0refs/heads/feature/shared\n",
-		["git fetch --prune --quiet -- fork"] = "",
-		["git status --branch --porcelain=v1 --untracked-files=no --ignored=no"] = "## feature/local...fork/feature/shared [ahead 2]\n",
-		["git push -- fork refs/heads/feature/local:refs/heads/feature/shared"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.sync_repo(state, node)
+	})
 	eq(calls, {
 		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local",
+		git_sync.upstream("feature/local"),
 		"git fetch --prune --quiet -- fork",
 		"git branch --show-current",
 		"git status --branch --porcelain=v1 --untracked-files=no --ignored=no",
 		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local",
+		git_sync.upstream("feature/local"),
 		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
 		"git push -- fork refs/heads/feature/local:refs/heads/feature/shared",
 	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+	eq(job, nil)
 end
 
-local function test_source_control_git_publish_branch_sets_upstream_to_origin()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "simple\n",
-		["git branch --show-current"] = "feature/new\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/new\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"] = "refs/heads/feature/new\0\0\0\n",
-		["git remote"] = "fork\norigin\n",
-		["git push --set-upstream -- origin refs/heads/feature/new:refs/heads/feature/new"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git push --set-upstream -- origin refs/heads/feature/new:refs/heads/feature/new",
-	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+function tests.test_source_control_git_publish_branch_sets_upstream_to_origin()
+	git_sync.check_publish("push", "fork\norigin\n", "origin")
 end
 
-local function test_source_control_git_sync_without_upstream_publishes_branch()
-	require("lazyvcs").setup({
-		source_control = {
-			confirm_mutations = false,
-			sync_button_behavior = "direct",
-		},
-	})
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "repo_changes",
-		path = repo_root,
-		extra = { repo_root = repo_root },
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "simple\n",
-		["git branch --show-current"] = "feature/new\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/new\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"] = "refs/heads/feature/new\0\0\0\n",
-		["git remote"] = "origin\n",
-		["git push --set-upstream -- origin refs/heads/feature/new:refs/heads/feature/new"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.sync_repo(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git push --set-upstream -- origin refs/heads/feature/new:refs/heads/feature/new",
-	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+function tests.test_source_control_git_sync_without_upstream_publishes_branch()
+	git_sync.check_publish(nil, "origin\n", "origin")
 end
 
-local function test_source_control_git_push_uses_configured_upstream()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/local",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "outgoing" },
-			},
+function tests.test_source_control_git_push_uses_configured_upstream()
+	local calls, job = git_sync.run({
+		action = "push",
+		branch = "feature/local",
+		status = "outgoing",
+		responses = {
+			["git config --get --default simple push.default"] = "upstream\n",
+			["git branch --show-current"] = "feature/local\n",
+			["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/local\n",
+			[git_sync.upstream("feature/local")] = "refs/heads/feature/local\0refs/remotes/fork/feature/shared\0fork\0refs/heads/feature/shared\n",
+			["git push -- fork refs/heads/feature/local:refs/heads/feature/shared"] = "",
 		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "upstream\n",
-		["git branch --show-current"] = "feature/local\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/local\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local"] = "refs/heads/feature/local\0refs/remotes/fork/feature/shared\0fork\0refs/heads/feature/shared\n",
-		["git push -- fork refs/heads/feature/local:refs/heads/feature/shared"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.run_primary_action(state, node)
+	})
 	eq(calls, {
 		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local",
+		git_sync.upstream("feature/local"),
 		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/local",
+		git_sync.upstream("feature/local"),
 		"git config --get --default simple push.default",
 		"git symbolic-ref --quiet HEAD",
 		"git push -- fork refs/heads/feature/local:refs/heads/feature/shared",
 	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+	eq(job, nil)
 end
 
-local function test_source_control_git_publish_falls_back_to_single_remote()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local calls = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
-		get_id = function()
-			return repo_root
-		end,
-	}
-	local responses = {
-		["git config --get --default simple push.default"] = "simple\n",
-		["git branch --show-current"] = "feature/new\n",
-		["git symbolic-ref --quiet HEAD"] = "refs/heads/feature/new\n",
-		["git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"] = "refs/heads/feature/new\0\0\0\n",
-		["git remote"] = "fork\n",
-		["git push --set-upstream -- fork refs/heads/feature/new:refs/heads/feature/new"] = "",
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = responses[key], stderr = "" }, nil)
-		return {}
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-		"git config --get --default simple push.default",
-		"git symbolic-ref --quiet HEAD",
-		"git push --set-upstream -- fork refs/heads/feature/new:refs/heads/feature/new",
-	})
-	eq(session_state.get_repo_job(repo_root), nil)
-
-	util.system_start = previous_system_start
-	session_state.clear_repo_job(repo_root)
+function tests.test_source_control_git_publish_falls_back_to_single_remote()
+	git_sync.check_publish("push", "fork\n", "fork")
 end
 
-local function test_source_control_git_publish_requires_unambiguous_remote()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local previous_notify = util.notify
-	local calls = {}
-	local notifications = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
-		get_id = function()
-			return repo_root
-		end,
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		if key == "git branch --show-current" then
-			on_exit({ code = 0, stdout = "feature/new\n", stderr = "" }, nil)
-			return {}
-		end
-		if
-			key
-			== "git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"
-		then
-			on_exit({ code = 0, stdout = "", stderr = "" }, nil)
-			return {}
-		end
-		if key == "git remote" then
-			on_exit({ code = 0, stdout = "fork\nupstream\n", stderr = "" }, nil)
-			return {}
-		end
-		error("unexpected command: " .. key)
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.notify = function(message)
-		notifications[#notifications + 1] = message
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-	})
-	local job = assert(session_state.get_repo_job(repo_root))
-	eq(job.status, "error")
+function tests.test_source_control_git_publish_requires_unambiguous_remote()
+	local job, notices = git_sync.publish_failure("fork\nupstream\n")
 	assert(job.error:match("multiple Git remotes and no origin remote"), job.error)
-	assert(notifications[1]:match("Cannot publish") and notifications[1]:match("Show Last Error"), notifications[1])
-	assert(vim.fn.strdisplaywidth(notifications[1]) < vim.o.columns, "failure summary exceeds one screen row")
-
-	util.system_start = previous_system_start
-	util.notify = previous_notify
-	session_state.clear_repo_job(repo_root)
+	assert(notices[1]:match("Cannot publish") and notices[1]:match("Show Last Error"), notices[1])
+	assert(vim.fn.strdisplaywidth(notices[1]) < vim.o.columns, "failure summary exceeds one screen row")
 end
 
-local function test_source_control_git_publish_requires_a_remote()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local previous_notify = util.notify
-	local calls = {}
-	local notifications = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "feature/new",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
-		get_id = function()
-			return repo_root
-		end,
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		if key == "git branch --show-current" then
-			on_exit({ code = 0, stdout = "feature/new\n", stderr = "" }, nil)
-			return {}
-		end
-		if
-			key
-			== "git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new"
-		then
-			on_exit({ code = 0, stdout = "", stderr = "" }, nil)
-			return {}
-		end
-		if key == "git remote" then
-			on_exit({ code = 0, stdout = "", stderr = "" }, nil)
-			return {}
-		end
-		error("unexpected command: " .. key)
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.notify = function(message)
-		notifications[#notifications + 1] = message
-	end
-
-	ops.run_primary_action(state, node)
-	eq(calls, {
-		"git branch --show-current",
-		"git for-each-ref --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref) refs/heads/feature/new",
-		"git remote",
-	})
-	local job = assert(session_state.get_repo_job(repo_root))
-	eq(job.status, "error")
+function tests.test_source_control_git_publish_requires_a_remote()
+	local job, notices = git_sync.publish_failure("")
 	assert(job.error:match("has no Git remotes"), job.error)
-	assert(notifications[1]:match("has no Git remotes"), notifications[1])
-
-	util.system_start = previous_system_start
-	util.notify = previous_notify
-	session_state.clear_repo_job(repo_root)
+	assert(notices[1]:match("has no Git remotes"), notices[1])
 end
 
-local function test_source_control_git_publish_rejects_detached_head()
-	require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-	local ops = require("lazyvcs.source_control.ops")
-	local util = require("lazyvcs.util")
-	local session_state = require("lazyvcs.state")
-	local previous_system_start = util.system_start
-	local previous_notify = util.notify
-	local calls = {}
-	local notifications = {}
-	local repo_root = vim.fs.normalize(vim.fn.tempname())
-	local state = {
-		path = repo_root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_cache = {
-			[repo_root] = {
-				root = repo_root,
-				name = "repo",
-				vcs = "git",
-				branch = "HEAD",
-				counts = { local_changes = 0, staged = 0, remote = 0 },
-				sync = { status = "publish" },
-			},
-		},
-	}
-	local node = {
-		type = "action_button",
-		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
-		get_id = function()
-			return repo_root
-		end,
-	}
-
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(key == "git branch --show-current", "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = "", stderr = "" }, nil)
-		return {}
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.notify = function(message)
-		notifications[#notifications + 1] = message
-	end
-
-	ops.run_primary_action(state, node)
+function tests.test_source_control_git_publish_rejects_detached_head()
+	local calls, job, notices = git_sync.run({
+		action = "push",
+		branch = "HEAD",
+		status = "publish",
+		responses = { ["git branch --show-current"] = "" },
+	})
 	eq(calls, { "git branch --show-current" })
-	local job = assert(session_state.get_repo_job(repo_root))
+	job = assert(job)
 	eq(job.status, "error")
 	assert(job.error:match("detached HEAD"), job.error)
-	assert(notifications[1]:match("detached HEAD"), notifications[1])
-
-	util.system_start = previous_system_start
-	util.notify = previous_notify
-	session_state.clear_repo_job(repo_root)
+	assert(notices[1]:match("detached HEAD"), notices[1])
 end
 
-local function test_svn_integration()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		use_gitsigns = false,
-		source_control = { confirm_mutations = false },
-	})
+function tests.test_svn_integration()
+	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, source_control = { confirm_mutations = false } })
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(fixture.file)
@@ -6212,7 +4785,7 @@ local function test_svn_integration()
 	actions.close()
 end
 
-local function test_source_control_svn_commit_and_update()
+function tests.test_source_control_svn_commit_and_update()
 	require("lazyvcs").setup({
 		debounce_ms = 10,
 		use_gitsigns = false,
@@ -6230,21 +4803,12 @@ local function test_source_control_svn_commit_and_update()
 
 	local commit_fixture = helpers.make_svn_fixture()
 	local commit_specs = helpers.discover(commit_fixture.root, 1)
-	local commit_state = {
-		path = commit_fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = commit_specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-	}
+	local commit_state = sidebar_state(commit_fixture.root, commit_specs, { lazyvcs_changes_sort = "path" })
 	commit_state.lazyvcs_render = function() end
 	commit_state.lazyvcs_repo_cache[commit_fixture.root] = assert(load_repo_details(model, commit_specs[1], {
 		changes_sort = "path",
 	}))
-	local commit_tree = model.collect(commit_state, {
-		root = commit_fixture.root,
-		scan_depth = 1,
-	})
+	local commit_tree = model.collect(commit_state, { root = commit_fixture.root, scan_depth = 1 })
 	local commit_repo_node = assert(find_first_node(commit_tree, "repo_changes"))
 	commit_state.lazyvcs_commit_drafts[commit_fixture.root] = "svn fixture commit"
 	ops.commit_repo(commit_state, commit_repo_node)
@@ -6261,24 +4825,12 @@ local function test_source_control_svn_commit_and_update()
 
 	local update_fixture = helpers.make_svn_update_fixture()
 	local update_specs = helpers.discover(update_fixture.root, 1)
-	local update_state = {
-		path = update_fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = update_specs,
-		lazyvcs_repo_cache = {},
-	}
+	local update_state = sidebar_state(update_fixture.root, update_specs)
 	update_state.lazyvcs_render = function() end
 	update_state.lazyvcs_repo_cache[update_fixture.root] = assert(load_repo_summary(model, update_specs[1], {
 		remote_refresh = false,
 	}))
-	local update_node = {
-		type = "repo_changes",
-		path = update_fixture.root,
-		extra = { repo_root = update_fixture.root },
-		get_id = function()
-			return update_fixture.root
-		end,
-	}
+	local update_node = repo_changes_node(update_fixture.root)
 	ops.sync_repo(update_state, update_node)
 	wait_for(function()
 		local ok, lines = pcall(vim.fn.readfile, update_fixture.file)
@@ -6289,13 +4841,9 @@ local function test_source_control_svn_commit_and_update()
 	eq(vim.fn.readfile(update_fixture.file), { "one", "updated", "three" })
 end
 
-local function test_source_control_busy_repo_blocks_repo_actions()
+function tests.test_source_control_busy_repo_blocks_repo_actions()
 	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-			sync_button_behavior = "direct",
-		},
+		source_control = { scan_depth = 1, show_clean = true, sync_button_behavior = "direct" },
 	})
 
 	local fixture = helpers.make_git_fixture()
@@ -6304,23 +4852,13 @@ local function test_source_control_busy_repo_blocks_repo_actions()
 	local state_mod = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
-	}
-	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
-	local tree = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local state = sidebar_state(
+		fixture.root,
+		specs,
+		{ lazyvcs_changes_sort = "path", lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true } }
+	)
+	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
+	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
 	local repo_node = assert(find_first_node(tree, "repo_changes"))
 	local file_node = assert(find_first_node(tree, "file"))
 	local previous_notify = util.notify
@@ -6347,13 +4885,8 @@ local function test_source_control_busy_repo_blocks_repo_actions()
 	state_mod.clear_repo_job(fixture.root)
 end
 
-local function test_source_control_git_switch_collects_refs()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+function tests.test_source_control_git_switch_collects_refs()
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_switch_fixture()
 	local repo = { root = fixture.root, name = "clone", vcs = "git" }
@@ -6372,7 +4905,7 @@ local function test_source_control_git_switch_collects_refs()
 	eq(context.head.current_branch, "main")
 end
 
-local function test_source_control_git_switch_picker_is_vscode_like()
+function tests.test_source_control_git_switch_picker_is_vscode_like()
 	local switch = require("lazyvcs.source_control.switch")
 	local context = {
 		refs = {
@@ -6432,10 +4965,9 @@ local function test_source_control_git_switch_picker_is_vscode_like()
 	assert(has_remote_category, "remote branch category should be right-aligned virtual text")
 end
 
-local function test_source_control_git_switch_snacks_picker_omits_indices()
-	local previous_snacks_picker = package.loaded["snacks.picker"]
+function tests.test_source_control_git_switch_snacks_picker_omits_indices()
 	local captured
-	package.loaded["snacks.picker"] = {
+	helpers.stub(package.loaded, "snacks.picker", {
 		pick = function(opts)
 			local items = opts.finder()
 			captured = {
@@ -6446,7 +4978,7 @@ local function test_source_control_git_switch_snacks_picker_omits_indices()
 			}
 			return {}
 		end,
-	}
+	})
 
 	local fixture = helpers.make_git_switch_fixture()
 	local repo = { root = fixture.root, name = "clone", vcs = "git" }
@@ -6464,24 +4996,16 @@ local function test_source_control_git_switch_snacks_picker_omits_indices()
 	assert(not captured.first_line:match("^%s*%d+%."), captured.first_line)
 	assert(captured.first_line:match("^%+ Create new branch%.%.%."), captured.first_line)
 	assert(not captured.second_line:match("^%s*%d+%."), captured.second_line)
-
-	package.loaded["snacks.picker"] = previous_snacks_picker
 end
 
-local function test_source_control_git_switch_executes_checkout_flows()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+function tests.test_source_control_git_switch_executes_checkout_flows()
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_switch_fixture()
 	local repo = { root = fixture.root, name = "clone", vcs = "git" }
 	local switch = require("lazyvcs.source_control.switch")
 	local util = require("lazyvcs.util")
-	local before_count = 0
-	local after_count = 0
+	local before_count, after_count = 0, 0
 
 	local function run_pick(predicate, input_value)
 		local expected_after = after_count + 1
@@ -6542,91 +5066,62 @@ local function test_source_control_git_switch_executes_checkout_flows()
 	eq(after_count, 4)
 end
 
-local function test_source_control_switch_open_async_uses_async_default_mutation()
+function tests.test_source_control_switch_open_async_uses_async_default_mutation()
 	local switch = require("lazyvcs.source_control.switch")
 	local util = require("lazyvcs.util")
-	local previous_collect_async = switch.collect_async
-	local previous_system = util.system
-	local previous_system_start = util.system_start
-	local command
-	local exit_callback
+	local command, exit_callback
 	local after_count = 0
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	switch.collect_async = function(_, _, on_done)
+	helpers.stub(switch, "collect_async", function(_, _, on_done)
 		on_done({
 			vcs = "svn",
 			info = { url = "https://example.test/svn/trunk" },
 			items = {
-				{
-					kind = "svn_branch",
-					label = "branches/next",
-					target_url = "https://example.test/svn/branches/next",
-				},
+				{ kind = "svn_branch", label = "branches/next", target_url = "https://example.test/svn/branches/next" },
 			},
 		}, nil)
 		return require("lazyvcs.backends.task").new()
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system = function()
+	end)
+	helpers.stub(util, "system", function()
 		error("switch.open_async must not call the synchronous system runner")
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _, on_exit)
+	end)
+	helpers.stub(util, "system_start", function(args, _, on_exit)
 		command = args
 		exit_callback = on_exit
 		return { kill = function() end }
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		switch.open_async({
-			root = vim.fn.getcwd(),
-			name = "repo",
-			vcs = "svn",
-		}, {
-			select = function(items, _, on_choice)
-				on_choice(items[1])
-			end,
-			notify = function() end,
-			after_mutation = function()
-				after_count = after_count + 1
-			end,
-		})
-		eq(command, {
-			"svn",
-			"switch",
-			"--ignore-ancestry",
-			"--",
-			"https://example.test/svn/branches/next@",
-			vim.fn.getcwd(),
-		})
-		eq(after_count, 0, "async switch completion must wait for the process callback")
-		assert(exit_callback, "async switch should retain the process callback")
-		exit_callback({ code = 0, stdout = "", stderr = "" }, nil, { code = 0, stdout = "", stderr = "" })
-		eq(after_count, 1)
-	end, debug.traceback)
-	switch.collect_async = previous_collect_async
-	util.system = previous_system
-	util.system_start = previous_system_start
-	if not ok then
-		error(err, 0)
-	end
+	switch.open_async({ root = vim.fn.getcwd(), name = "repo", vcs = "svn" }, {
+		select = function(items, _, on_choice)
+			on_choice(items[1])
+		end,
+		notify = function() end,
+		after_mutation = function()
+			after_count = after_count + 1
+		end,
+	})
+	eq(command, {
+		"svn",
+		"switch",
+		"--ignore-ancestry",
+		"--",
+		"https://example.test/svn/branches/next@",
+		vim.fn.getcwd(),
+	})
+	eq(after_count, 0, "async switch completion must wait for the process callback")
+	assert(exit_callback, "async switch should retain the process callback")
+	exit_callback({ code = 0, stdout = "", stderr = "" }, nil, { code = 0, stdout = "", stderr = "" })
+	eq(after_count, 1)
 end
 
-local function test_source_control_svn_switch_supports_standard_and_manual_layouts()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+function tests.test_source_control_svn_switch_supports_standard_and_manual_layouts()
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local switch = require("lazyvcs.source_control.switch")
 	local util = require("lazyvcs.util")
 	local standard_fixture = helpers.make_svn_switch_fixture()
 	local standard_repo = { root = standard_fixture.root, name = "projects", vcs = "svn" }
-	local before_count = 0
-	local after_count = 0
+	local before_count, after_count = 0, 0
 
 	switch.open_async(standard_repo, {
 		select = function(items, _, on_choice)
@@ -6665,14 +5160,8 @@ local function test_source_control_svn_switch_supports_standard_and_manual_layou
 	eq(context.items[1].action, "svn_switch_url")
 end
 
-local function test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-			confirm_mutations = false,
-		},
-	})
+function tests.test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo()
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true, confirm_mutations = false } })
 
 	local fixture = helpers.make_git_fixture()
 	local ops = require("lazyvcs.source_control.ops")
@@ -6681,54 +5170,36 @@ local function test_source_control_switch_repo_closes_matching_sessions_and_refr
 	local session_state = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
 	local specs = helpers.discover(fixture.root, 1)
-	local state = {
-		path = fixture.root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
+	local state = sidebar_state(fixture.root, specs, {
 		lazyvcs_repo_cache = {
 			[fixture.root] = { root = fixture.root, name = "repo" },
 			["/tmp/other"] = { root = "/tmp/other", name = "other" },
 		},
 		lazyvcs_loading_details = {},
-	}
-	local node = {
-		type = "repo_changes",
-		path = fixture.root,
-		extra = { repo_root = fixture.root },
-		get_id = function()
-			return fixture.root
-		end,
-	}
+	})
+	local node = repo_changes_node(fixture.root)
 
-	local previous_open_async = switch.open_async
-	local previous_close = actions.close
-	local previous_system_start = util.system_start
-	local previous_sessions = session_state.sessions
-	local previous_buffer_index = session_state.buffer_index
 	local closed = {}
 
-	session_state.sessions = {
+	helpers.stub(session_state, "sessions", {
 		[11] = { root = fixture.root, editable_bufnr = 11 },
 		[22] = { root = "/tmp/other", editable_bufnr = 22 },
-	}
-	session_state.buffer_index = {}
-	---@diagnostic disable-next-line: duplicate-set-field
-	switch.open_async = function(repo, opts)
+	})
+	helpers.stub(session_state, "buffer_index", {})
+	helpers.stub(switch, "open_async", function(repo, opts)
 		opts.on_complete()
 		opts.on_ready(repo)
 		opts.before_mutation(repo)
 		opts.run_mutation(repo, { short = "main" }, { "git", "switch", "main" }, { cwd = repo.root })
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	actions.close = function(session)
+	end)
+	helpers.stub(actions, "close", function(session)
 		assert(type(session) == "table", "repository cleanup must target the exact view")
 		closed[#closed + 1] = session.editable_bufnr
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(_args, _opts, on_exit)
+	end)
+	helpers.stub(util, "system_start", function(_args, _opts, on_exit)
 		on_exit({ code = 0, stdout = "", stderr = "" }, nil)
 		return {}
-	end
+	end)
 
 	ops.switch_repo(state, node)
 	wait_for(function()
@@ -6737,34 +5208,18 @@ local function test_source_control_switch_repo_closes_matching_sessions_and_refr
 	eq(closed, { 11 })
 	eq(state.lazyvcs_repo_cache[fixture.root], nil)
 	assert(state.lazyvcs_repo_cache["/tmp/other"], "other repo cache should stay intact")
-
-	switch.open_async = previous_open_async
-	actions.close = previous_close
-	util.system_start = previous_system_start
-	session_state.sessions = previous_sessions
-	session_state.buffer_index = previous_buffer_index
 end
 
-local function test_svn_buffer_transfer_reopens_session()
+function tests.test_svn_buffer_transfer_reopens_session()
 	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false })
 
 	local fixture = helpers.make_svn_transfer_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file1))
 
 	local actions = require("lazyvcs.actions")
-	local state = require("lazyvcs.state")
 	local first_session = open_diff()
 
-	vim.cmd.badd(vim.fn.fnameescape(fixture.file2))
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file2))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file2
-	end)
-
-	local second_session = assert(state.current())
-	eq(second_session.backend, "svn")
-	eq(second_session.source_path, fixture.file2)
+	local second_session = transfer_to(fixture.file2, "svn", "live diff should transfer to the second SVN buffer")
 	assert(second_session.editable_bufnr ~= first_session.editable_bufnr, "should reopen on the new buffer")
 	assert_transfer_session_matches(second_session, {
 		base_lines = fixture.base2,
@@ -6772,25 +5227,13 @@ local function test_svn_buffer_transfer_reopens_session()
 		unchanged_line = 2,
 	})
 
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file1))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file1
-	end)
-
-	local third_session = assert(state.current())
-	eq(third_session.backend, "svn")
-	eq(third_session.source_path, fixture.file1)
-	assert_transfer_session_matches(third_session, {
-		base_lines = fixture.base1,
-		changed_line = 2,
-		unchanged_line = 4,
-	})
+	local third_session = transfer_to(fixture.file1, "svn", "live diff should transfer back to the first SVN buffer")
+	assert_transfer_session_matches(third_session, { base_lines = fixture.base1, changed_line = 2, unchanged_line = 4 })
 
 	actions.close()
 end
 
-local function test_svn_buffer_transfer_handles_added_and_untracked_files()
+function tests.test_svn_buffer_transfer_handles_added_and_untracked_files()
 	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false })
 
 	local fixture = helpers.make_svn_transfer_fixture()
@@ -6799,30 +5242,12 @@ local function test_svn_buffer_transfer_handles_added_and_untracked_files()
 	local state = require("lazyvcs.state")
 	local first_session = open_diff()
 
-	vim.cmd.badd(vim.fn.fnameescape(fixture.added))
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.added))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.added
-	end)
-
-	local added_session = assert(state.current())
-	eq(added_session.backend, "svn")
-	eq(added_session.source_path, fixture.added)
+	local added_session = transfer_to(fixture.added, "svn", "live diff should transfer to the added SVN file")
 	eq(added_session.base_label, "EMPTY")
 	eq(added_session.base_lines, {})
 	eq(diff_window_count(), 2, "SVN added file transfer should keep the live diff layout")
 
-	vim.cmd.badd(vim.fn.fnameescape(fixture.file2))
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file2))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file2
-	end)
-
-	local tracked_session = assert(state.current())
-	eq(tracked_session.backend, "svn")
-	eq(tracked_session.source_path, fixture.file2)
+	local tracked_session = transfer_to(fixture.file2, "svn", "live diff should transfer to the tracked SVN file")
 	assert_transfer_session_matches(tracked_session, {
 		base_lines = fixture.base2,
 		changed_line = 4,
@@ -6843,7 +5268,7 @@ local function test_svn_buffer_transfer_handles_added_and_untracked_files()
 	eq(#vim.api.nvim_tabpage_list_wins(0), 2, "SVN untracked transfer should retain a paused base split")
 end
 
-local function test_transfer_to_unsupported_buffer_closes_session()
+function tests.test_transfer_to_unsupported_buffer_closes_session()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_transfer_fixture()
@@ -6862,695 +5287,398 @@ local function test_transfer_to_unsupported_buffer_closes_session()
 	eq(#vim.api.nvim_tabpage_list_wins(0), 1, "base window should close on unsupported buffer transfer")
 end
 
--- Run each test with xpcall so failures and skips do not abort later cases.
-local cases = {
-	{ "test_diff_reset", test_diff_reset },
-	{ "test_diff_reset_for_insertion", test_diff_reset_for_insertion },
-	{ "test_diff_reset_for_deletion", test_diff_reset_for_deletion },
-	{ "test_diff_reset_for_top_deletion", test_diff_reset_for_top_deletion },
-	{ "test_config_normalization", test_config_normalization },
-	{
-		"test_source_control_auto_remote_refresh_is_throttled_per_root",
-		test_source_control_auto_remote_refresh_is_throttled_per_root,
-	},
-	{
-		"test_source_control_rejects_removed_neotree_ui",
-		test_source_control_rejects_removed_neotree_ui,
-	},
-	{
-		"test_optional_integrations_detect_vanilla_and_enhanced_modes",
-		test_optional_integrations_detect_vanilla_and_enhanced_modes,
-	},
-	{ "test_commit_input_generates_message_from_popup", test_commit_input_generates_message_from_popup },
-	{
-		"test_ai_commit_message_auto_falls_back_to_next_cli_provider",
-		test_ai_commit_message_auto_falls_back_to_next_cli_provider,
-	},
-	{ "test_picker_uses_snacks_select_module_when_available", test_picker_uses_snacks_select_module_when_available },
-	{
-		"test_picker_uses_fzf_lua_when_snacks_select_is_unavailable",
-		test_picker_uses_fzf_lua_when_snacks_select_is_unavailable,
-	},
-	{
-		"test_core_backend_task_cancellation_finish_and_late_add",
-		test_core_backend_task_cancellation_finish_and_late_add,
-	},
-	{ "test_svn_xml_parses_info_status_list_and_entities", test_svn_xml_parses_info_status_list_and_entities },
-	{
-		"test_core_json_file_migration_atomic_replace_and_invalid_reads",
-		test_core_json_file_migration_atomic_replace_and_invalid_reads,
-	},
-	{
-		"test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view",
-		test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view,
-	},
-	{
-		"test_core_compat_routes_neovim_011_and_012_apis",
-		test_core_compat_routes_neovim_011_and_012_apis,
-	},
-	{
-		"test_source_control_persist_owns_state_serialization_and_apply",
-		test_source_control_persist_owns_state_serialization_and_apply,
-	},
-	{
-		"test_source_control_discovery_error_is_rendered_in_sidebar",
-		test_source_control_discovery_error_is_rendered_in_sidebar,
-	},
-	{ "test_source_control_confirm_popup_key_paths", test_source_control_confirm_popup_key_paths },
-	{ "test_compute_target_view_centered_hunk", test_compute_target_view_centered_hunk },
-	{ "test_compute_target_view_large_hunk", test_compute_target_view_large_hunk },
-	{ "test_compute_target_view_start_and_end_clamping", test_compute_target_view_start_and_end_clamping },
-	{ "test_compute_target_view_for_deletion_hunk", test_compute_target_view_for_deletion_hunk },
-	{ "test_git_backend", test_git_backend },
-	{ "test_async_system_reports_missing_executable", test_async_system_reports_missing_executable },
-	{ "test_async_system_cancel_waits_for_real_process_exit", test_async_system_cancel_waits_for_real_process_exit },
-	{
-		"test_async_system_owns_timeout_escalation_and_bounded_output",
-		test_async_system_owns_timeout_escalation_and_bounded_output,
-	},
-	{ "test_svn_backend", test_svn_backend },
-	{ "test_svn_backend_added_file_uses_empty_base", test_svn_backend_added_file_uses_empty_base },
-	{ "test_svn_added_file_blame_uses_uncommitted_lines", test_svn_added_file_blame_uses_uncommitted_lines },
-	{ "test_svn_status_and_blame_parsers", test_svn_status_and_blame_parsers },
-	{ "test_git_blame_parser", test_git_blame_parser },
-	{ "test_svn_async_blame_cancels_active_child_process", test_svn_async_blame_cancels_active_child_process },
-	{ "test_git_blame_inline_virtual_text", test_git_blame_inline_virtual_text },
-	{ "test_svn_blame_inline_virtual_text", test_svn_blame_inline_virtual_text },
+-- Run each test with xpcall so failures and skips do not abort later cases. A bare
+-- name runs tests[name].
+local cases = {}
+for _, entry in ipairs({
+	"test_diff_reset",
+	"test_diff_reset_for_insertion",
+	"test_diff_reset_for_deletion",
+	"test_diff_reset_for_top_deletion",
+	"test_config_normalization",
+	"test_source_control_auto_remote_refresh_is_throttled_per_root",
+	"test_source_control_rejects_removed_neotree_ui",
+	"test_optional_integrations_detect_vanilla_and_enhanced_modes",
+	"test_commit_input_generates_message_from_popup",
+	"test_ai_commit_message_auto_falls_back_to_next_cli_provider",
+	"test_picker_uses_snacks_select_module_when_available",
+	"test_picker_uses_fzf_lua_when_snacks_select_is_unavailable",
+	"test_core_backend_task_cancellation_finish_and_late_add",
+	"test_svn_xml_parses_info_status_list_and_entities",
+	"test_core_json_file_migration_atomic_replace_and_invalid_reads",
+	"test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view",
+	"test_core_compat_routes_neovim_011_and_012_apis",
+	"test_source_control_persist_owns_state_serialization_and_apply",
+	"test_source_control_discovery_error_is_rendered_in_sidebar",
+	"test_source_control_confirm_popup_key_paths",
+	"test_compute_target_view_centered_hunk",
+	"test_compute_target_view_large_hunk",
+	"test_compute_target_view_start_and_end_clamping",
+	"test_compute_target_view_for_deletion_hunk",
+	"test_git_backend",
+	"test_async_system_reports_missing_executable",
+	"test_async_system_cancel_waits_for_real_process_exit",
+	"test_async_system_owns_timeout_escalation_and_bounded_output",
+	"test_svn_backend",
+	"test_svn_backend_added_file_uses_empty_base",
+	"test_svn_added_file_blame_uses_uncommitted_lines",
+	"test_svn_status_and_blame_parsers",
+	"test_git_blame_parser",
+	"test_svn_async_blame_cancels_active_child_process",
+	"test_git_blame_inline_virtual_text",
+	"test_svn_blame_inline_virtual_text",
 	{
 		"test_svn_blame_inline_delays_loading_indicator",
-		helpers.isolate_blame(test_svn_blame_inline_delays_loading_indicator),
+		helpers.isolate_blame(tests.test_svn_blame_inline_delays_loading_indicator),
 	},
 	{
 		"test_svn_blame_inline_loading_indicator_and_uncommitted_line",
-		helpers.isolate_blame(test_svn_blame_inline_loading_indicator_and_uncommitted_line),
+		helpers.isolate_blame(tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line),
 	},
 	{
 		"test_svn_blame_inline_loading_indicator_follows_cursor",
-		helpers.isolate_blame(test_svn_blame_inline_loading_indicator_follows_cursor),
+		helpers.isolate_blame(tests.test_svn_blame_inline_loading_indicator_follows_cursor),
 	},
 	{
 		"test_svn_blame_inline_failure_does_not_retry_on_cursor_move",
-		helpers.isolate_blame(test_svn_blame_inline_failure_does_not_retry_on_cursor_move),
-	},
-	{ "test_svn_blame_split_is_fixed_width_and_muted", test_svn_blame_split_is_fixed_width_and_muted },
-	{ "test_live_diff_places_base_window_on_the_left", test_live_diff_places_base_window_on_the_left },
-	{
-		"test_live_diff_scrollbinds_panes_and_restores_editable_window",
-		test_live_diff_scrollbinds_panes_and_restores_editable_window,
-	},
-	{
-		"test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window",
-		test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window,
-	},
-	{
-		"test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window",
-		test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window,
-	},
-	{
-		"test_live_diff_align_pairs_corresponding_text_into_units",
-		align_specs.pairs_units,
-	},
-	{
-		"test_live_diff_align_puts_wrapped_lines_on_the_same_screen_row",
-		align_specs.same_screen_row,
-	},
-	{
-		"test_live_diff_align_off_leaves_native_binding_in_charge",
-		align_specs.native_binding,
-	},
-	{
-		"test_live_diff_sync_scroll_catches_unfocused_pane",
-		test_live_diff_sync_scroll_catches_unfocused_pane,
-	},
-	{
-		"test_live_diff_async_open_does_not_reclaim_navigated_window",
-		test_live_diff_async_open_does_not_reclaim_navigated_window,
-	},
-	{
-		"test_live_diff_cancelled_open_task_allows_future_open",
-		test_live_diff_cancelled_open_task_allows_future_open,
-	},
-	{
-		"test_live_diff_close_during_inflight_transfer_does_not_reopen",
-		test_live_diff_close_during_inflight_transfer_does_not_reopen,
-	},
-	{
-		"test_live_diff_close_restores_exact_buffer_mapping",
-		test_live_diff_close_restores_exact_buffer_mapping,
-	},
-	{
-		"test_live_diff_failed_transfer_resets_preexisting_diff_state",
-		test_live_diff_failed_transfer_resets_preexisting_diff_state,
-	},
-	{
-		"test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state",
-		test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state,
-	},
-	{ "test_store_persists_values_across_reload", test_store_persists_values_across_reload },
-	{ "test_blame_inline_toggle_persists_across_setup", test_blame_inline_toggle_persists_across_setup },
-	{ "test_blame_inline_follows_cursor_without_waiting", test_blame_inline_follows_cursor_without_waiting },
-	{ "test_svn_signs_render_and_revert_without_live_diff", test_svn_signs_render_and_revert_without_live_diff },
-	{ "test_svn_signs_preview_diff_window", test_svn_signs_preview_diff_window },
-	{ "test_svn_added_file_signs_and_live_diff", test_svn_added_file_signs_and_live_diff },
-	{ "test_svn_signs_ignore_untracked_files", test_svn_signs_ignore_untracked_files },
-	{ "test_relpath_rejects_unverified_entries", test_relpath_rejects_unverified_entries },
-	{ "test_backend_resolves_directory_arguments", test_backend_resolves_directory_arguments },
-	{ "test_git_status_decodes_quoted_paths", test_git_status_decodes_quoted_paths },
-	{ "test_single_command_replaces_legacy_surface", test_single_command_replaces_legacy_surface },
-	{ "test_command_completion_is_two_level", test_command_completion_is_two_level },
-	{ "test_unknown_subcommand_reports_valid_options", test_unknown_subcommand_reports_valid_options },
-	{ "test_setup_is_idempotent_and_respects_sign_toggle", test_setup_is_idempotent_and_respects_sign_toggle },
-	{ "test_source_control_collects_dirty_nested_repos", test_source_control_collects_dirty_nested_repos },
-	{
-		"test_source_control_progressive_collect_shows_unhydrated_repos",
-		test_source_control_progressive_collect_shows_unhydrated_repos,
-	},
-	{ "test_source_control_busy_repo_marks_nodes_disabled", test_source_control_busy_repo_marks_nodes_disabled },
-	{
-		"test_source_control_async_summary_waits_for_command_callback",
-		test_source_control_async_summary_waits_for_command_callback,
-	},
-	{
-		"test_source_control_background_refresh_preserves_cached_badges",
-		test_source_control_background_refresh_preserves_cached_badges,
-	},
-	{
-		"test_source_control_unloaded_repo_still_shows_loading_badge",
-		test_source_control_unloaded_repo_still_shows_loading_badge,
-	},
-	{
-		"test_source_control_jobs_prioritize_user_work_over_background_refresh",
-		test_source_control_jobs_prioritize_user_work_over_background_refresh,
-	},
-	{
-		"test_source_control_jobs_cancel_holds_worker_until_delayed_exit",
-		test_source_control_jobs_cancel_holds_worker_until_delayed_exit,
-	},
-	{
-		"test_source_control_jobs_cancel_forces_kill_after_grace_before_reap",
-		test_source_control_jobs_cancel_forces_kill_after_grace_before_reap,
-	},
-	{
-		"test_source_control_jobs_timeout_racing_late_exit_completes_once",
-		test_source_control_jobs_timeout_racing_late_exit_completes_once,
-	},
-	{
-		"test_source_control_jobs_cancel_racing_late_exit_completes_once",
-		test_source_control_jobs_cancel_racing_late_exit_completes_once,
-	},
-	{
-		"test_source_control_jobs_generation_isolated_for_equal_tostring_owners",
-		test_source_control_jobs_generation_isolated_for_equal_tostring_owners,
-	},
-	{
-		"test_source_control_details_cancel_clears_cached_loading_flag_and_requeues",
-		test_source_control_details_cancel_clears_cached_loading_flag_and_requeues,
-	},
-	{
-		"test_source_control_details_cancel_isolated_between_sidebar_owners",
-		test_source_control_details_cancel_isolated_between_sidebar_owners,
-	},
-	{
-		"test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding",
-		test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding,
-	},
-	{
-		"test_source_control_hydration_cancel_isolated_between_sidebar_owners",
-		test_source_control_hydration_cancel_isolated_between_sidebar_owners,
-	},
-	{
-		"test_source_control_svn_summary_uses_compact_branch_label",
-		test_source_control_svn_summary_uses_compact_branch_label,
-	},
-	{
-		"test_source_control_single_repo_root_uses_unique_node_ids",
-		test_source_control_single_repo_root_uses_unique_node_ids,
-	},
-	{
-		"test_source_control_duplicate_repo_names_use_root_identity",
-		test_source_control_duplicate_repo_names_use_root_identity,
-	},
-	{ "test_source_control_can_show_clean_repos", test_source_control_can_show_clean_repos },
-	{
-		"test_source_control_toggle_repo_visibility_keeps_a_visible_repo",
-		test_source_control_toggle_repo_visibility_keeps_a_visible_repo,
-	},
-	{
-		"test_source_control_toggle_repo_visibility_ignores_section_rows",
-		test_source_control_toggle_repo_visibility_ignores_section_rows,
-	},
-	{ "test_source_control_repo_actions_ignore_non_repo_rows", test_source_control_repo_actions_ignore_non_repo_rows },
-	{
-		"test_source_control_confirm_session_with_aliased_temp_root",
-		test_source_control_confirm_session_with_aliased_temp_root,
-	},
-	{
-		"test_source_control_confirm_session_choice_disables_more_prompts",
-		test_source_control_confirm_session_choice_disables_more_prompts,
-	},
-	{
-		"test_source_control_tree_view_groups_files_into_folders",
-		test_source_control_tree_view_groups_files_into_folders,
-	},
-	{
-		"test_source_control_hides_clean_repo_after_summary_hydration",
-		test_source_control_hides_clean_repo_after_summary_hydration,
-	},
-	{
-		"test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate",
-		test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate,
-	},
-	{
-		"test_source_control_open_repo_loads_expanded_stale_node",
-		test_source_control_open_repo_loads_expanded_stale_node,
-	},
-	{
-		"test_source_control_open_repo_expands_loaded_collapsed_node",
-		test_source_control_open_repo_expands_loaded_collapsed_node,
-	},
-	{ "test_source_control_open_repo_can_collapse_while_busy", test_source_control_open_repo_can_collapse_while_busy },
-	{
-		"test_source_control_native_render_consumes_force_expand",
-		test_source_control_native_render_consumes_force_expand,
-	},
-	{
-		"test_source_control_native_open_can_preserve_current_window",
-		test_source_control_native_open_can_preserve_current_window,
-	},
-	{
-		"test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor",
-		test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor,
-	},
-	{
-		"test_source_control_native_render_preserves_active_window_and_repo_meta_spacing",
-		test_source_control_native_render_preserves_active_window_and_repo_meta_spacing,
-	},
-	{
-		"test_source_control_native_invalidated_cache_rehydrates",
-		test_source_control_native_invalidated_cache_rehydrates,
-	},
-	{ "test_svn_status_xml_ignores_external_banner_noise", test_svn_status_xml_ignores_external_banner_noise },
-	{
-		"test_source_control_open_change_reopens_without_base_buffer_collision",
-		test_source_control_open_change_reopens_without_base_buffer_collision,
-	},
-	{
-		"test_source_control_open_change_reuses_active_diff_window",
-		test_source_control_open_change_reuses_active_diff_window,
-	},
-	{
-		"test_source_control_comparison_closes_plugin_created_editor_split",
-		test_source_control_comparison_closes_plugin_created_editor_split,
-	},
-	{
-		"test_source_control_comparison_failure_closes_plugin_created_editor_split",
-		test_source_control_comparison_failure_closes_plugin_created_editor_split,
-	},
-	{
-		"test_source_control_comparison_bufread_error_closes_plugin_created_editor_split",
-		test_source_control_comparison_bufread_error_closes_plugin_created_editor_split,
-	},
-	{
-		"test_aerial_integration_suspends_window_and_restores_buffer_state",
-		test_aerial_integration_suspends_window_and_restores_buffer_state,
-	},
-	{ "test_git_integration", test_git_integration },
-	{ "test_git_reopen_tolerates_stale_base_buffer_name", test_git_reopen_tolerates_stale_base_buffer_name },
-	{
-		"test_git_sessions_with_same_relpath_in_different_repos_do_not_collide",
-		test_git_sessions_with_same_relpath_in_different_repos_do_not_collide,
-	},
-	{ "test_git_buffer_transfer_reopens_session", test_git_buffer_transfer_reopens_session },
-	{
-		"test_git_buffer_transfer_refetches_aerial_after_reopen",
-		test_git_buffer_transfer_refetches_aerial_after_reopen,
-	},
-	{ "test_git_rebalance_restores_configured_width", test_git_rebalance_restores_configured_width },
-	{ "test_git_win_resized_rebalances_active_diff_pair", test_git_win_resized_rebalances_active_diff_pair },
-	{ "test_git_base_window_leader_q_closes_session", test_git_base_window_leader_q_closes_session },
-	{
-		"test_markdown_transfer_sets_editor_guards_and_reopens_cleanly",
-		test_markdown_transfer_sets_editor_guards_and_reopens_cleanly,
-	},
-	{
-		"test_source_control_git_file_actions_commit_and_sync",
-		test_source_control_git_file_actions_commit_and_sync,
-	},
-	{
-		"test_source_control_git_sync_uses_explicit_upstream_fast_forward",
-		test_source_control_git_sync_uses_explicit_upstream_fast_forward,
-	},
-	{
-		"test_source_control_git_pull_action_uses_explicit_upstream_fast_forward",
-		test_source_control_git_pull_action_uses_explicit_upstream_fast_forward,
-	},
-	{
-		"test_source_control_git_sync_pushes_to_configured_upstream",
-		test_source_control_git_sync_pushes_to_configured_upstream,
-	},
-	{
-		"test_source_control_git_publish_branch_sets_upstream_to_origin",
-		test_source_control_git_publish_branch_sets_upstream_to_origin,
-	},
-	{
-		"test_source_control_git_sync_without_upstream_publishes_branch",
-		test_source_control_git_sync_without_upstream_publishes_branch,
-	},
-	{ "test_source_control_git_push_uses_configured_upstream", test_source_control_git_push_uses_configured_upstream },
-	{
-		"test_source_control_git_publish_falls_back_to_single_remote",
-		test_source_control_git_publish_falls_back_to_single_remote,
-	},
-	{
-		"test_source_control_git_publish_requires_unambiguous_remote",
-		test_source_control_git_publish_requires_unambiguous_remote,
-	},
-	{ "test_source_control_git_publish_requires_a_remote", test_source_control_git_publish_requires_a_remote },
-	{ "test_source_control_git_publish_rejects_detached_head", test_source_control_git_publish_rejects_detached_head },
-	{ "test_source_control_busy_repo_blocks_repo_actions", test_source_control_busy_repo_blocks_repo_actions },
-	{ "test_source_control_git_switch_collects_refs", test_source_control_git_switch_collects_refs },
-	{ "test_source_control_git_switch_picker_is_vscode_like", test_source_control_git_switch_picker_is_vscode_like },
-	{
-		"test_source_control_git_switch_snacks_picker_omits_indices",
-		test_source_control_git_switch_snacks_picker_omits_indices,
-	},
-	{
-		"test_source_control_git_switch_executes_checkout_flows",
-		test_source_control_git_switch_executes_checkout_flows,
-	},
-	{
-		"test_source_control_switch_open_async_uses_async_default_mutation",
-		test_source_control_switch_open_async_uses_async_default_mutation,
-	},
-	{ "test_svn_integration", test_svn_integration },
-	{ "test_source_control_svn_commit_and_update", test_source_control_svn_commit_and_update },
-	{
-		"test_source_control_svn_switch_supports_standard_and_manual_layouts",
-		test_source_control_svn_switch_supports_standard_and_manual_layouts,
-	},
-	{
-		"test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo",
-		test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo,
-	},
-	{ "test_svn_buffer_transfer_reopens_session", test_svn_buffer_transfer_reopens_session },
-	{
-		"test_svn_buffer_transfer_handles_added_and_untracked_files",
-		test_svn_buffer_transfer_handles_added_and_untracked_files,
-	},
-	{ "test_transfer_to_unsupported_buffer_closes_session", test_transfer_to_unsupported_buffer_closes_session },
+		helpers.isolate_blame(tests.test_svn_blame_inline_failure_does_not_retry_on_cursor_move),
+	},
+	"test_svn_blame_split_is_fixed_width_and_muted",
+	"test_live_diff_places_base_window_on_the_left",
+	"test_live_diff_scrollbinds_panes_and_restores_editable_window",
+	"test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window",
+	"test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window",
+	{ "test_live_diff_align_pairs_corresponding_text_into_units", align_specs.pairs_units },
+	{ "test_live_diff_align_puts_wrapped_lines_on_the_same_screen_row", align_specs.same_screen_row },
+	{ "test_live_diff_align_off_leaves_native_binding_in_charge", align_specs.native_binding },
+	"test_live_diff_sync_scroll_catches_unfocused_pane",
+	"test_live_diff_async_open_does_not_reclaim_navigated_window",
+	"test_live_diff_cancelled_open_task_allows_future_open",
+	"test_live_diff_close_during_inflight_transfer_does_not_reopen",
+	"test_live_diff_close_restores_exact_buffer_mapping",
+	"test_live_diff_failed_transfer_resets_preexisting_diff_state",
+	"test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state",
+	"test_store_persists_values_across_reload",
+	"test_blame_inline_toggle_persists_across_setup",
+	"test_blame_inline_follows_cursor_without_waiting",
+	"test_svn_signs_render_and_revert_without_live_diff",
+	"test_svn_signs_preview_diff_window",
+	"test_svn_added_file_signs_and_live_diff",
+	"test_svn_signs_ignore_untracked_files",
+	"test_relpath_rejects_unverified_entries",
+	"test_backend_resolves_directory_arguments",
+	"test_git_status_decodes_quoted_paths",
+	"test_single_command_replaces_legacy_surface",
+	"test_command_completion_is_two_level",
+	"test_unknown_subcommand_reports_valid_options",
+	"test_setup_is_idempotent_and_respects_sign_toggle",
+	"test_source_control_collects_dirty_nested_repos",
+	"test_source_control_progressive_collect_shows_unhydrated_repos",
+	"test_source_control_busy_repo_marks_nodes_disabled",
+	"test_source_control_async_summary_waits_for_command_callback",
+	"test_source_control_background_refresh_preserves_cached_badges",
+	"test_source_control_unloaded_repo_still_shows_loading_badge",
+	"test_source_control_jobs_prioritize_user_work_over_background_refresh",
+	"test_source_control_jobs_cancel_holds_worker_until_delayed_exit",
+	"test_source_control_jobs_cancel_forces_kill_after_grace_before_reap",
+	"test_source_control_jobs_timeout_racing_late_exit_completes_once",
+	"test_source_control_jobs_cancel_racing_late_exit_completes_once",
+	"test_source_control_jobs_generation_isolated_for_equal_tostring_owners",
+	"test_source_control_details_cancel_clears_cached_loading_flag_and_requeues",
+	"test_source_control_details_cancel_isolated_between_sidebar_owners",
+	"test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding",
+	"test_source_control_hydration_cancel_isolated_between_sidebar_owners",
+	"test_source_control_svn_summary_uses_compact_branch_label",
+	"test_source_control_single_repo_root_uses_unique_node_ids",
+	"test_source_control_duplicate_repo_names_use_root_identity",
+	"test_source_control_can_show_clean_repos",
+	"test_source_control_toggle_repo_visibility_keeps_a_visible_repo",
+	"test_source_control_toggle_repo_visibility_ignores_section_rows",
+	"test_source_control_repo_actions_ignore_non_repo_rows",
+	"test_source_control_confirm_session_with_aliased_temp_root",
+	"test_source_control_confirm_session_choice_disables_more_prompts",
+	"test_source_control_tree_view_groups_files_into_folders",
+	"test_source_control_hides_clean_repo_after_summary_hydration",
+	"test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate",
+	"test_source_control_open_repo_loads_expanded_stale_node",
+	"test_source_control_open_repo_expands_loaded_collapsed_node",
+	"test_source_control_open_repo_can_collapse_while_busy",
+	"test_source_control_native_render_consumes_force_expand",
+	"test_source_control_native_open_can_preserve_current_window",
+	"test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor",
+	"test_source_control_native_render_preserves_active_window_and_repo_meta_spacing",
+	"test_source_control_native_invalidated_cache_rehydrates",
+	"test_svn_status_xml_ignores_external_banner_noise",
+	"test_source_control_open_change_reopens_without_base_buffer_collision",
+	"test_source_control_open_change_reuses_active_diff_window",
+	"test_source_control_comparison_closes_plugin_created_editor_split",
+	"test_source_control_comparison_failure_closes_plugin_created_editor_split",
+	"test_source_control_comparison_bufread_error_closes_plugin_created_editor_split",
+	"test_aerial_integration_suspends_window_and_restores_buffer_state",
+	"test_git_integration",
+	"test_git_reopen_tolerates_stale_base_buffer_name",
+	"test_git_sessions_with_same_relpath_in_different_repos_do_not_collide",
+	"test_git_buffer_transfer_reopens_session",
+	"test_git_buffer_transfer_refetches_aerial_after_reopen",
+	"test_git_rebalance_restores_configured_width",
+	"test_git_win_resized_rebalances_active_diff_pair",
+	"test_git_base_window_leader_q_closes_session",
+	"test_markdown_transfer_sets_editor_guards_and_reopens_cleanly",
+	"test_source_control_git_file_actions_commit_and_sync",
+	"test_source_control_git_sync_uses_explicit_upstream_fast_forward",
+	"test_source_control_git_pull_action_uses_explicit_upstream_fast_forward",
+	"test_source_control_git_sync_pushes_to_configured_upstream",
+	"test_source_control_git_publish_branch_sets_upstream_to_origin",
+	"test_source_control_git_sync_without_upstream_publishes_branch",
+	"test_source_control_git_push_uses_configured_upstream",
+	"test_source_control_git_publish_falls_back_to_single_remote",
+	"test_source_control_git_publish_requires_unambiguous_remote",
+	"test_source_control_git_publish_requires_a_remote",
+	"test_source_control_git_publish_rejects_detached_head",
+	"test_source_control_busy_repo_blocks_repo_actions",
+	"test_source_control_git_switch_collects_refs",
+	"test_source_control_git_switch_picker_is_vscode_like",
+	"test_source_control_git_switch_snacks_picker_omits_indices",
+	"test_source_control_git_switch_executes_checkout_flows",
+	"test_source_control_switch_open_async_uses_async_default_mutation",
+	"test_svn_integration",
+	"test_source_control_svn_commit_and_update",
+	"test_source_control_svn_switch_supports_standard_and_manual_layouts",
+	"test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo",
+	"test_svn_buffer_transfer_reopens_session",
+	"test_svn_buffer_transfer_handles_added_and_untracked_files",
+	"test_transfer_to_unsupported_buffer_closes_session",
+}) do
+	cases[#cases + 1] = type(entry) == "string" and { entry, assert(tests[entry], entry) } or entry
+end
+
+-- Put new cases in sibling spec modules; they run in this order.
+local ctx = {
+	helpers = helpers,
+	wait_for = wait_for,
+	wait_for_discovery = wait_for_discovery,
+	open_diff = open_diff,
+	async_timeout_ms = ASYNC_TIMEOUT_MS,
 }
-
--- Put new cases in sibling spec modules; this chunk is at LuaJIT's 200-local limit.
-vim.list_extend(cases, require("spec_backends_a2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_signs_a2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_highlight_regressions")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(
-	cases,
-	require("spec_live_regressions")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(cases, require("spec_patch")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_review")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_ownership")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_reads")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_native_identity")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_git_entries")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_git_boundaries")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_admin_alias")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_physical_case")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_bundle")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_context")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_directory")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_lifecycle_paths")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_descendant")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_peg")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_encoding")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_control_names")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_truncation")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_reload_owners")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_reuse_lifetime")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_setup_lifetime")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_cancel_ownership")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_fill_precondition")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_rerun_cancel")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_cancel_display")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_constructor_claim")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_active_ownership")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_clone_cancel")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_parent_alias")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(
-	cases,
-	require("spec_discovery")({
-		helpers = helpers,
-		wait_for = wait_for,
-		wait_for_discovery = wait_for_discovery,
-		async_timeout_ms = ASYNC_TIMEOUT_MS,
-	})
-)
-vim.list_extend(
-	cases,
-	require("spec_safety")({
-		helpers = helpers,
-		wait_for = wait_for,
-		async_timeout_ms = ASYNC_TIMEOUT_MS,
-		open_diff = open_diff,
-	})
-)
-
-vim.list_extend(cases, require("spec_backend_fixes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_audit")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_regressions")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_construction")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_navigation")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_files")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_native")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(
-	cases,
-	require("spec_live_diff")({
-		helpers = helpers,
-		wait_for = wait_for,
-		async_timeout_ms = ASYNC_TIMEOUT_MS,
-		open_diff = open_diff,
-	})
-)
-vim.list_extend(cases, require("spec_source_control_ops_safety")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_mutation_start")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_copilotchat_context")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_confirm")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_commit_messages")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_ai_drafts")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_commit_draft_owner")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_ai_context")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_ai_provider_cwd")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_switch_refs")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_geometry")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_reload")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_coherence")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_refresh")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_sidebar")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_ui")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_persistence")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_signs_a1")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_performance")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_attributes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_rendering")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_base_changes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_commits")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_limits")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_preview")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_recovery")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_revert_boundaries")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_gitsigns")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_commands")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_lifecycle")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_integrations_resession")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_integrations_editor")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_a3_config")())
-vim.list_extend(cases, require("spec_process_shutdown")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_preserved_mutation_exit")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_process_flows")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_windows_process")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_harness_regressions")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_harness_a2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_process_regressions")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_process")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_copilotchat_files")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_copilotchat_lifecycle")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_copilotchat_transport")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_ai_cancellation")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_remote_snapshots")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_windows")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_window_options")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_discard")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_switch_paths")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_remotes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_commit_encoding")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_revert_integrity")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_revert_text")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff }))
-vim.list_extend(cases, require("spec_compare_text")())
-vim.list_extend(cases, require("spec_revert_context")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_revert_paths")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_literal_paths")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_split_labels")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_pending_history")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_window_options")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_selection_changes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_ucs2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_saved_filters")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_svn_saved")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_line_models")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_inline")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_lifecycle")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_history")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_metadata")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_highlighting_defaults")())
-vim.list_extend(cases, require("spec_palette_source_case")())
-vim.list_extend(cases, require("spec_diff_style")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff }))
-vim.list_extend(cases, require("spec_live_close_options")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(
-	cases,
-	require("spec_diff_style_ita")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(cases, require("spec_diff_style_owner")({ helpers = helpers }))
-vim.list_extend(
-	cases,
-	require("spec_diff_style_palette")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(
-	cases,
-	require("spec_diff_style_intent")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(cases, require("spec_diff_style_svn_target")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_staged")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_staged_replacements")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_eligibility")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_shared_recovery")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_reacquire")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_presence_edges")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_resume")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_absent_rail_reentry")())
-vim.list_extend(cases, require("spec_absent_rail_initial")())
-vim.list_extend(cases, require("spec_absent_rail_resume")())
-vim.list_extend(cases, require("spec_absent_rail_resume_copy")())
-vim.list_extend(cases, require("spec_diff_style_resume_intent")())
-vim.list_extend(
-	cases,
-	require("spec_absent_rail_ownership")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(
-	cases,
-	require("spec_diff_style_saved")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(cases, require("spec_highlighting_release")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_highlighting")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compat_events")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_bytes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_reload")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_viewport")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_errors")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_highlighting_edges")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_transitions")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_sparse")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_svn_metadata")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_limits")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_backend_crlf")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_status")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_revalidation")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_paths")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_resolution")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_svn_ignores")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_ignore_targets")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_unicode_roots")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_copy_origin")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_commands_config")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_startup")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_lifecycle")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_alignment")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_diff_a2")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_integrations_resession_batch")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_git_conflicts")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_svn_content")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_encoding")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_review")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_config_width")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_ownership")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_nested_folds")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_fold_methods")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_highlighting_links")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_highlighting_a2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_json_file")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_command_paths")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_source_control_tracked_discard")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_commit_file_ownership")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_commit_file_helpers")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_svn_summary")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_window_controls")())
-vim.list_extend(cases, require("spec_diff_work")())
-vim.list_extend(cases, require("spec_compare_worktree")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_diff_pause")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_worktree_windows")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_repository_audit")())
-vim.list_extend(cases, require("spec_compare_worktree_state")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_user_state")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_views_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_views_review_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_build_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_case_policy_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_worker_profile_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_reload_profile")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_transfer_settlement")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_git_intent")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_git_intent_tree")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_backend_review_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_backend_contract")())
-vim.list_extend(cases, require("spec_svn_external_scope")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_admin_links")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_snapshot_boundaries_a3")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_source_control_a3")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_source_control_a3_followup")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_staged_intent")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_source_control_a3_v3")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_absent_rail")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff }))
-
-vim.list_extend(cases, require("spec_file_reads")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_jobs_reentrancy")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_audit_v0140")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_audit_v0141")({ helpers = helpers, open_diff = open_diff, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_audit_v0142")({ helpers = helpers, wait_for = wait_for }))
+for _, module in ipairs({
+	"spec_backends_a2",
+	"spec_blame_signs_a2",
+	"spec_highlight_regressions",
+	"spec_live_regressions",
+	"spec_patch",
+	"spec_patch_review",
+	"spec_patch_ownership",
+	"spec_patch_reads",
+	"spec_patch_native_identity",
+	"spec_patch_git_entries",
+	"spec_patch_git_boundaries",
+	"spec_patch_admin_alias",
+	"spec_patch_physical_case",
+	"spec_patch_bundle",
+	"spec_patch_context",
+	"spec_patch_directory",
+	"spec_patch_lifecycle_paths",
+	"spec_patch_svn_descendant",
+	"spec_patch_svn_peg",
+	"spec_patch_svn_encoding",
+	"spec_patch_svn_control_names",
+	"spec_patch_svn_truncation",
+	"spec_patch_reload_owners",
+	"spec_patch_reuse_lifetime",
+	"spec_patch_setup_lifetime",
+	"spec_patch_cancel_ownership",
+	"spec_patch_fill_precondition",
+	"spec_patch_rerun_cancel",
+	"spec_patch_cancel_display",
+	"spec_patch_constructor_claim",
+	"spec_patch_active_ownership",
+	"spec_patch_clone_cancel",
+	"spec_patch_parent_alias",
+	"spec_discovery",
+	"spec_safety",
+	"spec_backend_fixes",
+	"spec_audit",
+	"spec_compare_regressions",
+	"spec_compare_construction",
+	"spec_compare",
+	"spec_compare_navigation",
+	"spec_compare_files",
+	"spec_compare_native",
+	"spec_live_diff",
+	"spec_source_control_ops_safety",
+	"spec_mutation_start",
+	"spec_copilotchat_context",
+	"spec_confirm",
+	"spec_commit_messages",
+	"spec_ai_drafts",
+	"spec_commit_draft_owner",
+	"spec_ai_context",
+	"spec_ai_provider_cwd",
+	"spec_switch_refs",
+	"spec_source_control_geometry",
+	"spec_source_control_reload",
+	"spec_source_control_coherence",
+	"spec_source_control_refresh",
+	"spec_source_control_sidebar",
+	"spec_source_control_ui",
+	"spec_persistence",
+	"spec_blame_signs_a1",
+	"spec_signs_performance",
+	"spec_signs_attributes",
+	"spec_signs_rendering",
+	"spec_signs_base_changes",
+	"spec_signs_commits",
+	"spec_signs_limits",
+	"spec_signs_preview",
+	"spec_signs_recovery",
+	"spec_signs_revert_boundaries",
+	"spec_signs_gitsigns",
+	"spec_signs_commands",
+	"spec_signs_lifecycle",
+	"spec_integrations_resession",
+	"spec_integrations_editor",
+	"spec_a3_config",
+	"spec_process_shutdown",
+	"spec_preserved_mutation_exit",
+	"spec_process_flows",
+	"spec_windows_process",
+	"spec_harness_regressions",
+	"spec_harness_a2",
+	"spec_process_regressions",
+	"spec_process",
+	"spec_copilotchat_files",
+	"spec_copilotchat_lifecycle",
+	"spec_copilotchat_transport",
+	"spec_ai_cancellation",
+	"spec_svn_remote_snapshots",
+	"spec_source_control_windows",
+	"spec_window_options",
+	"spec_source_control_discard",
+	"spec_svn_switch_paths",
+	"spec_source_control_remotes",
+	"spec_commit_encoding",
+	"spec_revert_integrity",
+	"spec_revert_text",
+	"spec_compare_text",
+	"spec_revert_context",
+	"spec_revert_paths",
+	"spec_literal_paths",
+	"spec_blame_split_labels",
+	"spec_blame_a3",
+	"spec_blame_pending_history",
+	"spec_blame_window_options",
+	"spec_blame_selection_changes",
+	"spec_blame_ucs2",
+	"spec_blame_saved_filters",
+	"spec_blame_svn_saved",
+	"spec_blame_line_models",
+	"spec_blame_inline",
+	"spec_blame_lifecycle",
+	"spec_blame_history",
+	"spec_blame_metadata",
+	"spec_highlighting_defaults",
+	"spec_palette_source_case",
+	"spec_diff_style",
+	"spec_live_close_options",
+	"spec_diff_style_ita",
+	"spec_diff_style_owner",
+	"spec_diff_style_palette",
+	"spec_diff_style_intent",
+	"spec_diff_style_svn_target",
+	"spec_diff_style_staged",
+	"spec_diff_style_staged_replacements",
+	"spec_diff_style_eligibility",
+	"spec_diff_style_shared_recovery",
+	"spec_diff_style_reacquire",
+	"spec_diff_style_presence_edges",
+	"spec_diff_style_resume",
+	"spec_absent_rail_reentry",
+	"spec_absent_rail_initial",
+	"spec_absent_rail_resume",
+	"spec_absent_rail_resume_copy",
+	"spec_diff_style_resume_intent",
+	"spec_absent_rail_ownership",
+	"spec_diff_style_saved",
+	"spec_highlighting_release",
+	"spec_highlighting",
+	"spec_compat_events",
+	"spec_blame_bytes",
+	"spec_blame_reload",
+	"spec_blame_viewport",
+	"spec_blame_errors",
+	"spec_highlighting_edges",
+	"spec_compare_transitions",
+	"spec_compare_sparse",
+	"spec_compare_svn_metadata",
+	"spec_backend_limits",
+	"spec_backend_crlf",
+	"spec_backend_status",
+	"spec_backend_revalidation",
+	"spec_backend_paths",
+	"spec_backend_resolution",
+	"spec_svn_ignores",
+	"spec_svn_ignore_targets",
+	"spec_svn_unicode_roots",
+	"spec_svn_copy_origin",
+	"spec_commands_config",
+	"spec_startup",
+	"spec_live_diff_lifecycle",
+	"spec_live_diff_alignment",
+	"spec_live_diff_a2",
+	"spec_integrations_resession_batch",
+	"spec_git_conflicts",
+	"spec_compare_svn_content",
+	"spec_compare_encoding",
+	"spec_compare_review",
+	"spec_config_width",
+	"spec_live_diff_ownership",
+	"spec_live_diff_nested_folds",
+	"spec_live_diff_fold_methods",
+	"spec_highlighting_links",
+	"spec_highlighting_a2",
+	"spec_json_file",
+	"spec_command_paths",
+	"spec_source_control_tracked_discard",
+	"spec_commit_file_ownership",
+	"spec_commit_file_helpers",
+	"spec_svn_summary",
+	"spec_window_controls",
+	"spec_diff_work",
+	"spec_compare_worktree",
+	"spec_live_diff_pause",
+	"spec_compare_worktree_windows",
+	"spec_repository_audit",
+	"spec_compare_worktree_state",
+	"spec_compare_user_state",
+	"spec_compare_a3",
+	"spec_views_a3",
+	"spec_views_review_a3",
+	"spec_live_build_a3",
+	"spec_case_policy_a3",
+	"spec_worker_profile_a3",
+	"spec_live_reload_profile",
+	"spec_live_transfer_settlement",
+	"spec_backend_a3",
+	"spec_git_intent",
+	"spec_git_intent_tree",
+	"spec_backend_review_a3",
+	"spec_backend_contract",
+	"spec_svn_external_scope",
+	"spec_svn_admin_links",
+	"spec_snapshot_boundaries_a3",
+	"spec_source_control_a3",
+	"spec_source_control_a3_followup",
+	"spec_source_control_staged_intent",
+	"spec_source_control_a3_v3",
+	"spec_absent_rail",
+	"spec_file_reads",
+	"spec_jobs_reentrancy",
+	"spec_audit_v0140",
+	"spec_audit_v0141",
+	"spec_audit_v0142",
+}) do
+	vim.list_extend(cases, require(module)(ctx))
+end
 
 local svn_group_overrides = {
 	test_blame_inline_follows_cursor_without_waiting = true,
@@ -7607,7 +5735,7 @@ for _, case in ipairs(cases) do
 			end
 			return debug.traceback(tostring(e), 2)
 		end)
-		local cleanup_ok, cleanup_err = pcall(helpers.cleanup)
+		local cleanup_ok, cleanup_err = pcall(helpers.finish_case)
 		if ok and cleanup_ok then
 			passed = passed + 1
 			print(string.format("PASS  %s", name))

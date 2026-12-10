@@ -3,18 +3,15 @@ return function(ctx)
 	local validator = require("lazyvcs.backends.patch_svn_filenames")
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_svn_truncation_" .. name,
-			function()
-				local has, collect = vim.fn.has, require("lazyvcs.backends.patch").collect
-				local patch = require("lazyvcs.patch")
-				local ok, err = xpcall(fn, debug.traceback)
-				vim.fn.has, require("lazyvcs.backends.patch").collect = has, collect
-				patch._test_output_limit = nil
-				h.cleanup()
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_svn_truncation_" .. name, function()
+			local has, collect = vim.fn.has, require("lazyvcs.backends.patch").collect
+			local patch = require("lazyvcs.patch")
+			local ok, err = xpcall(fn, debug.traceback)
+			vim.fn.has, require("lazyvcs.backends.patch").collect = has, collect
+			patch._test_output_limit = nil
+			h.cleanup()
+			assert(ok, err)
+		end)
 	end
 	local function windows_collect(...)
 		local has = vim.fn.has

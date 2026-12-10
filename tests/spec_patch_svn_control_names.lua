@@ -1,7 +1,6 @@
 return function(ctx)
 	local h, uv = ctx.helpers, vim.uv
-	local cases = {}
-	local refusal = "SVN patch filenames cannot contain ASCII control bytes"
+	local cases, refusal = {}, "SVN patch filenames cannot contain ASCII control bytes"
 	local function write(path, bytes)
 		local fd = assert(uv.fs_open(path, "w", 384))
 		assert(uv.fs_write(fd, bytes, 0) == #bytes)
@@ -41,21 +40,18 @@ return function(ctx)
 		end
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_svn_control_names_" .. name,
-			function()
-				local module = require("lazyvcs.backends.patch_svn")
-				local original = module.read
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				module.read = original
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_svn_control_names_" .. name, function()
+			local module = require("lazyvcs.backends.patch_svn")
+			local original = module.read
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			module.read = original
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	case("exact_native_ascii_class_and_relative_root", function()
 		local validator = require("lazyvcs.backends.patch_svn_filenames")

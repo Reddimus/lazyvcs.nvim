@@ -3,28 +3,24 @@ return function(ctx)
 	local guard = require("lazyvcs.highlighting")
 	local cases = {}
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_core_highlighting_" .. name,
-			function()
-				local names =
-					{ "Normal", "@lsp.type.liveRegression", "LazyVCSRegressionTarget", "LazyVCSRegressionAlias" }
-				local definitions, colors = {}, vim.o.termguicolors
-				for _, group in ipairs(names) do
-					definitions[group] = api.nvim_get_hl(0, { name = group, create = false })
+		cases[#cases + 1] = h.case("test_core_highlighting_" .. name, function()
+			local names = { "Normal", "@lsp.type.liveRegression", "LazyVCSRegressionTarget", "LazyVCSRegressionAlias" }
+			local definitions, colors = {}, vim.o.termguicolors
+			for _, group in ipairs(names) do
+				definitions[group] = api.nvim_get_hl(0, { name = group, create = false })
+			end
+			local ok, err = xpcall(fn, function(e)
+				if type(e) == "table" then
+					return e
 				end
-				local ok, err = xpcall(fn, function(e)
-					if type(e) == "table" then
-						return e
-					end
-					return debug.traceback(tostring(e), 2)
-				end)
-				for _, group in ipairs(names) do
-					api.nvim_set_hl(0, group, definitions[group])
-				end
-				vim.o.termguicolors = colors
-				assert(ok, err)
-			end,
-		}
+				return debug.traceback(tostring(e), 2)
+			end)
+			for _, group in ipairs(names) do
+				api.nvim_set_hl(0, group, definitions[group])
+			end
+			vim.o.termguicolors = colors
+			assert(ok, err)
+		end)
 	end
 	local function sample()
 		vim.cmd.enew()
@@ -59,9 +55,10 @@ return function(ctx)
 	end
 
 	add("release_restores_inherited_namespace", function()
-		if not vim.version.ge(vim.version(), { 0, 11, 7 }) then
-			error({ lazyvcs_skip = "Namespace inheritance restoration requires Neovim 0.11.7 or newer" })
-		end
+		h.skip_if(
+			not vim.version.ge(vim.version(), { 0, 11, 7 }),
+			"Namespace inheritance restoration requires Neovim 0.11.7 or newer"
+		)
 		local win = sample()
 		local before = api.nvim_get_hl_ns({ winid = win })
 		assert(before == -1, "fixture must inherit global namespace")
@@ -136,7 +133,7 @@ return function(ctx)
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		buf = api.nvim_get_current_buf()
 		api.nvim_buf_set_extmark(buf, marks, 0, 0, { end_col = 3, hl_group = "LazyVCSRegressionAlias" })
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		for _, definition in ipairs({
 			{ link = "LazyVCSRegressionTarget" },
 			{ fg = 0x22aa44, bold = true },

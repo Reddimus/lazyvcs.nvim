@@ -23,7 +23,7 @@ function M.new(ctx)
 				p[1][p[2]] = p[3]
 			end
 			t.patches = {}
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+			h.setup({ blame = { persist = false } })
 			vim.cmd("silent! tabonly!")
 			vim.cmd("silent! only!")
 			vim.cmd.cd(vim.fn.fnameescape(cwd))
@@ -57,7 +57,7 @@ function M.new(ctx)
 	end
 	function t.cases(cases)
 		for _, case in ipairs(cases) do
-			case[2] = t.guard(case[2])
+			case[2] = t.guard(h.scoped(case[2]))
 		end
 		return cases
 	end

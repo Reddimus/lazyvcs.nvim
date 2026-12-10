@@ -7,7 +7,7 @@ return function(ctx)
 	end
 	local function exercise(global_links)
 		local guard = require("lazyvcs.highlighting")
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		vim.o.termguicolors = true
 		local f = h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
@@ -147,40 +147,33 @@ return function(ctx)
 		compare.close(review)
 	end
 	return {
-		{
-			"test_core_highlighting_global_only_links_preserve_rendered_color",
-			function()
-				if not vim.env.LAZYVCS_LINK_CHILD then
-					local root = vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)))
-					local result = vim.system(
-						{ vim.v.progpath, "--headless", "-u", "NONE", "-l", root .. "/tests/run.lua" },
-						{
-							text = true,
-							env = {
-								LAZYVCS_TEST_GROUP = "core",
-								LAZYVCS_TEST_CASE = "test_core_highlighting_global_only_links_preserve_rendered_color",
-								LAZYVCS_LINK_CHILD = "1",
-							},
-						}
-					)
-						:wait(30000)
-					assert(
-						result.code == 0 and (result.signal or 0) == 0,
-						(result.stdout or "") .. (result.stderr or "")
-					)
-					return
-				end
-				local capability = api.nvim_create_namespace("lazyvcs-test-link-capability")
-				local supported = pcall(api.nvim_set_hl, capability, "LazyVCSLinkProbe", { link_global = "Normal" })
-				local ok, err = xpcall(function()
-					exercise(supported)
-				end, debug.traceback)
+		h.case("test_core_highlighting_global_only_links_preserve_rendered_color", function()
+			if not vim.env.LAZYVCS_LINK_CHILD then
+				local root = vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)))
+				local result = vim.system(
+					{ vim.v.progpath, "--headless", "-u", "NONE", "-l", root .. "/tests/run.lua" },
+					{
+						text = true,
+						env = {
+							LAZYVCS_TEST_GROUP = "core",
+							LAZYVCS_TEST_CASE = "test_core_highlighting_global_only_links_preserve_rendered_color",
+							LAZYVCS_LINK_CHILD = "1",
+						},
+					}
+				)
+					:wait(30000)
+				assert(result.code == 0 and (result.signal or 0) == 0, (result.stdout or "") .. (result.stderr or ""))
+				return
+			end
+			local capability = api.nvim_create_namespace("lazyvcs-test-link-capability")
+			local supported = pcall(api.nvim_set_hl, capability, "LazyVCSLinkProbe", { link_global = "Normal" })
+			h.defer(function()
 				for _, win in ipairs(api.nvim_list_wins()) do
 					require("lazyvcs.highlighting").release(win)
 				end
 				h.cleanup()
-				assert(ok, err)
-			end,
-		},
+			end)
+			exercise(supported)
+		end),
 	}
 end

@@ -35,14 +35,11 @@ return function(ctx)
 		return f
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_svn_ignore_targets_" .. name,
-			function()
-				local ok, err = xpcall(fn, debug.traceback)
-				h.cleanup()
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_svn_ignore_targets_" .. name, function()
+			local ok, err = xpcall(fn, debug.traceback)
+			h.cleanup()
+			assert(ok, err)
+		end)
 	end
 	local function patch(f, include, selected)
 		local out = {}
