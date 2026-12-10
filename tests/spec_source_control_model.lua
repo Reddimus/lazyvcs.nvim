@@ -116,8 +116,21 @@ return function(ctx)
 			end
 			return process
 		end
+		local kinds = {}
+		-- Cancel what a failed case left queued, then let running fakes exit.
+		h.defer(function()
+			jobs.cancel(function(job)
+				return kinds[job.kind]
+			end, "test cleanup")
+			for _, process in pairs(processes) do
+				if not process.exited then
+					pcall(process.exit, process)
+				end
+			end
+		end)
 		-- Queues `name`, then a follower that waits for its worker slot.
 		local function enqueue(name, opts, on_done)
+			kinds[name], kinds["after-" .. name] = true, true
 			jobs.command(repo, name, { name }, vim.tbl_extend("force", { start = start, scope = name }, opts), on_done)
 			jobs.command(repo, "after-" .. name, { "after-" .. name }, { start = start, scope = "after-" .. name })
 		end
