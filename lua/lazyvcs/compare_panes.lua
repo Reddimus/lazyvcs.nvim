@@ -1,5 +1,7 @@
 -- Compare tab windows: the session registry, pane options and labels, sizing,
--- which buffer each pane shows, and closing the tab.
+-- which buffer each pane shows, picker routing, editing the reviewed file in
+-- another tab, and closing the tab.
+local common = require("lazyvcs.backends.comparison")
 local util = require("lazyvcs.util")
 local view = require("lazyvcs.compare_view")
 local highlighting = require("lazyvcs.highlighting")
@@ -14,11 +16,11 @@ local M = {}
 local sessions = {}
 local display = view.display
 
-local function protected(callback)
+local function protected(callback, prefix)
 	return function(...)
 		local ok, err = pcall(rail.internal, callback, ...)
 		if not ok then
-			util.notify("Comparison: " .. tostring(err):gsub("%s+", " "), vim.log.levels.ERROR)
+			util.notify((prefix or "Comparison: ") .. tostring(err):gsub("%s+", " "), vim.log.levels.ERROR)
 		end
 	end
 end
@@ -397,6 +399,145 @@ local function origin_window(s, editing, buf)
 	s.origin_edit_win = vim.api.nvim_get_current_win()
 	return s.origin_edit_win
 end
+local function target(s)
+	return vim.api.nvim_get_current_win() == s.sidewin and selected(s) or s.shown_item
+end
+
+-- Edit the reviewed file in a window outside the Compare tab, at the matching
+-- position.
+local function edit_buffer(s, buf, position)
+	local win = origin_window(s, true, buf)
+	vim.api.nvim_set_current_win(win)
+	local can_hide = vim.bo.bufhidden == "hide" or (vim.bo.bufhidden == "" and vim.o.hidden)
+	if vim.wo.winfixbuf or (vim.bo.modified and not can_hide) then
+		vim.cmd("rightbelow split")
+		s.origin_edit_win = vim.api.nvim_get_current_win()
+		util.editor_window(s.origin_edit_win)
+	end
+	-- Neovim gives a window without its own option record for the buffer the
+	-- live pane's options: diff mode, bindings, and the Compare label. Undo only
+	-- those. A window that already shows the buffer, a window whose own record
+	-- has a diff, and a live diff's window keep their diff.
+	local editor = vim.api.nvim_get_current_win()
+	local before, copied
+	if vim.api.nvim_win_get_buf(editor) ~= buf and not require("lazyvcs.state").for_window(editor) then
+		before = util.capture_win_options(editor, { "diff", "scrollbind", "cursorbind" })
+		-- Any Compare session's live pane can be the source.
+		local panes = {}
+		for _, session in pairs(sessions) do
+			if alive(session) then
+				vim.list_extend(panes, { session.leftwin, session.rightwin })
+			end
+		end
+		copied = worktree.copies_pane(editor, buf, panes)
+	end
+	if vim.api.nvim_buf_is_loaded(buf) then
+		vim.api.nvim_win_set_buf(editor, buf)
+	else
+		vim.api.nvim_win_call(editor, function()
+			vim.cmd({ cmd = "buffer", args = { tostring(buf) } })
+		end)
+	end
+	-- An autocommand may have shown another buffer; its options are its own.
+	if valid(editor) and vim.api.nvim_win_get_buf(editor) == buf then
+		if before then
+			worktree.reset_editor(editor, before, copied)
+		end
+		worktree.reset_label(editor)
+	end
+	if not valid(editor) or vim.api.nvim_win_get_buf(editor) ~= buf or not vim.api.nvim_buf_is_loaded(buf) then
+		error("File loading was cancelled")
+	end
+	if type(position) == "function" then
+		position = position()
+	end
+	if position then
+		local line = math.min(position[1], vim.api.nvim_buf_line_count(buf))
+		local text = vim.api.nvim_buf_get_lines(buf, line - 1, line, false)[1] or ""
+		vim.api.nvim_win_set_cursor(0, { line, math.min(position[2], #text) })
+	end
+end
+local function map_position(from, to, position)
+	local line, column = position[1], position[2]
+	local delta = 0
+	for _, hunk in
+		ipairs(require("lazyvcs.diff").compute_hunks(from, to, { algorithm = "histogram", result_type = "indices" }))
+	do
+		if hunk.base_count > 0 and line >= hunk.base_start and line < hunk.base_start + hunk.base_count then
+			return { math.max(1, hunk.current_start), 0 }
+		end
+		local finish = hunk.base_count == 0 and hunk.base_start or hunk.base_start + hunk.base_count - 1
+		if line > finish then
+			delta = delta + hunk.current_count - hunk.base_count
+		end
+	end
+	return { math.max(1, line + delta), column }
+end
+local function edit(s)
+	local item = target(s)
+	if not item then
+		return
+	end
+	local path = s.root .. "/" .. item.relpath
+	if not vim.uv.fs_lstat(path) then
+		return util.notify("This path is deleted from the working tree", vim.log.levels.INFO)
+	end
+	local buf = -1
+	do
+		local resolved = util.canonical_path(path)
+		local literal = util.normalize_literal_path(path)
+		for _, candidate in ipairs(vim.api.nvim_list_bufs()) do
+			local name = util.buf_path(candidate)
+			if
+				name
+				and vim.bo[candidate].buftype == ""
+				and (name == literal or (util.is_real_file_buffer(candidate) and util.canonical_path(name) == resolved))
+			then
+				buf = candidate
+				break
+			end
+		end
+	end
+	local created = buf < 0
+	buf = created and vim.fn.bufadd(path) or buf
+	local previous_listed = vim.bo[buf].buflisted
+	vim.bo[buf].buflisted = true
+	local position, saved_lines = { 1, 0 }, nil
+	local win = vim.api.nvim_get_current_win()
+	if s.mode == "text" and s.preview_result and (win == s.leftwin or win == s.rightwin) then
+		position = vim.api.nvim_win_get_cursor(win)
+		if win ~= s.rightwin or vim.api.nvim_win_get_buf(win) ~= buf then
+			local saved = s.preview_result.right
+			if win == s.leftwin then
+				position = map_position(s.preview_result.left, saved, position)
+			end
+			saved_lines = saved
+		end
+	end
+	local ok, err = pcall(edit_buffer, s, buf, function()
+		if saved_lines then
+			if vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) <= common.max_file_bytes then
+				position = map_position(saved_lines, vim.api.nvim_buf_get_lines(buf, 0, -1, false), position)
+			else
+				util.notify("Large editing buffer: review position is clamped to its line count", vim.log.levels.INFO)
+			end
+		end
+		return position
+	end)
+	if not ok then
+		if vim.api.nvim_buf_is_valid(buf) then
+			vim.bo[buf].buflisted = previous_listed
+			if
+				created
+				and #vim.fn.win_findbuf(buf) == 0
+				and (not vim.api.nvim_buf_is_loaded(buf) or not vim.bo[buf].modified and util.buffer_size(buf) <= 1)
+			then
+				pcall(vim.api.nvim_buf_delete, buf, { force = true })
+			end
+		end
+		util.notify("Could not edit selected file: " .. tostring(err):gsub("%s+", " "), vim.log.levels.WARN)
+	end
+end
 
 function M.close(s, return_focus)
 	s = s or sessions[vim.api.nvim_get_current_tabpage()]
@@ -481,8 +622,232 @@ function M.close(s, return_focus)
 		vim.api.nvim_set_current_win(s.origin_win)
 	end
 end
-local function target(s)
-	return vim.api.nvim_get_current_win() == s.sidewin and selected(s) or s.shown_item
+-- Pooled so closed sessions do not leave one key namespace each.
+local jump_namespaces = {}
+
+-- File pickers finish setting their search position after BufEnter. Restore the
+-- owned window on the next turn, then route only its latest file selection.
+local function router(s)
+	local restoring = function(callback)
+		return protected(callback, "Could not restore comparison: ")
+	end
+	local slots = function()
+		return { [s.sidewin] = s.sidebar, [s.leftwin] = s.left, [s.rightwin] = s.right }
+	end
+	local function usable()
+		return alive(s) and valid(s.sidewin) and valid(s.leftwin) and valid(s.rightwin)
+	end
+	local function restore_slot(win, saved)
+		local request = pane_request(s, { routing_win = win, views = saved })
+		local status = require("lazyvcs.compare_display").set_panes(s, request)
+		if status == "installed" then
+			resize(s)
+		end
+		return status
+	end
+	local function resume()
+		local deferred = s.deferred_display
+		s.deferred_display = nil
+		if deferred then
+			require("lazyvcs.compare_display").set_panes(s, deferred)
+		end
+		resize(s)
+	end
+	local views, pending = nil, {}
+	-- Observe native jump keys without replacing user mappings. A picker that
+	-- selects the same real buffer must still open it in the original editor.
+	local jump_win
+	local namespace = table.remove(jump_namespaces)
+		or vim.api.nvim_create_namespace("lazyvcs_compare_jumps_" .. s.buffer_id)
+	vim.on_key(
+		restoring(function(key)
+			if (key == "\15" or key == "\9") and vim.fn.mode() == "n" then
+				local win = vim.api.nvim_get_current_win()
+				if (win == s.leftwin or win == s.rightwin) and slots()[win] == vim.api.nvim_get_current_buf() then
+					jump_win = win
+					vim.schedule(restoring(function()
+						jump_win = nil
+					end))
+				end
+			end
+		end),
+		namespace
+	)
+	vim.api.nvim_create_autocmd("BufWinLeave", {
+		group = s.augroup,
+		callback = restoring(function(args)
+			if not usable() or s.resizing or (s.swapping or 0) > 0 then
+				return
+			end
+			local win = vim.api.nvim_get_current_win()
+			if not slots()[win] or vim.api.nvim_win_get_buf(win) ~= args.buf then
+				return
+			end
+			if slots()[win] == args.buf then
+				navigation.remember(s)
+				views = { capture(s.leftwin), capture(s.rightwin), capture(s.sidewin) }
+			end
+			if util.get_win_option(win, "diff") then
+				util.diff_off(win)
+			end
+		end),
+	})
+	vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, {
+		group = s.augroup,
+		callback = restoring(function(args)
+			local win, buf = vim.api.nvim_get_current_win(), args.buf
+			local owned = slots()[win]
+			if not usable() or s.resizing or (s.swapping or 0) > 0 or not owned then
+				return
+			end
+			if buf == owned then
+				if pending[win] then
+					pending[win] = nil
+					-- The slot got its own buffer back from a picker without a routing
+					-- restore. Its window record holds the labels from before the picker.
+					vim.schedule(restoring(function()
+						if usable() then
+							preview_options(s, s.leftwin)
+							preview_options(s, s.rightwin)
+							set_label(s, s.leftwin, s.left_label, s.left)
+							set_label(s, s.rightwin, s.right_label, s.right)
+							view.labels(s)
+							resume()
+						end
+					end))
+				end
+				return
+			end
+			local request = pending[win]
+			if not request or request.buf ~= buf then
+				request = {
+					buf = buf,
+					views = views,
+					generation = s.generation,
+					preview_generation = s.preview_generation,
+					native_jump = jump_win == win,
+				}
+				pending[win] = request
+			end
+			local saved, generation, preview_generation = request.views, request.generation, request.preview_generation
+			vim.schedule(restoring(function()
+				if pending[win] ~= request then
+					return
+				end
+				if not usable() or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
+					pending[win] = nil
+					resume()
+					return
+				end
+				if s.worktree and (s.worktree.unloading or s.worktree.deleted) then
+					pending[win] = nil
+					return
+				end
+				local expected = slots()[win]
+				if
+					expected and (not vim.api.nvim_buf_is_valid(expected) or not vim.api.nvim_buf_is_loaded(expected))
+				then
+					pending[win] = nil
+					M.close(s, false)
+					resume()
+					return
+				end
+				local focused = vim.api.nvim_get_current_win() == win
+				-- Do not fight a picker using an unfocused owned window as its preview.
+				if not focused and vim.api.nvim_get_current_tabpage() == s.tab then
+					return
+				end
+				pending[win] = nil
+				local position = vim.api.nvim_win_get_cursor(win)
+				local resource = buffers.resource(buf)
+				local ok, err = pcall(function()
+					-- A picker may select an existing unsaved buffer with 'nohidden'.
+					-- Keep it loaded while restoring the preview, without discarding it.
+					local hidden = vim.bo[buf].bufhidden
+					vim.bo[buf].bufhidden = "hide"
+					local current = generation == s.generation and preview_generation == s.preview_generation
+					local restored, status = pcall(restore_slot, win, current and saved or nil)
+					if vim.api.nvim_buf_is_valid(buf) then
+						vim.bo[buf].bufhidden = hidden
+					end
+					if not restored then
+						error(status)
+					end
+					if status ~= "installed" or not focused then
+						return
+					end
+					if
+						s.worktree
+						and buf == s.worktree.buf
+						and buf == s.right
+						and win ~= s.rightwin
+						and vim.api.nvim_win_is_valid(s.rightwin)
+					then
+						vim.api.nvim_set_current_win(s.rightwin)
+						vim.cmd("normal! m'")
+						local line = math.min(position[1], vim.api.nvim_buf_line_count(buf))
+						local text = vim.api.nvim_buf_get_lines(buf, line - 1, line, false)[1] or ""
+						vim.api.nvim_win_set_cursor(s.rightwin, { line, math.min(position[2], #text) })
+						vim.cmd("normal! zv")
+						return
+					end
+					if buffers.is_presentation(buf) or buf == s.left or buf == s.right then
+						return
+					end
+					if resource and resource.session and not resource.session.closed then
+						local owner = resource.session
+						if alive(owner) then
+							if owner ~= s then
+								vim.api.nvim_set_current_tabpage(owner.tab)
+								vim.api.nvim_set_current_win(
+									resource.side == "base" and owner.leftwin or owner.rightwin
+								)
+							end
+							owner.select_snapshot(resource, position)
+						end
+						return
+					end
+					if request.native_jump then
+						local name = util.buf_path(buf)
+						local path = name and s.root and util.relative_literal_path(s.root, name)
+						if path and s.rows_cache and s.rows_cache.by_path[path] then
+							return s.select_snapshot({ pair = { path = path }, side = "saved" }, position)
+						end
+					end
+					edit_buffer(s, buf, position)
+				end)
+				resume()
+				if not ok then
+					util.notify(
+						"Could not open selected file: " .. tostring(err):gsub("[\r\n]+", " "),
+						vim.log.levels.ERROR
+					)
+				end
+			end))
+		end),
+	})
+	return {
+		busy = function()
+			for win, buf in pairs(slots()) do
+				local current = vim.api.nvim_win_get_buf(win)
+				if (pending[win] and current == pending[win].buf) or current ~= buf then
+					return true
+				end
+			end
+			return false
+		end,
+		cancel = function()
+			pending, views, jump_win = {}, nil, nil
+		end,
+		close = function()
+			pending, views, jump_win = {}, nil, nil
+			if namespace then
+				vim.on_key(nil, namespace)
+				jump_namespaces[#jump_namespaces + 1] = namespace
+				namespace = nil
+			end
+		end,
+	}
 end
 
 M.sessions = sessions
@@ -494,5 +859,5 @@ M.preview_options, M.sidebar_options, M.layout_constraints = preview_options, si
 M.set_label, M.resize, M.message, M.labels = set_label, resize, message, labels
 M.release_pane_buffer, M.owns_shown, M.show_slot = release_pane_buffer, owns_shown, show_slot
 M.panes_usable, M.invalidate_panes, M.pane_request = panes_usable, invalidate_panes, pane_request
-M.origin_window = origin_window
+M.origin_window, M.edit, M.router = origin_window, edit, router
 return M

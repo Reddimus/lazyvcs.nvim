@@ -1,7 +1,10 @@
 -- Compare: a tab that reviews every changed file against a chosen base. This
--- module builds the session, wires its keys and autocmds, and is the public
--- entry point; the compare_* modules below it do the work.
+-- module builds and loads the session, wires its keys and autocmds, and is the
+-- public entry point; the compare_* modules below it do the work.
+local backends = require("lazyvcs.backends")
+local common = require("lazyvcs.backends.comparison")
 local util = require("lazyvcs.util")
+local json = require("lazyvcs.json_file")
 local view = require("lazyvcs.compare_view")
 local highlighting = require("lazyvcs.highlighting")
 local navigation = require("lazyvcs.compare_navigation")
@@ -13,25 +16,225 @@ local worktree = require("lazyvcs.compare_worktree")
 local rail = require("lazyvcs.absent_rail")
 local panes = require("lazyvcs.compare_panes")
 local show = require("lazyvcs.compare_display")
-local load = require("lazyvcs.compare_load")
-local editing = require("lazyvcs.compare_edit")
-local help = require("lazyvcs.compare_help").toggle
 local M = {}
-local sessions, protected, schedule, autocmd = panes.sessions, panes.protected, panes.schedule, panes.autocmd
-local valid, alive, cancel, capture, bind = panes.valid, panes.alive, panes.cancel, panes.capture, panes.bind
-local sidebar_shown, is_shown, selected, target = panes.sidebar_shown, panes.is_shown, panes.selected, panes.target
-local preview_options, sidebar_options, layout_constraints =
-	panes.preview_options, panes.sidebar_options, panes.layout_constraints
-local set_label, resize, release_pane_buffer, origin_window =
-	panes.set_label, panes.resize, panes.release_pane_buffer, panes.origin_window
-local panes_usable, invalidate_panes, pane_request = panes.panes_usable, panes.invalidate_panes, panes.pane_request
-local set_panes, file_stamp, result_display, show_result =
-	show.set_panes, show.file_stamp, show.result_display, show.show_result
-local preview, update_worktree, worktree_event = show.preview, show.update_worktree, show.worktree_event
-local open_item_preview, request_preview = show.open_item_preview, show.request_preview
-local choose_base = load.choose_base
-local edit, edit_buffer = editing.edit, editing.edit_buffer
-M.refresh, M.close = load.refresh, panes.close
+local sessions, schedule, autocmd, is_shown = panes.sessions, panes.schedule, panes.autocmd, panes.is_shown
+local valid, alive, cancel, capture = panes.valid, panes.alive, panes.cancel, panes.capture
+local message, resize, panes_usable = panes.message, panes.resize, panes.panes_usable
+local preview, failure, request_preview = show.preview, show.failure, show.request_preview
+M.close = panes.close
+
+-- Loading: find the repository, ask for and remember the base for each branch,
+-- and list the changed files.
+local function state_path()
+	return vim.fn.stdpath("state") .. "/lazyvcs/comparisons.json"
+end
+local refresh
+local function choose_base(s)
+	if s.prompting then
+		return
+	end
+	s.prompting = true
+	local ok, err = pcall(
+		vim.ui.input,
+		{
+			prompt = s.vcs == "git" and "Comparison base (branch or commit): " or "SVN base URL@revision: ",
+			default = s.base or s.context.suggestion or "",
+		},
+		panes.protected(function(value)
+			s.prompting = false
+			if not alive(s) then
+				return
+			end
+			if not value or value == "" then
+				if not s.base then
+					panes.close(s)
+				elseif not s.snapshot then
+					refresh(s)
+				end
+				return
+			end
+			s.base, s.explicit_base = value, true
+			refresh(s)
+		end)
+	)
+	if not ok then
+		s.prompting = false
+		error(err, 0)
+	end
+end
+-- A repeated open refreshes the session it reaches with the new options.
+local function reuse_session(existing, opts)
+	if opts.base then
+		existing.base, existing.explicit_base = opts.base, true
+	end
+	if opts.include_untracked ~= nil then
+		existing.include_untracked = opts.include_untracked
+	end
+	if opts.editable ~= nil then
+		existing.editable = opts.editable
+	end
+	existing.choose_base_requested = opts.choose_base or nil
+	M.refresh(existing)
+	return existing
+end
+local function matching(s)
+	for _, other in pairs(sessions) do
+		if other ~= s and alive(other) and other.origin_tab == s.origin_tab and other.root == s.root then
+			return other
+		end
+	end
+end
+refresh = function(s, context_checked)
+	s = s or sessions[vim.api.nvim_get_current_tabpage()]
+	if not s or not alive(s) then
+		return
+	end
+	if not context_checked then
+		s.worktree_deleted = nil
+		navigation.cancel(s)
+		navigation.remember(s)
+		if not s.restore and s.snapshot then
+			local cursor = panes.selected(s)
+			s.restore = {
+				cursor = cursor and cursor.relpath,
+				shown = s.shown_item and s.shown_item.relpath,
+				side = capture(s.sidewin),
+				index = cursor and s.rows_cache.by_path[cursor.relpath],
+				views = s.text_views or { capture(s.leftwin), capture(s.rightwin) },
+				reviewed = s.navigation and s.navigation.reviewed,
+			}
+		end
+		s.navigation = nil
+		s.generation, s.preview_generation = (s.generation or 0) + 1, (s.preview_generation or 0) + 1
+		cancel(s, "job")
+		cancel(s, "preview_job")
+		cancel(s, "worktree_list_job")
+		s.preview_result, s.text_views, s.snapshot = nil, nil, nil
+	end
+	local generation, epoch = s.generation, s.pane_epoch or 0
+	if not s.provider then
+		if s.resolution_failed then
+			backends.invalidate()
+		end
+		message(s, "Finding repository...")
+		s.job = backends.resolve_async(s.path, function(backend, root, err)
+			if not panes_usable(s, epoch) or generation ~= s.generation then
+				return
+			end
+			s.job = nil
+			if not backend then
+				s.resolution_failed = true
+				return failure(s, err)
+			end
+			s.resolution_failed = nil
+			s.root, s.vcs, s.provider = root, backend.name, common.provider(backend.name)
+			-- Another open session already compares this repository: hand it this
+			-- open's explicit options instead.
+			local other = matching(s)
+			if other then
+				panes.close(s, false)
+				vim.api.nvim_set_current_tabpage(other.tab)
+				vim.api.nvim_set_current_win(other.sidewin)
+				reuse_session(other, {
+					base = s.explicit_base and s.base or nil,
+					include_untracked = s.explicit_untracked,
+					editable = s.explicit_editable,
+					choose_base = s.choose_base_requested,
+				})
+				return
+			end
+			refresh(s)
+		end)
+		return
+	end
+	if not context_checked then
+		message(s, "Loading saved changes...")
+		s.job = s.provider.context(s, function(context, err)
+			if not panes_usable(s, epoch) or generation ~= s.generation then
+				return
+			end
+			s.job = nil
+			if not context then
+				return failure(s, err)
+			end
+			if (not s.context or s.context.branch ~= context.branch) and not s.explicit_base then
+				s.base = context.branch and json.read(state_path())[s.root .. "\n" .. context.branch] or nil
+			end
+			s.context = context
+			refresh(s, true)
+		end)
+		return
+	end
+	s.explicit_base = false
+	if s.choose_base_requested then
+		s.choose_base_requested = nil
+		return choose_base(s)
+	end
+	if not s.base then
+		message(s, "Select a comparison base")
+		return choose_base(s)
+	end
+	s.items, s.snapshot, s.uncounted = {}, nil, nil
+	message(s, "Loading saved changes...")
+	show.show_message(s, { keep_labels = true })
+	s.job = s.provider.resolve(s, s.base, function(snapshot, err)
+		if not panes_usable(s, epoch) or generation ~= s.generation then
+			return
+		end
+		if not snapshot then
+			s.job = nil
+			return failure(s, err)
+		end
+		s.job = s.provider.list(snapshot, s.include_untracked, function(items, list_err)
+			if not panes_usable(s, epoch) or generation ~= s.generation then
+				return
+			end
+			s.job = nil
+			if not items then
+				return failure(s, list_err)
+			end
+			local paths = {}
+			for _, item in ipairs(items) do
+				if paths[item.relpath] then
+					return failure(s, "Duplicate comparison path: " .. view.display(item.relpath))
+				end
+				paths[item.relpath] = true
+			end
+			buffers.reconcile(s, snapshot, items)
+			navigation.reconcile(s, snapshot, items)
+			s.snapshot, s.items = snapshot, items
+			if s.context.branch and s.context.branch ~= "" then
+				local saved = json.read(state_path())
+				saved[s.root .. "\n" .. s.context.branch] = s.base
+				local ok, save_err = json.write(state_path(), saved)
+				if not ok then
+					util.notify(save_err, vim.log.levels.WARN)
+				end
+			end
+			show.summarize_items(s, items)
+			resize(s)
+			local saved = s.restore
+			s.restore = nil
+			if #items > 0 then
+				local index = saved and saved.cursor and s.rows_cache.by_path[saved.cursor]
+				index = index or math.min(#items, saved and saved.index or 1)
+				local item = items[index]
+				if panes.sidebar_shown(s) then
+					vim.api.nvim_win_set_cursor(s.sidewin, { s.row_by_path[item.relpath], 0 })
+					if saved and saved.side then
+						saved.side.lnum = s.row_by_path[item.relpath]
+						panes.restore(s.sidewin, saved.side)
+					end
+				end
+				local shown = saved and saved.shown and s.rows_cache.by_path[saved.shown]
+				preview(s, shown and items[shown] or item, "text", shown and saved.views, nil, shown and saved.reviewed)
+			else
+				show.show_message(s, { left_label = "No saved changes", right_label = "SAVED WORKTREE" })
+			end
+		end)
+	end)
+end
+M.refresh = refresh
 
 function M.base()
 	local s = sessions[vim.api.nvim_get_current_tabpage()]
@@ -62,7 +265,7 @@ function M.jump_to_hunk(direction)
 			return true
 		end
 		if s.preview_result and s.mode ~= "text" then
-			show_result(s, "text")
+			show.show_result(s, "text")
 		end
 		navigation.jump(s, direction)
 	end
@@ -82,8 +285,7 @@ function M.navigate_file(direction, count)
 		util.notify(s.snapshot and "No comparison files" or "Comparison is still loading", vim.log.levels.INFO)
 		return true
 	end
-	local item = vim.api.nvim_get_current_win() == s.sidewin and selected(s) or s.shown_item
-	item = item or s.shown_item
+	local item = panes.target(s)
 	local index = item and s.rows_cache.by_path[item.relpath]
 	local step = direction == "next" and count or -count
 	index = index and (index - 1 + step % #s.items) % #s.items + 1 or (direction == "next" and 1 or #s.items)
@@ -104,11 +306,11 @@ function M.navigate_file(direction, count)
 	then
 		vim.cmd("normal! m'")
 	end
-	if sidebar_shown(s) then
+	if panes.sidebar_shown(s) then
 		vim.api.nvim_win_set_cursor(s.sidewin, { s.row_by_path[item.relpath], 0 })
 	end
 	local intent = navigation.intent(s, item, "file")
-	open_item_preview(s, item, intent)
+	show.open_item_preview(s, item, intent)
 	return true
 end
 function M.source_control(action, opts)
@@ -116,7 +318,7 @@ function M.source_control(action, opts)
 	if not s then
 		return
 	end
-	vim.api.nvim_set_current_win(origin_window(s, false))
+	vim.api.nvim_set_current_win(panes.origin_window(s, false))
 	local native = require("lazyvcs.source_control.native")
 	if action == "open" or action == "toggle" then
 		local current = native._state()
@@ -135,8 +337,104 @@ function M.source_control(action, opts)
 	end
 	return native.close()
 end
+-- The help float lists keys from the action catalog and the user's keymaps,
+-- and closes when left. A second toggle closes it.
+local function help(s)
+	if valid(s.helpwin) then
+		vim.api.nvim_win_close(s.helpwin, true)
+		return
+	end
+	local opts = config.get()
+	local catalog_by_name = {}
+	local lines = { "Comparison help", "", "File list:" }
+	for _, action in ipairs(catalog) do
+		catalog_by_name[action.name] = action
+		if action.key then
+			lines[#lines + 1] = "  " .. action.key .. ": " .. action.description
+		end
+	end
+	local nav_lines = {}
+	if opts.session_keymaps then
+		for _, mapping in ipairs({
+			{ opts.keymaps.next_hunk, "next hunk; wraps within this file" },
+			{ opts.keymaps.prev_hunk, "previous hunk; wraps within this file" },
+			{ opts.keymaps.next_file, "next file; wraps and restores your position" },
+			{ opts.keymaps.prev_file, "previous file; wraps and restores your position" },
+		}) do
+			if mapping[1] then
+				nav_lines[#nav_lines + 1] = "  " .. mapping[1] .. ": " .. mapping[2]
+			end
+		end
+	end
+	if #nav_lines > 0 then
+		lines[#lines + 1] = ""
+		lines[#lines + 1] = "Navigation:"
+		vim.list_extend(lines, nav_lines)
+	end
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = "Text panes:"
+	lines[#lines + 1] = s.worktree and "  Right pane edits the real file (:write saves; edits survive closing)."
+		or s.editable and "  Current preview is read-only; tracked worktree files open editable on the right."
+		or "  Read-only comparison: both panes are read-only snapshots; save buffers and refresh."
+	lines[#lines + 1] = "  File search opens your editing buffer; the list selects a review."
+	if opts.session_keymaps then
+		for _, name in ipairs({ "files", "edit", "help" }) do
+			local key = opts.compare.keymaps[name]
+			local action = catalog_by_name[name]
+			if key then
+				lines[#lines + 1] = "  " .. key .. ": " .. (action and action.description or name)
+			end
+		end
+	end
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = "Commands: :LazyVCS compare metadata / width / base / refresh"
+	lines[#lines + 1] = "          / next / prev / edit / files / help / close"
+	local max_width = 76
+	for _, line in ipairs(lines) do
+		max_width = math.max(max_width, vim.fn.strdisplaywidth(line) + 2)
+	end
+	local width = math.max(1, math.min(max_width, vim.o.columns - 4))
+	local wrapped_lines = 0
+	for _, line in ipairs(lines) do
+		wrapped_lines = wrapped_lines + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
+	end
+	local buf = vim.api.nvim_create_buf(false, true)
+	vim.bo[buf].bufhidden = "wipe"
+	view.write(buf, lines)
+	s.helpwin = vim.api.nvim_open_win(buf, true, {
+		relative = "editor",
+		style = "minimal",
+		border = "rounded",
+		row = 1,
+		col = 1,
+		width = width,
+		height = math.max(1, math.min(wrapped_lines, vim.o.lines - 5)),
+	})
+	util.unbind_window(s.helpwin)
+	util.set_win_option(s.helpwin, "foldenable", false)
+	vim.w[s.helpwin].lazyvcs_compare = true
+	for _, key in ipairs({ "q", "?", "<Esc>" }) do
+		compat.keymap_set("n", key, function()
+			if valid(s.helpwin) then
+				vim.api.nvim_win_close(s.helpwin, true)
+			end
+		end, { buffer = buf, silent = true, nowait = true })
+	end
+	local helpwin = s.helpwin
+	autocmd("WinLeave", {
+		buffer = buf,
+		once = true,
+		callback = function()
+			schedule(function()
+				if valid(helpwin) then
+					vim.api.nvim_win_close(helpwin, true)
+				end
+			end)
+		end,
+	})
+end
 local function construct_session(s)
-	local width, stacked, err = view.layout(vim.o.columns, s.manual_width, false, 0, layout_constraints())
+	local width, stacked, err = view.layout(vim.o.columns, s.manual_width, false, 0, panes.layout_constraints())
 	if err then
 		error(err)
 	end
@@ -174,10 +472,10 @@ local function construct_session(s)
 	vim.cmd(stacked and "rightbelow split" or "rightbelow vsplit")
 	s.rightwin, s.stacked = vim.api.nvim_get_current_win(), stacked
 	util.show_win_buffer(s.rightwin, s.right)
-	preview_options(s, s.leftwin)
-	preview_options(s, s.rightwin)
+	panes.preview_options(s, s.leftwin)
+	panes.preview_options(s, s.rightwin)
 	vim.bo[s.sidebar].filetype = "lazyvcs-comparison"
-	sidebar_options(s)
+	panes.sidebar_options(s)
 	sessions[s.tab] = s
 	s.resize = function()
 		resize(s)
@@ -191,7 +489,7 @@ local function construct_session(s)
 			request_preview(s, "preview")
 		end,
 		edit = function()
-			edit(s)
+			panes.edit(s)
 		end,
 		files = function()
 			navigation.cancel(s)
@@ -211,9 +509,9 @@ local function construct_session(s)
 		end,
 		metadata = function()
 			navigation.cancel(s)
-			local item = target(s)
+			local item = panes.target(s)
 			if s.preview_result and is_shown(s, item) then
-				show_result(s, s.mode == "metadata" and "text" or "metadata")
+				show.show_result(s, s.mode == "metadata" and "text" or "metadata")
 			else
 				preview(s, item, "metadata")
 			end
@@ -295,92 +593,14 @@ local function construct_session(s)
 		end
 	end, 20)
 	for _, buf in ipairs({ s.sidebar, s.left, s.right }) do
-		bind(s, buf)
+		panes.bind(s, buf)
 	end
 	compat.keymap_set("n", "<2-LeftMouse>", s.actions.review, { buffer = s.sidebar, silent = true })
 	s.select_snapshot = function(resource, position)
-		local index = s.rows_cache and s.rows_cache.by_path[resource.pair.path]
-		if not index then
-			return
-		end
-		local item = s.items[index]
-		if sidebar_shown(s) then
-			vim.api.nvim_win_set_cursor(s.sidewin, { s.row_by_path[item.relpath], 0 })
-		end
-		local intent = navigation.intent(s, item, "native")
-		intent.position, intent.side = position, resource.side
-		preview(s, item, "text", nil, intent)
+		show.select_snapshot(s, resource, position)
 	end
 	s.reload = function(resource)
-		local pair = resource.pair
-		local index = s.rows_cache and s.rows_cache.by_path[pair.path]
-		if not index then
-			return
-		end
-		if not s.snapshot or not s.items[index] then
-			return util.notify("Comparison is refreshing; the snapshot is unchanged", vim.log.levels.INFO)
-		end
-		if pair.reload_job then
-			pair.reload_job:cancel()
-		end
-		local generation, item, version = s.generation, s.items[index], pair.version
-		local preview_generation = s.preview_generation
-		local epoch = s.pane_epoch or 0
-		local path = s.root .. "/" .. item.relpath
-		local stamp = file_stamp(path)
-		pair.reload_generation = (pair.reload_generation or 0) + 1
-		local reload_generation = pair.reload_generation
-		pair.reload_job = s.provider.preview(s.snapshot, item, function(result, err)
-			if pair.reload_generation ~= reload_generation then
-				return
-			end
-			pair.reload_job = nil
-			if not panes_usable(s, epoch) or s.generation ~= generation or s.buffer_cache.pairs[pair.path] ~= pair then
-				return
-			end
-			local ok, update_err = pcall(function()
-				if pair.version ~= version then
-					buffers.trim(s)
-					return
-				end
-				if result and stamp ~= file_stamp(path) then
-					result, err = nil, "File changed during reload; use :LazyVCS compare refresh"
-				end
-				if result then
-					if
-						not (
-							s.preview_result
-							and s.shown_item
-							and s.shown_item.relpath == item.relpath
-							and s.mode == "text"
-						)
-					then
-						buffers.store(s, item, result)
-					end
-					if
-						preview_generation == s.preview_generation
-						and s.display
-						and s.display.preview_generation == preview_generation
-						and s.preview_result
-						and s.shown_item
-						and s.shown_item.relpath == item.relpath
-					then
-						local reviewed = s.navigation and s.navigation.reviewed
-						local d = result_display(s, result, item, s.mode)
-						d.stamp, d.load_navigation = stamp, true
-						d.saved_views = { capture(s.leftwin), capture(s.rightwin) }
-						d.saved_reviewed = reviewed
-						set_panes(s, d)
-					end
-				else
-					util.notify(err, vim.log.levels.WARN)
-				end
-				buffers.trim(s)
-			end)
-			if not ok then
-				util.notify(tostring(update_err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
-			end
-		end, { mode = "text", editable = s.editable })
+		return show.reload(s, resource)
 	end
 	s.augroup = vim.api.nvim_create_augroup("lazyvcs_compare_" .. s.tab, { clear = true })
 	vim.api.nvim_create_autocmd("WinEnter", {
@@ -397,60 +617,13 @@ local function construct_session(s)
 			end)
 		end),
 	})
-	s.router = require("lazyvcs.compare_open").setup(s, {
-		remember = navigation.remember,
-		restore = function(win, views)
-			local status = set_panes(s, pane_request(s, { routing_win = win, views = views }))
-			if status == "installed" then
-				resize(s)
-			end
-			return status
-		end,
-		-- A slot got its own buffer back from a picker without a routing restore.
-		-- Its window record holds the labels from before the picker opened.
-		relabel = function()
-			preview_options(s, s.leftwin)
-			preview_options(s, s.rightwin)
-			set_label(s, s.leftwin, s.left_label, s.left)
-			set_label(s, s.rightwin, s.right_label, s.right)
-			view.labels(s)
-		end,
-		resume = function()
-			local deferred = s.deferred_display
-			s.deferred_display = nil
-			if deferred then
-				set_panes(s, deferred)
-			end
-			resize(s)
-		end,
-		snapshot = function(resource, position)
-			local owner = resource.session
-			if owner and alive(owner) then
-				if owner ~= s then
-					vim.api.nvim_set_current_tabpage(owner.tab)
-					vim.api.nvim_set_current_win(resource.side == "base" and owner.leftwin or owner.rightwin)
-				end
-				owner.select_snapshot(resource, position)
-			end
-		end,
-		jump = function(buf, position)
-			local name = util.buf_path(buf)
-			local path = name and s.root and util.relative_literal_path(s.root, name)
-			if path and s.rows_cache and s.rows_cache.by_path[path] then
-				s.select_snapshot({ pair = { path = path }, side = "saved" }, position)
-				return true
-			end
-		end,
-		edit = function(buf, position)
-			edit_buffer(s, buf, position)
-		end,
-	})
+	s.router = panes.router(s)
 	autocmd({ "WinLeave", "TabLeave", "CursorMoved" }, {
 		group = s.augroup,
 		callback = function(args)
 			local intent = s.navigation_intent
 			if intent and not s.resizing and (s.swapping or 0) == 0 then
-				local item = selected(s)
+				local item = panes.selected(s)
 				if
 					args.event ~= "CursorMoved"
 					or (vim.api.nvim_get_current_win() == s.sidewin and item ~= intent.item)
@@ -466,7 +639,7 @@ local function construct_session(s)
 		callback = function()
 			if alive(s) and s.preview_result and s.shown_item and s.mode == "text" then
 				if s.worktree then
-					update_worktree(s, s.worktree)
+					show.update_worktree(s, s.worktree)
 					return
 				end
 				local reviewed = s.navigation and s.navigation.reviewed
@@ -516,13 +689,13 @@ local function construct_session(s)
 				-- buffers. A session's :only closes siblings before hiding the last
 				-- pane's file, when the router can no longer restore the layout.
 				for _, pane in ipairs({ s.leftwin, s.rightwin }) do
-					release_pane_buffer(s, pane)
+					panes.release_pane_buffer(s, pane)
 				end
 				local record = win == s.rightwin and s.worktree or nil
-				invalidate_panes(s)
+				panes.invalidate_panes(s)
 				schedule(function()
 					if record and record.deleted and alive(s) and s.worktree == record then
-						worktree_event(s, "deleted", record)
+						show.worktree_event(s, "deleted", record)
 					elseif not valid(s.rightwin) or not valid(s.leftwin) or not valid(s.sidewin) then
 						M.close(s, vim.api.nvim_get_current_tabpage() == s.tab)
 					end
@@ -533,21 +706,6 @@ local function construct_session(s)
 	vim.api.nvim_set_current_win(s.sidewin)
 	M.refresh(s)
 	return s
-end
--- A repeated open refreshes the session it reaches with the new options.
-local function reuse_session(existing, opts)
-	if opts.base then
-		existing.base, existing.explicit_base = opts.base, true
-	end
-	if opts.include_untracked ~= nil then
-		existing.include_untracked = opts.include_untracked
-	end
-	if opts.editable ~= nil then
-		existing.editable = opts.editable
-	end
-	existing.choose_base_requested = opts.choose_base or nil
-	M.refresh(existing)
-	return existing
 end
 local function open_session(opts, origin)
 	local current_buf = vim.api.nvim_get_current_buf()
@@ -673,7 +831,7 @@ function M.open(opts)
 						return repo.root
 					end,
 				},
-				protected(function(repo)
+				panes.protected(function(repo)
 					if repo and valid(origin.origin_win) then
 						open_session(vim.tbl_extend("force", opts, { path = repo.root }), origin)
 					end
