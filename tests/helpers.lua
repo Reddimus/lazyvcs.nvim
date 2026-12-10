@@ -190,10 +190,7 @@ function M.make_git_fixture()
 	M.exec({ "git", "commit", "-m", "init" }, root)
 	M.write_file(file, "one\nchanged\nthree\n")
 
-	return {
-		root = root,
-		file = file,
-	}
+	return { root = root, file = file }
 end
 
 function M.make_git_transfer_fixture()
@@ -214,13 +211,7 @@ function M.make_git_transfer_fixture()
 	M.write_file(file1, "one\nchanged\nthree\nfour\nfive\n")
 	M.write_file(file2, "red\nblue\ngreen\namber\norange\nviolet\n")
 
-	return {
-		root = root,
-		file1 = file1,
-		file2 = file2,
-		base1 = base1,
-		base2 = base2,
-	}
+	return { root = root, file1 = file1, file2 = file2, base1 = base1, base2 = base2 }
 end
 
 function M.make_git_markdown_transfer_fixture()
@@ -234,21 +225,8 @@ function M.make_git_markdown_transfer_fixture()
 
 	local lua_file = join(lua_root, "actions.lua")
 	local readme = join(root, "README.md")
-	local lua_base = {
-		"local M = {}",
-		"function M.demo()",
-		"  return 'base'",
-		"end",
-		"return M",
-	}
-	local readme_base = {
-		"# lazyvcs.nvim",
-		"",
-		"Base line",
-		"",
-		"- alpha",
-		"- beta",
-	}
+	local lua_base = { "local M = {}", "function M.demo()", "  return 'base'", "end", "return M" }
+	local readme_base = { "# lazyvcs.nvim", "", "Base line", "", "- alpha", "- beta" }
 	M.write_file(lua_file, table.concat(lua_base, "\n") .. "\n")
 	M.write_file(readme, table.concat(readme_base, "\n") .. "\n")
 	M.exec({ "git", "add", "README.md", "lua/lazyvcs/actions.lua" }, root)
@@ -256,13 +234,7 @@ function M.make_git_markdown_transfer_fixture()
 	M.write_file(lua_file, "local M = {}\nfunction M.demo()\n  return 'changed'\nend\nreturn M\n")
 	M.write_file(readme, "# lazyvcs.nvim\n\nChanged line\n\n- alpha\n- gamma\n")
 
-	return {
-		root = root,
-		file1 = lua_file,
-		file2 = readme,
-		base1 = lua_base,
-		base2 = readme_base,
-	}
+	return { root = root, file1 = lua_file, file2 = readme, base1 = lua_base, base2 = readme_base }
 end
 
 function M.svn_on_path()
@@ -372,11 +344,7 @@ function M.make_svn_fixture()
 	local wc_file = join(wc, "sample.txt")
 	M.write_file(wc_file, "one\nchanged\nthree\n")
 
-	return {
-		root = wc,
-		file = wc_file,
-		repo = repo,
-	}
+	return { root = wc, file = wc_file, repo = repo }
 end
 
 function M.make_svn_added_fixture()
@@ -394,11 +362,7 @@ function M.make_svn_added_fixture()
 	M.write_file(wc_file, "alpha\nbeta\n")
 	M.exec({ "svn", "add", "added.txt" }, wc)
 
-	return {
-		root = wc,
-		file = wc_file,
-		repo = repo,
-	}
+	return { root = wc, file = wc_file, repo = repo }
 end
 
 function M.make_git_remote_fixture()
@@ -431,11 +395,7 @@ function M.make_git_remote_fixture()
 	M.write_file(clone_file, "one\ntwo\nthree\n")
 	M.exec({ "git", "commit", "-am", "ahead" }, clone)
 
-	return {
-		root = clone,
-		file = clone_file,
-		origin = origin,
-	}
+	return { root = clone, file = clone_file, origin = origin }
 end
 
 function M.make_git_switch_fixture()
@@ -478,10 +438,7 @@ function M.make_git_switch_fixture()
 	M.exec({ "git", "tag", "v1.0.0" }, clone)
 	M.exec({ "git", "fetch", "--all", "--prune" }, clone)
 
-	return {
-		root = clone,
-		origin = origin,
-	}
+	return { root = clone, origin = origin }
 end
 
 function M.make_svn_transfer_fixture()
@@ -549,12 +506,7 @@ function M.make_svn_update_fixture()
 	M.write_file(peer_file, "one\nupdated\nthree\n")
 	M.exec({ "svn", "commit", "-m", "remote change", peer }, peer)
 
-	return {
-		root = wc,
-		file = join(wc, "sample.txt"),
-		peer = peer,
-		repo = repo,
-	}
+	return { root = wc, file = join(wc, "sample.txt"), peer = peer, repo = repo }
 end
 
 function M.make_svn_switch_fixture()
@@ -608,11 +560,7 @@ function M.make_git_source_control_fixture()
 	M.exec({ "git", "add", "clean.txt" }, git_clean)
 	M.exec({ "git", "commit", "-m", "init" }, git_clean)
 
-	return {
-		root = root,
-		git_dirty = git_dirty,
-		git_clean = git_clean,
-	}
+	return { root = root, git_dirty = git_dirty, git_clean = git_clean }
 end
 
 function M.make_mixed_source_control_fixture()
@@ -651,12 +599,7 @@ function M.make_mixed_source_control_fixture()
 	M.exec({ "svn", "checkout", M.file_url(svn_repo), svn_wc }, root)
 	M.write_file(join(svn_wc, "app.txt"), "red\nteal\ngreen\n")
 
-	return {
-		root = root,
-		git_dirty = git_dirty,
-		git_clean = git_clean,
-		svn_wc = svn_wc,
-	}
+	return { root = root, git_dirty = git_dirty, git_clean = git_clean, svn_wc = svn_wc }
 end
 
 -- Inline-blame cases must restore stubs even when fixture setup skips or fails.

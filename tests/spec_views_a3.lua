@@ -72,11 +72,7 @@ return function(ctx)
 						return {
 							{
 								added = { start = 2, count = 1, lines = { "changed" } },
-								removed = {
-									start = 2,
-									count = 1,
-									lines = { "two" },
-								},
+								removed = { start = 2, count = 1, lines = { "two" } },
 							},
 						}
 					end,
@@ -97,11 +93,7 @@ return function(ctx)
 			end)
 		),
 		case("test_live_diff_a3_conflicting_sessions_get_separate_tabs", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_transfer_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file1))
 			local state = require("lazyvcs.state")
@@ -199,11 +191,7 @@ return function(ctx)
 			vim.wo[win].winhighlight = old
 		end),
 		case("test_live_diff_a3_icase_refuses_hidden_ranges_and_confirmation_change", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
 			local buf = api.nvim_get_current_buf()
@@ -286,11 +274,7 @@ return function(ctx)
 			assert(calls < 200, "closed folds caused " .. calls .. " measurements")
 		end),
 		case("test_live_diff_a3_replaced_base_cannot_route_hunk_commands", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
 			local buf = api.nvim_get_current_buf()
@@ -330,11 +314,7 @@ return function(ctx)
 			assert(ok, err)
 		end),
 		case("test_core_views_a3_initial_worker_does_not_focus_borrowed_pane", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			local rows = {}
 			for i = 1, 2000 do
@@ -384,11 +364,7 @@ return function(ctx)
 			assert(ok, err)
 		end),
 		case("test_live_diff_a3_isolated_copy_does_not_retain_native_diff_on_close", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			vim.cmd.tabnew()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))

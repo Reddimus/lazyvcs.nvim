@@ -276,9 +276,7 @@ return function(ctx)
 						scope:run(function()
 							local response, err = chat_curl.post(
 								"offline://fixture",
-								vim.tbl_extend("force", options, {
-									[failure] = true,
-								})
+								vim.tbl_extend("force", options, { [failure] = true })
 							)
 							assert(not response and err:find("fixture"), "leaf error did not reach caller")
 							failure_received = true

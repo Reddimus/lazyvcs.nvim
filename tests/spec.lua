@@ -30,10 +30,7 @@ end
 local function async_command_runner(cwd)
 	return function(args, opts, on_done)
 		opts = opts or {}
-		return require("lazyvcs.util").system_start(args, {
-			cwd = opts.cwd or cwd,
-			timeout = opts.timeout_ms,
-		}, on_done)
+		return require("lazyvcs.util").system_start(args, { cwd = opts.cwd or cwd, timeout = opts.timeout_ms }, on_done)
 	end
 end
 
@@ -338,9 +335,7 @@ local function test_config_normalization()
 	local config = require("lazyvcs.config")
 	local opts = config.setup({
 		debounce_ms = 12.9,
-		base_window = {
-			width = 40,
-		},
+		base_window = { width = 40 },
 		source_control = {
 			scan_depth = 4.9,
 			selection_mode = "single",
@@ -379,27 +374,13 @@ local function test_config_normalization()
 	eq(opts.blame.split_min_width, 20)
 	eq(opts.blame.split_max_width, 37)
 
-	local ok, err = pcall(config.setup, {
-		base_window = {
-			width = 0,
-		},
-	})
+	local ok, err = pcall(config.setup, { base_window = { width = 0 } })
 	assert(ok == false and tostring(err):match("base_window.width"), "invalid width should fail validation")
 
-	ok, err = pcall(config.setup, {
-		blame = {
-			mode = "bad",
-		},
-	})
+	ok, err = pcall(config.setup, { blame = { mode = "bad" } })
 	assert(ok == false and tostring(err):match("blame.mode"), "invalid blame mode should fail validation")
 
-	ok, err = pcall(config.setup, {
-		ai = {
-			commit_message = {
-				provider = "bad",
-			},
-		},
-	})
+	ok, err = pcall(config.setup, { ai = { commit_message = { provider = "bad" } } })
 	assert(
 		ok == false and tostring(err):match("ai.commit_message.provider"),
 		"invalid AI provider should fail validation"
@@ -427,12 +408,7 @@ local function test_source_control_rejects_removed_neotree_ui()
 	local config = require("lazyvcs.config")
 	-- The Neo-tree adapter was removed; the option value must be rejected outright
 	-- rather than silently accepted and ignored.
-	local ok, err = pcall(config.setup, {
-		source_control = {
-			ui = "neo-tree",
-			remote_refresh = "manual",
-		},
-	})
+	local ok, err = pcall(config.setup, { source_control = { ui = "neo-tree", remote_refresh = "manual" } })
 	assert(not ok, "source_control.ui = 'neo-tree' should be rejected")
 	assert(tostring(err):match("'auto' or 'native'"), tostring(err))
 
@@ -479,13 +455,7 @@ local function test_optional_integrations_detect_vanilla_and_enhanced_modes()
 end
 
 local function test_commit_input_generates_message_from_popup()
-	require("lazyvcs").setup({
-		ai = {
-			commit_message = {
-				provider = "off",
-			},
-		},
-	})
+	require("lazyvcs").setup({ ai = { commit_message = { provider = "off" } } })
 
 	local input = require("lazyvcs.source_control.input")
 	local submitted
@@ -598,34 +568,23 @@ local function test_picker_uses_snacks_select_module_when_available()
 	local calls = {}
 	package.loaded["snacks.picker.select"] = {
 		select = function(items, opts, on_choice)
-			calls[#calls + 1] = {
-				items = items,
-				opts = opts,
-			}
+			calls[#calls + 1] = { items = items, opts = opts }
 			on_choice(items[1])
 		end,
 	}
 
 	local ok, err = xpcall(function()
 		local selected
-		require("lazyvcs.picker").select({
-			{ label = "first" },
-		}, {
+		require("lazyvcs.picker").select({ { label = "first" } }, {
 			prompt = "Pick",
-			snacks = {
-				layout = "select",
-				matcher = { sort_empty = true },
-			},
+			snacks = { layout = "select", matcher = { sort_empty = true } },
 		}, function(item)
 			selected = item
 		end)
 
 		eq(#calls, 1)
 		eq(calls[1].opts.prompt, "Pick")
-		eq(calls[1].opts.snacks, {
-			layout = "select",
-			matcher = { sort_empty = true },
-		})
+		eq(calls[1].opts.snacks, { layout = "select", matcher = { sort_empty = true } })
 		eq(selected, { label = "first" })
 	end, debug.traceback)
 
@@ -644,20 +603,14 @@ local function test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
 	local captured
 	package.loaded["fzf-lua"] = {
 		fzf_exec = function(entries, opts)
-			captured = {
-				entries = entries,
-				opts = opts,
-			}
+			captured = { entries = entries, opts = opts }
 			opts.actions.default({ entries[2] })
 		end,
 	}
 
 	local ok, err = xpcall(function()
 		local selected
-		require("lazyvcs.picker").select({
-			{ label = "first" },
-			{ label = "second" },
-		}, {
+		require("lazyvcs.picker").select({ { label = "first" }, { label = "second" } }, {
 			prompt = "Choose> ",
 		}, function(item)
 			selected = item
@@ -993,11 +946,7 @@ local function test_source_control_persist_owns_state_serialization_and_apply()
 	local ok, err = xpcall(function()
 		persist.save_state({
 			path = "/workspace",
-			lazyvcs_repo_visibility_overrides = {
-				["/repo/z"] = true,
-				["/repo/a"] = true,
-				["/repo/b"] = false,
-			},
+			lazyvcs_repo_visibility_overrides = { ["/repo/z"] = true, ["/repo/a"] = true, ["/repo/b"] = false },
 			lazyvcs_focused_repo = "/repo/z",
 			lazyvcs_show_clean = false,
 			lazyvcs_selection_mode = "single",
@@ -1017,10 +966,7 @@ local function test_source_control_persist_owns_state_serialization_and_apply()
 		local state = {}
 		persist.apply_state(state, "/workspace")
 		eq(state.lazyvcs_repo_visibility, {})
-		eq(state.lazyvcs_repo_visibility_overrides, {
-			["/repo/a"] = true,
-			["/repo/b"] = false,
-		})
+		eq(state.lazyvcs_repo_visibility_overrides, { ["/repo/a"] = true, ["/repo/b"] = false })
 		eq(state.lazyvcs_focused_repo, "/repo/a")
 		eq(state.lazyvcs_show_clean, true)
 		eq(state.lazyvcs_selection_mode, nil)
@@ -1035,12 +981,7 @@ local function test_source_control_persist_owns_state_serialization_and_apply()
 end
 
 local function test_source_control_discovery_error_is_rendered_in_sidebar()
-	require("lazyvcs").setup({
-		source_control = {
-			remote_refresh = "manual",
-			width = 100,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { remote_refresh = "manual", width = 100 } })
 	local native = require("lazyvcs.source_control.native")
 	local state = {
 		path = "/workspace",
@@ -1072,9 +1013,7 @@ local function test_source_control_confirm_popup_key_paths()
 
 	local function choose(keys)
 		local choice
-		local handle = confirm.open({
-			prompt = "Sync example?",
-		}, function(result)
+		local handle = confirm.open({ prompt = "Sync example?" }, function(result)
 			choice = result
 		end)
 		eq(vim.api.nvim_buf_get_lines(handle.bufnr, 0, -1, false), {
@@ -1197,12 +1136,7 @@ local function test_svn_async_blame_cancels_active_child_process()
 end
 
 local function test_source_control_collects_dirty_nested_repos()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_mixed_source_control_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -1220,10 +1154,7 @@ local function test_source_control_collects_dirty_nested_repos()
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_details(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
 	state.lazyvcs_repo_cache[fixture.svn_wc] = assert(load_repo_details(model, by_root[fixture.svn_wc], {}))
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 
 	eq(#root.children, 2, "source control should render repositories and changes sections")
 	eq(root.children[1].type, "view_section")
@@ -1251,12 +1182,7 @@ local function test_source_control_collects_dirty_nested_repos()
 end
 
 local function test_source_control_progressive_collect_shows_unhydrated_repos()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -1267,10 +1193,7 @@ local function test_source_control_progressive_collect_shows_unhydrated_repos()
 		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = {},
 	}
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	eq(root.children[1].name, "Repositories (2)")
 	eq(root.children[2].name, "Changes (2)")
 	for _, node in ipairs(root.children[1].children) do
@@ -1281,11 +1204,7 @@ end
 
 local function test_source_control_busy_repo_marks_nodes_disabled()
 	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-			always_show_repositories = true,
-		},
+		source_control = { scan_depth = 1, show_clean = true, always_show_repositories = true },
 	})
 
 	local model = require("lazyvcs.source_control.model")
@@ -1298,13 +1217,9 @@ local function test_source_control_busy_repo_marks_nodes_disabled()
 		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = {},
 		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
+		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
 	}
-	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 	state_mod.set_repo_job(fixture.root, {
 		status = "running",
 		action = "sync",
@@ -1312,10 +1227,7 @@ local function test_source_control_busy_repo_marks_nodes_disabled()
 		sync_text = "Sync",
 	})
 
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 1 })
 
 	local repo_selector = assert(find_first_node(root, "repo_selector"))
 	local repo_changes = assert(find_first_node(root, "repo_changes"))
@@ -1332,12 +1244,7 @@ end
 
 local function test_source_control_async_summary_waits_for_command_callback()
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-	}
+	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
 	local pending = {}
 	local summary
 	model.load_repo_summary_async(repo, {}, function(args, opts, on_done)
@@ -1357,20 +1264,10 @@ local function test_source_control_async_summary_waits_for_command_callback()
 end
 
 local function test_source_control_background_refresh_preserves_cached_badges()
-	require("lazyvcs").setup({
-		source_control = {
-			show_clean = true,
-			always_show_repositories = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { show_clean = true, always_show_repositories = true } })
 
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-	}
+	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
 	local state = {
 		path = "/tmp",
 		lazyvcs_commit_drafts = {},
@@ -1392,10 +1289,7 @@ local function test_source_control_background_refresh_preserves_cached_badges()
 		},
 	}
 
-	local root = model.collect(state, {
-		root = "/tmp",
-		scan_depth = 1,
-	})
+	local root = model.collect(state, { root = "/tmp", scan_depth = 1 })
 	local repo_selector = assert(find_first_node(root, "repo_selector"))
 	eq(repo_selector.extra.sync.text, "2↓")
 	eq(repo_selector.extra.sync.status, "incoming")
@@ -1406,35 +1300,20 @@ local function test_source_control_background_refresh_preserves_cached_badges()
 end
 
 local function test_source_control_unloaded_repo_still_shows_loading_badge()
-	require("lazyvcs").setup({
-		source_control = {
-			show_clean = true,
-			always_show_repositories = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { show_clean = true, always_show_repositories = true } })
 
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-	}
+	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
 	local state = {
 		path = "/tmp",
 		lazyvcs_commit_drafts = {},
 		lazyvcs_repo_specs = { repo },
 		lazyvcs_repo_cache = {
-			[repo.root] = vim.tbl_extend("force", model.make_placeholder(repo, {}), {
-				loading_summary = true,
-			}),
+			[repo.root] = vim.tbl_extend("force", model.make_placeholder(repo, {}), { loading_summary = true }),
 		},
 	}
 
-	local root = model.collect(state, {
-		root = "/tmp",
-		scan_depth = 1,
-	})
+	local root = model.collect(state, { root = "/tmp", scan_depth = 1 })
 	local repo_selector = assert(find_first_node(root, "repo_selector"))
 	eq(repo_selector.extra.sync.text, "…")
 	eq(repo_selector.extra.sync.status, "loading")
@@ -1442,21 +1321,11 @@ local function test_source_control_unloaded_repo_still_shows_loading_badge()
 end
 
 local function test_source_control_jobs_prioritize_user_work_over_background_refresh()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 1,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	jobs.clear_history()
-	local repo = {
-		root = vim.fn.getcwd(),
-		name = "repo",
-		vcs = "git",
-	}
+	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "git" }
 	local started = {}
 	local pending = {}
 	local order = {}
@@ -1494,11 +1363,7 @@ end
 local function fake_process_start(processes, started)
 	return function(args, opts, on_exit)
 		local name = args[1]
-		local process = {
-			name = name,
-			signals = {},
-			exited = false,
-		}
+		local process = { name = name, signals = {}, exited = false }
 		local timeout_timer
 		local kill_timer
 		local forced
@@ -1516,22 +1381,10 @@ local function fake_process_start(processes, started)
 			local raw
 			if kind == "timeout" then
 				message = string.format("Timed out after %dms: %s", opts.timeout, name)
-				raw = {
-					code = 124,
-					stdout = "",
-					stderr = message,
-					timed_out = true,
-					reason = "timeout",
-				}
+				raw = { code = 124, stdout = "", stderr = message, timed_out = true, reason = "timeout" }
 			else
 				message = "Cancelled: " .. tostring(reason or "cancelled")
-				raw = {
-					code = 130,
-					stdout = "",
-					stderr = message,
-					cancelled = true,
-					reason = reason or "cancelled",
-				}
+				raw = { code = 130, stdout = "", stderr = message, cancelled = true, reason = reason or "cancelled" }
 			end
 			forced = { err = message, raw = raw }
 			process.signals[#process.signals + 1] = 15
@@ -1579,21 +1432,12 @@ local function fake_process_start(processes, started)
 end
 
 local function enqueue_fake_svn_job(jobs, repo, start, name, opts, on_done)
-	opts = vim.tbl_extend("force", {
-		start = start,
-		scope = name,
-	}, opts or {})
+	opts = vim.tbl_extend("force", { start = start, scope = name }, opts or {})
 	return jobs.command(repo, name, { name }, opts, on_done)
 end
 
 local function test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				svn_workers = 1,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
@@ -1633,13 +1477,7 @@ local function test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
 end
 
 local function test_source_control_jobs_cancel_forces_kill_after_grace_before_reap()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				svn_workers = 1,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
@@ -1668,13 +1506,7 @@ local function test_source_control_jobs_cancel_forces_kill_after_grace_before_re
 end
 
 local function test_source_control_jobs_timeout_racing_late_exit_completes_once()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				svn_workers = 1,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
@@ -1709,13 +1541,7 @@ local function test_source_control_jobs_timeout_racing_late_exit_completes_once(
 end
 
 local function test_source_control_jobs_cancel_racing_late_exit_completes_once()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				svn_workers = 1,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
@@ -1791,10 +1617,7 @@ local function with_fake_details_jobs(run)
 	---@diagnostic disable-next-line: duplicate-set-field
 	util.system_start = function(args, _, on_exit)
 		local root = args[2]
-		local process = {
-			cancel_count = 0,
-			exited = false,
-		}
+		local process = { cancel_count = 0, exited = false }
 		function process:cancel(reason)
 			self.cancel_count = self.cancel_count + 1
 			self.cancel_reason = reason
@@ -1816,11 +1639,7 @@ local function with_fake_details_jobs(run)
 			if err then
 				return on_done(nil, err)
 			end
-			on_done(vim.tbl_extend("force", repo, {
-				details_loaded = true,
-				loading_details = false,
-				sections = {},
-			}))
+			on_done(vim.tbl_extend("force", repo, { details_loaded = true, loading_details = false, sections = {} }))
 		end)
 	end
 
@@ -1843,9 +1662,7 @@ end
 
 local function fake_details_state(repo)
 	local state = {
-		lazyvcs_repo_cache = {
-			[repo.root] = vim.tbl_extend("force", {}, repo),
-		},
+		lazyvcs_repo_cache = { [repo.root] = vim.tbl_extend("force", {}, repo) },
 		lazyvcs_repo_generations = {},
 		lazyvcs_loading_details = {},
 	}
@@ -1863,13 +1680,7 @@ local function fake_details_state(repo)
 end
 
 local function test_source_control_details_cancel_clears_cached_loading_flag_and_requeues()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 4,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
 	with_fake_details_jobs(function(processes)
 		local ops = require("lazyvcs.source_control.ops")
@@ -1905,13 +1716,7 @@ local function test_source_control_details_cancel_clears_cached_loading_flag_and
 end
 
 local function test_source_control_details_cancel_isolated_between_sidebar_owners()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 4,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
 	with_fake_details_jobs(function(processes)
 		local ops = require("lazyvcs.source_control.ops")
@@ -1951,11 +1756,7 @@ local function with_fake_summary_hydration(run)
 	---@diagnostic disable-next-line: duplicate-set-field
 	util.system_start = function(args, _, on_exit)
 		local root = args[2]
-		local process = {
-			root = root,
-			signals = {},
-			exited = false,
-		}
+		local process = { root = root, signals = {}, exited = false }
 		function process:kill(signal)
 			self.signals[#self.signals + 1] = signal
 			return true
@@ -2023,13 +1824,7 @@ local function fake_hydration_state(native, repos)
 end
 
 local function test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 4,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
 	with_fake_summary_hydration(function(processes)
 		local native = require("lazyvcs.source_control.native")
@@ -2068,22 +1863,12 @@ local function test_source_control_hydration_cancel_one_of_two_repositories_stay
 end
 
 local function test_source_control_hydration_cancel_isolated_between_sidebar_owners()
-	require("lazyvcs").setup({
-		source_control = {
-			background = {
-				git_workers = 4,
-			},
-		},
-	})
+	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
 	with_fake_summary_hydration(function(processes)
 		local native = require("lazyvcs.source_control.native")
 		local ops = require("lazyvcs.source_control.ops")
-		local repo = {
-			root = vim.fs.joinpath(vim.fn.getcwd(), "shared-repo"),
-			name = "shared-repo",
-			vcs = "git",
-		}
+		local repo = { root = vim.fs.joinpath(vim.fn.getcwd(), "shared-repo"), name = "shared-repo", vcs = "git" }
 		local first = fake_hydration_state(native, { repo })
 		local second = fake_hydration_state(native, { repo })
 		first.lazyvcs_get_node = function()
@@ -2113,12 +1898,7 @@ end
 
 local function test_source_control_svn_summary_uses_compact_branch_label()
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/projects",
-		name = "projects",
-		vcs = "svn",
-		order = 1,
-	}
+	local repo = { root = "/tmp/projects", name = "projects", vcs = "svn", order = 1 }
 	local pending = {}
 	local summary
 	model.load_repo_summary_async(repo, {}, function(args, opts, on_done)
@@ -2144,12 +1924,7 @@ local function test_source_control_svn_summary_uses_compact_branch_label()
 end
 
 local function test_source_control_single_repo_root_uses_unique_node_ids()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -2162,10 +1937,7 @@ local function test_source_control_single_repo_root_uses_unique_node_ids()
 	}
 	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_summary(model, specs[1], {}))
 
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 1 })
 
 	local seen = {}
 	local duplicates = {}
@@ -2189,12 +1961,7 @@ local function test_source_control_single_repo_root_uses_unique_node_ids()
 end
 
 local function test_source_control_duplicate_repo_names_use_root_identity()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = true } })
 
 	-- Resolve fixture paths once so macOS symlinks match canonical repository identities.
 	local workspace = helpers.tempdir()
@@ -2222,19 +1989,13 @@ local function test_source_control_duplicate_repo_names_use_root_identity()
 		lazyvcs_commit_drafts = {},
 		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = {},
-		lazyvcs_repo_visibility = {
-			[specs[1].root] = true,
-			[specs[2].root] = true,
-		},
+		lazyvcs_repo_visibility = { [specs[1].root] = true, [specs[2].root] = true },
 	}
 	for _, spec in ipairs(specs) do
 		state.lazyvcs_repo_cache[spec.root] = model.make_placeholder(spec, {})
 	end
 
-	local root = model.collect(state, {
-		root = workspace,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = workspace, scan_depth = 3 })
 
 	local seen = {}
 	local duplicates = {}
@@ -2270,12 +2031,7 @@ local function test_source_control_duplicate_repo_names_use_root_identity()
 end
 
 local function test_source_control_can_show_clean_repos()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -2293,10 +2049,7 @@ local function test_source_control_can_show_clean_repos()
 	}
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_summary(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	eq(root.children[1].name, "Repositories (2)")
 	eq(root.children[2].name, "Changes (2)")
 	eq(root.children[2].children[1].name, "git-dirty")
@@ -2304,12 +2057,7 @@ local function test_source_control_can_show_clean_repos()
 end
 
 local function test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -2321,10 +2069,7 @@ local function test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
 		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = {},
 	}
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local first_repo = root.children[1].children[1]
 
 	state.lazyvcs_get_node = function()
@@ -2343,12 +2088,7 @@ local function test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
 end
 
 local function test_source_control_toggle_repo_visibility_ignores_section_rows()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -2361,10 +2101,7 @@ local function test_source_control_toggle_repo_visibility_ignores_section_rows()
 		lazyvcs_repo_cache = {},
 		lazyvcs_render = function() end,
 	}
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local repositories = assert(find_view_section(root, "repositories"))
 	local changes = assert(find_view_section(root, "changes"))
 	local visibility_before = vim.deepcopy(state.lazyvcs_repo_visibility)
@@ -2377,12 +2114,7 @@ local function test_source_control_toggle_repo_visibility_ignores_section_rows()
 end
 
 local function test_source_control_repo_actions_ignore_non_repo_rows()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -2395,10 +2127,7 @@ local function test_source_control_repo_actions_ignore_non_repo_rows()
 		lazyvcs_repo_cache = {},
 		lazyvcs_render = function() end,
 	}
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local section = assert(find_view_section(root, "repositories"))
 	local actions = {
 		ops.focus_repo,
@@ -2422,13 +2151,7 @@ local function test_source_control_repo_actions_ignore_non_repo_rows()
 end
 
 local function test_source_control_confirm_session_choice_disables_more_prompts()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-			confirm_mutations = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true, confirm_mutations = true } })
 
 	local root = helpers.tempdir()
 	helpers.exec({ "git", "init" }, root)
@@ -2443,10 +2166,7 @@ local function test_source_control_confirm_session_choice_disables_more_prompts(
 	local node = {
 		type = "file",
 		path = root .. "/changed.txt",
-		extra = {
-			repo_root = repo_root,
-			relpath = "changed.txt",
-		},
+		extra = { repo_root = repo_root, relpath = "changed.txt" },
 	}
 
 	require("lazyvcs.source_control.ops").stage_file(state, node)
@@ -2492,13 +2212,7 @@ local function test_source_control_confirm_session_with_aliased_temp_root()
 end
 
 local function test_source_control_tree_view_groups_files_into_folders()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = true,
-			changes_view_mode = "tree",
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = true, changes_view_mode = "tree" } })
 
 	-- Resolved at creation; see the note in the duplicate-repo-names spec.
 	local root = helpers.tempdir()
@@ -2513,20 +2227,10 @@ local function test_source_control_tree_view_groups_files_into_folders()
 
 	local model = require("lazyvcs.source_control.model")
 	local specs = helpers.discover(root, 1)
-	local state = {
-		path = root,
-		lazyvcs_commit_drafts = {},
-		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {},
-	}
-	state.lazyvcs_repo_cache[root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	local state = { path = root, lazyvcs_commit_drafts = {}, lazyvcs_repo_specs = specs, lazyvcs_repo_cache = {} }
+	state.lazyvcs_repo_cache[root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
-	local tree = model.collect(state, {
-		root = root,
-		scan_depth = 1,
-	})
+	local tree = model.collect(state, { root = root, scan_depth = 1 })
 	local changes = tree.children[1]
 	eq(changes.name, "Changes (1)")
 	local repo = changes.children[1]
@@ -2534,13 +2238,8 @@ local function test_source_control_tree_view_groups_files_into_folders()
 	eq(section.type, "section")
 	eq(section.children[1].type, "lazy_placeholder")
 
-	state.lazyvcs_expanded = {
-		[section.id] = true,
-	}
-	tree = model.collect(state, {
-		root = root,
-		scan_depth = 1,
-	})
+	state.lazyvcs_expanded = { [section.id] = true }
+	tree = model.collect(state, { root = root, scan_depth = 1 })
 	changes = tree.children[1]
 	repo = changes.children[1]
 	section = repo.children[3]
@@ -2551,12 +2250,7 @@ local function test_source_control_tree_view_groups_files_into_folders()
 end
 
 local function test_source_control_hides_clean_repo_after_summary_hydration()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 3,
-			show_clean = false,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -2575,10 +2269,7 @@ local function test_source_control_hides_clean_repo_after_summary_hydration()
 	state.lazyvcs_repo_cache[fixture.git_dirty] = assert(load_repo_summary(model, by_root[fixture.git_dirty], {}))
 	state.lazyvcs_repo_cache[fixture.git_clean] = assert(load_repo_summary(model, by_root[fixture.git_clean], {}))
 
-	local root = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 3,
-	})
+	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	eq(root.children[1].name, "Repositories (2)")
 	eq(root.children[2].name, "Changes (1)")
 	eq(root.children[2].children[1].name, "git-dirty")
@@ -2598,12 +2289,7 @@ local function test_source_control_open_repo_recreates_force_expand_after_interm
 		sync = { status = "dirty" },
 		details_loaded = false,
 	}
-	local state = {
-		path = "/tmp",
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-	}
+	local state = { path = "/tmp", lazyvcs_repo_cache = { [repo.root] = repo } }
 	state.lazyvcs_get_node = function()
 		return {
 			type = "repo_changes",
@@ -2622,10 +2308,7 @@ local function test_source_control_open_repo_recreates_force_expand_after_interm
 	end
 	---@diagnostic disable-next-line: duplicate-set-field
 	model.load_repo_details_async = function(_, _, _, on_done)
-		on_done(vim.tbl_extend("force", repo, {
-			details_loaded = true,
-			sections = {},
-		}))
+		on_done(vim.tbl_extend("force", repo, { details_loaded = true, sections = {} }))
 	end
 
 	ops.open_repo(state)
@@ -2651,15 +2334,9 @@ local function test_source_control_open_repo_loads_expanded_stale_node()
 	}
 	local state = {
 		path = "/tmp",
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-		lazyvcs_expanded = {
-			[model.repo_changes_id(repo.root)] = true,
-		},
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(repo.root)] = true,
-		},
+		lazyvcs_repo_cache = { [repo.root] = repo },
+		lazyvcs_expanded = { [model.repo_changes_id(repo.root)] = true },
+		lazyvcs_force_expand = { [model.repo_changes_id(repo.root)] = true },
 	}
 	local node = {
 		type = "repo_changes",
@@ -2702,12 +2379,8 @@ local function test_source_control_open_repo_expands_loaded_collapsed_node()
 	}
 	local state = {
 		path = "/tmp",
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-		lazyvcs_expanded = {
-			[model.repo_changes_id(repo.root)] = false,
-		},
+		lazyvcs_repo_cache = { [repo.root] = repo },
+		lazyvcs_expanded = { [model.repo_changes_id(repo.root)] = false },
 	}
 	local node = {
 		type = "repo_changes",
@@ -2743,12 +2416,8 @@ local function test_source_control_open_repo_can_collapse_while_busy()
 	}
 	local state = {
 		path = "/tmp",
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-		lazyvcs_expanded = {
-			[model.repo_changes_id(repo.root)] = true,
-		},
+		lazyvcs_repo_cache = { [repo.root] = repo },
+		lazyvcs_expanded = { [model.repo_changes_id(repo.root)] = true },
 	}
 	local node = {
 		type = "repo_changes",
@@ -2762,12 +2431,7 @@ local function test_source_control_open_repo_can_collapse_while_busy()
 		end,
 	}
 
-	state_mod.set_repo_job(repo.root, {
-		status = "running",
-		action = "sync",
-		label = "Syncing...",
-		sync_text = "Sync",
-	})
+	state_mod.set_repo_job(repo.root, { status = "running", action = "sync", label = "Syncing...", sync_text = "Sync" })
 	ops.open_repo(state, node)
 
 	eq(state.lazyvcs_expanded[model.repo_changes_id(repo.root)], false)
@@ -2775,36 +2439,23 @@ local function test_source_control_open_repo_can_collapse_while_busy()
 end
 
 local function test_source_control_native_render_consumes_force_expand()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
 	local model = require("lazyvcs.source_control.model")
 	local native = require("lazyvcs.source_control.native")
 	local specs = helpers.discover(fixture.root, 1)
-	local repo = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	local repo = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 	local repo_id = model.repo_changes_id(repo.root)
 	local state = {
 		path = fixture.root,
 		bufnr = vim.api.nvim_create_buf(false, true),
 		lazyvcs_expanded = {},
-		lazyvcs_force_expand = {
-			[repo_id] = true,
-		},
+		lazyvcs_force_expand = { [repo_id] = true },
 		lazyvcs_commit_drafts = {},
 		lazyvcs_repo_specs = specs,
-		lazyvcs_repo_cache = {
-			[repo.root] = repo,
-		},
-		lazyvcs_repo_visibility = {
-			[repo.root] = true,
-		},
+		lazyvcs_repo_cache = { [repo.root] = repo },
+		lazyvcs_repo_visibility = { [repo.root] = true },
 	}
 
 	native.render(state)
@@ -2818,12 +2469,7 @@ end
 
 local function test_source_control_native_open_can_preserve_current_window()
 	require("lazyvcs").setup({
-		source_control = {
-			ui = "native",
-			scan_depth = 1,
-			show_clean = true,
-			remote_refresh = "manual",
-		},
+		source_control = { ui = "native", scan_depth = 1, show_clean = true, remote_refresh = "manual" },
 	})
 
 	local fixture = helpers.make_git_fixture()
@@ -2874,13 +2520,7 @@ end
 
 local function test_source_control_native_render_preserves_active_window_and_repo_meta_spacing()
 	require("lazyvcs").setup({
-		source_control = {
-			ui = "native",
-			scan_depth = 1,
-			show_clean = true,
-			remote_refresh = "manual",
-			width = 80,
-		},
+		source_control = { ui = "native", scan_depth = 1, show_clean = true, remote_refresh = "manual", width = 80 },
 	})
 
 	local fixture = helpers.make_git_fixture()
@@ -2898,16 +2538,8 @@ local function test_source_control_native_render_preserves_active_window_and_rep
 		path_label = spec.path_label,
 		branch = "feature/spacing-check",
 		sections = {},
-		counts = {
-			local_changes = 2,
-			staged = 0,
-			remote = 0,
-		},
-		sync = {
-			text = "Publish Branch",
-			status = "publish",
-			highlight = "DiagnosticInfo",
-		},
+		counts = { local_changes = 2, staged = 0, remote = 0 },
+		sync = { text = "Publish Branch", status = "publish", highlight = "DiagnosticInfo" },
 		summary_loaded = true,
 		details_loaded = true,
 		loading_details = false,
@@ -2999,10 +2631,7 @@ local function test_svn_status_xml_ignores_external_banner_noise()
 	local completed = false
 	local detail
 	local load_err
-	model.load_repo_details_async(repo, {
-		remote_refresh = true,
-		changes_sort = "path",
-	}, function(args, _, on_done)
+	model.load_repo_details_async(repo, { remote_refresh = true, changes_sort = "path" }, function(args, _, on_done)
 		local stdout = args[2] == "status" and status_xml or ""
 		on_done({ code = 0, stdout = stdout, stderr = "" })
 		return { kill = function() end }
@@ -3023,13 +2652,7 @@ local function test_svn_status_xml_ignores_external_banner_noise()
 end
 
 local function test_source_control_open_change_reopens_without_base_buffer_collision()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+	require("lazyvcs").setup({ debounce_ms = 10, source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -3044,18 +2667,11 @@ local function test_source_control_open_change_reopens_without_base_buffer_colli
 		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = {},
 		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
+		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
 	}
-	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
-	local tree = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
 	local file_node = assert(find_first_node(tree, "file"))
 
 	ops.open_change(state, file_node)
@@ -3082,13 +2698,7 @@ local function test_source_control_open_change_reopens_without_base_buffer_colli
 end
 
 local function test_source_control_open_change_reuses_active_diff_window()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+	require("lazyvcs").setup({ debounce_ms = 10, source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_transfer_fixture()
 	local model = require("lazyvcs.source_control.model")
@@ -3102,18 +2712,11 @@ local function test_source_control_open_change_reuses_active_diff_window()
 		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = {},
 		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
+		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
 	}
-	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
+	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
 
-	local tree = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
 	local files = {}
 	local function collect_files(node)
 		if node.type == "file" then
@@ -3326,9 +2929,7 @@ local function test_async_system_owns_timeout_escalation_and_bounded_output()
 	end
 
 	local ok, err = xpcall(function()
-		assert(util.system_start({
-			"fake-timeout",
-		}, {
+		assert(util.system_start({ "fake-timeout" }, {
 			timeout = 10,
 			kill_grace_ms = 10,
 			output_limit = 256,
@@ -3460,11 +3061,7 @@ local function test_svn_status_and_blame_parsers()
 		"    12 bob          2026-04-02 12:34:56 +0000 (Wed, 01 Apr 2026) line two",
 		"      -          -                                            -     local line",
 	})
-	eq(blame, {
-		"     7           alice 2026-04-01",
-		"    12             bob 2026-04-02",
-		"Uncommitted line",
-	})
+	eq(blame, { "     7           alice 2026-04-01", "    12             bob 2026-04-02", "Uncommitted line" })
 	local entries = backend.parse_blame_entries({
 		"     7 alice        2026-04-01 12:34:56 +0000 (Wed, 01 Apr 2026) line one",
 		"    12 bob          2026-04-02 12:34:56 +0000 (Wed, 01 Apr 2026) line two",
@@ -3504,12 +3101,7 @@ end
 
 local function test_git_blame_inline_virtual_text()
 	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			format = "{author} {revision}",
-			max_width = 40,
-		},
+		blame = { persist = false, delay_ms = 0, format = "{author} {revision}", max_width = 40 },
 	})
 
 	local fixture = helpers.make_git_fixture()
@@ -3534,15 +3126,8 @@ end
 
 local function test_svn_blame_inline_virtual_text()
 	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			format = "{author} r{revision}",
-			max_width = 40,
-		},
-		signs = {
-			debounce_ms = 10,
-		},
+		blame = { persist = false, delay_ms = 0, format = "{author} r{revision}", max_width = 40 },
+		signs = { debounce_ms = 10 },
 	})
 
 	local fixture = helpers.make_svn_fixture()
@@ -3567,13 +3152,7 @@ local function test_svn_blame_inline_virtual_text()
 end
 
 local function test_svn_blame_inline_delays_loading_indicator()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			loading_delay_ms = 1000,
-		},
-	})
+	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0, loading_delay_ms = 1000 } })
 
 	local backend = require("lazyvcs.backends.svn")
 	local original_blame_lines_async = backend.blame_lines_async
@@ -3652,12 +3231,7 @@ end
 
 local function test_svn_blame_inline_loading_indicator_follows_cursor()
 	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			loading_delay_ms = 10,
-			loading_text = "Blame loading...",
-		},
+		blame = { persist = false, delay_ms = 0, loading_delay_ms = 10, loading_text = "Blame loading..." },
 	})
 
 	local backend = require("lazyvcs.backends.svn")
@@ -3691,12 +3265,7 @@ local function test_svn_blame_inline_loading_indicator_follows_cursor()
 end
 
 local function test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-		},
-	})
+	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0 } })
 
 	local backend = require("lazyvcs.backends.svn")
 	local original_blame_lines_async = backend.blame_lines_async
@@ -3741,12 +3310,7 @@ end
 
 local function test_svn_blame_split_is_fixed_width_and_muted()
 	require("lazyvcs").setup({
-		blame = {
-			mode = "split",
-			uncommitted_text = "Uncommitted line",
-			split_min_width = 20,
-			split_max_width = 24,
-		},
+		blame = { mode = "split", uncommitted_text = "Uncommitted line", split_min_width = 20, split_max_width = 24 },
 	})
 
 	local fixture = helpers.make_svn_fixture()
@@ -3823,13 +3387,7 @@ local function test_live_diff_scrollbinds_panes_and_restores_editable_window()
 	local editable_buf = vim.api.nvim_get_current_buf()
 	local editable_win = vim.api.nvim_get_current_win()
 	vim.api.nvim_buf_set_name(editable_buf, vim.fs.normalize(vim.fn.tempname()) .. "/scrollbind-sample.txt")
-	vim.api.nvim_buf_set_lines(editable_buf, 0, -1, false, {
-		"one",
-		"two changed",
-		"three",
-		"four",
-		"five",
-	})
+	vim.api.nvim_buf_set_lines(editable_buf, 0, -1, false, { "one", "two changed", "three", "four", "five" })
 	require("lazyvcs.util").set_win_option(editable_win, "scrollbind", false)
 
 	local config = require("lazyvcs.config")
@@ -3841,13 +3399,7 @@ local function test_live_diff_scrollbinds_panes_and_restores_editable_window()
 		root = vim.fs.normalize(vim.fn.tempname()),
 		relpath = "scrollbind-sample.txt",
 		base_label = "base",
-		base_lines = {
-			"one",
-			"two",
-			"three",
-			"four",
-			"five",
-		},
+		base_lines = { "one", "two", "three", "four", "five" },
 		opts = vim.deepcopy(config.get()),
 	}
 
@@ -3899,11 +3451,7 @@ local function assert_live_diff_wrap_behavior(followwrap)
 			root = vim.fs.normalize(vim.fn.tempname()),
 			relpath = "wrap-sample.txt",
 			base_label = "base",
-			base_lines = {
-				"a long base line that can wrap in a narrow live diff window",
-				"two",
-				"three",
-			},
+			base_lines = { "a long base line that can wrap in a narrow live diff window", "two", "three" },
 			opts = vim.deepcopy(require("lazyvcs.config").get()),
 		}
 
@@ -4265,13 +3813,7 @@ end
 
 local function test_blame_inline_follows_cursor_without_waiting()
 	-- persist = false keeps this responsiveness test from touching the toggle store.
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			format = "{author} r{revision}",
-		},
-	})
+	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0, format = "{author} r{revision}" } })
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -4311,9 +3853,7 @@ local function test_svn_signs_render_and_revert_without_live_diff()
 	require("lazyvcs").setup({
 		debounce_ms = 10,
 		source_control = { confirm_mutations = false },
-		signs = {
-			debounce_ms = 10,
-		},
+		signs = { debounce_ms = 10 },
 	})
 
 	local fixture = helpers.make_svn_fixture()
@@ -4339,11 +3879,7 @@ local function test_svn_signs_render_and_revert_without_live_diff()
 end
 
 local function test_svn_signs_preview_diff_window()
-	require("lazyvcs").setup({
-		signs = {
-			debounce_ms = 10,
-		},
-	})
+	require("lazyvcs").setup({ signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -4359,13 +3895,7 @@ local function test_svn_signs_preview_diff_window()
 end
 
 local function test_svn_added_file_signs_and_live_diff()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		use_gitsigns = false,
-		signs = {
-			debounce_ms = 10,
-		},
-	})
+	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_added_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -4391,13 +3921,7 @@ local function test_svn_added_file_signs_and_live_diff()
 end
 
 local function test_svn_signs_ignore_untracked_files()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		use_gitsigns = false,
-		signs = {
-			debounce_ms = 10,
-		},
-	})
+	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_transfer_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.untracked))
@@ -4532,24 +4056,12 @@ local function test_unknown_subcommand_reports_valid_options()
 end
 
 local function test_setup_is_idempotent_and_respects_sign_toggle()
-	require("lazyvcs").setup({
-		signs = {
-			enabled = true,
-		},
-	})
-	require("lazyvcs").setup({
-		signs = {
-			enabled = false,
-		},
-	})
+	require("lazyvcs").setup({ signs = { enabled = true } })
+	require("lazyvcs").setup({ signs = { enabled = false } })
 
 	eq(vim.fn.exists(":LazyVCS"), 2)
 
-	require("lazyvcs").setup({
-		signs = {
-			enabled = true,
-		},
-	})
+	require("lazyvcs").setup({ signs = { enabled = true } })
 	eq(vim.fn.exists(":LazyVCS"), 2)
 end
 
@@ -4638,16 +4150,8 @@ local function comparison_for_file(path, root)
 		root = root,
 		relpath = vim.fs.basename(path),
 		editable_side = "right",
-		left = {
-			label = "BASE",
-			lines = { "base" },
-			modifiable = false,
-		},
-		right = {
-			label = "WORKING",
-			path = path,
-			modifiable = true,
-		},
+		left = { label = "BASE", lines = { "base" }, modifiable = false },
+		right = { label = "WORKING", path = path, modifiable = true },
 	}
 end
 
@@ -4771,11 +4275,7 @@ local function test_live_diff_close_during_inflight_transfer_does_not_reopen()
 	local ok, err = xpcall(function()
 		---@diagnostic disable-next-line: duplicate-set-field
 		backends.load_async = function(path, on_done)
-			pending = {
-				path = path,
-				on_done = on_done,
-				killed = false,
-			}
+			pending = { path = path, on_done = on_done, killed = false }
 			function pending:kill()
 				self.killed = true
 				return true
@@ -4994,16 +4494,8 @@ local function readonly_comparison(root)
 		kind = "commit",
 		root = root,
 		relpath = "sample.txt",
-		left = {
-			label = "LEFT",
-			lines = { "left" },
-			modifiable = false,
-		},
-		right = {
-			label = "RIGHT",
-			lines = { "right" },
-			modifiable = false,
-		},
+		left = { label = "LEFT", lines = { "left" }, modifiable = false },
+		right = { label = "RIGHT", lines = { "right" }, modifiable = false },
 	}
 end
 
@@ -5340,20 +4832,13 @@ local function test_source_control_git_file_actions_commit_and_sync()
 		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = {},
 		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
+		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
 	}
 	state.lazyvcs_render = function() end
 
 	local function reload_tree()
-		state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-			changes_sort = "path",
-		}))
-		return model.collect(state, {
-			root = fixture.root,
-			scan_depth = 1,
-		})
+		state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
+		return model.collect(state, { root = fixture.root, scan_depth = 1 })
 	end
 
 	local tree = reload_tree()
@@ -5453,12 +4938,7 @@ local function test_source_control_git_file_actions_commit_and_sync()
 end
 
 local function test_source_control_git_sync_uses_explicit_upstream_fast_forward()
-	require("lazyvcs").setup({
-		source_control = {
-			confirm_mutations = false,
-			sync_button_behavior = "direct",
-		},
-	})
+	require("lazyvcs").setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
 
 	local ops = require("lazyvcs.source_control.ops")
 	local util = require("lazyvcs.util")
@@ -5554,10 +5034,7 @@ local function test_source_control_git_pull_action_uses_explicit_upstream_fast_f
 	local node = {
 		type = "action_button",
 		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "pull",
-		},
+		extra = { repo_root = repo_root, action = "pull" },
 		get_id = function()
 			return repo_root
 		end,
@@ -5603,12 +5080,7 @@ local function test_source_control_git_pull_action_uses_explicit_upstream_fast_f
 end
 
 local function test_source_control_git_sync_pushes_to_configured_upstream()
-	require("lazyvcs").setup({
-		source_control = {
-			confirm_mutations = false,
-			sync_button_behavior = "direct",
-		},
-	})
+	require("lazyvcs").setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
 
 	local ops = require("lazyvcs.source_control.ops")
 	local util = require("lazyvcs.util")
@@ -5703,10 +5175,7 @@ local function test_source_control_git_publish_branch_sets_upstream_to_origin()
 	local node = {
 		type = "action_button",
 		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
+		extra = { repo_root = repo_root, action = "push" },
 		get_id = function()
 			return repo_root
 		end,
@@ -5751,12 +5220,7 @@ local function test_source_control_git_publish_branch_sets_upstream_to_origin()
 end
 
 local function test_source_control_git_sync_without_upstream_publishes_branch()
-	require("lazyvcs").setup({
-		source_control = {
-			confirm_mutations = false,
-			sync_button_behavior = "direct",
-		},
-	})
+	require("lazyvcs").setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
 
 	local ops = require("lazyvcs.source_control.ops")
 	local util = require("lazyvcs.util")
@@ -5851,10 +5315,7 @@ local function test_source_control_git_push_uses_configured_upstream()
 	local node = {
 		type = "action_button",
 		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
+		extra = { repo_root = repo_root, action = "push" },
 		get_id = function()
 			return repo_root
 		end,
@@ -5919,10 +5380,7 @@ local function test_source_control_git_publish_falls_back_to_single_remote()
 	local node = {
 		type = "action_button",
 		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
+		extra = { repo_root = repo_root, action = "push" },
 		get_id = function()
 			return repo_root
 		end,
@@ -5994,10 +5452,7 @@ local function test_source_control_git_publish_requires_unambiguous_remote()
 	local node = {
 		type = "action_button",
 		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
+		extra = { repo_root = repo_root, action = "push" },
 		get_id = function()
 			return repo_root
 		end,
@@ -6074,10 +5529,7 @@ local function test_source_control_git_publish_requires_a_remote()
 	local node = {
 		type = "action_button",
 		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
+		extra = { repo_root = repo_root, action = "push" },
 		get_id = function()
 			return repo_root
 		end,
@@ -6153,10 +5605,7 @@ local function test_source_control_git_publish_rejects_detached_head()
 	local node = {
 		type = "action_button",
 		path = repo_root,
-		extra = {
-			repo_root = repo_root,
-			action = "push",
-		},
+		extra = { repo_root = repo_root, action = "push" },
 		get_id = function()
 			return repo_root
 		end,
@@ -6188,11 +5637,7 @@ local function test_source_control_git_publish_rejects_detached_head()
 end
 
 local function test_svn_integration()
-	require("lazyvcs").setup({
-		debounce_ms = 10,
-		use_gitsigns = false,
-		source_control = { confirm_mutations = false },
-	})
+	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, source_control = { confirm_mutations = false } })
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(fixture.file)
@@ -6241,10 +5686,7 @@ local function test_source_control_svn_commit_and_update()
 	commit_state.lazyvcs_repo_cache[commit_fixture.root] = assert(load_repo_details(model, commit_specs[1], {
 		changes_sort = "path",
 	}))
-	local commit_tree = model.collect(commit_state, {
-		root = commit_fixture.root,
-		scan_depth = 1,
-	})
+	local commit_tree = model.collect(commit_state, { root = commit_fixture.root, scan_depth = 1 })
 	local commit_repo_node = assert(find_first_node(commit_tree, "repo_changes"))
 	commit_state.lazyvcs_commit_drafts[commit_fixture.root] = "svn fixture commit"
 	ops.commit_repo(commit_state, commit_repo_node)
@@ -6291,11 +5733,7 @@ end
 
 local function test_source_control_busy_repo_blocks_repo_actions()
 	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-			sync_button_behavior = "direct",
-		},
+		source_control = { scan_depth = 1, show_clean = true, sync_button_behavior = "direct" },
 	})
 
 	local fixture = helpers.make_git_fixture()
@@ -6310,17 +5748,10 @@ local function test_source_control_busy_repo_blocks_repo_actions()
 		lazyvcs_repo_specs = specs,
 		lazyvcs_repo_cache = {},
 		lazyvcs_changes_sort = "path",
-		lazyvcs_force_expand = {
-			[model.repo_changes_id(fixture.root)] = true,
-		},
+		lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
 	}
-	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], {
-		changes_sort = "path",
-	}))
-	local tree = model.collect(state, {
-		root = fixture.root,
-		scan_depth = 1,
-	})
+	state.lazyvcs_repo_cache[fixture.root] = assert(load_repo_details(model, specs[1], { changes_sort = "path" }))
+	local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
 	local repo_node = assert(find_first_node(tree, "repo_changes"))
 	local file_node = assert(find_first_node(tree, "file"))
 	local previous_notify = util.notify
@@ -6348,12 +5779,7 @@ local function test_source_control_busy_repo_blocks_repo_actions()
 end
 
 local function test_source_control_git_switch_collects_refs()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_switch_fixture()
 	local repo = { root = fixture.root, name = "clone", vcs = "git" }
@@ -6469,12 +5895,7 @@ local function test_source_control_git_switch_snacks_picker_omits_indices()
 end
 
 local function test_source_control_git_switch_executes_checkout_flows()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_switch_fixture()
 	local repo = { root = fixture.root, name = "clone", vcs = "git" }
@@ -6558,11 +5979,7 @@ local function test_source_control_switch_open_async_uses_async_default_mutation
 			vcs = "svn",
 			info = { url = "https://example.test/svn/trunk" },
 			items = {
-				{
-					kind = "svn_branch",
-					label = "branches/next",
-					target_url = "https://example.test/svn/branches/next",
-				},
+				{ kind = "svn_branch", label = "branches/next", target_url = "https://example.test/svn/branches/next" },
 			},
 		}, nil)
 		return require("lazyvcs.backends.task").new()
@@ -6579,11 +5996,7 @@ local function test_source_control_switch_open_async_uses_async_default_mutation
 	end
 
 	local ok, err = xpcall(function()
-		switch.open_async({
-			root = vim.fn.getcwd(),
-			name = "repo",
-			vcs = "svn",
-		}, {
+		switch.open_async({ root = vim.fn.getcwd(), name = "repo", vcs = "svn" }, {
 			select = function(items, _, on_choice)
 				on_choice(items[1])
 			end,
@@ -6614,12 +6027,7 @@ local function test_source_control_switch_open_async_uses_async_default_mutation
 end
 
 local function test_source_control_svn_switch_supports_standard_and_manual_layouts()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local switch = require("lazyvcs.source_control.switch")
 	local util = require("lazyvcs.util")
@@ -6666,13 +6074,7 @@ local function test_source_control_svn_switch_supports_standard_and_manual_layou
 end
 
 local function test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo()
-	require("lazyvcs").setup({
-		source_control = {
-			scan_depth = 1,
-			show_clean = true,
-			confirm_mutations = false,
-		},
-	})
+	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true, confirm_mutations = false } })
 
 	local fixture = helpers.make_git_fixture()
 	local ops = require("lazyvcs.source_control.ops")
@@ -6781,11 +6183,7 @@ local function test_svn_buffer_transfer_reopens_session()
 	local third_session = assert(state.current())
 	eq(third_session.backend, "svn")
 	eq(third_session.source_path, fixture.file1)
-	assert_transfer_session_matches(third_session, {
-		base_lines = fixture.base1,
-		changed_line = 2,
-		unchanged_line = 4,
-	})
+	assert_transfer_session_matches(third_session, { base_lines = fixture.base1, changed_line = 2, unchanged_line = 4 })
 
 	actions.close()
 end
@@ -6873,10 +6271,7 @@ local cases = {
 		"test_source_control_auto_remote_refresh_is_throttled_per_root",
 		test_source_control_auto_remote_refresh_is_throttled_per_root,
 	},
-	{
-		"test_source_control_rejects_removed_neotree_ui",
-		test_source_control_rejects_removed_neotree_ui,
-	},
+	{ "test_source_control_rejects_removed_neotree_ui", test_source_control_rejects_removed_neotree_ui },
 	{
 		"test_optional_integrations_detect_vanilla_and_enhanced_modes",
 		test_optional_integrations_detect_vanilla_and_enhanced_modes,
@@ -6904,10 +6299,7 @@ local cases = {
 		"test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view",
 		test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view,
 	},
-	{
-		"test_core_compat_routes_neovim_011_and_012_apis",
-		test_core_compat_routes_neovim_011_and_012_apis,
-	},
+	{ "test_core_compat_routes_neovim_011_and_012_apis", test_core_compat_routes_neovim_011_and_012_apis },
 	{
 		"test_source_control_persist_owns_state_serialization_and_apply",
 		test_source_control_persist_owns_state_serialization_and_apply,
@@ -6966,38 +6358,20 @@ local cases = {
 		"test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window",
 		test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window,
 	},
-	{
-		"test_live_diff_align_pairs_corresponding_text_into_units",
-		align_specs.pairs_units,
-	},
-	{
-		"test_live_diff_align_puts_wrapped_lines_on_the_same_screen_row",
-		align_specs.same_screen_row,
-	},
-	{
-		"test_live_diff_align_off_leaves_native_binding_in_charge",
-		align_specs.native_binding,
-	},
-	{
-		"test_live_diff_sync_scroll_catches_unfocused_pane",
-		test_live_diff_sync_scroll_catches_unfocused_pane,
-	},
+	{ "test_live_diff_align_pairs_corresponding_text_into_units", align_specs.pairs_units },
+	{ "test_live_diff_align_puts_wrapped_lines_on_the_same_screen_row", align_specs.same_screen_row },
+	{ "test_live_diff_align_off_leaves_native_binding_in_charge", align_specs.native_binding },
+	{ "test_live_diff_sync_scroll_catches_unfocused_pane", test_live_diff_sync_scroll_catches_unfocused_pane },
 	{
 		"test_live_diff_async_open_does_not_reclaim_navigated_window",
 		test_live_diff_async_open_does_not_reclaim_navigated_window,
 	},
-	{
-		"test_live_diff_cancelled_open_task_allows_future_open",
-		test_live_diff_cancelled_open_task_allows_future_open,
-	},
+	{ "test_live_diff_cancelled_open_task_allows_future_open", test_live_diff_cancelled_open_task_allows_future_open },
 	{
 		"test_live_diff_close_during_inflight_transfer_does_not_reopen",
 		test_live_diff_close_during_inflight_transfer_does_not_reopen,
 	},
-	{
-		"test_live_diff_close_restores_exact_buffer_mapping",
-		test_live_diff_close_restores_exact_buffer_mapping,
-	},
+	{ "test_live_diff_close_restores_exact_buffer_mapping", test_live_diff_close_restores_exact_buffer_mapping },
 	{
 		"test_live_diff_failed_transfer_resets_preexisting_diff_state",
 		test_live_diff_failed_transfer_resets_preexisting_diff_state,
@@ -7192,10 +6566,7 @@ local cases = {
 		"test_markdown_transfer_sets_editor_guards_and_reopens_cleanly",
 		test_markdown_transfer_sets_editor_guards_and_reopens_cleanly,
 	},
-	{
-		"test_source_control_git_file_actions_commit_and_sync",
-		test_source_control_git_file_actions_commit_and_sync,
-	},
+	{ "test_source_control_git_file_actions_commit_and_sync", test_source_control_git_file_actions_commit_and_sync },
 	{
 		"test_source_control_git_sync_uses_explicit_upstream_fast_forward",
 		test_source_control_git_sync_uses_explicit_upstream_fast_forward,

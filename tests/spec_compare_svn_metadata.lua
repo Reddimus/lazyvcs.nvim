@@ -99,10 +99,7 @@ return function(ctx)
 					{ "one\r\ntwo\r\nlast", { "-one", "-two", "+one\r", "+two\r", "+last" } },
 				},
 			},
-			{
-				before = "one\r\ntwo\r\n",
-				changes = { { "one\ntwo\n", { "-one\r", "-two\r", "+one", "+two" } } },
-			},
+			{ before = "one\r\ntwo\r\n", changes = { { "one\ntwo\n", { "-one\r", "-two\r", "+one", "+two" } } } },
 		}) do
 			for _, path in ipairs({ "sample.txt", "folder" }) do
 				set_property(f, path, "custom:lines", case.before)
@@ -136,10 +133,7 @@ return function(ctx)
 		end
 	end
 	return {
-		{
-			"test_svn_compare_property_value_line_endings",
-			property_value_line_endings,
-		},
+		{ "test_svn_compare_property_value_line_endings", property_value_line_endings },
 		h.case("test_svn_compare_windows_property_value_line_endings", function()
 			local seen = with_windows_stdout(property_value_line_endings)
 			assert(seen.info and seen.diff and seen.proplist, "Windows stdout hook missed a property read")

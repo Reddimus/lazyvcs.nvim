@@ -167,11 +167,7 @@ return function(ctx)
 						end)
 					end
 					vim.schedule(function()
-						cb(nil, {
-							type = "directory",
-							dev = -1,
-							ino = 0,
-						})
+						cb(nil, { type = "directory", dev = -1, ino = 0 })
 					end)
 					return
 				end

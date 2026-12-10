@@ -43,9 +43,7 @@ return function(ctx)
 				guard_modified_buffers = true,
 				guard_paths = { f.file },
 				guard_relpaths = { rel },
-				git_head_restore = {
-					rel,
-				},
+				git_head_restore = { rel },
 			})
 			assert(err, "independent file collision must be refused")
 			assert(vim.fn.readfile(f.file)[1] == "independent replacement", "replacement lost")

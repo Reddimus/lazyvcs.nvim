@@ -70,13 +70,8 @@ return function(ctx)
 					end
 					local result = vim.system(
 						{ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-l", script },
-						{
-							text = true,
-							env = env,
-							clear_env = true,
-						}
-					)
-						:wait()
+						{ text = true, env = env, clear_env = true }
+					):wait()
 					assert(
 						h.exec({ "git", "rev-parse", "HEAD" }, decoy.root) == head,
 						"fixture committed developer work"

@@ -16,9 +16,7 @@ return function(ctx)
 		return {
 			lazyvcs_repo_cache = { [root] = { root = root, vcs = "git", name = "repo" } },
 			lazyvcs_commit_drafts = {},
-		}, {
-			path = root,
-		}
+		}, { path = root }
 	end
 	local cases = {
 		case("test_source_control_a3_actual_ai_notice_is_one_row", function()
@@ -343,9 +341,7 @@ return function(ctx)
 								vcs = "git",
 								name = "repo",
 								counts = {},
-								sync = {
-									status = "outgoing",
-								},
+								sync = { status = "outgoing" },
 							},
 						},
 						lazyvcs_render = function() end,

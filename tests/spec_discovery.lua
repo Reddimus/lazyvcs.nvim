@@ -15,9 +15,7 @@ return function(ctx)
 
 	-- Fail if opening falls back to synchronous discovery on the UI thread.
 	local function test_source_control_native_open_never_discovers_synchronously()
-		require("lazyvcs").setup({
-			source_control = { ui = "native", scan_depth = 1, remote_refresh = "manual" },
-		})
+		require("lazyvcs").setup({ source_control = { ui = "native", scan_depth = 1, remote_refresh = "manual" } })
 
 		local fixture = helpers.make_git_fixture()
 		local model = require("lazyvcs.source_control.model")
@@ -63,9 +61,7 @@ return function(ctx)
 	-- after the sidebar opened stayed invisible until close and reopen -- the
 	-- one thing refresh is expected to fix.
 	local function test_source_control_native_refresh_rediscovers_new_repositories()
-		require("lazyvcs").setup({
-			source_control = { ui = "native", scan_depth = 2, remote_refresh = "manual" },
-		})
+		require("lazyvcs").setup({ source_control = { ui = "native", scan_depth = 2, remote_refresh = "manual" } })
 
 		local function init_repo(dir)
 			vim.fn.mkdir(dir, "p")
@@ -93,9 +89,7 @@ return function(ctx)
 	-- The loading list is empty; normalizing visibility against it would erase the restored
 	-- layout.
 	local function test_source_control_loading_render_preserves_repo_visibility()
-		require("lazyvcs").setup({
-			source_control = { ui = "native", scan_depth = 1, remote_refresh = "manual" },
-		})
+		require("lazyvcs").setup({ source_control = { ui = "native", scan_depth = 1, remote_refresh = "manual" } })
 
 		local model = require("lazyvcs.source_control.model")
 		local fixture = helpers.make_git_fixture()

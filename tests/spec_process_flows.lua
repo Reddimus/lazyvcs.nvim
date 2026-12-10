@@ -60,11 +60,7 @@ return function(ctx)
 					end
 					assert(cancelled, "cancellation missed " .. action .. " " .. step)
 					-- A late successful exit must not restart the cancelled chain.
-					pending({
-						code = 0,
-						stdout = step == "status" and status or "",
-						stderr = "",
-					})
+					pending({ code = 0, stdout = step == "status" and status or "", stderr = "" })
 					pending = nil
 					assert(starts_after_cancel == 0, "cancelled flow started another command")
 					assert(not session.get_repo_job(root), "cancelled flow remained busy")
@@ -137,10 +133,7 @@ return function(ctx)
 		h.case("test_core_editor_restore_cancel_terminates_filter_tree", function()
 			local p = require("process_helpers")
 			do
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-				})
+				require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
 				local f = h.make_git_fixture()
 				local dir = h.tempdir()
 				local filter, child = dir .. "/filter.lua", dir .. "/child.lua"

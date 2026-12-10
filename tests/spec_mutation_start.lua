@@ -89,9 +89,7 @@ return function(ctx)
 				repo,
 				{ "git", "update-ref", "refs/heads/unbounded", "HEAD" },
 				{ cwd = f.root, timeout = 0 },
-				{
-					branch_ref = ref,
-				},
+				{ branch_ref = ref },
 				function(_, err)
 					failure, done = err, true
 				end

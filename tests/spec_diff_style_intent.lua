@@ -232,10 +232,7 @@ return function(ctx)
 			"NONE",
 			"-c",
 			"lua dofile(" .. string.format("%q", source) .. ")",
-		}, {
-			text = true,
-			env = { LAZYVCS_FILLER_INTENT_EARLY_CHILD = "1" },
-		}):wait(15000)
+		}, { text = true, env = { LAZYVCS_FILLER_INTENT_EARLY_CHILD = "1" } }):wait(15000)
 		assert(result.code == 0, (result.stdout or "") .. (result.stderr or ""))
 	end)
 	for _, mode in ipairs({ "close", "replace", "retarget", "owned" }) do

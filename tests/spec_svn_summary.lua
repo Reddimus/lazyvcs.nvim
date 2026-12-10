@@ -19,11 +19,7 @@ return function(ctx)
 		local ok, value = xpcall(function()
 			local done, result, failure
 			require("lazyvcs.backends.compare_svn").list(
-				{
-					root = f.root,
-					url = base or h.file_url(f.repo),
-					revision = revision,
-				},
+				{ root = f.root, url = base or h.file_url(f.repo), revision = revision },
 				false,
 				function(items, err)
 					result, failure, done = items, err, true

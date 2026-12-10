@@ -41,10 +41,7 @@ if guarded == "ops" or guarded == "sidebar" then
 			return cancel_owner(owner, cancel_opts)
 		end
 	end
-	state.lazyvcs_repo_cache =
-		{ [dir] = vim.tbl_extend("force", repo, {
-			counts = { staged = 1, local_changes = 1 },
-		}) }
+	state.lazyvcs_repo_cache = { [dir] = vim.tbl_extend("force", repo, { counts = { staged = 1, local_changes = 1 } }) }
 	state.lazyvcs_commit_drafts = { [dir] = table.concat(vim.fn.readfile(dir .. "/message", "b"), "\n") }
 	local start = util.system_start
 	---@diagnostic disable-next-line: duplicate-set-field

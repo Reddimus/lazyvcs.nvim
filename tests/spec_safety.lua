@@ -30,13 +30,7 @@ return function(ctx)
 	end
 
 	local function test_source_control_discard_refuses_loaded_modified_buffer()
-		require("lazyvcs").setup({
-			source_control = {
-				scan_depth = 1,
-				show_clean = true,
-				confirm_mutations = false,
-			},
-		})
+		require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true, confirm_mutations = false } })
 
 		local fixture = helpers.make_git_fixture()
 		local model = require("lazyvcs.source_control.model")
@@ -49,9 +43,7 @@ return function(ctx)
 			lazyvcs_repo_specs = specs,
 			lazyvcs_repo_cache = {},
 			lazyvcs_changes_sort = "path",
-			lazyvcs_force_expand = {
-				[model.repo_changes_id(fixture.root)] = true,
-			},
+			lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
 			lazyvcs_render = function() end,
 		}
 
@@ -307,12 +299,7 @@ return function(ctx)
 			return {}
 		end
 
-		local repo = {
-			root = root,
-			name = "repo",
-			vcs = "git",
-			counts = { local_changes = 1, staged = 0, remote = 0 },
-		}
+		local repo = { root = root, name = "repo", vcs = "git", counts = { local_changes = 1, staged = 0, remote = 0 } }
 		local node = {
 			type = "file",
 			path = root .. "/changed.txt",
@@ -536,10 +523,7 @@ return function(ctx)
 	end
 
 	local function test_sign_state_isolated_and_cleared_on_wipe()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { debounce_ms = 0 },
-		})
+		require("lazyvcs").setup({ use_gitsigns = false, signs = { debounce_ms = 0 } })
 
 		local fixture = helpers.make_git_transfer_fixture()
 		local signs = require("lazyvcs.signs")
@@ -571,10 +555,7 @@ return function(ctx)
 	end
 
 	local function test_gitsigns_hunk_revert_refuses_changed_window()
-		require("lazyvcs").setup({
-			use_gitsigns = true,
-			source_control = { confirm_mutations = true },
-		})
+		require("lazyvcs").setup({ use_gitsigns = true, source_control = { confirm_mutations = true } })
 
 		local fixture = helpers.make_git_fixture()
 		local backends = require("lazyvcs.backends")
@@ -881,14 +862,7 @@ return function(ctx)
 	end
 
 	local function test_ai_attachment_completes_partial_writes_before_provider_start()
-		require("lazyvcs").setup({
-			ai = {
-				commit_message = {
-					provider = "copilot_cli",
-					confirm_privacy = false,
-				},
-			},
-		})
+		require("lazyvcs").setup({ ai = { commit_message = { provider = "copilot_cli", confirm_privacy = false } } })
 
 		local ai = require("lazyvcs.source_control.ai")
 		local util = require("lazyvcs.util")
@@ -1103,11 +1077,7 @@ return function(ctx)
 			lazyvcs_repo_cache = { [fixture.root] = repo },
 			lazyvcs_render = function() end,
 		}
-		local node = {
-			type = "repo_changes",
-			path = fixture.root,
-			extra = { repo_root = fixture.root },
-		}
+		local node = { type = "repo_changes", path = fixture.root, extra = { repo_root = fixture.root } }
 
 		vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 		vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved editor text" })
@@ -1146,12 +1116,7 @@ return function(ctx)
 	end
 
 	local function test_source_control_revision_mutations_refuse_loaded_modified_buffers()
-		require("lazyvcs").setup({
-			source_control = {
-				confirm_mutations = false,
-				sync_button_behavior = "direct",
-			},
-		})
+		require("lazyvcs").setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
 
 		local fixture = helpers.make_git_fixture()
 		local ops = require("lazyvcs.source_control.ops")
@@ -1185,10 +1150,7 @@ return function(ctx)
 		end
 
 		local ok, err = xpcall(function()
-			for _, case in ipairs({
-				{ action = "pull", vcs = "git" },
-				{ action = "update", vcs = "svn" },
-			}) do
+			for _, case in ipairs({ { action = "pull", vcs = "git" }, { action = "update", vcs = "svn" } }) do
 				repo.vcs = case.vcs
 				mutation_started = false
 				local node = {
@@ -1231,11 +1193,7 @@ return function(ctx)
 			lazyvcs_commit_drafts = {},
 			lazyvcs_repo_cache = { [fixture.root] = repo },
 		}
-		local node = {
-			type = "repo_changes",
-			path = fixture.root,
-			extra = { repo_root = fixture.root },
-		}
+		local node = { type = "repo_changes", path = fixture.root, extra = { repo_root = fixture.root } }
 		local responses = {
 			["git branch --show-current"] = "main\n",
 			["git symbolic-ref --quiet HEAD"] = "refs/heads/main\n",
@@ -1272,12 +1230,7 @@ return function(ctx)
 	end
 
 	local function test_source_control_sync_push_allows_modified_buffer()
-		require("lazyvcs").setup({
-			source_control = {
-				confirm_mutations = false,
-				sync_button_behavior = "direct",
-			},
-		})
+		require("lazyvcs").setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
 
 		local fixture = helpers.make_git_fixture()
 		local ops = require("lazyvcs.source_control.ops")
@@ -1296,11 +1249,7 @@ return function(ctx)
 			lazyvcs_commit_drafts = {},
 			lazyvcs_repo_cache = { [fixture.root] = repo },
 		}
-		local node = {
-			type = "repo_changes",
-			path = fixture.root,
-			extra = { repo_root = fixture.root },
-		}
+		local node = { type = "repo_changes", path = fixture.root, extra = { repo_root = fixture.root } }
 		local responses = {
 			["git config --get --default simple push.default"] = "simple\n",
 			["git branch --show-current"] = "main\n",
@@ -1360,11 +1309,7 @@ return function(ctx)
 			lazyvcs_repo_cache = { [fixture.root] = repo },
 			lazyvcs_render = function() end,
 		}
-		local node = {
-			type = "repo_changes",
-			path = fixture.root,
-			extra = { repo_root = fixture.root },
-		}
+		local node = { type = "repo_changes", path = fixture.root, extra = { repo_root = fixture.root } }
 		vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 		vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved editor text" })
 
@@ -1596,11 +1541,7 @@ return function(ctx)
 			local calls = 0
 			local loaded
 			local load_err
-			local outputs = {
-				"origin\n",
-				"",
-				"## main...origin/main [behind 1]\n",
-			}
+			local outputs = { "origin\n", "", "## main...origin/main [behind 1]\n" }
 			model.load_repo_summary_async(
 				{ root = "/repo", name = "repo", vcs = "git" },
 				{ remote_refresh = true },
@@ -1638,10 +1579,7 @@ return function(ctx)
 			"test_source_control_discard_refuses_loaded_modified_buffer",
 			test_source_control_discard_refuses_loaded_modified_buffer,
 		},
-		{
-			"test_buffer_discard_refuses_modified_current_buffer",
-			test_buffer_discard_refuses_modified_current_buffer,
-		},
+		{ "test_buffer_discard_refuses_modified_current_buffer", test_buffer_discard_refuses_modified_current_buffer },
 		{
 			"test_buffer_discard_prompts_after_session_suppression",
 			test_buffer_discard_prompts_after_session_suppression,
@@ -1650,38 +1588,20 @@ return function(ctx)
 			"test_buffer_discard_prompts_when_mutation_confirmations_are_disabled",
 			test_buffer_discard_prompts_when_mutation_confirmations_are_disabled,
 		},
-		{
-			"test_buffer_discard_cancel_releases_request_owner",
-			test_buffer_discard_cancel_releases_request_owner,
-		},
+		{ "test_buffer_discard_cancel_releases_request_owner", test_buffer_discard_cancel_releases_request_owner },
 		{
 			"test_source_control_confirm_session_survives_sidebar_reopen",
 			test_source_control_confirm_session_survives_sidebar_reopen,
 		},
-		{
-			"test_direct_hunk_revert_uses_session_confirmation",
-			test_direct_hunk_revert_uses_session_confirmation,
-		},
-		{
-			"test_direct_hunk_revert_returns_failed_validation",
-			test_direct_hunk_revert_returns_failed_validation,
-		},
+		{ "test_direct_hunk_revert_uses_session_confirmation", test_direct_hunk_revert_uses_session_confirmation },
+		{ "test_direct_hunk_revert_returns_failed_validation", test_direct_hunk_revert_returns_failed_validation },
 		{
 			"test_direct_hunk_revert_requires_explicit_confirmation",
 			test_direct_hunk_revert_requires_explicit_confirmation,
 		},
-		{
-			"test_direct_hunk_revert_refuses_stale_buffer_state",
-			test_direct_hunk_revert_refuses_stale_buffer_state,
-		},
-		{
-			"test_sign_state_isolated_and_cleared_on_wipe",
-			test_sign_state_isolated_and_cleared_on_wipe,
-		},
-		{
-			"test_gitsigns_hunk_revert_refuses_changed_window",
-			test_gitsigns_hunk_revert_refuses_changed_window,
-		},
+		{ "test_direct_hunk_revert_refuses_stale_buffer_state", test_direct_hunk_revert_refuses_stale_buffer_state },
+		{ "test_sign_state_isolated_and_cleared_on_wipe", test_sign_state_isolated_and_cleared_on_wipe },
+		{ "test_gitsigns_hunk_revert_refuses_changed_window", test_gitsigns_hunk_revert_refuses_changed_window },
 		{
 			"test_gitsigns_hunk_revert_refuses_changed_hunk_state",
 			test_gitsigns_hunk_revert_refuses_changed_hunk_state,
@@ -1694,10 +1614,7 @@ return function(ctx)
 			"test_live_diff_hunk_revert_refuses_changed_base_state",
 			test_live_diff_hunk_revert_refuses_changed_base_state,
 		},
-		{
-			"test_confirmation_validates_before_restoring_cursor",
-			test_confirmation_validates_before_restoring_cursor,
-		},
+		{ "test_confirmation_validates_before_restoring_cursor", test_confirmation_validates_before_restoring_cursor },
 		{
 			"test_confirmation_fails_closed_when_validation_is_unknown",
 			test_confirmation_fails_closed_when_validation_is_unknown,
@@ -1710,18 +1627,12 @@ return function(ctx)
 			"test_ai_attachment_completes_partial_writes_before_provider_start",
 			test_ai_attachment_completes_partial_writes_before_provider_start,
 		},
-		{
-			"test_buffer_guard_preserves_a_tracked_symlink_path",
-			test_buffer_guard_preserves_a_tracked_symlink_path,
-		},
+		{ "test_buffer_guard_preserves_a_tracked_symlink_path", test_buffer_guard_preserves_a_tracked_symlink_path },
 		{
 			"test_buffer_guard_matches_an_external_alias_to_a_tracked_file",
 			test_buffer_guard_matches_an_external_alias_to_a_tracked_file,
 		},
-		{
-			"test_buffer_discard_rechecks_before_restore",
-			test_buffer_discard_rechecks_before_restore,
-		},
+		{ "test_buffer_discard_rechecks_before_restore", test_buffer_discard_rechecks_before_restore },
 		{
 			"test_source_control_switch_refuses_loaded_modified_buffer",
 			test_source_control_switch_refuses_loaded_modified_buffer,
@@ -1746,10 +1657,7 @@ return function(ctx)
 			"test_source_control_pull_rechecks_buffers_before_merge",
 			test_source_control_pull_rechecks_buffers_before_merge,
 		},
-		{
-			"test_async_system_reports_per_stream_truncation",
-			test_async_system_reports_per_stream_truncation,
-		},
+		{ "test_async_system_reports_per_stream_truncation", test_async_system_reports_per_stream_truncation },
 		{
 			"test_source_control_status_hydration_refuses_truncated_output",
 			test_source_control_status_hydration_refuses_truncated_output,

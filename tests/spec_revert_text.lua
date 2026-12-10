@@ -70,12 +70,7 @@ return function(ctx)
 					{ "caf\233\nbeta\n", "latin1" },
 					{ "\255\254a\0l\0p\0h\0a\0\n\0b\0e\0t\0a\0\n\0" },
 				}
-			or {
-				{ "alpha\r\nbeta\r\n" },
-				{ "alpha\nbeta\n" },
-				{ "alpha\r\nbeta\n" },
-				{ "al\rpha\nbeta\n" },
-			}
+			or { { "alpha\r\nbeta\r\n" }, { "alpha\nbeta\n" }, { "alpha\r\nbeta\n" }, { "al\rpha\nbeta\n" } }
 		for _, input in ipairs(inputs) do
 			local f, buf = fixture(svn, input[1], input[2])
 			local before = api.nvim_buf_get_lines(buf, 0, -1, false)

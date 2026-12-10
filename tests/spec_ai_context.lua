@@ -21,11 +21,7 @@ return function(ctx)
 			use_gitsigns = false,
 			signs = { enabled = false },
 			ai = {
-				commit_message = {
-					provider = "codex",
-					confirm_privacy = false,
-					context = context or "staged_first",
-				},
+				commit_message = { provider = "codex", confirm_privacy = false, context = context or "staged_first" },
 			},
 		})
 	end

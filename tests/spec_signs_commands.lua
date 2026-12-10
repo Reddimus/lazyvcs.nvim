@@ -269,10 +269,7 @@ return function(ctx)
 	end
 	for _, failure in ipairs({ "validation_throw", "callback_throw", "before_false", "before_throw" }) do
 		cases[#cases + 1] = case("test_signs_confirmed_revert_" .. failure .. "_releases_native_hold", function()
-			local _, buf = s.fixture(false, {
-				use_gitsigns = true,
-				source_control = { confirm_mutations = true },
-			})
+			local _, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
 			local state = assert(s.refresh(buf, true))
 			local attached, held = false, nil
 			package.loaded.gitsigns = {
@@ -342,10 +339,7 @@ return function(ctx)
 	end
 	for _, choice in ipairs({ "confirm", "cancel" }) do
 		cases[#cases + 1] = case("test_signs_late_attach_revert_" .. choice .. "_settles_before_delegation", function()
-			local f, buf = s.fixture(false, {
-				use_gitsigns = true,
-				source_control = { confirm_mutations = true },
-			})
+			local f, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
 			local state = assert(s.refresh(buf, true))
 			local backends = require("lazyvcs.backends")
 			local load, held = backends.load_base_async, nil

@@ -32,7 +32,5 @@ MiniTest.run({
 			}
 		end,
 	},
-	execute = {
-		reporter = MiniTest.gen_reporter.stdout({ group_depth = 2 }),
-	},
+	execute = { reporter = MiniTest.gen_reporter.stdout({ group_depth = 2 }) },
 })

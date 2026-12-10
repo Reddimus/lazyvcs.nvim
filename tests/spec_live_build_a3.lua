@@ -282,9 +282,7 @@ return function(ctx)
 						require("lazyvcs").setup({
 							use_gitsigns = false,
 							signs = { enabled = false },
-							blame = {
-								persist = false,
-							},
+							blame = { persist = false },
 						})
 						local f = svn and h.make_svn_transfer_fixture() or h.make_git_transfer_fixture()
 						local renamed = f.root .. "/renamed.txt"

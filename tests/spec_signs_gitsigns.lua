@@ -91,10 +91,7 @@ return function(ctx)
 		end),
 		case("test_signs_detach_during_confirmation_resumes_native_gutter", function()
 			for _, choice in ipairs({ "1", "3" }) do
-				local _, buf = s.fixture(false, {
-					use_gitsigns = true,
-					source_control = { confirm_mutations = true },
-				})
+				local _, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
 				s.refresh(buf, true)
 				local resets = 0
 				attach(buf, function()
@@ -698,12 +695,7 @@ return function(ctx)
 				}, {
 					type = "file",
 					path = f.file,
-					extra = {
-						repo_root = f.root,
-						relpath = "sample.txt",
-						section = "unstaged",
-						status = " M",
-					},
+					extra = { repo_root = f.root, relpath = "sample.txt", section = "unstaged", status = " M" },
 				})
 				-- Stage runs an asynchronous obstruction preflight before spawning.
 				vim.wait(1000, function()

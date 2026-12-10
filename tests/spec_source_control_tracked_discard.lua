@@ -704,10 +704,7 @@ return function(ctx)
 	end
 
 	local cases = {
-		{
-			"test_source_control_staged_discard_preserves_embedded_rename_source",
-			guarded(rename_source_replacement),
-		},
+		{ "test_source_control_staged_discard_preserves_embedded_rename_source", guarded(rename_source_replacement) },
 		case("test_source_control_staged_discard_preserves_embedded_repo_over_blob", function()
 			embedded_replacement("blob")
 		end),

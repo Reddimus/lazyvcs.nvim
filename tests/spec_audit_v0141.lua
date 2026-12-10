@@ -67,10 +67,7 @@ return function(ctx)
 			local align = require("lazyvcs.align")
 			local saved_cols, saved_lines = vim.o.columns, vim.o.lines
 			vim.o.columns, vim.o.lines = 40, 20
-			require("lazyvcs").setup({
-				signs = { enabled = false },
-				base_window = { align_wrapped = "auto" },
-			})
+			require("lazyvcs").setup({ signs = { enabled = false }, base_window = { align_wrapped = "auto" } })
 			local base_buf = api.nvim_create_buf(false, true)
 			local edit_buf = api.nvim_create_buf(false, true)
 			local base_win = api.nvim_get_current_win()
@@ -616,10 +613,7 @@ return function(ctx)
 						and s.lazyvcs_repo_cache[repo_b].summary_loaded
 				end, "both repos did not load initial summaries", 15000)
 				calls = {}
-				ops.run_primary_action(s, {
-					path = repo_a,
-					extra = { repo_root = repo_a, action = "refresh" },
-				})
+				ops.run_primary_action(s, { path = repo_a, extra = { repo_root = repo_a, action = "refresh" } })
 				wait_for(function()
 					return s.lazyvcs_repo_cache[repo_a] and s.lazyvcs_repo_cache[repo_a].summary_loaded
 				end, "single-repo refresh did not complete", 15000)
@@ -657,9 +651,7 @@ return function(ctx)
 				end
 				local can_root = util.canonical_path(root)
 				local state = {
-					lazyvcs_repo_cache = {
-						[can_root] = { root = can_root, vcs = "git", name = "unborn" },
-					},
+					lazyvcs_repo_cache = { [can_root] = { root = can_root, vcs = "git", name = "unborn" } },
 				}
 				ops.unstage_file(state, {
 					type = "file",

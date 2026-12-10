@@ -202,11 +202,7 @@ return function(ctx)
 					counts = {},
 					sync = { fetch_error = "fetch failed: origin unreachable" },
 				}
-				local state = {
-					path = f.root,
-					lazyvcs_repo_cache = { [f.root] = repo },
-					lazyvcs_commit_drafts = {},
-				}
+				local state = { path = f.root, lazyvcs_repo_cache = { [f.root] = repo }, lazyvcs_commit_drafts = {} }
 
 				ops.unstage_file(state, {
 					type = "file",

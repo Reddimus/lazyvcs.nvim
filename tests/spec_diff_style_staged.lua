@@ -33,11 +33,7 @@ return function(ctx)
 		"intent",
 	}) do
 		cases[#cases + 1] = h.case("test_core_diff_style_staged_" .. scenario, function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			h.exec({ "git", "config", "core.autocrlf", "false" }, f.root)
 			local t, left, right, lp, rp
@@ -290,11 +286,7 @@ return function(ctx)
 	end
 	cases[#cases + 1] = h.case("test_core_diff_style_staged_native_sidebar_enter", function()
 		for _, added in ipairs({ true, false }) do
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			local relpath = added and "added.txt" or "sample.txt"
 			if added then

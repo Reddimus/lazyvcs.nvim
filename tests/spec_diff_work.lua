@@ -34,16 +34,12 @@ return function()
 					local available, raw = M._worker(left, right, "indices")
 					assert(available and calls == 1, "worker did not use vim.text.diff")
 					---@cast raw string
-					assert(vim.deep_equal(
-						vim.mpack.decode(raw),
-						text.diff(
-							left,
-							right,
-							vim.tbl_extend("force", opts, {
-								result_type = "indices",
-							})
+					assert(
+						vim.deep_equal(
+							vim.mpack.decode(raw),
+							text.diff(left, right, vim.tbl_extend("force", opts, { result_type = "indices" }))
 						)
-					))
+					)
 				end
 				---@diagnostic disable-next-line: deprecated
 				if type(vim.diff) == "function" then

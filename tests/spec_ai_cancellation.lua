@@ -334,10 +334,7 @@ return function(ctx)
 			require("lazyvcs").setup({
 				use_gitsigns = false,
 				signs = { enabled = false },
-				ai = { commit_message = {
-					provider = "codex",
-					confirm_privacy = false,
-				} },
+				ai = { commit_message = { provider = "codex", confirm_privacy = false } },
 			})
 			ai._test_set_executable_checker(function()
 				return true

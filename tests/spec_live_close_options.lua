@@ -77,11 +77,7 @@ return function(ctx)
 	end
 	for _, replace in ipairs({ false, true }) do
 		cases[#cases + 1] = h.case("test_live_diff_close_options_callback_" .. tostring(replace), function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
 			vim.cmd("setlocal signcolumn=auto statuscolumn= nowinfixheight nowinfixwidth")

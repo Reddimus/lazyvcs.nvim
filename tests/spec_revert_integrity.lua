@@ -102,11 +102,7 @@ return function(ctx)
 			local done, edited, failure
 			backend.blame_lines_async(f.file, function(rows, err)
 				edited, failure, done = rows and backend.parse_blame_entries(rows), err, true
-			end, {
-				contents = "x\r\nb\r\n",
-				text = { lines = { "x", "b" } },
-				profile = assert(text.profile(buf)),
-			})
+			end, { contents = "x\r\nb\r\n", text = { lines = { "x", "b" } }, profile = assert(text.profile(buf)) })
 			ctx.wait_for(function()
 				return done
 			end, "edited CRLF blame")

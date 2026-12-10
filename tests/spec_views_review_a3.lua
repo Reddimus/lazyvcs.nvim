@@ -92,11 +92,7 @@ return function(ctx)
 					return {
 						{
 							removed = { start = 2, count = 1, lines = { "two" } },
-							added = {
-								start = 2,
-								count = 1,
-								lines = { "changed" },
-							},
+							added = { start = 2, count = 1, lines = { "changed" } },
 						},
 					}
 				end,
@@ -155,11 +151,7 @@ return function(ctx)
 			assert(matched, "target entry mutation was not recognized")
 		end),
 		case("test_blame_a3_review_split_attributes_resolved_target", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			h.exec({ "git", "commit", "-am", "target contents" }, f.root)
 			local revision = vim.trim(h.exec({ "git", "rev-parse", "HEAD" }, f.root))
@@ -182,11 +174,7 @@ return function(ctx)
 			)
 		end),
 		case("test_core_compare_a3_review_capture_failure_preserves_percent_label", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { persist = false },
-			})
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
 			local f = h.make_git_fixture()
 			local path = f.root .. "/a%file.txt"
 			h.write_file(path, "base\n")
