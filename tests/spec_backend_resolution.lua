@@ -52,16 +52,23 @@ return function(ctx)
 				end)
 			) == git_fixture.root)
 			assert(calls == 0, "svn was probed outside any working copy")
-			-- Through a link, the admin directory is found from the resolved path.
+			-- Through a link to a subdirectory, even into a directory that doesn't
+			-- exist yet, the admin directory is found from the resolved path.
+			vim.fn.mkdir(svn_fixture.root .. "/sub", "p")
 			local link = vim.fn.tempname()
-			assert(vim.uv.fs_symlink(svn_fixture.root, link))
+			local flags = vim.fn.has("win32") == 1 and { junction = true } or { dir = true }
+			assert(vim.uv.fs_symlink(svn_fixture.root .. "/sub", link, flags))
 			h.defer(function()
 				vim.uv.fs_unlink(link)
 			end)
-			local _, root = await(function(cb)
-				backends.resolve_async(link .. "/" .. vim.fs.basename(svn_fixture.file), cb)
-			end)
-			assert(root and calls > 0, "svn was not probed inside a linked working copy")
+			for _, path in ipairs({ link .. "/file.txt", link .. "/new/file.txt" }) do
+				local before = calls
+				backends.invalidate()
+				await(function(cb)
+					backends.resolve_async(path, cb)
+				end)
+				assert(calls > before, "svn was not probed for " .. path)
+			end
 		end),
 		h.case("test_svn_revalidation_keeps_nested_git_after_transient_probe_failure", function()
 			local f = h.make_svn_fixture()

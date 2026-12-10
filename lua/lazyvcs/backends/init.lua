@@ -12,23 +12,43 @@ local function backend_module(name)
 	return require("lazyvcs.backends." .. name)
 end
 
--- Every SVN working copy has an administrative directory at its root, so a
--- path with none above it, literally or after resolving links, cannot be in
--- one. Checking that first avoids running `svn info` for every Git file.
-local function inside_svn_admin(dir)
-	local admin = vim.env.SVN_ASP_DOT_NET_HACK and "_svn" or ".svn"
-	for _, start in ipairs({ dir, vim.uv.fs_realpath(dir) }) do
-		local current = start
-		while current do
+-- Every SVN working copy has an administrative directory at its root (`_svn`
+-- under SVN_ASP_DOT_NET_HACK), so a path with none above it, literally or after
+-- resolving links, cannot be in one. Checking that first avoids running
+-- `svn info` for every Git file.
+local function ancestors(path, visit)
+	while path do
+		if visit(path) then
+			return true
+		end
+		local parent = vim.fs.dirname(path)
+		path = parent ~= path and parent or nil
+	end
+	return false
+end
+
+local function has_svn_admin(path)
+	return ancestors(path, function(current)
+		for _, admin in ipairs({ ".svn", "_svn" }) do
 			local stat = vim.uv.fs_stat(current .. "/" .. admin)
 			if stat and stat.type == "directory" then
 				return true
 			end
-			local parent = vim.fs.dirname(current)
-			current = parent ~= current and parent or nil
 		end
+	end)
+end
+
+local function inside_svn_admin(dir)
+	if has_svn_admin(dir) then
+		return true
 	end
-	return false
+	-- A new directory has no real path yet; resolve its nearest existing parent.
+	local real
+	ancestors(dir, function(current)
+		real = vim.uv.fs_realpath(current)
+		return real ~= nil
+	end)
+	return real ~= nil and has_svn_admin(vim.fs.normalize(real))
 end
 
 -- Without an svn executable, or outside any working copy, the SVN probe can
