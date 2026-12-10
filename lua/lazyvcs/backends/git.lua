@@ -2,27 +2,17 @@ local util = require("lazyvcs.util")
 local process = require("lazyvcs.backends.process")
 local entry = require("lazyvcs.backends.entry")
 local Task = require("lazyvcs.backends.task")
+local executable = require("lazyvcs.backends.executable")
+local diff_side = require("lazyvcs.backends.diff_side")
 
 local M = {
 	name = "git",
 }
 
-local ASYNC_TIMEOUT_MS = 30000
-
--- Cache executable availability by PATH. Recheck after PATH changes, including Homebrew
--- fixes in GUI-launched Neovim.
-local git_cached_path, git_present = nil, false
-local function git_available()
-	local path = vim.env.PATH or ""
-	if git_cached_path ~= path then
-		git_cached_path = path
-		git_present = vim.fn.executable("git") == 1
-	end
-	return git_present
-end
+local ASYNC_TIMEOUT_MS = executable.TIMEOUT_MS
 
 local function get_root(path)
-	if not git_available() then
+	if not executable.available("git") then
 		return nil, "git executable not found"
 	end
 	local cwd, cwd_err = util.existing_directory(path)
@@ -143,10 +133,7 @@ end
 function M.probe_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	if not git_available() then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, "git executable not found")
-		end))
+	if executable.missing(task, "git") then
 		return task
 	end
 	task:add(discover_root_async(path, opts, function(root, err, extra)
@@ -390,10 +377,7 @@ end
 local function load_payload_async(path, on_done, opts, base_only)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	if not git_available() then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, "git executable not found")
-		end))
+	if executable.missing(task, "git") then
 		return task
 	end
 
@@ -583,15 +567,6 @@ function M.validate_editable_base_async(path, identity, callback, opts)
 	return M.load_base_async(path, loaded, opts)
 end
 
-local function empty_side(label)
-	return {
-		label = label or "EMPTY",
-		source = { kind = "empty" },
-		lines = {},
-		modifiable = false,
-	}
-end
-
 local function git_side(label, object, allow_missing)
 	return {
 		label = label,
@@ -601,15 +576,6 @@ local function git_side(label, object, allow_missing)
 			allow_missing = allow_missing or false,
 		},
 		modifiable = false,
-	}
-end
-
-local function worktree_side(path)
-	return {
-		label = "WORKTREE",
-		source = { kind = "worktree", path = path },
-		path = path,
-		modifiable = true,
 	}
 end
 
@@ -645,7 +611,7 @@ function M.resolve_diff_target(target)
 
 	if target.gitlink then
 		comparison.kind = "git_submodule"
-		comparison.left = empty_side()
+		comparison.left = diff_side.empty()
 		comparison.left.label = section == "staged" and "HEAD" or "INDEX"
 		comparison.right = {
 			label = section == "staged" and "INDEX PATCH" or "WORKTREE PATCH",
@@ -658,12 +624,12 @@ function M.resolve_diff_target(target)
 		comparison.ours = git_side("OURS", ":2:" .. relpath, true)
 		comparison.theirs = git_side("THEIRS", ":3:" .. relpath, true)
 		comparison.left = comparison.ours
-		comparison.right = worktree_side(path)
+		comparison.right = diff_side.worktree(path)
 		comparison.editable_side = "right"
 	elseif section == "untracked" or change_kind == "untracked" or status == "??" then
 		comparison.kind = "git_untracked"
-		comparison.left = empty_side()
-		comparison.right = worktree_side(path)
+		comparison.left = diff_side.empty()
+		comparison.right = diff_side.worktree(path)
 		comparison.editable_side = "right"
 	elseif section == "staged" then
 		comparison.kind = "git_staged"
@@ -676,10 +642,10 @@ function M.resolve_diff_target(target)
 		comparison.presence = { left = "present", right = "unknown" }
 		comparison.left = git_side("INDEX", ":0:" .. relpath, false)
 		if change_kind == "deleted" or status:sub(2, 2) == "D" then
-			comparison.right = empty_side()
+			comparison.right = diff_side.empty()
 			comparison.presence.right = "absent"
 		else
-			comparison.right = worktree_side(path)
+			comparison.right = diff_side.worktree(path)
 			comparison.editable_side = "right"
 		end
 	else
@@ -723,7 +689,7 @@ function M.load_diff_target_async(target, on_done, opts)
 					local item = entries[key]
 					comparison.presence[key] = item and "present" or "absent"
 					comparison[key] = item and git_side(key == "left" and "HEAD" or "INDEX", item.object, false)
-						or empty_side()
+						or diff_side.empty()
 					comparison[key].label = key == "left" and "HEAD" or "INDEX"
 					comparison[key].snapshot_oid = item and item.oid or nil
 				end
@@ -1071,7 +1037,7 @@ function M.parse_status(raw, root)
 end
 
 function M.changed_files(root)
-	if not git_available() then
+	if not executable.available("git") then
 		return nil, "git executable not found"
 	end
 	local result, err = util.system(
@@ -1306,10 +1272,7 @@ function M.blame_lines_async(path, on_done, opts)
 	opts = vim.tbl_extend("force", {}, opts or {})
 	local cwd = util.dir_of(path)
 	local task = Task.new(on_done)
-	if not git_available() then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, "git executable not found")
-		end))
+	if executable.missing(task, "git") then
 		return task
 	end
 

@@ -3,12 +3,14 @@ local process = require("lazyvcs.backends.process")
 local entry = require("lazyvcs.backends.entry")
 local Task = require("lazyvcs.backends.task")
 local svn_xml = require("lazyvcs.backends.xml")
+local executable = require("lazyvcs.backends.executable")
+local diff_side = require("lazyvcs.backends.diff_side")
 
 local M = {
 	name = "svn",
 }
 
-local ASYNC_TIMEOUT_MS = 30000
+local ASYNC_TIMEOUT_MS = executable.TIMEOUT_MS
 local ROOT_INFO_LIMIT = 2 * 1024 * 1024
 local ROOT_INFO_ARGS = { "svn", "info", "--xml", "--", "." }
 
@@ -19,18 +21,6 @@ local function resolve_timeout(value)
 		return nil
 	end
 	return value or ASYNC_TIMEOUT_MS
-end
-
--- Cache executable availability by PATH. Missing SVN must not break Git; recheck when a
--- GUI session adds Homebrew to PATH.
-local svn_cached_path, svn_present = nil, false
-local function svn_available()
-	local path = vim.env.PATH or ""
-	if svn_cached_path ~= path then
-		svn_cached_path = path
-		svn_present = vim.fn.executable("svn") == 1
-	end
-	return svn_present
 end
 
 local function is_unversioned_error(err, raw)
@@ -92,7 +82,7 @@ local function root_result(cwd)
 end
 
 local function get_root(path)
-	if not svn_available() then
+	if not executable.available("svn") then
 		return nil, "svn executable not found"
 	end
 	local cwd, cwd_err = util.existing_directory(path)
@@ -167,7 +157,7 @@ local function discover_root_async(path, opts, callback)
 end
 
 local function is_versioned(path, root)
-	if not svn_available() then
+	if not executable.available("svn") then
 		return false
 	end
 	root = root or util.existing_directory(path)
@@ -268,10 +258,7 @@ end
 function M.probe_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	if not svn_available() then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, "svn executable not found")
-		end))
+	if executable.missing(task, "svn") then
 		return task
 	end
 	task:add(discover_root_async(path, opts, function(result, err, extra)
@@ -388,10 +375,7 @@ end
 local function load_payload_async(path, on_done, opts, base_only)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	if not svn_available() then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, "svn executable not found")
-		end))
+	if executable.missing(task, "svn") then
 		return task
 	end
 
@@ -647,7 +631,7 @@ function M.parse_status(raw, root)
 end
 
 function M.changed_files(root)
-	if not svn_available() then
+	if not executable.available("svn") then
 		return nil, "svn executable not found"
 	end
 
@@ -702,15 +686,6 @@ function M.changed_files_async(path, on_done, opts)
 	return task
 end
 
-local function empty_side(label)
-	return {
-		label = label or "EMPTY",
-		source = { kind = "empty" },
-		lines = {},
-		modifiable = false,
-	}
-end
-
 local function svn_side(label, revision, path, remote)
 	return {
 		label = label,
@@ -721,15 +696,6 @@ local function svn_side(label, revision, path, remote)
 			remote = remote or false,
 		},
 		modifiable = false,
-	}
-end
-
-local function worktree_side(path)
-	return {
-		label = "WORKTREE",
-		source = { kind = "worktree", path = path },
-		path = path,
-		modifiable = true,
 	}
 end
 
@@ -765,34 +731,34 @@ function M.resolve_diff_target(target)
 	if section == "remote" then
 		comparison.kind = "svn_remote"
 		if remote_item == "added" then
-			comparison.left = empty_side()
+			comparison.left = diff_side.empty()
 		else
 			comparison.left = svn_side("BASE", "BASE", path, false)
 		end
 		if remote_item == "deleted" then
-			comparison.right = empty_side()
+			comparison.right = diff_side.empty()
 		else
 			comparison.right = svn_side("HEAD", "HEAD", path, true)
 		end
 	elseif section == "untracked" or change_kind == "untracked" or local_item == "unversioned" then
 		comparison.kind = "svn_untracked"
 		comparison.presence = { left = "absent", right = "present" }
-		comparison.left = empty_side()
-		comparison.right = worktree_side(path)
+		comparison.left = diff_side.empty()
+		comparison.right = diff_side.worktree(path)
 		comparison.editable_side = "right"
 	elseif section == "changes" or section == "local" then
 		comparison.kind = "svn_local"
 		comparison.presence = { left = "present", right = "unknown" }
 		if change_kind == "added" or local_item == "added" then
-			comparison.left = empty_side()
+			comparison.left = diff_side.empty()
 			comparison.presence.left = "absent"
 		else
 			comparison.left = svn_side("BASE", "BASE", path, false)
 		end
 		if change_kind == "deleted" or local_item == "deleted" or local_item == "missing" then
-			comparison.right = empty_side()
+			comparison.right = diff_side.empty()
 		else
-			comparison.right = worktree_side(path)
+			comparison.right = diff_side.worktree(path)
 			comparison.editable_side = "right"
 		end
 	else
@@ -1049,7 +1015,7 @@ function M.load_diff_target_async(target, on_done, opts)
 						end
 						for _, name in ipairs(keys) do
 							if kinds[name] == "dir" then
-								comparison[name] = empty_side(comparison[name].label .. " (DIRECTORY)")
+								comparison[name] = diff_side.empty(comparison[name].label .. " (DIRECTORY)")
 							end
 						end
 					end
@@ -1116,7 +1082,7 @@ function M.load_diff_target_async(target, on_done, opts)
 					return task:finish(nil, err or "Unable to determine SVN entry kind")
 				end
 				if key == "left" and not historical and no_pristine(info) then
-					comparison.left = empty_side()
+					comparison.left = diff_side.empty()
 					comparison.title = "EMPTY ↔ " .. comparison.right.label
 				else
 					kinds[key] = info.kind
@@ -1305,10 +1271,7 @@ end
 function M.blame_lines_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	if not svn_available() then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, "svn executable not found")
-		end))
+	if executable.missing(task, "svn") then
 		return task
 	end
 	local stat, stat_err, stat_code = vim.uv.fs_stat(path)
