@@ -12,15 +12,38 @@ local function backend_module(name)
 	return require("lazyvcs.backends." .. name)
 end
 
--- Without an svn executable the SVN probe can only fail, so repository lookups
--- skip loading the SVN backend. An explicit SVN diff target still loads it.
-local function probe_backend(name)
-	if
-		name == "svn"
-		and not package.loaded["lazyvcs.backends.svn"]
-		and not require("lazyvcs.backends.executable").available("svn")
-	then
-		return nil
+-- Every SVN working copy has an administrative directory at its root, so a
+-- path with none above it, literally or after resolving links, cannot be in
+-- one. Checking that first avoids running `svn info` for every Git file.
+local function inside_svn_admin(dir)
+	local admin = vim.env.SVN_ASP_DOT_NET_HACK and "_svn" or ".svn"
+	for _, start in ipairs({ dir, vim.uv.fs_realpath(dir) }) do
+		local current = start
+		while current do
+			local stat = vim.uv.fs_stat(current .. "/" .. admin)
+			if stat and stat.type == "directory" then
+				return true
+			end
+			local parent = vim.fs.dirname(current)
+			current = parent ~= current and parent or nil
+		end
+	end
+	return false
+end
+
+-- Without an svn executable, or outside any working copy, the SVN probe can
+-- only fail, so repository lookups skip it; the reason says which. An explicit
+-- SVN diff target still loads the backend.
+local function probe_backend(name, dir)
+	if name == "svn" then
+		if
+			not package.loaded["lazyvcs.backends.svn"] and not require("lazyvcs.backends.executable").available("svn")
+		then
+			return nil
+		end
+		if dir and not inside_svn_admin(dir) then
+			return nil, "not a working copy"
+		end
 	end
 	return backend_module(name)
 end
@@ -151,7 +174,7 @@ function M.resolve(path, opts)
 
 	local best, errors = nil, {}
 	for _, name in ipairs(names) do
-		local backend = probe_backend(name)
+		local backend = probe_backend(name, key)
 		local info, probe_err
 		if backend then
 			info, probe_err = backend.probe(key)
@@ -293,14 +316,14 @@ function M.resolve_async(path, on_done, opts)
 	local probe_opts = vim.tbl_extend("force", opts, {})
 	probe_opts.root = nil
 	for _, name in ipairs(names) do
-		local backend = probe_backend(name)
+		local backend, skipped = probe_backend(name, key)
 		if backend then
 			shared.owner:add(backend.probe_async(key, function(info, err)
 				completed(name, info, err)
 			end, probe_opts))
 		else
 			vim.schedule(util.safe_callback(function()
-				completed(name, nil, name .. " executable not found")
+				completed(name, nil, skipped or (name .. " executable not found"))
 			end))
 		end
 	end

@@ -29,6 +29,40 @@ return function(ctx)
 		return f, path, init
 	end
 	return {
+		h.case("test_svn_probe_skipped_without_admin_directory", function()
+			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
+			local svn = require("lazyvcs.backends.svn")
+			local calls = 0
+			local probe, probe_async = svn.probe, svn.probe_async
+			h.stub(svn, "probe", function(...)
+				calls = calls + 1
+				return probe(...)
+			end)
+			h.stub(svn, "probe_async", function(...)
+				calls = calls + 1
+				return probe_async(...)
+			end)
+			local git_fixture, svn_fixture = h.make_git_fixture(), h.make_svn_fixture()
+			backends.invalidate()
+			assert(select(2, backends.resolve(git_fixture.file)) == git_fixture.root)
+			assert(select(
+				2,
+				await(function(cb)
+					backends.resolve_async(git_fixture.file, cb)
+				end)
+			) == git_fixture.root)
+			assert(calls == 0, "svn was probed outside any working copy")
+			-- Through a link, the admin directory is found from the resolved path.
+			local link = vim.fn.tempname()
+			assert(vim.uv.fs_symlink(svn_fixture.root, link))
+			h.defer(function()
+				vim.uv.fs_unlink(link)
+			end)
+			local _, root = await(function(cb)
+				backends.resolve_async(link .. "/" .. vim.fs.basename(svn_fixture.file), cb)
+			end)
+			assert(root and calls > 0, "svn was not probed inside a linked working copy")
+		end),
 		h.case("test_svn_revalidation_keeps_nested_git_after_transient_probe_failure", function()
 			local f = h.make_svn_fixture()
 			local inner = vim.fs.normalize(f.root .. "/inner")

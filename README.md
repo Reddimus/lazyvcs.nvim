@@ -230,9 +230,9 @@ When working copies nest, each file belongs to the innermost one:
 ```mermaid
 flowchart LR
   accTitle: How LazyVCS picks Git or SVN for a file
-  accDescr: For work/vendor/lib/parse.c, git rev-parse finds the root work/vendor/lib, and svn info, run only when svn is on PATH, finds the root work. The deepest root wins and Git wins a tie, so Git owns parse.c.
+  accDescr: For work/vendor/lib/parse.c, git rev-parse finds the root work/vendor/lib, and svn info, run only when svn is on PATH and a .svn folder sits above the file, finds the root work. The deepest root wins and Git wins a tie, so Git owns parse.c.
   File["work/vendor/lib/parse.c"] --> Git["git rev-parse<br/>root: work/vendor/lib"]
-  File --> Svn["svn info, if svn is on PATH<br/>root: work"]
+  File --> Svn["svn info, if svn is on PATH<br/>and .svn is above the file<br/>root: work"]
   Git --> Pick{"Deepest root wins,<br/>Git on a tie"}
   Svn --> Pick
   Pick --> Owner["Git owns parse.c"]
