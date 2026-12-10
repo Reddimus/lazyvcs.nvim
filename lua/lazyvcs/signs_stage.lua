@@ -54,13 +54,21 @@ local function quote_path(name)
 		.. '"'
 end
 
--- Lines with their terminators, as Git and xdiff split them.
+-- Lines with their terminators, as Git and xdiff split them. Plain finds keep
+-- this linear: an unanchored pattern for the last line is quadratic in its length.
 local function split_raw(bytes)
-	local lines = {}
-	for line in bytes:gmatch("[^\n]*\n") do
-		lines[#lines + 1] = line
+	local lines, start = {}, 1
+	while true do
+		local stop = bytes:find("\n", start, true)
+		if not stop then
+			break
+		end
+		lines[#lines + 1] = bytes:sub(start, stop)
+		start = stop + 1
 	end
-	lines[#lines + 1] = bytes:match("[^\n]+$")
+	if start <= #bytes then
+		lines[#lines + 1] = bytes:sub(start)
+	end
 	return lines
 end
 

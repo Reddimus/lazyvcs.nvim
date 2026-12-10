@@ -31,9 +31,10 @@ return function(ctx)
 		end, "hunk command did not settle", 15000)
 	end
 	local function wait_staged(root, expected, msg)
-		s.wait(function()
+		local reached = vim.wait(15000, function()
 			return vim.deep_equal(staged(root), expected)
-		end, (msg or "index did not reach the expected patch") .. ": " .. vim.inspect(staged(root)), 15000)
+		end, 50)
+		assert(reached, (msg or "index did not reach the expected patch") .. ": " .. vim.inspect(staged(root)))
 		settle()
 	end
 	local function messages()
@@ -257,6 +258,22 @@ return function(ctx)
 			end, "gitsigns stage_hunk did not get the range")
 			assert(vim.deep_equal(calls, { "cursor", { 2, 3 } }), vim.inspect(calls))
 			assert(#staged(f.root) == 0, "delegated staging also patched the index")
+		end),
+
+		case("test_signs_stage_hunk_handles_long_lines", function()
+			local f, buf = s.fixture(false)
+			local long = string.rep("a", 128 * 1024)
+			h.write_file(f.file, long .. "\nshort\n")
+			h.exec({ "git", "commit", "-qam", "long line" }, f.root)
+			vim.cmd("edit!")
+			s.edit(buf, { long, "SHORT" })
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local started = vim.uv.hrtime()
+			vim.cmd("LazyVCS hunk stage")
+			wait_staged(f.root, { "-short", "+SHORT" })
+			local seconds = (vim.uv.hrtime() - started) / 1e9
+			assert(seconds < 5, string.format("staging beside a 128 KiB line took %.1f s", seconds))
 		end),
 
 		case("test_signs_stage_hunk_keys_map_in_live_diff", function()
