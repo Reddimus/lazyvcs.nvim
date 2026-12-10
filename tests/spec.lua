@@ -267,7 +267,10 @@ local function assert_transfer_session_matches(session, expected)
 	eq(diff_hl_id(session.base_win, expected.unchanged_line), 0, "unchanged base line should not be highlighted")
 end
 
-local function test_diff_reset()
+-- Cases defined in this file, keyed by name; `cases` below sets their run order.
+local tests = {}
+
+function tests.test_diff_reset()
 	local diff = require("lazyvcs.diff")
 	local current = { "one", "changed", "three" }
 	local base = { "one", "two", "three" }
@@ -283,7 +286,7 @@ local function test_diff_reset()
 	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore base lines")
 end
 
-local function test_diff_reset_for_insertion()
+function tests.test_diff_reset_for_insertion()
 	local diff = require("lazyvcs.diff")
 	local current = { "one", "inserted", "two", "three" }
 	local base = { "one", "two", "three" }
@@ -299,7 +302,7 @@ local function test_diff_reset_for_insertion()
 	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should remove inserted lines")
 end
 
-local function test_diff_reset_for_deletion()
+function tests.test_diff_reset_for_deletion()
 	local diff = require("lazyvcs.diff")
 	local current = { "one", "three" }
 	local base = { "one", "two", "three" }
@@ -315,7 +318,7 @@ local function test_diff_reset_for_deletion()
 	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore deleted lines")
 end
 
-local function test_diff_reset_for_top_deletion()
+function tests.test_diff_reset_for_top_deletion()
 	local diff = require("lazyvcs.diff")
 	local current = { "one", "two" }
 	local base = { "zero", "one", "two" }
@@ -331,7 +334,7 @@ local function test_diff_reset_for_top_deletion()
 	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore top-of-file deletions")
 end
 
-local function test_config_normalization()
+function tests.test_config_normalization()
 	local config = require("lazyvcs.config")
 	local opts = config.setup({
 		debounce_ms = 12.9,
@@ -387,7 +390,7 @@ local function test_config_normalization()
 	)
 end
 
-local function test_source_control_auto_remote_refresh_is_throttled_per_root()
+function tests.test_source_control_auto_remote_refresh_is_throttled_per_root()
 	local refresh = require("lazyvcs.source_control.remote_refresh")
 	local root = helpers.tempdir()
 	local now = vim.uv.now()
@@ -404,7 +407,7 @@ local function test_source_control_auto_remote_refresh_is_throttled_per_root()
 	eq(refresh.claim(root, 0, now + 180000), true)
 end
 
-local function test_source_control_rejects_removed_neotree_ui()
+function tests.test_source_control_rejects_removed_neotree_ui()
 	local config = require("lazyvcs.config")
 	-- The Neo-tree adapter was removed; the option value must be rejected outright
 	-- rather than silently accepted and ignored.
@@ -417,7 +420,7 @@ local function test_source_control_rejects_removed_neotree_ui()
 	assert(require("lazyvcs.source_control.native")._test_should_remote_refresh({ path = "/tmp/workspace" }) == false)
 end
 
-local function test_optional_integrations_detect_vanilla_and_enhanced_modes()
+function tests.test_optional_integrations_detect_vanilla_and_enhanced_modes()
 	package.loaded["lazyvcs.integrations.optional"] = nil
 
 	local optional = require("lazyvcs.integrations.optional")
@@ -454,7 +457,7 @@ local function test_optional_integrations_detect_vanilla_and_enhanced_modes()
 	end
 end
 
-local function test_commit_input_generates_message_from_popup()
+function tests.test_commit_input_generates_message_from_popup()
 	require("lazyvcs").setup({ ai = { commit_message = { provider = "off" } } })
 
 	local input = require("lazyvcs.source_control.input")
@@ -482,7 +485,7 @@ local function test_commit_input_generates_message_from_popup()
 	eq(submitted, "Add generated commit message")
 end
 
-local function test_ai_commit_message_auto_falls_back_to_next_cli_provider()
+function tests.test_ai_commit_message_auto_falls_back_to_next_cli_provider()
 	require("lazyvcs").setup({
 		ai = {
 			commit_message = {
@@ -560,7 +563,7 @@ local function test_ai_commit_message_auto_falls_back_to_next_cli_provider()
 	assert(ok, err)
 end
 
-local function test_picker_uses_snacks_select_module_when_available()
+function tests.test_picker_uses_snacks_select_module_when_available()
 	local previous_picker = package.loaded["lazyvcs.picker"]
 	local previous_snacks = package.loaded["snacks.picker.select"]
 	package.loaded["lazyvcs.picker"] = nil
@@ -593,7 +596,7 @@ local function test_picker_uses_snacks_select_module_when_available()
 	assert(ok, err)
 end
 
-local function test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
+function tests.test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
 	local previous_picker = package.loaded["lazyvcs.picker"]
 	local previous_snacks = package.loaded["snacks.picker.select"]
 	local previous_fzf = package.loaded["fzf-lua"]
@@ -629,7 +632,7 @@ local function test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
 	assert(ok, err)
 end
 
-local function test_core_backend_task_cancellation_finish_and_late_add()
+function tests.test_core_backend_task_cancellation_finish_and_late_add()
 	local Task = require("lazyvcs.backends.task")
 	local cancelled_ids = {}
 	local first_signals = {}
@@ -677,7 +680,7 @@ local function test_core_backend_task_cancellation_finish_and_late_add()
 	eq(finished, { "first" })
 end
 
-local function test_svn_xml_parses_info_status_list_and_entities()
+function tests.test_svn_xml_parses_info_status_list_and_entities()
 	local xml = require("lazyvcs.backends.xml")
 	eq(xml.decode("A&amp;B &lt;x&gt; &quot;q&quot; &apos;s&apos; &#65; &#x42;"), "A&B <x> \"q\" 's' A B")
 
@@ -739,7 +742,7 @@ local function test_svn_xml_parses_info_status_list_and_entities()
 	})
 end
 
-local function test_core_json_file_migration_atomic_replace_and_invalid_reads()
+function tests.test_core_json_file_migration_atomic_replace_and_invalid_reads()
 	local json_file = require("lazyvcs.json_file")
 	local root = vim.fs.normalize(vim.fn.tempname())
 	local path = root .. "/state.json"
@@ -800,7 +803,7 @@ local function test_core_json_file_migration_atomic_replace_and_invalid_reads()
 	end
 end
 
-local function test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view()
+function tests.test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view()
 	local modal = require("lazyvcs.source_control.modal")
 	local compat = require("lazyvcs.compat")
 
@@ -856,7 +859,7 @@ local function test_source_control_modal_escape_q_and_wipe_finish_once_and_resto
 	end)
 end
 
-local function test_core_compat_routes_neovim_011_and_012_apis()
+function tests.test_core_compat_routes_neovim_011_and_012_apis()
 	local compat = require("lazyvcs.compat")
 	local previous_fn = vim.fn
 	local previous_keymap = vim.keymap
@@ -918,7 +921,7 @@ local function test_core_compat_routes_neovim_011_and_012_apis()
 	end
 end
 
-local function test_source_control_persist_owns_state_serialization_and_apply()
+function tests.test_source_control_persist_owns_state_serialization_and_apply()
 	local persist = require("lazyvcs.source_control.persist")
 	local previous_save = persist.save
 	local previous_load = persist.load
@@ -980,7 +983,7 @@ local function test_source_control_persist_owns_state_serialization_and_apply()
 	end
 end
 
-local function test_source_control_discovery_error_is_rendered_in_sidebar()
+function tests.test_source_control_discovery_error_is_rendered_in_sidebar()
 	require("lazyvcs").setup({ source_control = { remote_refresh = "manual", width = 100 } })
 	local native = require("lazyvcs.source_control.native")
 	local state = {
@@ -1004,7 +1007,7 @@ local function test_source_control_discovery_error_is_rendered_in_sidebar()
 	eq(error_node.extra.discovery_error, true)
 end
 
-local function test_source_control_confirm_popup_key_paths()
+function tests.test_source_control_confirm_popup_key_paths()
 	local confirm = require("lazyvcs.source_control.confirm")
 	vim.cmd.enew()
 	vim.api.nvim_buf_set_lines(0, 0, -1, false, { "source" })
@@ -1042,7 +1045,7 @@ local function test_source_control_confirm_popup_key_paths()
 	eq(choose("<Esc>"), "cancel")
 end
 
-local function test_svn_async_blame_cancels_active_child_process()
+function tests.test_svn_async_blame_cancels_active_child_process()
 	helpers.require_svn("svn not installed — SVN tests skipped")
 
 	local backend = require("lazyvcs.backends.svn")
@@ -1135,7 +1138,7 @@ local function test_svn_async_blame_cancels_active_child_process()
 	end
 end
 
-local function test_source_control_collects_dirty_nested_repos()
+function tests.test_source_control_collects_dirty_nested_repos()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_mixed_source_control_fixture()
@@ -1181,7 +1184,7 @@ local function test_source_control_collects_dirty_nested_repos()
 	eq(root.children[2].children[2].extra.counts.local_changes, 1)
 end
 
-local function test_source_control_progressive_collect_shows_unhydrated_repos()
+function tests.test_source_control_progressive_collect_shows_unhydrated_repos()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
@@ -1202,7 +1205,7 @@ local function test_source_control_progressive_collect_shows_unhydrated_repos()
 	end
 end
 
-local function test_source_control_busy_repo_marks_nodes_disabled()
+function tests.test_source_control_busy_repo_marks_nodes_disabled()
 	require("lazyvcs").setup({
 		source_control = { scan_depth = 1, show_clean = true, always_show_repositories = true },
 	})
@@ -1242,7 +1245,7 @@ local function test_source_control_busy_repo_marks_nodes_disabled()
 	state_mod.clear_repo_job(fixture.root)
 end
 
-local function test_source_control_async_summary_waits_for_command_callback()
+function tests.test_source_control_async_summary_waits_for_command_callback()
 	local model = require("lazyvcs.source_control.model")
 	local repo = { root = "/tmp/repo", name = "repo", vcs = "git", order = 1 }
 	local pending = {}
@@ -1263,7 +1266,7 @@ local function test_source_control_async_summary_waits_for_command_callback()
 	eq(summary.sync.status, "outgoing")
 end
 
-local function test_source_control_background_refresh_preserves_cached_badges()
+function tests.test_source_control_background_refresh_preserves_cached_badges()
 	require("lazyvcs").setup({ source_control = { show_clean = true, always_show_repositories = true } })
 
 	local model = require("lazyvcs.source_control.model")
@@ -1299,7 +1302,7 @@ local function test_source_control_background_refresh_preserves_cached_badges()
 	eq(root.children[2].extra.hydration_pending, nil)
 end
 
-local function test_source_control_unloaded_repo_still_shows_loading_badge()
+function tests.test_source_control_unloaded_repo_still_shows_loading_badge()
 	require("lazyvcs").setup({ source_control = { show_clean = true, always_show_repositories = true } })
 
 	local model = require("lazyvcs.source_control.model")
@@ -1320,7 +1323,7 @@ local function test_source_control_unloaded_repo_still_shows_loading_badge()
 	eq(repo_selector.extra.refreshing_summary, false)
 end
 
-local function test_source_control_jobs_prioritize_user_work_over_background_refresh()
+function tests.test_source_control_jobs_prioritize_user_work_over_background_refresh()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
@@ -1436,7 +1439,7 @@ local function enqueue_fake_svn_job(jobs, repo, start, name, opts, on_done)
 	return jobs.command(repo, name, { name }, opts, on_done)
 end
 
-local function test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
+function tests.test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
 	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
@@ -1476,7 +1479,7 @@ local function test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
 	processes["after-cancel-delayed"]:exit()
 end
 
-local function test_source_control_jobs_cancel_forces_kill_after_grace_before_reap()
+function tests.test_source_control_jobs_cancel_forces_kill_after_grace_before_reap()
 	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
@@ -1505,7 +1508,7 @@ local function test_source_control_jobs_cancel_forces_kill_after_grace_before_re
 	processes["after-cancel-kill"]:exit()
 end
 
-local function test_source_control_jobs_timeout_racing_late_exit_completes_once()
+function tests.test_source_control_jobs_timeout_racing_late_exit_completes_once()
 	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
@@ -1540,7 +1543,7 @@ local function test_source_control_jobs_timeout_racing_late_exit_completes_once(
 	processes["after-timeout-late"]:exit()
 end
 
-local function test_source_control_jobs_cancel_racing_late_exit_completes_once()
+function tests.test_source_control_jobs_cancel_racing_late_exit_completes_once()
 	require("lazyvcs").setup({ source_control = { background = { svn_workers = 1 } } })
 
 	local jobs = require("lazyvcs.source_control.jobs")
@@ -1568,7 +1571,7 @@ local function test_source_control_jobs_cancel_racing_late_exit_completes_once()
 	processes["after-cancel-race"]:exit()
 end
 
-local function test_source_control_jobs_generation_isolated_for_equal_tostring_owners()
+function tests.test_source_control_jobs_generation_isolated_for_equal_tostring_owners()
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "git" }
 	local owner_meta = {
@@ -1679,7 +1682,7 @@ local function fake_details_state(repo)
 	return state
 end
 
-local function test_source_control_details_cancel_clears_cached_loading_flag_and_requeues()
+function tests.test_source_control_details_cancel_clears_cached_loading_flag_and_requeues()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
 	with_fake_details_jobs(function(processes)
@@ -1715,7 +1718,7 @@ local function test_source_control_details_cancel_clears_cached_loading_flag_and
 	end)
 end
 
-local function test_source_control_details_cancel_isolated_between_sidebar_owners()
+function tests.test_source_control_details_cancel_isolated_between_sidebar_owners()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
 	with_fake_details_jobs(function(processes)
@@ -1823,7 +1826,7 @@ local function fake_hydration_state(native, repos)
 	return state
 end
 
-local function test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding()
+function tests.test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
 	with_fake_summary_hydration(function(processes)
@@ -1862,7 +1865,7 @@ local function test_source_control_hydration_cancel_one_of_two_repositories_stay
 	end)
 end
 
-local function test_source_control_hydration_cancel_isolated_between_sidebar_owners()
+function tests.test_source_control_hydration_cancel_isolated_between_sidebar_owners()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
 	with_fake_summary_hydration(function(processes)
@@ -1896,7 +1899,7 @@ local function test_source_control_hydration_cancel_isolated_between_sidebar_own
 	end)
 end
 
-local function test_source_control_svn_summary_uses_compact_branch_label()
+function tests.test_source_control_svn_summary_uses_compact_branch_label()
 	local model = require("lazyvcs.source_control.model")
 	local repo = { root = "/tmp/projects", name = "projects", vcs = "svn", order = 1 }
 	local pending = {}
@@ -1923,7 +1926,7 @@ local function test_source_control_svn_summary_uses_compact_branch_label()
 	eq(summary.branch, "private/devuser/RP-2927")
 end
 
-local function test_source_control_single_repo_root_uses_unique_node_ids()
+function tests.test_source_control_single_repo_root_uses_unique_node_ids()
 	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
@@ -1960,7 +1963,7 @@ local function test_source_control_single_repo_root_uses_unique_node_ids()
 	assert(root.children[1].id ~= root.children[1].children[1].id, "view section and repo node ids must differ")
 end
 
-local function test_source_control_duplicate_repo_names_use_root_identity()
+function tests.test_source_control_duplicate_repo_names_use_root_identity()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = true } })
 
 	-- Resolve fixture paths once so macOS symlinks match canonical repository identities.
@@ -2030,7 +2033,7 @@ local function test_source_control_duplicate_repo_names_use_root_identity()
 	end
 end
 
-local function test_source_control_can_show_clean_repos()
+function tests.test_source_control_can_show_clean_repos()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
@@ -2056,7 +2059,7 @@ local function test_source_control_can_show_clean_repos()
 	eq(root.children[2].children[2].name, "git-clean")
 end
 
-local function test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
+function tests.test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
@@ -2087,7 +2090,7 @@ local function test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
 	assert(visible >= 1, "at least one repository should stay visible")
 end
 
-local function test_source_control_toggle_repo_visibility_ignores_section_rows()
+function tests.test_source_control_toggle_repo_visibility_ignores_section_rows()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
@@ -2113,7 +2116,7 @@ local function test_source_control_toggle_repo_visibility_ignores_section_rows()
 	eq(state.lazyvcs_repo_visibility, visibility_before)
 end
 
-local function test_source_control_repo_actions_ignore_non_repo_rows()
+function tests.test_source_control_repo_actions_ignore_non_repo_rows()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
@@ -2150,7 +2153,7 @@ local function test_source_control_repo_actions_ignore_non_repo_rows()
 	end
 end
 
-local function test_source_control_confirm_session_choice_disables_more_prompts()
+function tests.test_source_control_confirm_session_choice_disables_more_prompts()
 	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true, confirm_mutations = true } })
 
 	local root = helpers.tempdir()
@@ -2188,7 +2191,7 @@ local function test_source_control_confirm_session_choice_disables_more_prompts(
 	end, "session confirmation prompted again or skipped the second mutation", ASYNC_TIMEOUT_MS)
 end
 
-local function test_source_control_confirm_session_with_aliased_temp_root()
+function tests.test_source_control_confirm_session_with_aliased_temp_root()
 	local parent = helpers.tempdir()
 	vim.fn.mkdir(parent .. "/real", "p")
 	local alias = parent .. "/alias"
@@ -2205,13 +2208,13 @@ local function test_source_control_confirm_session_with_aliased_temp_root()
 		end
 		return tempname()
 	end
-	local ok, err = xpcall(test_source_control_confirm_session_choice_disables_more_prompts, debug.traceback)
+	local ok, err = xpcall(tests.test_source_control_confirm_session_choice_disables_more_prompts, debug.traceback)
 	vim.fn.tempname = tempname
 	assert(calls > 0, "fixture did not use the aliased temporary path")
 	assert(ok, err)
 end
 
-local function test_source_control_tree_view_groups_files_into_folders()
+function tests.test_source_control_tree_view_groups_files_into_folders()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = true, changes_view_mode = "tree" } })
 
 	-- Resolved at creation; see the note in the duplicate-repo-names spec.
@@ -2249,7 +2252,7 @@ local function test_source_control_tree_view_groups_files_into_folders()
 	eq(section.children[1].children[1].extra.relpath, "src/module/app.lua")
 end
 
-local function test_source_control_hides_clean_repo_after_summary_hydration()
+function tests.test_source_control_hides_clean_repo_after_summary_hydration()
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
 
 	local fixture = helpers.make_git_source_control_fixture()
@@ -2276,7 +2279,7 @@ local function test_source_control_hides_clean_repo_after_summary_hydration()
 	eq(#root.children[2].children, 1)
 end
 
-local function test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate()
+function tests.test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
 
@@ -2320,7 +2323,7 @@ local function test_source_control_open_repo_recreates_force_expand_after_interm
 	model.load_repo_details_async = previous_load
 end
 
-local function test_source_control_open_repo_loads_expanded_stale_node()
+function tests.test_source_control_open_repo_loads_expanded_stale_node()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
 	local repo = {
@@ -2365,7 +2368,7 @@ local function test_source_control_open_repo_loads_expanded_stale_node()
 	model.load_repo_details_async = previous_load
 end
 
-local function test_source_control_open_repo_expands_loaded_collapsed_node()
+function tests.test_source_control_open_repo_expands_loaded_collapsed_node()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
 	local repo = {
@@ -2401,7 +2404,7 @@ local function test_source_control_open_repo_expands_loaded_collapsed_node()
 	eq(render_count, 1)
 end
 
-local function test_source_control_open_repo_can_collapse_while_busy()
+function tests.test_source_control_open_repo_can_collapse_while_busy()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
 	local state_mod = require("lazyvcs.state")
@@ -2438,7 +2441,7 @@ local function test_source_control_open_repo_can_collapse_while_busy()
 	state_mod.clear_repo_job(repo.root)
 end
 
-local function test_source_control_native_render_consumes_force_expand()
+function tests.test_source_control_native_render_consumes_force_expand()
 	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
@@ -2467,7 +2470,7 @@ local function test_source_control_native_render_consumes_force_expand()
 	eq(state.lazyvcs_force_expand[repo_id], nil)
 end
 
-local function test_source_control_native_open_can_preserve_current_window()
+function tests.test_source_control_native_open_can_preserve_current_window()
 	require("lazyvcs").setup({
 		source_control = { ui = "native", scan_depth = 1, show_clean = true, remote_refresh = "manual" },
 	})
@@ -2483,7 +2486,7 @@ local function test_source_control_native_open_can_preserve_current_window()
 	assert(not vim.api.nvim_win_is_valid(sidebar_winid), "sidebar window should close")
 end
 
-local function test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor()
+function tests.test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor()
 	require("lazyvcs").setup({
 		source_control = {
 			ui = "native",
@@ -2518,7 +2521,7 @@ local function test_source_control_native_smart_e_toggles_auto_width_and_restore
 	vim.o.columns = previous_columns
 end
 
-local function test_source_control_native_render_preserves_active_window_and_repo_meta_spacing()
+function tests.test_source_control_native_render_preserves_active_window_and_repo_meta_spacing()
 	require("lazyvcs").setup({
 		source_control = { ui = "native", scan_depth = 1, show_clean = true, remote_refresh = "manual", width = 80 },
 	})
@@ -2564,7 +2567,7 @@ local function test_source_control_native_render_preserves_active_window_and_rep
 	require("lazyvcs").source_control_close()
 end
 
-local function test_source_control_native_invalidated_cache_rehydrates()
+function tests.test_source_control_native_invalidated_cache_rehydrates()
 	require("lazyvcs").setup({
 		source_control = {
 			ui = "native",
@@ -2602,7 +2605,7 @@ local function test_source_control_native_invalidated_cache_rehydrates()
 	require("lazyvcs").source_control_close()
 end
 
-local function test_svn_status_xml_ignores_external_banner_noise()
+function tests.test_svn_status_xml_ignores_external_banner_noise()
 	local model = require("lazyvcs.source_control.model")
 	local status_xml = [[<?xml version="1.0" encoding="UTF-8"?>
 <status>
@@ -2651,7 +2654,7 @@ local function test_svn_status_xml_ignores_external_banner_noise()
 	eq(detail.sections[1].items[1].extra.relpath, "src/local/config/rdu-armv8.config")
 end
 
-local function test_source_control_open_change_reopens_without_base_buffer_collision()
+function tests.test_source_control_open_change_reopens_without_base_buffer_collision()
 	require("lazyvcs").setup({ debounce_ms = 10, source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_fixture()
@@ -2697,7 +2700,7 @@ local function test_source_control_open_change_reopens_without_base_buffer_colli
 	actions.close()
 end
 
-local function test_source_control_open_change_reuses_active_diff_window()
+function tests.test_source_control_open_change_reuses_active_diff_window()
 	require("lazyvcs").setup({ debounce_ms = 10, source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_transfer_fixture()
@@ -2754,7 +2757,7 @@ local function test_source_control_open_change_reuses_active_diff_window()
 	require("lazyvcs.actions").close()
 end
 
-local function test_aerial_integration_suspends_window_and_restores_buffer_state()
+function tests.test_aerial_integration_suspends_window_and_restores_buffer_state()
 	local refetch_calls, util_stub, cleanup = install_aerial_stubs()
 	local aerial = require("lazyvcs.integrations.aerial")
 	local current_buf = vim.api.nvim_get_current_buf()
@@ -2785,7 +2788,7 @@ local function test_aerial_integration_suspends_window_and_restores_buffer_state
 	cleanup()
 end
 
-local function test_compute_target_view_centered_hunk()
+function tests.test_compute_target_view_centered_hunk()
 	local diff = require("lazyvcs.diff")
 	local view = diff.compute_target_view({
 		current_start = 100,
@@ -2798,7 +2801,7 @@ local function test_compute_target_view_centered_hunk()
 	eq(view.topline, 91)
 end
 
-local function test_compute_target_view_large_hunk()
+function tests.test_compute_target_view_large_hunk()
 	local diff = require("lazyvcs.diff")
 	local view = diff.compute_target_view({
 		current_start = 100,
@@ -2811,7 +2814,7 @@ local function test_compute_target_view_large_hunk()
 	eq(view.topline, 100)
 end
 
-local function test_compute_target_view_start_and_end_clamping()
+function tests.test_compute_target_view_start_and_end_clamping()
 	local diff = require("lazyvcs.diff")
 
 	local start_view = diff.compute_target_view({
@@ -2831,7 +2834,7 @@ local function test_compute_target_view_start_and_end_clamping()
 	eq(end_view.topline, 179)
 end
 
-local function test_compute_target_view_for_deletion_hunk()
+function tests.test_compute_target_view_for_deletion_hunk()
 	local diff = require("lazyvcs.diff")
 	local view = diff.compute_target_view({
 		current_start = 50,
@@ -2844,7 +2847,7 @@ local function test_compute_target_view_for_deletion_hunk()
 	eq(view.topline, 40)
 end
 
-local function test_git_backend()
+function tests.test_git_backend()
 	local backend = require("lazyvcs.backends.git")
 	local fixture = helpers.make_git_fixture()
 	local info = assert(backend.load(fixture.file))
@@ -2854,7 +2857,7 @@ local function test_git_backend()
 	eq(info.base_bytes, "one\ntwo\nthree\n")
 end
 
-local function test_async_system_reports_missing_executable()
+function tests.test_async_system_reports_missing_executable()
 	local util = require("lazyvcs.util")
 	local callback_err
 	local callback_result
@@ -2869,7 +2872,7 @@ local function test_async_system_reports_missing_executable()
 	assert(callback_err:match("lazyvcs%-definitely%-missing%-executable"), callback_err)
 end
 
-local function test_async_system_cancel_waits_for_real_process_exit()
+function tests.test_async_system_cancel_waits_for_real_process_exit()
 	local util = require("lazyvcs.util")
 	local previous_system = vim.system
 	local process_exit
@@ -2907,7 +2910,7 @@ local function test_async_system_cancel_waits_for_real_process_exit()
 	end
 end
 
-local function test_async_system_owns_timeout_escalation_and_bounded_output()
+function tests.test_async_system_owns_timeout_escalation_and_bounded_output()
 	local util = require("lazyvcs.util")
 	local previous_system = vim.system
 	local process_exit
@@ -2980,7 +2983,7 @@ local function test_async_system_owns_timeout_escalation_and_bounded_output()
 	end
 end
 
-local function test_svn_backend()
+function tests.test_svn_backend()
 	local backend = require("lazyvcs.backends.svn")
 	local fixture = helpers.make_svn_fixture()
 	local info = assert(backend.load(fixture.file))
@@ -2990,7 +2993,7 @@ local function test_svn_backend()
 	eq(info.base_bytes, "one\ntwo\nthree\n")
 end
 
-local function test_svn_backend_added_file_uses_empty_base()
+function tests.test_svn_backend_added_file_uses_empty_base()
 	local backend = require("lazyvcs.backends.svn")
 	local fixture = helpers.make_svn_added_fixture()
 	local info = assert(backend.load(fixture.file))
@@ -3018,7 +3021,7 @@ local function test_svn_backend_added_file_uses_empty_base()
 	eq(async_result.base_bytes, "")
 end
 
-local function test_svn_added_file_blame_uses_uncommitted_lines()
+function tests.test_svn_added_file_blame_uses_uncommitted_lines()
 	local backend = require("lazyvcs.backends.svn")
 	local fixture = helpers.make_svn_added_fixture()
 
@@ -3038,7 +3041,7 @@ local function test_svn_added_file_blame_uses_uncommitted_lines()
 	eq(backend.parse_blame_metadata(async_lines), { "Uncommitted line", "Uncommitted line" })
 end
 
-local function test_svn_status_and_blame_parsers()
+function tests.test_svn_status_and_blame_parsers()
 	local backend = require("lazyvcs.backends.svn")
 	local items = backend.parse_status(
 		[[<status><target path=".">
@@ -3074,7 +3077,7 @@ local function test_svn_status_and_blame_parsers()
 	})
 end
 
-local function test_git_blame_parser()
+function tests.test_git_blame_parser()
 	local backend = require("lazyvcs.backends.git")
 	local entries = backend.parse_blame_entries({
 		"0123456789abcdef0123456789abcdef01234567 1 1 1",
@@ -3099,7 +3102,7 @@ local function test_git_blame_parser()
 	eq(entries[2].uncommitted, true)
 end
 
-local function test_git_blame_inline_virtual_text()
+function tests.test_git_blame_inline_virtual_text()
 	require("lazyvcs").setup({
 		blame = { persist = false, delay_ms = 0, format = "{author} {revision}", max_width = 40 },
 	})
@@ -3124,7 +3127,7 @@ local function test_git_blame_inline_virtual_text()
 	eq(#marks, 0)
 end
 
-local function test_svn_blame_inline_virtual_text()
+function tests.test_svn_blame_inline_virtual_text()
 	require("lazyvcs").setup({
 		blame = { persist = false, delay_ms = 0, format = "{author} r{revision}", max_width = 40 },
 		signs = { debounce_ms = 10 },
@@ -3151,7 +3154,7 @@ local function test_svn_blame_inline_virtual_text()
 	eq(#marks, 0)
 end
 
-local function test_svn_blame_inline_delays_loading_indicator()
+function tests.test_svn_blame_inline_delays_loading_indicator()
 	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0, loading_delay_ms = 1000 } })
 
 	local backend = require("lazyvcs.backends.svn")
@@ -3184,7 +3187,7 @@ local function test_svn_blame_inline_delays_loading_indicator()
 	backend.blame_lines_async = original_blame_lines_async
 end
 
-local function test_svn_blame_inline_loading_indicator_and_uncommitted_line()
+function tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line()
 	require("lazyvcs").setup({
 		blame = {
 			persist = false,
@@ -3229,7 +3232,7 @@ local function test_svn_blame_inline_loading_indicator_and_uncommitted_line()
 	backend.blame_lines_async = original_blame_lines_async
 end
 
-local function test_svn_blame_inline_loading_indicator_follows_cursor()
+function tests.test_svn_blame_inline_loading_indicator_follows_cursor()
 	require("lazyvcs").setup({
 		blame = { persist = false, delay_ms = 0, loading_delay_ms = 10, loading_text = "Blame loading..." },
 	})
@@ -3264,7 +3267,7 @@ local function test_svn_blame_inline_loading_indicator_follows_cursor()
 	backend.blame_lines_async = original_blame_lines_async
 end
 
-local function test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
+function tests.test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
 	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0 } })
 
 	local backend = require("lazyvcs.backends.svn")
@@ -3308,7 +3311,7 @@ local function test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
 	util.notify = original_notify
 end
 
-local function test_svn_blame_split_is_fixed_width_and_muted()
+function tests.test_svn_blame_split_is_fixed_width_and_muted()
 	require("lazyvcs").setup({
 		blame = { mode = "split", uncommitted_text = "Uncommitted line", split_min_width = 20, split_max_width = 24 },
 	})
@@ -3361,7 +3364,7 @@ local function test_svn_blame_split_is_fixed_width_and_muted()
 	assert(ok, err)
 end
 
-local function test_live_diff_places_base_window_on_the_left()
+function tests.test_live_diff_places_base_window_on_the_left()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_fixture()
@@ -3380,7 +3383,7 @@ local function test_live_diff_places_base_window_on_the_left()
 	actions.close()
 end
 
-local function test_live_diff_scrollbinds_panes_and_restores_editable_window()
+function tests.test_live_diff_scrollbinds_panes_and_restores_editable_window()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	vim.cmd.enew()
@@ -3482,15 +3485,15 @@ local function assert_live_diff_wrap_behavior(followwrap)
 	end)
 end
 
-local function test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window()
+function tests.test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window()
 	assert_live_diff_wrap_behavior(true)
 end
 
-local function test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window()
+function tests.test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window()
 	assert_live_diff_wrap_behavior(false)
 end
 
-local function test_live_diff_sync_scroll_catches_unfocused_pane()
+function tests.test_live_diff_sync_scroll_catches_unfocused_pane()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local session
@@ -3773,7 +3776,7 @@ function align_specs.native_binding()
 	end
 end
 
-local function test_store_persists_values_across_reload()
+function tests.test_store_persists_values_across_reload()
 	store._test_set_dir(STORE_DIR)
 	store.set("lazyvcs_test_flag", true)
 	store.set("lazyvcs_test_name", "sample")
@@ -3793,7 +3796,7 @@ local function test_store_persists_values_across_reload()
 	store.set("lazyvcs_test_name", nil)
 end
 
-local function test_blame_inline_toggle_persists_across_setup()
+function tests.test_blame_inline_toggle_persists_across_setup()
 	store._test_set_dir(STORE_DIR)
 	store.set("blame_inline_enabled", true)
 
@@ -3811,7 +3814,7 @@ local function test_blame_inline_toggle_persists_across_setup()
 	assert(not blame._test_inline_enabled(), "inline blame should be off once the flag is cleared")
 end
 
-local function test_blame_inline_follows_cursor_without_waiting()
+function tests.test_blame_inline_follows_cursor_without_waiting()
 	-- persist = false keeps this responsiveness test from touching the toggle store.
 	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0, format = "{author} r{revision}" } })
 
@@ -3849,7 +3852,7 @@ local function test_blame_inline_follows_cursor_without_waiting()
 	eq(#mark_lines(), 0)
 end
 
-local function test_svn_signs_render_and_revert_without_live_diff()
+function tests.test_svn_signs_render_and_revert_without_live_diff()
 	require("lazyvcs").setup({
 		debounce_ms = 10,
 		source_control = { confirm_mutations = false },
@@ -3878,7 +3881,7 @@ local function test_svn_signs_render_and_revert_without_live_diff()
 	eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "one", "two", "three" })
 end
 
-local function test_svn_signs_preview_diff_window()
+function tests.test_svn_signs_preview_diff_window()
 	require("lazyvcs").setup({ signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_fixture()
@@ -3894,7 +3897,7 @@ local function test_svn_signs_preview_diff_window()
 	vim.cmd.close()
 end
 
-local function test_svn_added_file_signs_and_live_diff()
+function tests.test_svn_added_file_signs_and_live_diff()
 	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_added_fixture()
@@ -3920,7 +3923,7 @@ local function test_svn_added_file_signs_and_live_diff()
 	actions.close()
 end
 
-local function test_svn_signs_ignore_untracked_files()
+function tests.test_svn_signs_ignore_untracked_files()
 	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, signs = { debounce_ms = 10 } })
 
 	local fixture = helpers.make_svn_transfer_fixture()
@@ -3941,7 +3944,7 @@ local function test_svn_signs_ignore_untracked_files()
 	eq(#marks, 0, "SVN untracked files should not render signs or load a base")
 end
 
-local function test_backend_resolves_directory_arguments()
+function tests.test_backend_resolves_directory_arguments()
 	local helpers_fixture = helpers.make_git_fixture()
 	local backends = require("lazyvcs.backends")
 	backends.invalidate()
@@ -3961,7 +3964,7 @@ local function test_backend_resolves_directory_arguments()
 	eq(file_root, root)
 end
 
-local function test_git_status_decodes_quoted_paths()
+function tests.test_git_status_decodes_quoted_paths()
 	local git = require("lazyvcs.backends.git")
 
 	local items = assert(git.parse_status("?? café.txt\0 M a -> b.txt\0R  new.txt\0old.txt\0", "/repo"))
@@ -3971,7 +3974,7 @@ local function test_git_status_decodes_quoted_paths()
 	eq(items[3].path, "new.txt")
 end
 
-local function test_relpath_rejects_unverified_entries()
+function tests.test_relpath_rejects_unverified_entries()
 	local util = require("lazyvcs.util")
 
 	local root = helpers.tempdir()
@@ -3984,7 +3987,7 @@ local function test_relpath_rejects_unverified_entries()
 	eq(util.relpath(root .. "/missing-root", root .. "/a.txt"), nil)
 end
 
-local function test_single_command_replaces_legacy_surface()
+function tests.test_single_command_replaces_legacy_surface()
 	require("lazyvcs").setup({})
 
 	eq(vim.fn.exists(":LazyVCS"), 2)
@@ -4006,7 +4009,7 @@ local function test_single_command_replaces_legacy_surface()
 	end
 end
 
-local function test_command_completion_is_two_level()
+function tests.test_command_completion_is_two_level()
 	require("lazyvcs").setup({})
 	local complete = require("lazyvcs.commands")._complete
 
@@ -4032,7 +4035,7 @@ local function test_command_completion_is_two_level()
 	eq(complete("", "LazyVCS nope "), {})
 end
 
-local function test_unknown_subcommand_reports_valid_options()
+function tests.test_unknown_subcommand_reports_valid_options()
 	require("lazyvcs").setup({})
 
 	-- Stub util.notify rather than vim.notify: it is what the dispatcher calls,
@@ -4055,7 +4058,7 @@ local function test_unknown_subcommand_reports_valid_options()
 	assert(joined:match("blame"), "the error should list valid subcommands: " .. joined)
 end
 
-local function test_setup_is_idempotent_and_respects_sign_toggle()
+function tests.test_setup_is_idempotent_and_respects_sign_toggle()
 	require("lazyvcs").setup({ signs = { enabled = true } })
 	require("lazyvcs").setup({ signs = { enabled = false } })
 
@@ -4065,7 +4068,7 @@ local function test_setup_is_idempotent_and_respects_sign_toggle()
 	eq(vim.fn.exists(":LazyVCS"), 2)
 end
 
-local function test_git_integration()
+function tests.test_git_integration()
 	require("lazyvcs").setup({ debounce_ms = 10, source_control = { confirm_mutations = false } })
 
 	local fixture = helpers.make_git_fixture()
@@ -4091,7 +4094,7 @@ local function test_git_integration()
 	assert(state.get(session.editable_bufnr) == nil, "session should be cleared after close")
 end
 
-local function test_git_reopen_tolerates_stale_base_buffer_name()
+function tests.test_git_reopen_tolerates_stale_base_buffer_name()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_fixture()
@@ -4115,7 +4118,7 @@ local function test_git_reopen_tolerates_stale_base_buffer_name()
 	actions.close()
 end
 
-local function test_git_sessions_with_same_relpath_in_different_repos_do_not_collide()
+function tests.test_git_sessions_with_same_relpath_in_different_repos_do_not_collide()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local first_fixture = helpers.make_git_fixture()
@@ -4167,7 +4170,7 @@ local function fake_git_load_result(path, root)
 	}
 end
 
-local function test_live_diff_async_open_does_not_reclaim_navigated_window()
+function tests.test_live_diff_async_open_does_not_reclaim_navigated_window()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	local root = helpers.tempdir()
@@ -4211,7 +4214,7 @@ local function test_live_diff_async_open_does_not_reclaim_navigated_window()
 	end
 end
 
-local function test_live_diff_cancelled_open_task_allows_future_open()
+function tests.test_live_diff_cancelled_open_task_allows_future_open()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	local root = helpers.tempdir()
@@ -4256,7 +4259,7 @@ local function test_live_diff_cancelled_open_task_allows_future_open()
 	end
 end
 
-local function test_live_diff_close_during_inflight_transfer_does_not_reopen()
+function tests.test_live_diff_close_during_inflight_transfer_does_not_reopen()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	local root = helpers.tempdir()
@@ -4312,7 +4315,7 @@ local function test_live_diff_close_during_inflight_transfer_does_not_reopen()
 	end
 end
 
-local function test_live_diff_close_restores_exact_buffer_mapping()
+function tests.test_live_diff_close_restores_exact_buffer_mapping()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	local fixture = helpers.make_git_fixture()
@@ -4350,7 +4353,7 @@ local function test_live_diff_close_restores_exact_buffer_mapping()
 	end
 end
 
-local function test_live_diff_failed_transfer_resets_preexisting_diff_state()
+function tests.test_live_diff_failed_transfer_resets_preexisting_diff_state()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	local root = helpers.tempdir()
 	local first = vim.fs.joinpath(root, "first.txt")
@@ -4405,7 +4408,7 @@ local function test_live_diff_failed_transfer_resets_preexisting_diff_state()
 	end
 end
 
-local function test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state()
+function tests.test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	local root = helpers.tempdir()
 	local first = vim.fs.joinpath(root, "first.txt")
@@ -4499,7 +4502,7 @@ local function readonly_comparison(root)
 	}
 end
 
-local function test_source_control_comparison_closes_plugin_created_editor_split()
+function tests.test_source_control_comparison_closes_plugin_created_editor_split()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	vim.cmd.enew()
@@ -4515,7 +4518,7 @@ local function test_source_control_comparison_closes_plugin_created_editor_split
 	eq(vim.api.nvim_get_current_buf(), sidebar_buf)
 end
 
-local function test_source_control_comparison_failure_closes_plugin_created_editor_split()
+function tests.test_source_control_comparison_failure_closes_plugin_created_editor_split()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	vim.cmd.enew()
@@ -4537,7 +4540,7 @@ local function test_source_control_comparison_failure_closes_plugin_created_edit
 	eq(vim.api.nvim_get_current_buf(), sidebar_buf)
 end
 
-local function test_source_control_comparison_bufread_error_closes_plugin_created_editor_split()
+function tests.test_source_control_comparison_bufread_error_closes_plugin_created_editor_split()
 	require("lazyvcs").setup({ signs = { enabled = false } })
 	vim.cmd("silent! only")
 	vim.cmd.enew()
@@ -4565,7 +4568,7 @@ local function test_source_control_comparison_bufread_error_closes_plugin_create
 	eq(vim.api.nvim_get_current_buf(), sidebar_buf)
 end
 
-local function test_git_buffer_transfer_reopens_session()
+function tests.test_git_buffer_transfer_reopens_session()
 	with_diffopt_flag("followwrap", true, function()
 		require("lazyvcs").setup({ debounce_ms = 10 })
 
@@ -4647,7 +4650,7 @@ local function test_git_buffer_transfer_reopens_session()
 	end)
 end
 
-local function test_git_buffer_transfer_refetches_aerial_after_reopen()
+function tests.test_git_buffer_transfer_refetches_aerial_after_reopen()
 	local refetch_calls, util_stub, cleanup = install_aerial_stubs()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
@@ -4686,7 +4689,7 @@ local function test_git_buffer_transfer_refetches_aerial_after_reopen()
 	cleanup()
 end
 
-local function test_git_rebalance_restores_configured_width()
+function tests.test_git_rebalance_restores_configured_width()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_fixture()
@@ -4707,7 +4710,7 @@ local function test_git_rebalance_restores_configured_width()
 	actions.close()
 end
 
-local function test_git_win_resized_rebalances_active_diff_pair()
+function tests.test_git_win_resized_rebalances_active_diff_pair()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_fixture()
@@ -4738,7 +4741,7 @@ local function test_git_win_resized_rebalances_active_diff_pair()
 	actions.close()
 end
 
-local function test_git_base_window_leader_q_closes_session()
+function tests.test_git_base_window_leader_q_closes_session()
 	local previous_leader = vim.g.mapleader
 	vim.g.mapleader = " "
 
@@ -4772,7 +4775,7 @@ local function test_git_base_window_leader_q_closes_session()
 	vim.g.mapleader = previous_leader
 end
 
-local function test_markdown_transfer_sets_editor_guards_and_reopens_cleanly()
+function tests.test_markdown_transfer_sets_editor_guards_and_reopens_cleanly()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_markdown_transfer_fixture()
@@ -4809,7 +4812,7 @@ local function test_markdown_transfer_sets_editor_guards_and_reopens_cleanly()
 	actions.close()
 end
 
-local function test_source_control_git_file_actions_commit_and_sync()
+function tests.test_source_control_git_file_actions_commit_and_sync()
 	require("lazyvcs").setup({
 		debounce_ms = 10,
 		source_control = {
@@ -4937,8 +4940,7 @@ local function test_source_control_git_file_actions_commit_and_sync()
 	)
 end
 
--- Git sync, pull, push, and publish cases share one harness; a table keeps them
--- under the main chunk's local limit.
+-- Git sync, pull, push, and publish cases share this harness.
 local git_sync = {}
 
 -- The query lazyvcs runs to read a branch's upstream.
@@ -5081,15 +5083,15 @@ function git_sync.publish_failure(remotes)
 	return job, notices
 end
 
-function git_sync.test_source_control_git_sync_uses_explicit_upstream_fast_forward()
+function tests.test_source_control_git_sync_uses_explicit_upstream_fast_forward()
 	git_sync.check_fast_forward(nil)
 end
 
-function git_sync.test_source_control_git_pull_action_uses_explicit_upstream_fast_forward()
+function tests.test_source_control_git_pull_action_uses_explicit_upstream_fast_forward()
 	git_sync.check_fast_forward("pull")
 end
 
-function git_sync.test_source_control_git_sync_pushes_to_configured_upstream()
+function tests.test_source_control_git_sync_pushes_to_configured_upstream()
 	local calls, job = git_sync.run({
 		branch = "feature/local",
 		status = "outgoing",
@@ -5119,15 +5121,15 @@ function git_sync.test_source_control_git_sync_pushes_to_configured_upstream()
 	eq(job, nil)
 end
 
-function git_sync.test_source_control_git_publish_branch_sets_upstream_to_origin()
+function tests.test_source_control_git_publish_branch_sets_upstream_to_origin()
 	git_sync.check_publish("push", "fork\norigin\n", "origin")
 end
 
-function git_sync.test_source_control_git_sync_without_upstream_publishes_branch()
+function tests.test_source_control_git_sync_without_upstream_publishes_branch()
 	git_sync.check_publish(nil, "origin\n", "origin")
 end
 
-function git_sync.test_source_control_git_push_uses_configured_upstream()
+function tests.test_source_control_git_push_uses_configured_upstream()
 	local calls, job = git_sync.run({
 		action = "push",
 		branch = "feature/local",
@@ -5153,24 +5155,24 @@ function git_sync.test_source_control_git_push_uses_configured_upstream()
 	eq(job, nil)
 end
 
-function git_sync.test_source_control_git_publish_falls_back_to_single_remote()
+function tests.test_source_control_git_publish_falls_back_to_single_remote()
 	git_sync.check_publish("push", "fork\n", "fork")
 end
 
-function git_sync.test_source_control_git_publish_requires_unambiguous_remote()
+function tests.test_source_control_git_publish_requires_unambiguous_remote()
 	local job, notices = git_sync.publish_failure("fork\nupstream\n")
 	assert(job.error:match("multiple Git remotes and no origin remote"), job.error)
 	assert(notices[1]:match("Cannot publish") and notices[1]:match("Show Last Error"), notices[1])
 	assert(vim.fn.strdisplaywidth(notices[1]) < vim.o.columns, "failure summary exceeds one screen row")
 end
 
-function git_sync.test_source_control_git_publish_requires_a_remote()
+function tests.test_source_control_git_publish_requires_a_remote()
 	local job, notices = git_sync.publish_failure("")
 	assert(job.error:match("has no Git remotes"), job.error)
 	assert(notices[1]:match("has no Git remotes"), notices[1])
 end
 
-function git_sync.test_source_control_git_publish_rejects_detached_head()
+function tests.test_source_control_git_publish_rejects_detached_head()
 	local calls, job, notices = git_sync.run({
 		action = "push",
 		branch = "HEAD",
@@ -5184,7 +5186,7 @@ function git_sync.test_source_control_git_publish_rejects_detached_head()
 	assert(notices[1]:match("detached HEAD"), notices[1])
 end
 
-local function test_svn_integration()
+function tests.test_svn_integration()
 	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false, source_control = { confirm_mutations = false } })
 
 	local fixture = helpers.make_svn_fixture()
@@ -5205,7 +5207,7 @@ local function test_svn_integration()
 	actions.close()
 end
 
-local function test_source_control_svn_commit_and_update()
+function tests.test_source_control_svn_commit_and_update()
 	require("lazyvcs").setup({
 		debounce_ms = 10,
 		use_gitsigns = false,
@@ -5279,7 +5281,7 @@ local function test_source_control_svn_commit_and_update()
 	eq(vim.fn.readfile(update_fixture.file), { "one", "updated", "three" })
 end
 
-local function test_source_control_busy_repo_blocks_repo_actions()
+function tests.test_source_control_busy_repo_blocks_repo_actions()
 	require("lazyvcs").setup({
 		source_control = { scan_depth = 1, show_clean = true, sync_button_behavior = "direct" },
 	})
@@ -5326,7 +5328,7 @@ local function test_source_control_busy_repo_blocks_repo_actions()
 	state_mod.clear_repo_job(fixture.root)
 end
 
-local function test_source_control_git_switch_collects_refs()
+function tests.test_source_control_git_switch_collects_refs()
 	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_switch_fixture()
@@ -5346,7 +5348,7 @@ local function test_source_control_git_switch_collects_refs()
 	eq(context.head.current_branch, "main")
 end
 
-local function test_source_control_git_switch_picker_is_vscode_like()
+function tests.test_source_control_git_switch_picker_is_vscode_like()
 	local switch = require("lazyvcs.source_control.switch")
 	local context = {
 		refs = {
@@ -5406,7 +5408,7 @@ local function test_source_control_git_switch_picker_is_vscode_like()
 	assert(has_remote_category, "remote branch category should be right-aligned virtual text")
 end
 
-local function test_source_control_git_switch_snacks_picker_omits_indices()
+function tests.test_source_control_git_switch_snacks_picker_omits_indices()
 	local previous_snacks_picker = package.loaded["snacks.picker"]
 	local captured
 	package.loaded["snacks.picker"] = {
@@ -5442,7 +5444,7 @@ local function test_source_control_git_switch_snacks_picker_omits_indices()
 	package.loaded["snacks.picker"] = previous_snacks_picker
 end
 
-local function test_source_control_git_switch_executes_checkout_flows()
+function tests.test_source_control_git_switch_executes_checkout_flows()
 	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local fixture = helpers.make_git_switch_fixture()
@@ -5511,7 +5513,7 @@ local function test_source_control_git_switch_executes_checkout_flows()
 	eq(after_count, 4)
 end
 
-local function test_source_control_switch_open_async_uses_async_default_mutation()
+function tests.test_source_control_switch_open_async_uses_async_default_mutation()
 	local switch = require("lazyvcs.source_control.switch")
 	local util = require("lazyvcs.util")
 	local previous_collect_async = switch.collect_async
@@ -5574,7 +5576,7 @@ local function test_source_control_switch_open_async_uses_async_default_mutation
 	end
 end
 
-local function test_source_control_svn_switch_supports_standard_and_manual_layouts()
+function tests.test_source_control_svn_switch_supports_standard_and_manual_layouts()
 	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true } })
 
 	local switch = require("lazyvcs.source_control.switch")
@@ -5621,7 +5623,7 @@ local function test_source_control_svn_switch_supports_standard_and_manual_layou
 	eq(context.items[1].action, "svn_switch_url")
 end
 
-local function test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo()
+function tests.test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo()
 	require("lazyvcs").setup({ source_control = { scan_depth = 1, show_clean = true, confirm_mutations = false } })
 
 	local fixture = helpers.make_git_fixture()
@@ -5695,7 +5697,7 @@ local function test_source_control_switch_repo_closes_matching_sessions_and_refr
 	session_state.buffer_index = previous_buffer_index
 end
 
-local function test_svn_buffer_transfer_reopens_session()
+function tests.test_svn_buffer_transfer_reopens_session()
 	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false })
 
 	local fixture = helpers.make_svn_transfer_fixture()
@@ -5736,7 +5738,7 @@ local function test_svn_buffer_transfer_reopens_session()
 	actions.close()
 end
 
-local function test_svn_buffer_transfer_handles_added_and_untracked_files()
+function tests.test_svn_buffer_transfer_handles_added_and_untracked_files()
 	require("lazyvcs").setup({ debounce_ms = 10, use_gitsigns = false })
 
 	local fixture = helpers.make_svn_transfer_fixture()
@@ -5789,7 +5791,7 @@ local function test_svn_buffer_transfer_handles_added_and_untracked_files()
 	eq(#vim.api.nvim_tabpage_list_wins(0), 2, "SVN untracked transfer should retain a paused base split")
 end
 
-local function test_transfer_to_unsupported_buffer_closes_session()
+function tests.test_transfer_to_unsupported_buffer_closes_session()
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
 	local fixture = helpers.make_git_transfer_fixture()
@@ -5808,674 +5810,398 @@ local function test_transfer_to_unsupported_buffer_closes_session()
 	eq(#vim.api.nvim_tabpage_list_wins(0), 1, "base window should close on unsupported buffer transfer")
 end
 
--- Run each test with xpcall so failures and skips do not abort later cases.
-local cases = {
-	{ "test_diff_reset", test_diff_reset },
-	{ "test_diff_reset_for_insertion", test_diff_reset_for_insertion },
-	{ "test_diff_reset_for_deletion", test_diff_reset_for_deletion },
-	{ "test_diff_reset_for_top_deletion", test_diff_reset_for_top_deletion },
-	{ "test_config_normalization", test_config_normalization },
-	{
-		"test_source_control_auto_remote_refresh_is_throttled_per_root",
-		test_source_control_auto_remote_refresh_is_throttled_per_root,
-	},
-	{ "test_source_control_rejects_removed_neotree_ui", test_source_control_rejects_removed_neotree_ui },
-	{
-		"test_optional_integrations_detect_vanilla_and_enhanced_modes",
-		test_optional_integrations_detect_vanilla_and_enhanced_modes,
-	},
-	{ "test_commit_input_generates_message_from_popup", test_commit_input_generates_message_from_popup },
-	{
-		"test_ai_commit_message_auto_falls_back_to_next_cli_provider",
-		test_ai_commit_message_auto_falls_back_to_next_cli_provider,
-	},
-	{ "test_picker_uses_snacks_select_module_when_available", test_picker_uses_snacks_select_module_when_available },
-	{
-		"test_picker_uses_fzf_lua_when_snacks_select_is_unavailable",
-		test_picker_uses_fzf_lua_when_snacks_select_is_unavailable,
-	},
-	{
-		"test_core_backend_task_cancellation_finish_and_late_add",
-		test_core_backend_task_cancellation_finish_and_late_add,
-	},
-	{ "test_svn_xml_parses_info_status_list_and_entities", test_svn_xml_parses_info_status_list_and_entities },
-	{
-		"test_core_json_file_migration_atomic_replace_and_invalid_reads",
-		test_core_json_file_migration_atomic_replace_and_invalid_reads,
-	},
-	{
-		"test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view",
-		test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view,
-	},
-	{ "test_core_compat_routes_neovim_011_and_012_apis", test_core_compat_routes_neovim_011_and_012_apis },
-	{
-		"test_source_control_persist_owns_state_serialization_and_apply",
-		test_source_control_persist_owns_state_serialization_and_apply,
-	},
-	{
-		"test_source_control_discovery_error_is_rendered_in_sidebar",
-		test_source_control_discovery_error_is_rendered_in_sidebar,
-	},
-	{ "test_source_control_confirm_popup_key_paths", test_source_control_confirm_popup_key_paths },
-	{ "test_compute_target_view_centered_hunk", test_compute_target_view_centered_hunk },
-	{ "test_compute_target_view_large_hunk", test_compute_target_view_large_hunk },
-	{ "test_compute_target_view_start_and_end_clamping", test_compute_target_view_start_and_end_clamping },
-	{ "test_compute_target_view_for_deletion_hunk", test_compute_target_view_for_deletion_hunk },
-	{ "test_git_backend", test_git_backend },
-	{ "test_async_system_reports_missing_executable", test_async_system_reports_missing_executable },
-	{ "test_async_system_cancel_waits_for_real_process_exit", test_async_system_cancel_waits_for_real_process_exit },
-	{
-		"test_async_system_owns_timeout_escalation_and_bounded_output",
-		test_async_system_owns_timeout_escalation_and_bounded_output,
-	},
-	{ "test_svn_backend", test_svn_backend },
-	{ "test_svn_backend_added_file_uses_empty_base", test_svn_backend_added_file_uses_empty_base },
-	{ "test_svn_added_file_blame_uses_uncommitted_lines", test_svn_added_file_blame_uses_uncommitted_lines },
-	{ "test_svn_status_and_blame_parsers", test_svn_status_and_blame_parsers },
-	{ "test_git_blame_parser", test_git_blame_parser },
-	{ "test_svn_async_blame_cancels_active_child_process", test_svn_async_blame_cancels_active_child_process },
-	{ "test_git_blame_inline_virtual_text", test_git_blame_inline_virtual_text },
-	{ "test_svn_blame_inline_virtual_text", test_svn_blame_inline_virtual_text },
+-- Run each test with xpcall so failures and skips do not abort later cases. A bare
+-- name runs tests[name].
+local cases = {}
+for _, entry in ipairs({
+	"test_diff_reset",
+	"test_diff_reset_for_insertion",
+	"test_diff_reset_for_deletion",
+	"test_diff_reset_for_top_deletion",
+	"test_config_normalization",
+	"test_source_control_auto_remote_refresh_is_throttled_per_root",
+	"test_source_control_rejects_removed_neotree_ui",
+	"test_optional_integrations_detect_vanilla_and_enhanced_modes",
+	"test_commit_input_generates_message_from_popup",
+	"test_ai_commit_message_auto_falls_back_to_next_cli_provider",
+	"test_picker_uses_snacks_select_module_when_available",
+	"test_picker_uses_fzf_lua_when_snacks_select_is_unavailable",
+	"test_core_backend_task_cancellation_finish_and_late_add",
+	"test_svn_xml_parses_info_status_list_and_entities",
+	"test_core_json_file_migration_atomic_replace_and_invalid_reads",
+	"test_source_control_modal_escape_q_and_wipe_finish_once_and_restore_view",
+	"test_core_compat_routes_neovim_011_and_012_apis",
+	"test_source_control_persist_owns_state_serialization_and_apply",
+	"test_source_control_discovery_error_is_rendered_in_sidebar",
+	"test_source_control_confirm_popup_key_paths",
+	"test_compute_target_view_centered_hunk",
+	"test_compute_target_view_large_hunk",
+	"test_compute_target_view_start_and_end_clamping",
+	"test_compute_target_view_for_deletion_hunk",
+	"test_git_backend",
+	"test_async_system_reports_missing_executable",
+	"test_async_system_cancel_waits_for_real_process_exit",
+	"test_async_system_owns_timeout_escalation_and_bounded_output",
+	"test_svn_backend",
+	"test_svn_backend_added_file_uses_empty_base",
+	"test_svn_added_file_blame_uses_uncommitted_lines",
+	"test_svn_status_and_blame_parsers",
+	"test_git_blame_parser",
+	"test_svn_async_blame_cancels_active_child_process",
+	"test_git_blame_inline_virtual_text",
+	"test_svn_blame_inline_virtual_text",
 	{
 		"test_svn_blame_inline_delays_loading_indicator",
-		helpers.isolate_blame(test_svn_blame_inline_delays_loading_indicator),
+		helpers.isolate_blame(tests.test_svn_blame_inline_delays_loading_indicator),
 	},
 	{
 		"test_svn_blame_inline_loading_indicator_and_uncommitted_line",
-		helpers.isolate_blame(test_svn_blame_inline_loading_indicator_and_uncommitted_line),
+		helpers.isolate_blame(tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line),
 	},
 	{
 		"test_svn_blame_inline_loading_indicator_follows_cursor",
-		helpers.isolate_blame(test_svn_blame_inline_loading_indicator_follows_cursor),
+		helpers.isolate_blame(tests.test_svn_blame_inline_loading_indicator_follows_cursor),
 	},
 	{
 		"test_svn_blame_inline_failure_does_not_retry_on_cursor_move",
-		helpers.isolate_blame(test_svn_blame_inline_failure_does_not_retry_on_cursor_move),
+		helpers.isolate_blame(tests.test_svn_blame_inline_failure_does_not_retry_on_cursor_move),
 	},
-	{ "test_svn_blame_split_is_fixed_width_and_muted", test_svn_blame_split_is_fixed_width_and_muted },
-	{ "test_live_diff_places_base_window_on_the_left", test_live_diff_places_base_window_on_the_left },
-	{
-		"test_live_diff_scrollbinds_panes_and_restores_editable_window",
-		test_live_diff_scrollbinds_panes_and_restores_editable_window,
-	},
-	{
-		"test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window",
-		test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window,
-	},
-	{
-		"test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window",
-		test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window,
-	},
+	"test_svn_blame_split_is_fixed_width_and_muted",
+	"test_live_diff_places_base_window_on_the_left",
+	"test_live_diff_scrollbinds_panes_and_restores_editable_window",
+	"test_live_diff_followwrap_preserves_wrapping_and_restores_editable_window",
+	"test_live_diff_without_followwrap_uses_native_nowrap_and_restores_editable_window",
 	{ "test_live_diff_align_pairs_corresponding_text_into_units", align_specs.pairs_units },
 	{ "test_live_diff_align_puts_wrapped_lines_on_the_same_screen_row", align_specs.same_screen_row },
 	{ "test_live_diff_align_off_leaves_native_binding_in_charge", align_specs.native_binding },
-	{ "test_live_diff_sync_scroll_catches_unfocused_pane", test_live_diff_sync_scroll_catches_unfocused_pane },
-	{
-		"test_live_diff_async_open_does_not_reclaim_navigated_window",
-		test_live_diff_async_open_does_not_reclaim_navigated_window,
-	},
-	{ "test_live_diff_cancelled_open_task_allows_future_open", test_live_diff_cancelled_open_task_allows_future_open },
-	{
-		"test_live_diff_close_during_inflight_transfer_does_not_reopen",
-		test_live_diff_close_during_inflight_transfer_does_not_reopen,
-	},
-	{ "test_live_diff_close_restores_exact_buffer_mapping", test_live_diff_close_restores_exact_buffer_mapping },
-	{
-		"test_live_diff_failed_transfer_resets_preexisting_diff_state",
-		test_live_diff_failed_transfer_resets_preexisting_diff_state,
-	},
-	{
-		"test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state",
-		test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state,
-	},
-	{ "test_store_persists_values_across_reload", test_store_persists_values_across_reload },
-	{ "test_blame_inline_toggle_persists_across_setup", test_blame_inline_toggle_persists_across_setup },
-	{ "test_blame_inline_follows_cursor_without_waiting", test_blame_inline_follows_cursor_without_waiting },
-	{ "test_svn_signs_render_and_revert_without_live_diff", test_svn_signs_render_and_revert_without_live_diff },
-	{ "test_svn_signs_preview_diff_window", test_svn_signs_preview_diff_window },
-	{ "test_svn_added_file_signs_and_live_diff", test_svn_added_file_signs_and_live_diff },
-	{ "test_svn_signs_ignore_untracked_files", test_svn_signs_ignore_untracked_files },
-	{ "test_relpath_rejects_unverified_entries", test_relpath_rejects_unverified_entries },
-	{ "test_backend_resolves_directory_arguments", test_backend_resolves_directory_arguments },
-	{ "test_git_status_decodes_quoted_paths", test_git_status_decodes_quoted_paths },
-	{ "test_single_command_replaces_legacy_surface", test_single_command_replaces_legacy_surface },
-	{ "test_command_completion_is_two_level", test_command_completion_is_two_level },
-	{ "test_unknown_subcommand_reports_valid_options", test_unknown_subcommand_reports_valid_options },
-	{ "test_setup_is_idempotent_and_respects_sign_toggle", test_setup_is_idempotent_and_respects_sign_toggle },
-	{ "test_source_control_collects_dirty_nested_repos", test_source_control_collects_dirty_nested_repos },
-	{
-		"test_source_control_progressive_collect_shows_unhydrated_repos",
-		test_source_control_progressive_collect_shows_unhydrated_repos,
-	},
-	{ "test_source_control_busy_repo_marks_nodes_disabled", test_source_control_busy_repo_marks_nodes_disabled },
-	{
-		"test_source_control_async_summary_waits_for_command_callback",
-		test_source_control_async_summary_waits_for_command_callback,
-	},
-	{
-		"test_source_control_background_refresh_preserves_cached_badges",
-		test_source_control_background_refresh_preserves_cached_badges,
-	},
-	{
-		"test_source_control_unloaded_repo_still_shows_loading_badge",
-		test_source_control_unloaded_repo_still_shows_loading_badge,
-	},
-	{
-		"test_source_control_jobs_prioritize_user_work_over_background_refresh",
-		test_source_control_jobs_prioritize_user_work_over_background_refresh,
-	},
-	{
-		"test_source_control_jobs_cancel_holds_worker_until_delayed_exit",
-		test_source_control_jobs_cancel_holds_worker_until_delayed_exit,
-	},
-	{
-		"test_source_control_jobs_cancel_forces_kill_after_grace_before_reap",
-		test_source_control_jobs_cancel_forces_kill_after_grace_before_reap,
-	},
-	{
-		"test_source_control_jobs_timeout_racing_late_exit_completes_once",
-		test_source_control_jobs_timeout_racing_late_exit_completes_once,
-	},
-	{
-		"test_source_control_jobs_cancel_racing_late_exit_completes_once",
-		test_source_control_jobs_cancel_racing_late_exit_completes_once,
-	},
-	{
-		"test_source_control_jobs_generation_isolated_for_equal_tostring_owners",
-		test_source_control_jobs_generation_isolated_for_equal_tostring_owners,
-	},
-	{
-		"test_source_control_details_cancel_clears_cached_loading_flag_and_requeues",
-		test_source_control_details_cancel_clears_cached_loading_flag_and_requeues,
-	},
-	{
-		"test_source_control_details_cancel_isolated_between_sidebar_owners",
-		test_source_control_details_cancel_isolated_between_sidebar_owners,
-	},
-	{
-		"test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding",
-		test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding,
-	},
-	{
-		"test_source_control_hydration_cancel_isolated_between_sidebar_owners",
-		test_source_control_hydration_cancel_isolated_between_sidebar_owners,
-	},
-	{
-		"test_source_control_svn_summary_uses_compact_branch_label",
-		test_source_control_svn_summary_uses_compact_branch_label,
-	},
-	{
-		"test_source_control_single_repo_root_uses_unique_node_ids",
-		test_source_control_single_repo_root_uses_unique_node_ids,
-	},
-	{
-		"test_source_control_duplicate_repo_names_use_root_identity",
-		test_source_control_duplicate_repo_names_use_root_identity,
-	},
-	{ "test_source_control_can_show_clean_repos", test_source_control_can_show_clean_repos },
-	{
-		"test_source_control_toggle_repo_visibility_keeps_a_visible_repo",
-		test_source_control_toggle_repo_visibility_keeps_a_visible_repo,
-	},
-	{
-		"test_source_control_toggle_repo_visibility_ignores_section_rows",
-		test_source_control_toggle_repo_visibility_ignores_section_rows,
-	},
-	{ "test_source_control_repo_actions_ignore_non_repo_rows", test_source_control_repo_actions_ignore_non_repo_rows },
-	{
-		"test_source_control_confirm_session_with_aliased_temp_root",
-		test_source_control_confirm_session_with_aliased_temp_root,
-	},
-	{
-		"test_source_control_confirm_session_choice_disables_more_prompts",
-		test_source_control_confirm_session_choice_disables_more_prompts,
-	},
-	{
-		"test_source_control_tree_view_groups_files_into_folders",
-		test_source_control_tree_view_groups_files_into_folders,
-	},
-	{
-		"test_source_control_hides_clean_repo_after_summary_hydration",
-		test_source_control_hides_clean_repo_after_summary_hydration,
-	},
-	{
-		"test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate",
-		test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate,
-	},
-	{
-		"test_source_control_open_repo_loads_expanded_stale_node",
-		test_source_control_open_repo_loads_expanded_stale_node,
-	},
-	{
-		"test_source_control_open_repo_expands_loaded_collapsed_node",
-		test_source_control_open_repo_expands_loaded_collapsed_node,
-	},
-	{ "test_source_control_open_repo_can_collapse_while_busy", test_source_control_open_repo_can_collapse_while_busy },
-	{
-		"test_source_control_native_render_consumes_force_expand",
-		test_source_control_native_render_consumes_force_expand,
-	},
-	{
-		"test_source_control_native_open_can_preserve_current_window",
-		test_source_control_native_open_can_preserve_current_window,
-	},
-	{
-		"test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor",
-		test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor,
-	},
-	{
-		"test_source_control_native_render_preserves_active_window_and_repo_meta_spacing",
-		test_source_control_native_render_preserves_active_window_and_repo_meta_spacing,
-	},
-	{
-		"test_source_control_native_invalidated_cache_rehydrates",
-		test_source_control_native_invalidated_cache_rehydrates,
-	},
-	{ "test_svn_status_xml_ignores_external_banner_noise", test_svn_status_xml_ignores_external_banner_noise },
-	{
-		"test_source_control_open_change_reopens_without_base_buffer_collision",
-		test_source_control_open_change_reopens_without_base_buffer_collision,
-	},
-	{
-		"test_source_control_open_change_reuses_active_diff_window",
-		test_source_control_open_change_reuses_active_diff_window,
-	},
-	{
-		"test_source_control_comparison_closes_plugin_created_editor_split",
-		test_source_control_comparison_closes_plugin_created_editor_split,
-	},
-	{
-		"test_source_control_comparison_failure_closes_plugin_created_editor_split",
-		test_source_control_comparison_failure_closes_plugin_created_editor_split,
-	},
-	{
-		"test_source_control_comparison_bufread_error_closes_plugin_created_editor_split",
-		test_source_control_comparison_bufread_error_closes_plugin_created_editor_split,
-	},
-	{
-		"test_aerial_integration_suspends_window_and_restores_buffer_state",
-		test_aerial_integration_suspends_window_and_restores_buffer_state,
-	},
-	{ "test_git_integration", test_git_integration },
-	{ "test_git_reopen_tolerates_stale_base_buffer_name", test_git_reopen_tolerates_stale_base_buffer_name },
-	{
-		"test_git_sessions_with_same_relpath_in_different_repos_do_not_collide",
-		test_git_sessions_with_same_relpath_in_different_repos_do_not_collide,
-	},
-	{ "test_git_buffer_transfer_reopens_session", test_git_buffer_transfer_reopens_session },
-	{
-		"test_git_buffer_transfer_refetches_aerial_after_reopen",
-		test_git_buffer_transfer_refetches_aerial_after_reopen,
-	},
-	{ "test_git_rebalance_restores_configured_width", test_git_rebalance_restores_configured_width },
-	{ "test_git_win_resized_rebalances_active_diff_pair", test_git_win_resized_rebalances_active_diff_pair },
-	{ "test_git_base_window_leader_q_closes_session", test_git_base_window_leader_q_closes_session },
-	{
-		"test_markdown_transfer_sets_editor_guards_and_reopens_cleanly",
-		test_markdown_transfer_sets_editor_guards_and_reopens_cleanly,
-	},
-	{ "test_source_control_git_file_actions_commit_and_sync", test_source_control_git_file_actions_commit_and_sync },
-	{
-		"test_source_control_git_sync_uses_explicit_upstream_fast_forward",
-		git_sync.test_source_control_git_sync_uses_explicit_upstream_fast_forward,
-	},
-	{
-		"test_source_control_git_pull_action_uses_explicit_upstream_fast_forward",
-		git_sync.test_source_control_git_pull_action_uses_explicit_upstream_fast_forward,
-	},
-	{
-		"test_source_control_git_sync_pushes_to_configured_upstream",
-		git_sync.test_source_control_git_sync_pushes_to_configured_upstream,
-	},
-	{
-		"test_source_control_git_publish_branch_sets_upstream_to_origin",
-		git_sync.test_source_control_git_publish_branch_sets_upstream_to_origin,
-	},
-	{
-		"test_source_control_git_sync_without_upstream_publishes_branch",
-		git_sync.test_source_control_git_sync_without_upstream_publishes_branch,
-	},
-	{
-		"test_source_control_git_push_uses_configured_upstream",
-		git_sync.test_source_control_git_push_uses_configured_upstream,
-	},
-	{
-		"test_source_control_git_publish_falls_back_to_single_remote",
-		git_sync.test_source_control_git_publish_falls_back_to_single_remote,
-	},
-	{
-		"test_source_control_git_publish_requires_unambiguous_remote",
-		git_sync.test_source_control_git_publish_requires_unambiguous_remote,
-	},
-	{ "test_source_control_git_publish_requires_a_remote", git_sync.test_source_control_git_publish_requires_a_remote },
-	{
-		"test_source_control_git_publish_rejects_detached_head",
-		git_sync.test_source_control_git_publish_rejects_detached_head,
-	},
-	{ "test_source_control_busy_repo_blocks_repo_actions", test_source_control_busy_repo_blocks_repo_actions },
-	{ "test_source_control_git_switch_collects_refs", test_source_control_git_switch_collects_refs },
-	{ "test_source_control_git_switch_picker_is_vscode_like", test_source_control_git_switch_picker_is_vscode_like },
-	{
-		"test_source_control_git_switch_snacks_picker_omits_indices",
-		test_source_control_git_switch_snacks_picker_omits_indices,
-	},
-	{
-		"test_source_control_git_switch_executes_checkout_flows",
-		test_source_control_git_switch_executes_checkout_flows,
-	},
-	{
-		"test_source_control_switch_open_async_uses_async_default_mutation",
-		test_source_control_switch_open_async_uses_async_default_mutation,
-	},
-	{ "test_svn_integration", test_svn_integration },
-	{ "test_source_control_svn_commit_and_update", test_source_control_svn_commit_and_update },
-	{
-		"test_source_control_svn_switch_supports_standard_and_manual_layouts",
-		test_source_control_svn_switch_supports_standard_and_manual_layouts,
-	},
-	{
-		"test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo",
-		test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo,
-	},
-	{ "test_svn_buffer_transfer_reopens_session", test_svn_buffer_transfer_reopens_session },
-	{
-		"test_svn_buffer_transfer_handles_added_and_untracked_files",
-		test_svn_buffer_transfer_handles_added_and_untracked_files,
-	},
-	{ "test_transfer_to_unsupported_buffer_closes_session", test_transfer_to_unsupported_buffer_closes_session },
+	"test_live_diff_sync_scroll_catches_unfocused_pane",
+	"test_live_diff_async_open_does_not_reclaim_navigated_window",
+	"test_live_diff_cancelled_open_task_allows_future_open",
+	"test_live_diff_close_during_inflight_transfer_does_not_reopen",
+	"test_live_diff_close_restores_exact_buffer_mapping",
+	"test_live_diff_failed_transfer_resets_preexisting_diff_state",
+	"test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_state",
+	"test_store_persists_values_across_reload",
+	"test_blame_inline_toggle_persists_across_setup",
+	"test_blame_inline_follows_cursor_without_waiting",
+	"test_svn_signs_render_and_revert_without_live_diff",
+	"test_svn_signs_preview_diff_window",
+	"test_svn_added_file_signs_and_live_diff",
+	"test_svn_signs_ignore_untracked_files",
+	"test_relpath_rejects_unverified_entries",
+	"test_backend_resolves_directory_arguments",
+	"test_git_status_decodes_quoted_paths",
+	"test_single_command_replaces_legacy_surface",
+	"test_command_completion_is_two_level",
+	"test_unknown_subcommand_reports_valid_options",
+	"test_setup_is_idempotent_and_respects_sign_toggle",
+	"test_source_control_collects_dirty_nested_repos",
+	"test_source_control_progressive_collect_shows_unhydrated_repos",
+	"test_source_control_busy_repo_marks_nodes_disabled",
+	"test_source_control_async_summary_waits_for_command_callback",
+	"test_source_control_background_refresh_preserves_cached_badges",
+	"test_source_control_unloaded_repo_still_shows_loading_badge",
+	"test_source_control_jobs_prioritize_user_work_over_background_refresh",
+	"test_source_control_jobs_cancel_holds_worker_until_delayed_exit",
+	"test_source_control_jobs_cancel_forces_kill_after_grace_before_reap",
+	"test_source_control_jobs_timeout_racing_late_exit_completes_once",
+	"test_source_control_jobs_cancel_racing_late_exit_completes_once",
+	"test_source_control_jobs_generation_isolated_for_equal_tostring_owners",
+	"test_source_control_details_cancel_clears_cached_loading_flag_and_requeues",
+	"test_source_control_details_cancel_isolated_between_sidebar_owners",
+	"test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding",
+	"test_source_control_hydration_cancel_isolated_between_sidebar_owners",
+	"test_source_control_svn_summary_uses_compact_branch_label",
+	"test_source_control_single_repo_root_uses_unique_node_ids",
+	"test_source_control_duplicate_repo_names_use_root_identity",
+	"test_source_control_can_show_clean_repos",
+	"test_source_control_toggle_repo_visibility_keeps_a_visible_repo",
+	"test_source_control_toggle_repo_visibility_ignores_section_rows",
+	"test_source_control_repo_actions_ignore_non_repo_rows",
+	"test_source_control_confirm_session_with_aliased_temp_root",
+	"test_source_control_confirm_session_choice_disables_more_prompts",
+	"test_source_control_tree_view_groups_files_into_folders",
+	"test_source_control_hides_clean_repo_after_summary_hydration",
+	"test_source_control_open_repo_recreates_force_expand_after_intermediate_navigate",
+	"test_source_control_open_repo_loads_expanded_stale_node",
+	"test_source_control_open_repo_expands_loaded_collapsed_node",
+	"test_source_control_open_repo_can_collapse_while_busy",
+	"test_source_control_native_render_consumes_force_expand",
+	"test_source_control_native_open_can_preserve_current_window",
+	"test_source_control_native_smart_e_toggles_auto_width_and_restores_cursor",
+	"test_source_control_native_render_preserves_active_window_and_repo_meta_spacing",
+	"test_source_control_native_invalidated_cache_rehydrates",
+	"test_svn_status_xml_ignores_external_banner_noise",
+	"test_source_control_open_change_reopens_without_base_buffer_collision",
+	"test_source_control_open_change_reuses_active_diff_window",
+	"test_source_control_comparison_closes_plugin_created_editor_split",
+	"test_source_control_comparison_failure_closes_plugin_created_editor_split",
+	"test_source_control_comparison_bufread_error_closes_plugin_created_editor_split",
+	"test_aerial_integration_suspends_window_and_restores_buffer_state",
+	"test_git_integration",
+	"test_git_reopen_tolerates_stale_base_buffer_name",
+	"test_git_sessions_with_same_relpath_in_different_repos_do_not_collide",
+	"test_git_buffer_transfer_reopens_session",
+	"test_git_buffer_transfer_refetches_aerial_after_reopen",
+	"test_git_rebalance_restores_configured_width",
+	"test_git_win_resized_rebalances_active_diff_pair",
+	"test_git_base_window_leader_q_closes_session",
+	"test_markdown_transfer_sets_editor_guards_and_reopens_cleanly",
+	"test_source_control_git_file_actions_commit_and_sync",
+	"test_source_control_git_sync_uses_explicit_upstream_fast_forward",
+	"test_source_control_git_pull_action_uses_explicit_upstream_fast_forward",
+	"test_source_control_git_sync_pushes_to_configured_upstream",
+	"test_source_control_git_publish_branch_sets_upstream_to_origin",
+	"test_source_control_git_sync_without_upstream_publishes_branch",
+	"test_source_control_git_push_uses_configured_upstream",
+	"test_source_control_git_publish_falls_back_to_single_remote",
+	"test_source_control_git_publish_requires_unambiguous_remote",
+	"test_source_control_git_publish_requires_a_remote",
+	"test_source_control_git_publish_rejects_detached_head",
+	"test_source_control_busy_repo_blocks_repo_actions",
+	"test_source_control_git_switch_collects_refs",
+	"test_source_control_git_switch_picker_is_vscode_like",
+	"test_source_control_git_switch_snacks_picker_omits_indices",
+	"test_source_control_git_switch_executes_checkout_flows",
+	"test_source_control_switch_open_async_uses_async_default_mutation",
+	"test_svn_integration",
+	"test_source_control_svn_commit_and_update",
+	"test_source_control_svn_switch_supports_standard_and_manual_layouts",
+	"test_source_control_switch_repo_closes_matching_sessions_and_refreshes_repo",
+	"test_svn_buffer_transfer_reopens_session",
+	"test_svn_buffer_transfer_handles_added_and_untracked_files",
+	"test_transfer_to_unsupported_buffer_closes_session",
+}) do
+	cases[#cases + 1] = type(entry) == "string" and { entry, assert(tests[entry], entry) } or entry
+end
+
+-- Put new cases in sibling spec modules; they run in this order.
+local ctx = {
+	helpers = helpers,
+	wait_for = wait_for,
+	wait_for_discovery = wait_for_discovery,
+	open_diff = open_diff,
+	async_timeout_ms = ASYNC_TIMEOUT_MS,
 }
-
--- Put new cases in sibling spec modules; this chunk is at LuaJIT's 200-local limit.
-vim.list_extend(cases, require("spec_backends_a2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_signs_a2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_highlight_regressions")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(
-	cases,
-	require("spec_live_regressions")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(cases, require("spec_patch")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_review")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_ownership")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_reads")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_native_identity")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_git_entries")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_git_boundaries")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_admin_alias")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_physical_case")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_bundle")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_context")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_directory")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_lifecycle_paths")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_descendant")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_peg")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_encoding")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_control_names")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_svn_truncation")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_reload_owners")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_reuse_lifetime")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_setup_lifetime")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_cancel_ownership")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_fill_precondition")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_rerun_cancel")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_cancel_display")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_constructor_claim")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_active_ownership")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_clone_cancel")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_patch_parent_alias")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(
-	cases,
-	require("spec_discovery")({
-		helpers = helpers,
-		wait_for = wait_for,
-		wait_for_discovery = wait_for_discovery,
-		async_timeout_ms = ASYNC_TIMEOUT_MS,
-	})
-)
-vim.list_extend(
-	cases,
-	require("spec_safety")({
-		helpers = helpers,
-		wait_for = wait_for,
-		async_timeout_ms = ASYNC_TIMEOUT_MS,
-		open_diff = open_diff,
-	})
-)
-
-vim.list_extend(cases, require("spec_backend_fixes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_audit")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_regressions")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_construction")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_navigation")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_files")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_native")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(
-	cases,
-	require("spec_live_diff")({
-		helpers = helpers,
-		wait_for = wait_for,
-		async_timeout_ms = ASYNC_TIMEOUT_MS,
-		open_diff = open_diff,
-	})
-)
-vim.list_extend(cases, require("spec_source_control_ops_safety")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_mutation_start")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_copilotchat_context")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_confirm")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_commit_messages")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_ai_drafts")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_commit_draft_owner")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_ai_context")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_ai_provider_cwd")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_switch_refs")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_geometry")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_reload")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_coherence")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_refresh")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_sidebar")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_ui")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_persistence")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_signs_a1")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_performance")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_attributes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_rendering")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_base_changes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_commits")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_limits")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_preview")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_recovery")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_revert_boundaries")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_gitsigns")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_commands")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_signs_lifecycle")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_integrations_resession")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_integrations_editor")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_a3_config")())
-vim.list_extend(cases, require("spec_process_shutdown")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_preserved_mutation_exit")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_process_flows")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_windows_process")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_harness_regressions")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_harness_a2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_process_regressions")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_process")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_copilotchat_files")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_copilotchat_lifecycle")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_copilotchat_transport")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_ai_cancellation")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_remote_snapshots")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_windows")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_window_options")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_discard")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_switch_paths")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_remotes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_commit_encoding")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_revert_integrity")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_revert_text")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff }))
-vim.list_extend(cases, require("spec_compare_text")())
-vim.list_extend(cases, require("spec_revert_context")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_revert_paths")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_literal_paths")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_split_labels")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_pending_history")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_window_options")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_selection_changes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_ucs2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_saved_filters")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_svn_saved")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_line_models")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_inline")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_lifecycle")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_history")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_metadata")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_highlighting_defaults")())
-vim.list_extend(cases, require("spec_palette_source_case")())
-vim.list_extend(cases, require("spec_diff_style")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff }))
-vim.list_extend(cases, require("spec_live_close_options")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(
-	cases,
-	require("spec_diff_style_ita")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(cases, require("spec_diff_style_owner")({ helpers = helpers }))
-vim.list_extend(
-	cases,
-	require("spec_diff_style_palette")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(
-	cases,
-	require("spec_diff_style_intent")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(cases, require("spec_diff_style_svn_target")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_staged")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_staged_replacements")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_eligibility")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_shared_recovery")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_reacquire")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_presence_edges")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_diff_style_resume")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_absent_rail_reentry")())
-vim.list_extend(cases, require("spec_absent_rail_initial")())
-vim.list_extend(cases, require("spec_absent_rail_resume")())
-vim.list_extend(cases, require("spec_absent_rail_resume_copy")())
-vim.list_extend(cases, require("spec_diff_style_resume_intent")())
-vim.list_extend(
-	cases,
-	require("spec_absent_rail_ownership")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(
-	cases,
-	require("spec_diff_style_saved")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff })
-)
-vim.list_extend(cases, require("spec_highlighting_release")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_highlighting")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compat_events")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_bytes")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_reload")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_viewport")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_blame_errors")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_highlighting_edges")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_transitions")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_sparse")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_svn_metadata")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_limits")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_backend_crlf")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_status")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_revalidation")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_paths")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_resolution")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_svn_ignores")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_ignore_targets")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_unicode_roots")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_copy_origin")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_commands_config")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_startup")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_lifecycle")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_alignment")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_diff_a2")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_integrations_resession_batch")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_git_conflicts")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_svn_content")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_encoding")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_compare_review")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_config_width")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_ownership")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_nested_folds")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_live_diff_fold_methods")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_highlighting_links")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_highlighting_a2")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_json_file")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_command_paths")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_source_control_tracked_discard")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_commit_file_ownership")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_commit_file_helpers")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_svn_summary")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_window_controls")())
-vim.list_extend(cases, require("spec_diff_work")())
-vim.list_extend(cases, require("spec_compare_worktree")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_diff_pause")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_worktree_windows")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_repository_audit")())
-vim.list_extend(cases, require("spec_compare_worktree_state")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_user_state")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_compare_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_views_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_views_review_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_build_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_case_policy_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_worker_profile_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_reload_profile")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_live_transfer_settlement")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_backend_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_git_intent")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_git_intent_tree")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_backend_review_a3")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_backend_contract")())
-vim.list_extend(cases, require("spec_svn_external_scope")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_svn_admin_links")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_snapshot_boundaries_a3")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_source_control_a3")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_source_control_a3_followup")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_source_control_staged_intent")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_source_control_a3_v3")({ helpers = helpers, wait_for = wait_for }))
-
-vim.list_extend(cases, require("spec_absent_rail")({ helpers = helpers, wait_for = wait_for, open_diff = open_diff }))
-
-vim.list_extend(cases, require("spec_file_reads")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_jobs_reentrancy")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_audit_v0140")({ helpers = helpers, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_audit_v0141")({ helpers = helpers, open_diff = open_diff, wait_for = wait_for }))
-vim.list_extend(cases, require("spec_audit_v0142")({ helpers = helpers, wait_for = wait_for }))
+for _, module in ipairs({
+	"spec_backends_a2",
+	"spec_blame_signs_a2",
+	"spec_highlight_regressions",
+	"spec_live_regressions",
+	"spec_patch",
+	"spec_patch_review",
+	"spec_patch_ownership",
+	"spec_patch_reads",
+	"spec_patch_native_identity",
+	"spec_patch_git_entries",
+	"spec_patch_git_boundaries",
+	"spec_patch_admin_alias",
+	"spec_patch_physical_case",
+	"spec_patch_bundle",
+	"spec_patch_context",
+	"spec_patch_directory",
+	"spec_patch_lifecycle_paths",
+	"spec_patch_svn_descendant",
+	"spec_patch_svn_peg",
+	"spec_patch_svn_encoding",
+	"spec_patch_svn_control_names",
+	"spec_patch_svn_truncation",
+	"spec_patch_reload_owners",
+	"spec_patch_reuse_lifetime",
+	"spec_patch_setup_lifetime",
+	"spec_patch_cancel_ownership",
+	"spec_patch_fill_precondition",
+	"spec_patch_rerun_cancel",
+	"spec_patch_cancel_display",
+	"spec_patch_constructor_claim",
+	"spec_patch_active_ownership",
+	"spec_patch_clone_cancel",
+	"spec_patch_parent_alias",
+	"spec_discovery",
+	"spec_safety",
+	"spec_backend_fixes",
+	"spec_audit",
+	"spec_compare_regressions",
+	"spec_compare_construction",
+	"spec_compare",
+	"spec_compare_navigation",
+	"spec_compare_files",
+	"spec_compare_native",
+	"spec_live_diff",
+	"spec_source_control_ops_safety",
+	"spec_mutation_start",
+	"spec_copilotchat_context",
+	"spec_confirm",
+	"spec_commit_messages",
+	"spec_ai_drafts",
+	"spec_commit_draft_owner",
+	"spec_ai_context",
+	"spec_ai_provider_cwd",
+	"spec_switch_refs",
+	"spec_source_control_geometry",
+	"spec_source_control_reload",
+	"spec_source_control_coherence",
+	"spec_source_control_refresh",
+	"spec_source_control_sidebar",
+	"spec_source_control_ui",
+	"spec_persistence",
+	"spec_blame_signs_a1",
+	"spec_signs_performance",
+	"spec_signs_attributes",
+	"spec_signs_rendering",
+	"spec_signs_base_changes",
+	"spec_signs_commits",
+	"spec_signs_limits",
+	"spec_signs_preview",
+	"spec_signs_recovery",
+	"spec_signs_revert_boundaries",
+	"spec_signs_gitsigns",
+	"spec_signs_commands",
+	"spec_signs_lifecycle",
+	"spec_integrations_resession",
+	"spec_integrations_editor",
+	"spec_a3_config",
+	"spec_process_shutdown",
+	"spec_preserved_mutation_exit",
+	"spec_process_flows",
+	"spec_windows_process",
+	"spec_harness_regressions",
+	"spec_harness_a2",
+	"spec_process_regressions",
+	"spec_process",
+	"spec_copilotchat_files",
+	"spec_copilotchat_lifecycle",
+	"spec_copilotchat_transport",
+	"spec_ai_cancellation",
+	"spec_svn_remote_snapshots",
+	"spec_source_control_windows",
+	"spec_window_options",
+	"spec_source_control_discard",
+	"spec_svn_switch_paths",
+	"spec_source_control_remotes",
+	"spec_commit_encoding",
+	"spec_revert_integrity",
+	"spec_revert_text",
+	"spec_compare_text",
+	"spec_revert_context",
+	"spec_revert_paths",
+	"spec_literal_paths",
+	"spec_blame_split_labels",
+	"spec_blame_a3",
+	"spec_blame_pending_history",
+	"spec_blame_window_options",
+	"spec_blame_selection_changes",
+	"spec_blame_ucs2",
+	"spec_blame_saved_filters",
+	"spec_blame_svn_saved",
+	"spec_blame_line_models",
+	"spec_blame_inline",
+	"spec_blame_lifecycle",
+	"spec_blame_history",
+	"spec_blame_metadata",
+	"spec_highlighting_defaults",
+	"spec_palette_source_case",
+	"spec_diff_style",
+	"spec_live_close_options",
+	"spec_diff_style_ita",
+	"spec_diff_style_owner",
+	"spec_diff_style_palette",
+	"spec_diff_style_intent",
+	"spec_diff_style_svn_target",
+	"spec_diff_style_staged",
+	"spec_diff_style_staged_replacements",
+	"spec_diff_style_eligibility",
+	"spec_diff_style_shared_recovery",
+	"spec_diff_style_reacquire",
+	"spec_diff_style_presence_edges",
+	"spec_diff_style_resume",
+	"spec_absent_rail_reentry",
+	"spec_absent_rail_initial",
+	"spec_absent_rail_resume",
+	"spec_absent_rail_resume_copy",
+	"spec_diff_style_resume_intent",
+	"spec_absent_rail_ownership",
+	"spec_diff_style_saved",
+	"spec_highlighting_release",
+	"spec_highlighting",
+	"spec_compat_events",
+	"spec_blame_bytes",
+	"spec_blame_reload",
+	"spec_blame_viewport",
+	"spec_blame_errors",
+	"spec_highlighting_edges",
+	"spec_compare_transitions",
+	"spec_compare_sparse",
+	"spec_compare_svn_metadata",
+	"spec_backend_limits",
+	"spec_backend_crlf",
+	"spec_backend_status",
+	"spec_backend_revalidation",
+	"spec_backend_paths",
+	"spec_backend_resolution",
+	"spec_svn_ignores",
+	"spec_svn_ignore_targets",
+	"spec_svn_unicode_roots",
+	"spec_svn_copy_origin",
+	"spec_commands_config",
+	"spec_startup",
+	"spec_live_diff_lifecycle",
+	"spec_live_diff_alignment",
+	"spec_live_diff_a2",
+	"spec_integrations_resession_batch",
+	"spec_git_conflicts",
+	"spec_compare_svn_content",
+	"spec_compare_encoding",
+	"spec_compare_review",
+	"spec_config_width",
+	"spec_live_diff_ownership",
+	"spec_live_diff_nested_folds",
+	"spec_live_diff_fold_methods",
+	"spec_highlighting_links",
+	"spec_highlighting_a2",
+	"spec_json_file",
+	"spec_command_paths",
+	"spec_source_control_tracked_discard",
+	"spec_commit_file_ownership",
+	"spec_commit_file_helpers",
+	"spec_svn_summary",
+	"spec_window_controls",
+	"spec_diff_work",
+	"spec_compare_worktree",
+	"spec_live_diff_pause",
+	"spec_compare_worktree_windows",
+	"spec_repository_audit",
+	"spec_compare_worktree_state",
+	"spec_compare_user_state",
+	"spec_compare_a3",
+	"spec_views_a3",
+	"spec_views_review_a3",
+	"spec_live_build_a3",
+	"spec_case_policy_a3",
+	"spec_worker_profile_a3",
+	"spec_live_reload_profile",
+	"spec_live_transfer_settlement",
+	"spec_backend_a3",
+	"spec_git_intent",
+	"spec_git_intent_tree",
+	"spec_backend_review_a3",
+	"spec_backend_contract",
+	"spec_svn_external_scope",
+	"spec_svn_admin_links",
+	"spec_snapshot_boundaries_a3",
+	"spec_source_control_a3",
+	"spec_source_control_a3_followup",
+	"spec_source_control_staged_intent",
+	"spec_source_control_a3_v3",
+	"spec_absent_rail",
+	"spec_file_reads",
+	"spec_jobs_reentrancy",
+	"spec_audit_v0140",
+	"spec_audit_v0141",
+	"spec_audit_v0142",
+}) do
+	vim.list_extend(cases, require(module)(ctx))
+end
 
 local svn_group_overrides = {
 	test_blame_inline_follows_cursor_without_waiting = true,
