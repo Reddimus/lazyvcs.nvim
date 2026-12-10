@@ -521,50 +521,30 @@ return function(ctx)
 			h.write_file(special, "r1 line\nworking edit\n")
 
 			backends.invalidate()
-			local base_done, base_lines, base_err
-			backends.load_base_async(special, function(val, err)
-				base_done, base_lines, base_err = true, val, err
-			end)
-			wait_for(function()
-				return base_done
+			local base_lines, base_err = h.await(function(callback)
+				backends.load_base_async(special, callback)
 			end, "load_base_async special path", 10000)
 			assert(base_lines and base_lines.base_bytes == "r1 line\nr2 line\n", tostring(base_err))
 			local sync_base, sync_err = backends.load_base(special)
 			assert(sync_base and sync_base.base_bytes == "r1 line\nr2 line\n", tostring(sync_err))
 
-			local versioned_done, versioned
-			backends.is_versioned_async(special, function(ok_val)
-				versioned_done, versioned = true, ok_val
-			end)
-			wait_for(function()
-				return versioned_done
+			local versioned = h.await(function(callback)
+				backends.is_versioned_async(special, callback)
 			end, "is_versioned_async special path", 10000)
 			assert(versioned == true)
 
-			local blame_done, blame_rows, blame_err
-			backends.blame_lines_async(special, function(rows, err)
-				blame_done, blame_rows, blame_err = true, rows, err
-			end)
-			wait_for(function()
-				return blame_done
+			local blame_rows, blame_err = h.await(function(callback)
+				backends.blame_lines_async(special, callback)
 			end, "blame_lines_async special path", 10000)
 			assert(blame_rows and #blame_rows == 2, tostring(blame_err))
 
-			local log_done, log_rows, log_err
-			backends.revision_log_async(special, "HEAD", function(rows, err)
-				log_done, log_rows, log_err = true, rows, err
-			end)
-			wait_for(function()
-				return log_done
+			local log_rows, log_err = h.await(function(callback)
+				backends.revision_log_async(special, "HEAD", callback)
 			end, "revision_log_async special path", 10000)
 			assert(log_rows and table.concat(log_rows, "\n"):find("modify special", 1, true), tostring(log_err))
 
-			local payload_done, payload, payload_err
-			backends.load_async(special, function(val, err)
-				payload_done, payload, payload_err = true, val, err
-			end)
-			wait_for(function()
-				return payload_done
+			local payload, payload_err = h.await(function(callback)
+				backends.load_async(special, callback)
 			end, "load_async special path", 10000)
 			assert(payload and payload.base_bytes == "r1 line\nr2 line\n", tostring(payload_err))
 		end),

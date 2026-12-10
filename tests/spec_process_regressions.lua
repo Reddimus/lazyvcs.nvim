@@ -166,12 +166,8 @@ return function(ctx)
 			with_environment({ GIT_DIR = f.git_dir, GIT_WORK_TREE = f.root }, function()
 				local git = require("lazyvcs.backends.git")
 				local function changes(path)
-					local done, items, failure
-					git.changed_files_async(path, function(value, e)
-						done, items, failure = true, value, e
-					end)
-					wait(function()
-						return done
+					local items, failure = h.await(function(callback)
+						git.changed_files_async(path, callback)
 					end, "status did not settle", 15000)
 					assert(items, failure)
 					local statuses = {}
@@ -348,12 +344,8 @@ return function(ctx)
 				local result, failure = util.system(args, opts)
 				assert(result, failure)
 				assert(util.canonical_path(util.trim(result.stdout)) == b.root, "synchronous Git escaped its cwd")
-				local done, value, command_err
-				util.system_start(args, opts, function(v, e)
-					done, value, command_err = true, v, e
-				end)
-				wait(function()
-					return done
+				local value, command_err = h.await(function(callback)
+					util.system_start(args, opts, callback)
 				end, "environment probe did not settle", 15000)
 				assert(value, command_err)
 				assert(util.canonical_path(util.trim(value.stdout)) == b.root, "asynchronous Git escaped its cwd")

@@ -2,12 +2,8 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local write = h.write_bytes
 	local function load(target)
-		local value, failure, done
-		require("lazyvcs.backends").load_diff_target_async(target, function(result, err)
-			value, failure, done = result, err, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local value, failure = h.await(function(callback)
+			require("lazyvcs.backends").load_diff_target_async(target, callback)
 		end, "staged target did not settle", 15000)
 		return assert(value, failure)
 	end
@@ -351,12 +347,8 @@ return function(ctx)
 		assert(value.right.bytes == bytes and value.presence.right == "present", "raw binary identity changed")
 		write(f.root .. "/large.txt", string.rep("x", 1024 * 1024 + 1))
 		h.exec({ "git", "add", "large.txt" }, f.root)
-		local result, failure, done
-		require("lazyvcs.backends").load_diff_target_async(target(f, "large.txt", "added", "A "), function(v, err)
-			result, failure, done = v, err, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local result, failure = h.await(function(callback)
+			require("lazyvcs.backends").load_diff_target_async(target(f, "large.txt", "added", "A "), callback)
 		end, "large snapshot limit did not settle")
 		assert(not result and failure:find("1 MiB", 1, true), "staged preview size limit bypassed")
 	end)

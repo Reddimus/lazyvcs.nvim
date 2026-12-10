@@ -319,12 +319,8 @@ return function(ctx)
 					}
 				end,
 			}
-			local done
-			require("lazyvcs.backends").resolve_async(f.file, function()
-				done = true
-			end)
-			s.wait(function()
-				return done
+			h.await(function(callback)
+				require("lazyvcs.backends").resolve_async(f.file, callback)
 			end, "resolve absent", 15000)
 			api.nvim_win_set_cursor(0, { 1, 0 })
 			vim.cmd("LazyVCS hunk revert")

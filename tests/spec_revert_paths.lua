@@ -96,12 +96,8 @@ return function(ctx)
 					if method == "revert_file" then
 						backend.revert_file(f.file)
 					else
-						local done
-						backend.revert_file_async(f.file, function()
-							done = true
-						end)
-						ctx.wait_for(function()
-							return done
+						h.await(function(callback)
+							backend.revert_file_async(f.file, callback)
 						end, "backend discard did not settle", 15000)
 					end
 				end
@@ -191,12 +187,8 @@ return function(ctx)
 			assert(vim.uv.fs_unlink(moved .. "/tracked-link"))
 			h.write_file(moved .. "/tracked-link", "REPLACEMENT\n")
 			local backend = assert(require("lazyvcs.backends").resolve(moved .. "/file.txt"))
-			local done, result, restore_err
-			backend.revert_file_async(moved .. "/tracked-link", function(value, err)
-				result, restore_err, done = value, err, true
-			end)
-			ctx.wait_for(function()
-				return done
+			local result, restore_err = h.await(function(callback)
+				backend.revert_file_async(moved .. "/tracked-link", callback)
 			end, "symlink restore did not finish", 15000)
 			assert(result, restore_err)
 			assert(vim.uv.fs_lstat(moved .. "/tracked-link").type == "link")

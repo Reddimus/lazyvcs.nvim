@@ -27,12 +27,8 @@ return function(ctx)
 				item = { relpath = "sample.txt" },
 			}
 			local function check(contents)
-				local done, entries, failure
-				require("lazyvcs.backends.blame_selection").load(target, contents, function(result, err)
-					done, entries, failure = true, result, err
-				end)
-				ctx.wait_for(function()
-					return done
+				local entries, failure = h.await(function(callback)
+					require("lazyvcs.backends.blame_selection").load(target, contents, callback)
 				end, "large history blame", 15000)
 				assert(entries, failure)
 				assert(entries[target.last].full_revision == head)

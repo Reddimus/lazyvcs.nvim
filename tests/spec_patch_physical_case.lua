@@ -3,12 +3,8 @@ return function(ctx)
 	local fs, identity = require("lazyvcs.file_io"), require("lazyvcs.backends.patch_path")
 	local cases, links = {}, {}
 	local function metadata(path)
-		local value, failure, done
-		fs.fs_lstat(path, function(err, entry)
-			failure, value, done = err, entry, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local failure, value = h.await(function(callback)
+			fs.fs_lstat(path, callback)
 		end, "physical case fixture metadata did not settle", 15000)
 		assert(value, failure)
 		return value

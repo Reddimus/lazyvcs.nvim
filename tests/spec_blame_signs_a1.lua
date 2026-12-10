@@ -9,12 +9,8 @@ return function(ctx)
 		return assert(text.capture_file(buf, 1024 * 1024))
 	end
 	local function selection(target)
-		local done, entries, err
-		require("lazyvcs.backends.blame_selection").load(target, target.bytes, function(value, why)
-			entries, err, done = value, why, true
-		end)
-		t.wait(function()
-			return done
+		local entries, err = h.await(function(callback)
+			require("lazyvcs.backends.blame_selection").load(target, target.bytes, callback)
 		end, "selection did not finish", 15000)
 		return entries, err
 	end

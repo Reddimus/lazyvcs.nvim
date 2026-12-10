@@ -14,12 +14,8 @@ return function(ctx)
 		}
 	end
 	local function load(f)
-		local result, failure, done
-		require("lazyvcs.backends").load_diff_target_async(target(f), function(value, err)
-			result, failure, done = value, err, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local result, failure = h.await(function(callback)
+			require("lazyvcs.backends").load_diff_target_async(target(f), callback)
 		end, "typed SVN comparison did not load", 15000)
 		return assert(result, failure)
 	end

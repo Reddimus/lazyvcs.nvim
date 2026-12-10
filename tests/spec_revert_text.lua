@@ -33,12 +33,8 @@ return function(ctx)
 			end
 			return ctx.open_diff()
 		end
-		local done, state, err
-		signs.refresh(buf, not existing, function(value, why)
-			state, err, done = value, why, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local state, err = h.await(function(callback)
+			signs.refresh(buf, not existing, callback)
 		end, "text signs did not load", 15000)
 		return assert(state, err)
 	end

@@ -27,12 +27,8 @@ return function(ctx)
 			h.exec({ "git", "add", "both.txt" }, f.root)
 			h.exec({ "git", "commit", "-m", "ours" }, f.root)
 			assert(vim.system({ "git", "merge", "other" }, { cwd = f.root }):wait().code == 1)
-			local items, done, failure
-			require("lazyvcs.backends").changed_files_async(f.file, function(value, err)
-				items, done, failure = value, true, err
-			end)
-			ctx.wait_for(function()
-				return done
+			local items, failure = h.await(function(callback)
+				require("lazyvcs.backends").changed_files_async(f.file, callback)
 			end, "conflict status", 15000)
 			assert(items, failure)
 			assert(items[1].status == "U" and items[1].label == "conflicted")

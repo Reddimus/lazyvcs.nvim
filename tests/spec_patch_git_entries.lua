@@ -1,19 +1,15 @@
 -- These tests stub vim.uv file functions, whose Neovim 0.13 types are overloaded.
 ---@diagnostic disable: return-type-mismatch, need-check-nil
 return function(ctx)
+	local h, uv, util = ctx.helpers, vim.uv, require("lazyvcs.util")
 	local fs, identity = require("lazyvcs.file_io"), require("lazyvcs.backends.patch_path")
 	local function metadata(path)
-		local value, failure, done
-		fs.fs_lstat(path, function(err, entry)
-			failure, value, done = err, entry, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local failure, value = h.await(function(callback)
+			fs.fs_lstat(path, callback)
 		end, "Git entry fixture metadata did not settle", 15000)
 		assert(value, failure)
 		return value
 	end
-	local h, uv, util = ctx.helpers, vim.uv, require("lazyvcs.util")
 	local patch = require("lazyvcs.patch")
 	local cases = {}
 	local write = h.write_bytes

@@ -11,12 +11,8 @@ return function(ctx)
 			assert(vim.deep_equal(out, expected), "picker paths: " .. vim.inspect(out))
 		end
 		paths(assert(backend.changed_files(f.root)))
-		local done, result, err
-		backend.changed_files_async(f.root, function(value, failure)
-			result, err, done = value, failure, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local result, err = h.await(function(callback)
+			backend.changed_files_async(f.root, callback)
 		end, "changed files did not complete", 15000)
 		paths(assert(result, err))
 		if selected then
@@ -92,12 +88,8 @@ return function(ctx)
 			end)
 			assert(process.root_output(native) == "C:/wc")
 			assert(svn.root("C:/wc/file.txt") == "C:/wc", "sync SVN root was not normalized")
-			local result, failure, done
-			svn.probe_async("C:/wc/file.txt", function(value, why)
-				result, failure, done = value, why, true
-			end)
-			ctx.wait_for(function()
-				return done
+			local result, failure = h.await(function(callback)
+				svn.probe_async("C:/wc/file.txt", callback)
 			end, "native SVN root probe did not complete")
 			assert(result and result.root == "C:/wc", failure or "async SVN root was not normalized")
 		end),

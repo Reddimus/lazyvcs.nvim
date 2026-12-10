@@ -37,12 +37,8 @@ return function(ctx)
 		return f, full
 	end
 	local function load(f, path, added)
-		local result, failure, done
-		require("lazyvcs.backends").load_diff_target_async(target(f, path, added), function(value, err)
-			result, failure, done = value, err, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local result, failure = h.await(function(callback)
+			require("lazyvcs.backends").load_diff_target_async(target(f, path, added), callback)
 		end, "staged replacement loader did not settle", 15000)
 		result = assert(result, failure)
 		assert(result.presence.left == (added and "absent" or "present"))

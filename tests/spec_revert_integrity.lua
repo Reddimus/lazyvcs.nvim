@@ -26,12 +26,8 @@ return function(ctx)
 		return assert(require("lazyvcs.state").current())
 	end
 	local function sign_refresh(buf, reload)
-		local done, result, err
-		signs.refresh(buf, reload, function(s, e)
-			result, err, done = s, e, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local result, err = h.await(function(callback)
+			signs.refresh(buf, reload, callback)
 		end, "sign refresh")
 		return assert(result, err)
 	end
