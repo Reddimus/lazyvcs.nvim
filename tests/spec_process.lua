@@ -257,6 +257,14 @@ return function(ctx)
 		end
 		assert(ok, err)
 	end
+	-- Reports win32 and routes vim.system to `system` until the case ends.
+	local function as_windows(system)
+		local has = vim.fn.has
+		h.stub(vim.fn, "has", function(name)
+			return name == "win32" and 1 or has(name)
+		end)
+		h.stub(vim, "system", system)
+	end
 	return {
 		h.case("test_core_process_guarded_kills_only_live_recorded_pids", function()
 			local pids, alive, kill = p.pids, p.alive, vim.uv.kill
@@ -528,15 +536,16 @@ vim.cmd("qa!")
 		end),
 		h.case("test_core_process_windows_superseded_reads_do_not_spawn_taskkill", function()
 			local jobs = require("lazyvcs.source_control.jobs")
-			local original, has = vim.system, vim.fn.has
 			local taskkills, spawned, exits = 0, 0, {}
 			local owner = {}
 			local repo = { root = h.tempdir(), vcs = "svn" }
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.fn.has = function(name)
-				return name == "win32" and 1 or has(name)
-			end
-			vim.system = function(args, _, cb)
+			h.defer(function()
+				for _, cb in ipairs(exits) do
+					cb({ code = 1, stdout = "", stderr = "" })
+				end
+				vim.wait(50)
+			end)
+			as_windows(function(args, _, cb)
 				if args[1] == "taskkill" then
 					taskkills = taskkills + 1
 					vim.schedule(function()
@@ -561,49 +570,41 @@ vim.cmd("qa!")
 						end
 					end,
 				}
+			end)
+			local reads = {
+				{ "git", "status", "--short" },
+				{ "git", "diff", "--", "commit" },
+				{ "git", "log", "-1" },
+				{ "svn", "info", "--xml" },
+				{ "svn", "cat", "-r", "BASE", "file" },
+				{ "svn", "cat", "svn+ssh://example.invalid/repo/file@42" },
+				{ "svn", "info", "--xml", "https://example.invalid/repo" },
+				{ "svn", "log", "target" },
+				{ "svn", "blame", "target" },
+			}
+			for generation = 1, 20 do
+				jobs.command(repo, "buffer", reads[(generation - 1) % #reads + 1], {
+					owner = owner,
+					scope = "signs",
+					generation = generation,
+				})
+				ctx.wait_for(function()
+					return spawned == generation
+				end, "superseded read held worker")
 			end
-			local ok, err = xpcall(function()
-				local reads = {
-					{ "git", "status", "--short" },
-					{ "git", "diff", "--", "commit" },
-					{ "git", "log", "-1" },
-					{ "svn", "info", "--xml" },
-					{ "svn", "cat", "-r", "BASE", "file" },
-					{ "svn", "cat", "svn+ssh://example.invalid/repo/file@42" },
-					{ "svn", "info", "--xml", "https://example.invalid/repo" },
-					{ "svn", "log", "target" },
-					{ "svn", "blame", "target" },
-				}
-				for generation = 1, 20 do
-					jobs.command(repo, "buffer", reads[(generation - 1) % #reads + 1], {
-						owner = owner,
-						scope = "signs",
-						generation = generation,
-					})
-					ctx.wait_for(function()
-						return spawned == generation
-					end, "superseded read held worker")
-				end
-				jobs.cancel_owner(owner)
-				vim.wait(50)
-				assert(taskkills == 0, "superseded reads spawned taskkill: " .. taskkills)
-			end, debug.traceback)
-			vim.system, vim.fn.has = original, has
-			for _, cb in ipairs(exits) do
-				cb({ code = 1, stdout = "", stderr = "" })
-			end
+			jobs.cancel_owner(owner)
 			vim.wait(50)
-			assert(ok, err)
+			assert(taskkills == 0, "superseded reads spawned taskkill: " .. taskkills)
 		end),
 		h.case("test_core_process_windows_timeout_still_uses_taskkill", function()
 			-- Guard the timeout upgrade of tree_termination for an otherwise direct read.
-			local original, has = vim.system, vim.fn.has
 			local exit, taskkill, raw
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.fn.has = function(name)
-				return name == "win32" and 1 or has(name)
-			end
-			vim.system = function(args, _opts, cb)
+			h.defer(function()
+				if exit then
+					exit({ code = 1, stdout = "", stderr = "" })
+				end
+			end)
+			as_windows(function(args, _opts, cb)
 				if args[1] == "taskkill" then
 					taskkill = args
 					vim.schedule(function()
@@ -621,42 +622,39 @@ vim.cmd("qa!")
 						exit({ code = 1, stdout = "", stderr = "" })
 					end,
 				}
-			end
-			local ok, err = xpcall(function()
-				util.system_start(
-					{ "svn", "cat", "svn+ssh://example.invalid/repo/file@42" },
-					{ timeout_ms = 20 },
-					function(_, _, result)
-						raw = result
-					end
-				)
-				ctx.wait_for(function()
-					return raw ~= nil
-				end, "timeout did not finish")
-				assert(raw.timed_out and raw.code == 124, "timeout result lost")
-				assert(
-					vim.deep_equal(taskkill, { "taskkill", "/T", "/F", "/PID", "12345" }),
-					"timed-out read did not terminate descendants"
-				)
-			end, debug.traceback)
-			vim.system, vim.fn.has = original, has
-			if exit then
-				exit({ code = 1, stdout = "", stderr = "" })
-			end
-			assert(ok, err)
+			end)
+			util.system_start(
+				{ "svn", "cat", "svn+ssh://example.invalid/repo/file@42" },
+				{ timeout_ms = 20 },
+				function(_, _, result)
+					raw = result
+				end
+			)
+			ctx.wait_for(function()
+				return raw ~= nil
+			end, "timeout did not finish")
+			assert(raw.timed_out and raw.code == 124, "timeout result lost")
+			assert(
+				vim.deep_equal(taskkill, { "taskkill", "/T", "/F", "/PID", "12345" }),
+				"timed-out read did not terminate descendants"
+			)
 		end),
 		h.case("test_core_process_windows_hung_taskkill_cannot_hold_worker", function()
 			local jobs = require("lazyvcs.source_control.jobs")
-			local original, has = vim.system, vim.fn.has
 			local process_exit, helper_opts, helper_timer
 			local helper_running, helpers = false, 0
 			local early_kill = false
 			local killed, recovered = false, false
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.fn.has = function(name)
-				return name == "win32" and 1 or has(name)
-			end
-			vim.system = function(args, opts, cb)
+			h.defer(function()
+				if process_exit then
+					process_exit({ code = 1, stdout = "", stderr = "" })
+				end
+				if helper_timer and not helper_timer:is_closing() then
+					helper_timer:stop()
+					helper_timer:close()
+				end
+			end)
+			as_windows(function(args, opts, cb)
 				if args[1] == "taskkill" then
 					helper_opts, helper_running = opts, true
 					helpers = helpers + 1
@@ -678,48 +676,37 @@ vim.cmd("qa!")
 						killed = signal == 9
 					end,
 				}
-			end
-			local ok, err = xpcall(function()
-				local repo = { root = h.tempdir(), vcs = "svn" }
-				jobs.command(repo, "buffer", { "held" }, { timeout_ms = 20, kill_grace_ms = 20 })
-				jobs.command(repo, "buffer", { "next" }, {
-					start = function(_, _, done)
-						recovered = true
-						done({ code = 0, stdout = "", stderr = "" })
-						return {}
-					end,
-				})
-				ctx.wait_for(function()
-					return killed
-				end, "hung taskkill prevented forced parent termination", 3500)
-				assert(helper_opts.timeout == 2000, "taskkill deadline depends on kill grace")
-				assert(helpers == 1, "forced termination started a second tree walk")
-				assert(not early_kill, "parent killed before taskkill finished enumerating")
-				assert(not recovered, "worker released before process exit")
-				process_exit({ code = 1, stdout = "", stderr = "" })
-				ctx.wait_for(function()
-					return recovered
-				end, "Windows cancellation held worker after process exit")
-			end, debug.traceback)
-			vim.system, vim.fn.has = original, has
-			if process_exit then
-				process_exit({ code = 1, stdout = "", stderr = "" })
-			end
-			if helper_timer and not helper_timer:is_closing() then
-				helper_timer:stop()
-				helper_timer:close()
-			end
-			assert(ok, err)
+			end)
+			local repo = { root = h.tempdir(), vcs = "svn" }
+			jobs.command(repo, "buffer", { "held" }, { timeout_ms = 20, kill_grace_ms = 20 })
+			jobs.command(repo, "buffer", { "next" }, {
+				start = function(_, _, done)
+					recovered = true
+					done({ code = 0, stdout = "", stderr = "" })
+					return {}
+				end,
+			})
+			ctx.wait_for(function()
+				return killed
+			end, "hung taskkill prevented forced parent termination", 3500)
+			assert(helper_opts.timeout == 2000, "taskkill deadline depends on kill grace")
+			assert(helpers == 1, "forced termination started a second tree walk")
+			assert(not early_kill, "parent killed before taskkill finished enumerating")
+			assert(not recovered, "worker released before process exit")
+			process_exit({ code = 1, stdout = "", stderr = "" })
+			ctx.wait_for(function()
+				return recovered
+			end, "Windows cancellation held worker after process exit")
 		end),
 		h.case("test_core_process_windows_owned_and_fallback_cancellation", function()
-			local original, has = vim.system, vim.fn.has
 			local process_exit, taskkill, fail, closing
 			local killed = 0
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.fn.has = function(name)
-				return name == "win32" and 1 or has(name)
-			end
-			vim.system = function(args, opts, cb)
+			h.defer(function()
+				if process_exit then
+					process_exit({ code = 1, stdout = "", stderr = "" })
+				end
+			end)
+			as_windows(function(args, opts, cb)
 				if args[1] == "taskkill" then
 					taskkill = args
 					if fail then
@@ -741,56 +728,49 @@ vim.cmd("qa!")
 						killed = killed + 1
 					end,
 				}
-			end
-			local ok, err = pcall(function()
-				local commands = {
-					{ { "fake" }, { timeout_ms = 20 }, fallback = true },
-					{ { "fake" }, { timeout_ms = 20 }, fallback = true, fail = true },
-					{ { "fake" }, { scope = "mutation" }, closing = true },
-					{ { "git", "fetch" } },
-					{ { "git", "pull" } },
-					{ { "git", "push" } },
-					{ { "git", "commit" } },
-					{ { "C:\\Git\\git.exe", "-C", "repo", "-c", "key=value", "fetch" } },
-					{ { "svn", "--non-interactive", "commit" } },
-					{ { "svn", "cat", "https://example.invalid/repo/file" }, direct = true },
-				}
-				for _, command in ipairs(commands) do
-					taskkill, fail, closing = nil, command.fail, command.closing
-					local expected_kills = killed + (closing and 0 or 1)
-					local calls = 0
-					local handle = assert(util.system_start(command[1], command[2], function()
-						calls = calls + 1
-					end))
-					if command.fallback then
-						ctx.wait_for(function()
-							return taskkill ~= nil
-						end, "Windows descendants did not receive taskkill")
-					else
-						handle:cancel("test")
-					end
-					if closing or not command.fallback then
-						assert(taskkill == nil, "taskkill targeted an exited parent or routine read")
-					else
-						assert(
-							vim.deep_equal(taskkill, { "taskkill", "/T", "/F", "/PID", "12345" }),
-							"Windows descendants did not receive taskkill"
-						)
-					end
-					ctx.wait_for(function()
-						return killed == expected_kills
-					end, "parent termination fallback missing")
-					process_exit({ code = 1, stdout = "", stderr = "" })
-					ctx.wait_for(function()
-						return calls == 1
-					end, "Windows completion missing")
-				end
 			end)
-			vim.system, vim.fn.has = original, has
-			if process_exit then
+			local commands = {
+				{ { "fake" }, { timeout_ms = 20 }, fallback = true },
+				{ { "fake" }, { timeout_ms = 20 }, fallback = true, fail = true },
+				{ { "fake" }, { scope = "mutation" }, closing = true },
+				{ { "git", "fetch" } },
+				{ { "git", "pull" } },
+				{ { "git", "push" } },
+				{ { "git", "commit" } },
+				{ { "C:\\Git\\git.exe", "-C", "repo", "-c", "key=value", "fetch" } },
+				{ { "svn", "--non-interactive", "commit" } },
+				{ { "svn", "cat", "https://example.invalid/repo/file" }, direct = true },
+			}
+			for _, command in ipairs(commands) do
+				taskkill, fail, closing = nil, command.fail, command.closing
+				local expected_kills = killed + (closing and 0 or 1)
+				local calls = 0
+				local handle = assert(util.system_start(command[1], command[2], function()
+					calls = calls + 1
+				end))
+				if command.fallback then
+					ctx.wait_for(function()
+						return taskkill ~= nil
+					end, "Windows descendants did not receive taskkill")
+				else
+					handle:cancel("test")
+				end
+				if closing or not command.fallback then
+					assert(taskkill == nil, "taskkill targeted an exited parent or routine read")
+				else
+					assert(
+						vim.deep_equal(taskkill, { "taskkill", "/T", "/F", "/PID", "12345" }),
+						"Windows descendants did not receive taskkill"
+					)
+				end
+				ctx.wait_for(function()
+					return killed == expected_kills
+				end, "parent termination fallback missing")
 				process_exit({ code = 1, stdout = "", stderr = "" })
+				ctx.wait_for(function()
+					return calls == 1
+				end, "Windows completion missing")
 			end
-			assert(ok, err)
 		end),
 		h.case("test_core_process_windows_shutdown_forces_parent_during_taskkill", function()
 			local runtime = require("lazyvcs.process_runtime")
@@ -844,13 +824,16 @@ vim.cmd("qa!")
 			assert(ok, err)
 		end),
 		h.case("test_core_process_windows_reap_tolerates_invalid_pipe_handles", function()
-			local original, has = vim.system, vim.fn.has
 			local exit, handle
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.fn.has = function(name)
-				return name == "win32" and 1 or has(name)
-			end
-			vim.system = function(_, _, cb)
+			h.defer(function()
+				if exit then
+					exit({ code = 1, stdout = "", stderr = "" })
+				end
+				if handle then
+					handle:close_timers()
+				end
+			end)
+			as_windows(function(_, _, cb)
 				exit = cb
 				return {
 					pid = 12345,
@@ -867,51 +850,34 @@ vim.cmd("qa!")
 						},
 					},
 				}
-			end
-			local ok, err = xpcall(function()
-				handle = util.system_start({ "git", "status" }, {})
-				handle:cancel("test")
-				handle:force()
-			end, debug.traceback)
-			vim.system, vim.fn.has = original, has
-			if exit then
-				exit({ code = 1, stdout = "", stderr = "" })
-			end
-			if handle then
-				handle:close_timers()
-			end
-			assert(ok, err)
+			end)
+			handle = util.system_start({ "git", "status" }, {})
+			handle:cancel("test")
+			handle:force()
 		end),
 		h.case("test_core_process_windows_kill_reaches_handles_without_closing_state", function()
-			local original, has = vim.system, vim.fn.has
 			local exit, handle
 			local signals = {}
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.fn.has = function(name)
-				return name == "win32" and 1 or has(name)
-			end
 			-- A handle that cannot report whether it is closing must still be killed.
-			vim.system = function(_, _, cb)
+			h.defer(function()
+				if exit then
+					exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+				end
+				if handle then
+					handle:close_timers()
+				end
+			end)
+			as_windows(function(_, _, cb)
 				exit = cb
 				return {
 					kill = function(_, signal)
 						signals[#signals + 1] = signal
 					end,
 				}
-			end
-			local ok, err = xpcall(function()
-				handle = util.system_start({ "git", "status" }, { kill_grace_ms = 100 })
-				assert(handle:kill(15))
-				assert(vim.deep_equal(signals, { 15 }), "cancellation did not signal the process")
-			end, debug.traceback)
-			vim.system, vim.fn.has = original, has
-			if exit then
-				exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-			end
-			if handle then
-				handle:close_timers()
-			end
-			assert(ok, err)
+			end)
+			handle = util.system_start({ "git", "status" }, { kill_grace_ms = 100 })
+			assert(handle:kill(15))
+			assert(vim.deep_equal(signals, { 15 }), "cancellation did not signal the process")
 		end),
 		h.case("test_core_process_command_options_disable_prompts", function()
 			local original = vim.system
