@@ -2,6 +2,7 @@ local util = require("lazyvcs.util")
 local process = require("lazyvcs.backends.process")
 local entry = require("lazyvcs.backends.entry")
 local Task = require("lazyvcs.backends.task")
+local base = require("lazyvcs.backends.git_base")
 local executable = require("lazyvcs.backends.executable")
 local diff_side = require("lazyvcs.backends.diff_side")
 
@@ -30,46 +31,6 @@ end
 local function is_tracked(root, relpath)
 	local _, err = util.system({ "git", "ls-files", "--error-unmatch", "--", relpath }, { cwd = root })
 	return err == nil
-end
-
-local function index_entry(bytes, relpath)
-	local found
-	for record in (bytes or ""):gmatch("([^%z]+)%z") do
-		local mode, oid, stage, path = record:match("^(%d+) (%x+) (%d+)\t(.*)$")
-		if not mode or path ~= relpath or stage ~= "0" or found then
-			return nil, "Unmerged index; open this file from the sidebar's Merge Changes section"
-		end
-		if mode ~= "100644" and mode ~= "100755" then
-			return nil, "Editable hunks require a regular index entry; symlink bases are unsupported"
-		end
-		found = { mode = mode, oid = oid }
-	end
-	return found
-end
-
-local function editable_sync(root, relpath, path)
-	local valid, err = entry.editable(entry.classify(path))
-	if not valid then
-		return nil, err
-	end
-	local result, load_err = util.system(
-		{ "git", "ls-files", "--stage", "-z", "--", relpath },
-		{ cwd = root, text = false }
-	)
-	if not result then
-		return nil, load_err
-	end
-	local item, parse_err = index_entry(result.stdout, relpath)
-	if not item and not parse_err then
-		local ignored = util.system_result({ "git", "check-ignore", "-q", "--", "./" .. relpath }, { cwd = root })
-		if ignored.code == 0 then
-			return nil, "File is ignored by Git"
-		end
-		if ignored.code ~= 1 then
-			return nil, util.system_error(ignored)
-		end
-	end
-	return item or (not parse_err and { untracked = true } or nil), parse_err
 end
 
 -- `git status --porcelain` reports two status columns (index, worktree). Collapse
@@ -148,94 +109,6 @@ function M.probe_async(path, on_done, opts)
 	return task
 end
 
--- Only built-in ident expansion is safe for background checkout-form reads.
-local function index_encoding(records)
-	local attributes = require("lazyvcs.backends.git_attributes")
-	local attrs = attributes.parse(records) or {}
-	local attribute = attributes.encoding(attrs)
-	local filter = attrs.filter
-	local checkout = attrs.ident == "set" and (filter == "unspecified" or filter == "unset")
-	return { encoding = not checkout and attribute and "utf-8" or nil, attribute = attribute, checkout = checkout }
-end
-
-local function index_command(relpath, oid, encoding)
-	if encoding.checkout then
-		return { "git", "cat-file", "--filters", "--path=" .. relpath, oid }
-	end
-	return { "git", "show", oid }
-end
-
-local function encoding_sync(root, relpath)
-	local result, err = util.system(
-		{ "git", "check-attr", "-z", "working-tree-encoding", "ident", "filter", "--", relpath },
-		{ cwd = root, text = false }
-	)
-	if not result then
-		return nil, err
-	end
-	return index_encoding(result.stdout)
-end
-
----@param payload table
----@return table
-local function finalize_payload(payload)
-	payload.presence = payload.presence
-		or {
-			left = payload.base_identity.untracked and "absent" or "present",
-			right = "present",
-		}
-	payload.base_identity.content = vim.fn.sha256(vim.base64.encode(payload.base_bytes))
-	payload.base_identity.base_encoding = payload.base_encoding
-	return payload
-end
-
-local function finish_index_payload(task, root, relpath, payload, opts, oid, presence_checked)
-	-- Status can hide ITA entries. Inspect the index without trusting worktree flags.
-	if not presence_checked and payload.base_bytes == "" then
-		task:add(
-			require("lazyvcs.backends.git_index").intent_to_add_async(root, relpath, process.start, function(intent)
-				if not task:is_active() then
-					return
-				end
-				payload.presence = {
-					left = intent == nil and "unknown" or intent and "absent" or "present",
-					right = "present",
-					intent_to_add = intent == true or nil,
-				}
-				finish_index_payload(task, root, relpath, payload, opts, oid, true)
-			end, opts)
-		)
-		return
-	end
-	task:add(
-		process.bytes(
-			{ "git", "check-attr", "-z", "working-tree-encoding", "ident", "filter", "--", relpath },
-			{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-			function(records, err)
-				if not records then
-					return task:finish(nil, err)
-				end
-				local encoding = index_encoding(records)
-				payload.base_encoding = encoding.encoding
-				payload.base_identity.working_tree_encoding = encoding.attribute
-				if not encoding.checkout then
-					return task:finish(finalize_payload(payload))
-				end
-				task:add(process.bytes(index_command(relpath, oid or payload.base_identity.oid, encoding), {
-					cwd = root,
-					timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-				}, function(bytes, filter_err)
-					if bytes == nil then
-						return task:finish(nil, filter_err)
-					end
-					payload.base_bytes = bytes
-					task:finish(finalize_payload(payload))
-				end))
-			end
-		)
-	)
-end
-
 function M.load(path)
 	local root, err = get_root(path)
 	if not root then
@@ -246,14 +119,14 @@ function M.load(path)
 	if not relpath then
 		return nil, path_err
 	end
-	local item, eligibility_err = editable_sync(root, relpath, path)
+	local item, eligibility_err = base.editable_sync(root, relpath, path)
 	if not item then
 		return nil, eligibility_err
 	end
 	local tracked = not item.untracked
 	local encoding, encoding_err
 	if tracked then
-		encoding, encoding_err = encoding_sync(root, relpath)
+		encoding, encoding_err = base.encoding_sync(root, relpath)
 		if not encoding then
 			return nil, encoding_err
 		end
@@ -262,7 +135,8 @@ function M.load(path)
 	local base_label = "EMPTY"
 
 	if tracked then
-		local loaded, load_err = util.system(index_command(relpath, item.oid, encoding), { cwd = root, text = false })
+		local loaded, load_err =
+			util.system(base.index_command(relpath, item.oid, encoding), { cwd = root, text = false })
 		if not loaded then
 			return nil, load_err or err
 		end
@@ -270,7 +144,7 @@ function M.load(path)
 		base_label = "INDEX"
 	end
 
-	return finalize_payload({
+	return base.finalize_payload({
 		name = M.name,
 		root = root,
 		relpath = relpath,
@@ -336,12 +210,12 @@ function M.load_base(path)
 	if not relpath then
 		return nil, path_err
 	end
-	local item, eligibility_err = editable_sync(root, relpath, path)
+	local item, eligibility_err = base.editable_sync(root, relpath, path)
 	if not item then
 		return nil, eligibility_err
 	end
 	if item.untracked then
-		return finalize_payload({
+		return base.finalize_payload({
 			root = root,
 			relpath = relpath,
 			base_label = "EMPTY",
@@ -350,15 +224,15 @@ function M.load_base(path)
 		})
 	end
 
-	local encoding, encoding_err = encoding_sync(root, relpath)
+	local encoding, encoding_err = base.encoding_sync(root, relpath)
 	if not encoding then
 		return nil, encoding_err
 	end
-	local loaded, load_err = util.system(index_command(relpath, item.oid, encoding), { cwd = root, text = false })
+	local loaded, load_err = util.system(base.index_command(relpath, item.oid, encoding), { cwd = root, text = false })
 	if not loaded then
 		return nil, load_err
 	end
-	return finalize_payload({
+	return base.finalize_payload({
 		root = root,
 		relpath = relpath,
 		base_label = "INDEX",
@@ -435,7 +309,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 										if not ignore_raw or ignore_raw.code ~= 1 then
 											return task:finish(nil, ignore_err)
 										end
-										task:finish(finalize_payload(payload))
+										task:finish(base.finalize_payload(payload))
 									end
 								)
 							)
@@ -444,7 +318,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 						if raw and (raw.stdout_truncated or raw.stderr_truncated) then
 							return task:finish(nil, "Git index output was truncated")
 						end
-						local item, parse_err = index_entry(raw and raw.stdout, relpath)
+						local item, parse_err = base.index_entry(raw and raw.stdout, relpath)
 						if not item then
 							if base_only and parse_err and parse_err:match("^Unmerged") then
 								return task:finish(nil)
@@ -470,7 +344,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 							if not base_only then
 								payload.name = M.name
 							end
-							finish_index_payload(task, root, relpath, payload, opts)
+							base.finish_index_payload(task, root, relpath, payload, opts)
 						end))
 					end
 				)
@@ -488,81 +362,13 @@ function M.load_base_async(path, on_done, opts)
 	return load_payload_async(path, on_done, opts, true)
 end
 
-local function conflict_base_async(path, root, relpath, callback, opts)
-	opts = opts or {}
-	local task = Task.new(callback)
-	task:add(entry.classify_async(path, function(kind, err)
-		local valid, why = entry.editable(kind, err)
-		if not valid then
-			return task:finish(nil, why)
-		end
-		if util.relpath(root, path) ~= relpath then
-			return task:finish(nil, "Repository entry changed")
-		end
-		task:add(
-			process.bytes(
-				{ "git", "ls-files", "--stage", "-z", "--", relpath },
-				{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-				function(records, load_err)
-					if not records then
-						return task:finish(nil, load_err)
-					end
-					local ours, has_conflict, has_stage0
-					for record in records:gmatch("([^%z]+)%z") do
-						local mode, oid, stage, name = record:match("^(%d+) (%x+) (%d+)\t(.*)$")
-						if name ~= relpath or (mode ~= "100644" and mode ~= "100755") then
-							return task:finish(nil, "Unsupported conflict index entry")
-						end
-						has_stage0 = has_stage0 or stage == "0"
-						has_conflict = has_conflict or stage == "1" or stage == "2" or stage == "3"
-						if stage == "2" then
-							ours = oid
-						end
-					end
-					if has_stage0 or not has_conflict then
-						return task:finish(nil, "Conflict is resolved; reopen this file from Changes")
-					end
-					local identity = { root = root, relpath = relpath, index_stages = records }
-					if not ours then
-						return task:finish(finalize_payload({
-							base_bytes = "",
-							base_identity = identity,
-							presence = { left = "absent", right = "present" },
-						}))
-					end
-					task:add(
-						process.bytes(
-							{ "git", "show", ours },
-							{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-							function(bytes, show_err)
-								if bytes == nil then
-									return task:finish(nil, show_err)
-								end
-								finish_index_payload(
-									task,
-									root,
-									relpath,
-									{ base_bytes = bytes, base_identity = identity },
-									opts,
-									ours
-								)
-							end
-						)
-					)
-				end
-			)
-		)
-	end))
-	return task
-end
-
 function M.validate_editable_base_async(path, identity, callback, opts)
 	local function loaded(result, err)
 		local valid = result ~= nil and vim.deep_equal(result.base_identity, identity)
 		callback(valid, err or (not valid and "Hunk base changed; retry the action" or nil))
 	end
 	if identity.index_stages then
-		return conflict_base_async(path, identity.root, identity.relpath, loaded, opts)
+		return base.conflict_base_async(path, identity.root, identity.relpath, loaded, opts)
 	end
 	return M.load_base_async(path, loaded, opts)
 end
@@ -884,7 +690,7 @@ function M.load_diff_target_async(target, on_done, opts)
 				task:finish(comparison)
 			end
 			if comparison.kind == "git_conflict" then
-				task:add(conflict_base_async(comparison.path, comparison.root, comparison.relpath, loaded, opts))
+				task:add(base.conflict_base_async(comparison.path, comparison.root, comparison.relpath, loaded, opts))
 			else
 				task:add(
 					M.load_base_async(comparison.path, loaded, { root = comparison.root, timeout_ms = opts.timeout_ms })
