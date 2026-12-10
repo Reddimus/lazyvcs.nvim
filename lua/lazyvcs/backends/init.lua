@@ -14,14 +14,13 @@ end
 
 -- Without an svn executable the SVN probe can only fail, so a machine without
 -- one never loads the SVN backend. Once loaded, the backend checks PATH itself.
-local svn_missing_path
 local function probe_backend(name)
-	if name == "svn" and not package.loaded["lazyvcs.backends.svn"] then
-		local path = vim.env.PATH or ""
-		if svn_missing_path == path or vim.fn.executable("svn") ~= 1 then
-			svn_missing_path = path
-			return nil
-		end
+	if
+		name == "svn"
+		and not package.loaded["lazyvcs.backends.svn"]
+		and not require("lazyvcs.backends.executable").available("svn")
+	then
+		return nil
 	end
 	return backend_module(name)
 end
@@ -128,7 +127,7 @@ end
 --- Resolve the backend owning `path`.
 --- The deepest root wins, so a Git checkout nested inside an SVN working copy
 --- (or vice versa) resolves to the inner one.
----@return table|nil backend, string|nil root, string|nil err
+---@return lazyvcs.Backend|nil backend, string|nil root, string|nil err
 function M.resolve(path, opts)
 	if opts and opts.force_resolve then
 		M.invalidate(path)
