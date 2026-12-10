@@ -165,9 +165,14 @@ return function(ctx)
 				api.nvim_win_set_cursor(source_win, { line, 0 })
 				api.nvim_exec_autocmds("CursorMoved", { buffer = source_buf })
 			end
-			-- Give a wrongly scheduled refetch time to start.
-			vim.wait(50)
-			eq(calls, 1, "failed inline blame should not refetch until the buffer is invalidated")
+			-- Watch long enough for a wrongly scheduled refetch to start.
+			local refetched = vim.wait(50, function()
+				return calls > 1
+			end, 5)
+			assert(
+				not refetched and calls == 1,
+				"failed inline blame should not refetch until the buffer is invalidated"
+			)
 		end),
 		h.case("test_svn_blame_split_is_fixed_width_and_muted", function()
 			require("lazyvcs").setup({

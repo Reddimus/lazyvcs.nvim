@@ -54,10 +54,16 @@ local ctx = {
 	open_diff = open_diff,
 	async_timeout_ms = ASYNC_TIMEOUT_MS,
 }
-local spec_files = vim.fn.glob(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)) .. "/spec_*.lua", false, true)
-table.sort(spec_files)
-for _, path in ipairs(spec_files) do
-	vim.list_extend(cases, require(vim.fn.fnamemodify(path, ":t:r"))(ctx))
+-- List the directory instead of globbing it, so a checkout path with glob characters works.
+local modules = {}
+for name, kind in vim.fs.dir(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))) do
+	if kind == "file" and name:match("^spec_.+%.lua$") then
+		modules[#modules + 1] = name:sub(1, -5)
+	end
+end
+table.sort(modules)
+for _, module in ipairs(modules) do
+	vim.list_extend(cases, require(module)(ctx))
 end
 
 local svn_group_overrides = {
