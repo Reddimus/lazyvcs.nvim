@@ -5,10 +5,9 @@ return function(ctx)
 	local util = require("lazyvcs.util")
 	local function guarded(fn)
 		return function()
-			local generate, notify = ai.generate, util.notify
-			local ok, err = xpcall(fn, debug.traceback)
-			ai.generate, util.notify = generate, notify
-			assert(ok, err)
+			h.keep(ai, "generate")
+			h.keep(util, "notify")
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

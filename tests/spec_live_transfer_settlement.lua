@@ -4,13 +4,10 @@ return function(ctx)
 	local backends, util = require("lazyvcs.backends"), require("lazyvcs.util")
 	local function guard(fn)
 		return function()
-			local start, load, base = util.system_start, backends.load_async, backends.load_base_async
-			local hidden = vim.o.hidden
-			local ok, err = xpcall(fn, debug.traceback)
-			util.system_start, backends.load_async, backends.load_base_async = start, load, base
-			vim.o.hidden = hidden
-			h.cleanup()
-			assert(ok, err)
+			h.keep(vim.o, "hidden")
+			h.keep(util, "system_start")
+			h.keep(backends, "load_async", "load_base_async")
+			fn()
 		end
 	end
 	local case = h.case_with(guard)

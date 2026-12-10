@@ -4,13 +4,12 @@ return function(ctx)
 	local ai = require("lazyvcs.source_control.ai")
 	local function guarded(fn)
 		return function()
-			local system, start, rtp = vim.system, util.system_start, vim.o.runtimepath
-			local chat, lazy = package.loaded.CopilotChat, package.loaded["lazy.core.config"]
-			local ok, err = xpcall(fn, debug.traceback)
-			vim.system, util.system_start, vim.o.runtimepath = system, start, rtp
-			package.loaded.CopilotChat, package.loaded["lazy.core.config"] = chat, lazy
-			ai._test_reset_privacy()
-			assert(ok, err)
+			h.defer(ai._test_reset_privacy)
+			h.keep(package.loaded, "CopilotChat", "lazy.core.config")
+			h.keep(vim, "system")
+			h.keep(util, "system_start")
+			h.keep(vim.o, "runtimepath")
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

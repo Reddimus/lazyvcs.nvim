@@ -4,15 +4,13 @@ return function(ctx)
 	local ai = require("lazyvcs.source_control.ai")
 	local function guarded(fn)
 		return function()
-			local start = util.system_start
+			h.keep(util, "system_start")
+			h.defer(ai._test_reset_privacy)
 			ai._test_reset_privacy()
 			ai._test_set_executable_checker(function()
 				return true
 			end)
-			local ok, err = xpcall(fn, debug.traceback)
-			util.system_start = start
-			ai._test_reset_privacy()
-			assert(ok, err)
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

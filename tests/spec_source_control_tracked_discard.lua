@@ -101,14 +101,11 @@ return function(ctx)
 	local function guarded(fn)
 		return function()
 			setup()
-			local start, lstat, notify, confirm =
-				util.system_start, vim.uv.fs_lstat, util.notify, require("lazyvcs.source_control.confirm").open
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.notify = function() end
-			local ok, err = xpcall(fn, debug.traceback)
-			util.system_start, vim.uv.fs_lstat, util.notify = start, lstat, notify
-			require("lazyvcs.source_control.confirm").open = confirm
-			assert(ok, err)
+			h.keep(require("lazyvcs.source_control.confirm"), "open")
+			h.keep(util, "system_start")
+			h.keep(vim.uv, "fs_lstat")
+			h.stub(util, "notify", function() end)
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

@@ -14,11 +14,12 @@ return function(ctx)
 	end
 	local function guarded(fn)
 		return function()
-			local start, read = util.system_start, common.read_file
-			local ok, err = xpcall(fn, debug.traceback)
-			util.system_start, common.read_file = start, read
-			pcall(require("lazyvcs.compare").close)
-			assert(ok, err)
+			h.defer(function()
+				pcall(require("lazyvcs.compare").close)
+			end)
+			h.keep(util, "system_start")
+			h.keep(common, "read_file")
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

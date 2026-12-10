@@ -54,9 +54,10 @@ return function(ctx)
 	end
 	local function guarded(fn)
 		return function()
-			local ok, err = xpcall(fn, debug.traceback)
-			pcall(require("lazyvcs.source_control.native").close)
-			assert(ok, err)
+			h.defer(function()
+				pcall(require("lazyvcs.source_control.native").close)
+			end)
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

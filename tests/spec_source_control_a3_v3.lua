@@ -35,12 +35,10 @@ return function(ctx)
 	end
 	local function guarded(fn)
 		return function()
-			local mutation, start, notify = confirm.mutation, util.system_start, util.notify
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.notify = function() end
-			local ok, err = xpcall(fn, debug.traceback)
-			confirm.mutation, util.system_start, util.notify = mutation, start, notify
-			assert(ok, err)
+			h.keep(confirm, "mutation")
+			h.keep(util, "system_start")
+			h.stub(util, "notify", function() end)
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)
