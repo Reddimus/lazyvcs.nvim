@@ -2,11 +2,7 @@ return function(ctx)
 	local h, uv = ctx.helpers, vim.uv
 	local util = require("lazyvcs.util")
 	local links = {}
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		assert(fd:close())
-	end
+	local write = h.write_bytes
 	local function link(target, path, directory)
 		local ok, err =
 			uv.fs_symlink(target, path, vim.fn.has("win32") == 1 and directory and { junction = true } or nil)
@@ -33,27 +29,24 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_directory_" .. name,
-			function()
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				for index = #links, 1, -1 do
-					local path = links[index]
-					if uv.fs_lstat(path) then
-						if not uv.fs_unlink(path) then
-							assert(uv.fs_rmdir(path))
-						end
+		cases[#cases + 1] = h.case("test_patch_directory_" .. name, function()
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			for index = #links, 1, -1 do
+				local path = links[index]
+				if uv.fs_lstat(path) then
+					if not uv.fs_unlink(path) then
+						assert(uv.fs_rmdir(path))
 					end
 				end
-				links = {}
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+			end
+			links = {}
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	for _, vcs in ipairs({ "git", "svn" }) do
 		for _, untracked in ipairs({ false, true }) do

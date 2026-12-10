@@ -7,7 +7,7 @@ Git and Subversion workflows in Neovim. Browse changes, edit diffs, compare
 branches, stage files, commit, and follow blame. Works in vanilla Neovim and
 AstroNvim on Linux, macOS, and Windows, without required Lua dependencies.
 
-![Repository sidebar and editable comparison](.github/images/hero.png)
+![Neovim with the LazyVCS sidebar listing staged, unstaged, and untracked files, beside a live diff of src/forecast.py: the Git index read-only in the middle and the editable file on the right, with added lines in green](.github/images/hero.webp)
 
 ## Install
 
@@ -58,6 +58,8 @@ the same list with links to each part of the manual.
 
 ```mermaid
 flowchart LR
+  accTitle: Ways into LazyVCS
+  accDescr: From an open Git or SVN file, commands open the sidebar, live diff, Compare, patch, and blame. In the sidebar, Enter or l opens the live diff, C opens Compare, and c, b, and s commit, switch, and sync. In Compare, o or leader ve edits the real file.
   Editor["Open Git/SVN File"] --> Sidebar[":LazyVCS Sidebar"]
   Editor --> LiveDiff[":LazyVCS diff open"]
   Editor --> Compare[":LazyVCS compare"]
@@ -69,7 +71,7 @@ flowchart LR
   Compare -->|"o / <leader>ve"| EditBuf["Editable Worktree"]
 ```
 
-![LazyVCS workflow tour across sidebar, live diff, compare, patch, and blame](.github/images/workflow.gif)
+![Animated tour in seven slides: a Python file with gutter signs, its live diff, the same diff beside the sidebar, Compare against main, an added file in Compare, the working-directory patch, and a blame float](.github/images/workflow.webp)
 
 ## Default keys
 
@@ -108,7 +110,7 @@ any Git or SVN repositories nested below it. Each repository lists staged,
 unstaged, untracked, and incoming changes, and keeps working while another one
 syncs or commits.
 
-![Sidebar with a Git repository and an SVN working copy](.github/images/sidebar.png)
+![Animation: the sidebar lists a Git repository and an SVN working copy; ga stages src/forecast.py after a confirmation, e opens the commit message input, and c commits the staged files](.github/images/sidebar.webp)
 
 | Key                | Action                                            |
 | ------------------ | ------------------------------------------------- |
@@ -119,7 +121,9 @@ syncs or commits.
 | `s`                | Sync, pull, push, or SVN update                   |
 | `.`                | Repository actions, including **Show Last Error** |
 
-More: `:help lazyvcs-source-control`.
+With nothing staged in Git, `c` offers to stage everything first. SVN commits
+every versioned change in the working copy. More:
+`:help lazyvcs-source-control`.
 
 ## Live diff and hunks
 
@@ -127,7 +131,7 @@ More: `:help lazyvcs-source-control`.
 editable, on the right (top screenshot). Git compares against the index, SVN
 against BASE. Every Git and SVN buffer also gets gutter signs.
 
-![Gutter signs and the diff preview float](.github/images/hunks.png)
+![Animation in a Python file with gutter signs: :LazyVCS preview shows the file's diff in a float, then :LazyVCS hunk revert removes an added function after a confirmation](.github/images/hunks.webp)
 
 | Key or command         | Action                                          |
 | ---------------------- | ----------------------------------------------- |
@@ -147,7 +151,17 @@ More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 you choose. The right pane edits the real file, so `:write`, undo, and search
 work as usual; the base stays read-only.
 
-![Compare branch review with base snapshot and editable worktree](.github/images/compare.png)
+```mermaid
+flowchart LR
+  accTitle: What Compare shows
+  accDescr: The base pane shows a read-only snapshot of the merge base of HEAD and the chosen branch. The worktree pane shows the real file, with your commits and your staged and saved changes. Writing the worktree pane saves those changes.
+  Base["Merge base of HEAD<br/>and the chosen branch"] -->|"snapshot"| Left["Base pane<br/>read-only"]
+  Base --> Yours["Your commits, staged<br/>and saved changes"]
+  Yours --> Right["Worktree pane<br/>the real file"]
+  Right -->|":write"| Yours
+```
+
+![Animation of Compare: choose main as the base, select src/forecast.py in the file list, review it with main on the left and the file on the right, rename a function in the right pane, and save to update the counts](.github/images/compare.webp)
 
 | Key          | Action                                             |
 | ------------ | -------------------------------------------------- |
@@ -167,7 +181,7 @@ expand it. Set `compare.editable = false` for a read-only review. More:
 Inline blame shows the author, date, and revision at the end of the cursor line.
 The split shows the whole file and follows unsaved edits.
 
-![Blame split beside a file with inline blame](.github/images/blame.png)
+![Blame split listing the commit, author, and date of every line beside a Python file, with inline blame at the end of the cursor line](.github/images/blame.webp)
 
 | Command                 | Action                                      |
 | ----------------------- | ------------------------------------------- |
@@ -184,7 +198,7 @@ More: `:help lazyvcs-inline-signs` and `:help lazyvcs-blame-selection`.
 including untracked files that are not ignored. A directory holding several
 repositories gets one section per repository.
 
-![Working-directory patch review split](.github/images/patch.png)
+![Patch split showing one diff for every changed file in the working directory, above the file being edited](.github/images/patch.webp)
 
 | Key             | Action                                         |
 | --------------- | ---------------------------------------------- |
@@ -202,7 +216,7 @@ SVN working copies use the same sidebar, signs, live diff, Compare, blame, and
 patch as Git. Live diff compares against BASE, Compare against any
 `URL@revision`, and the sidebar lists incoming changes after a refresh.
 
-![SVN working copy with incoming changes, a BASE diff, and inline blame](.github/images/svn.png)
+![SVN working copy in the sidebar with local and remote changes, beside a BASE diff of config/thresholds.ini with inline blame](.github/images/svn.webp)
 
 | Key or command     | Action                                       |
 | ------------------ | -------------------------------------------- |
@@ -210,6 +224,19 @@ patch as Git. Live diff compares against BASE, Compare against any
 | `s` (sidebar)      | Pick **Update** to bring in incoming changes |
 | `b` (sidebar)      | Switch to another branch, tag, or URL        |
 | `:LazyVCS compare` | Compare against a repository `URL@revision`  |
+
+When working copies nest, each file belongs to the innermost one:
+
+```mermaid
+flowchart LR
+  accTitle: How LazyVCS picks Git or SVN for a file
+  accDescr: For work/vendor/lib/parse.c, git rev-parse finds the root work/vendor/lib, and svn info, run only when svn is on PATH and a .svn folder sits above the file, finds the root work. The deepest root wins and Git wins a tie, so Git owns parse.c.
+  File["work/vendor/lib/parse.c"] --> Git["git rev-parse<br/>root: work/vendor/lib"]
+  File --> Svn["svn info, if svn is on PATH<br/>and .svn is above the file<br/>root: work"]
+  Git --> Pick{"Deepest root wins,<br/>Git on a tie"}
+  Svn --> Pick
+  Pick --> Owner["Git owns parse.c"]
+```
 
 Needs the `svn` command-line client on `PATH`.
 
@@ -221,7 +248,7 @@ repository's changes. The default provider is
 `provider = "auto"` also tries the Claude, Codex, Gemini, and GitHub Copilot
 CLIs. LazyVCS asks once per session before it sends a diff.
 
-![Generated commit message in the sidebar's commit input](.github/images/commit-message.png)
+![Commit message input below the sidebar, filled with a generated message, with hints for gm and Ctrl-g to generate and Esc to cancel](.github/images/commit-message.webp)
 
 | Key                    | Action                                |
 | ---------------------- | ------------------------------------- |

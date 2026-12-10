@@ -3,17 +3,8 @@ return function(ctx)
 	local h, patch = ctx.helpers, require("lazyvcs.patch")
 	local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 	local cases = {}
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		fd:close()
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local text = fd:read("*a")
-		fd:close()
-		return text
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "patch review regression timed out", 20000)
 	end
@@ -38,9 +29,7 @@ return function(ctx)
 		end)
 		return vim.api.nvim_get_current_buf()
 	end
-	local function keys(text)
-		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(text, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function jump(path, change, line)
 		local buf = ui(path)
 		local found
@@ -57,21 +46,14 @@ return function(ctx)
 		assert(vim.api.nvim_win_get_cursor(0)[1] == line, "wrong new-side line")
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_review_" .. name,
-			function()
-				local schedule, set_lines = vim.schedule, vim.api.nvim_buf_set_lines
-				local ok, err = xpcall(fn, debug.traceback)
-				vim.schedule, vim.api.nvim_buf_set_lines = schedule, set_lines
-				patch._test_text = nil
-				for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-					if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(vim.api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_review_" .. name, function()
+			local schedule, set_lines = vim.schedule, vim.api.nvim_buf_set_lines
+			local ok, err = xpcall(fn, debug.traceback)
+			vim.schedule, vim.api.nvim_buf_set_lines = schedule, set_lines
+			patch._test_text = nil
+			h.wipe_patch_buffers()
+			assert(ok, err)
+		end)
 	end
 	case("svn_empty_addition_applies", function()
 		local f = h.make_svn_fixture()
@@ -127,9 +109,7 @@ return function(ctx)
 		jump(f.root, "+changed", 4)
 	end)
 	case("git_selected_symlink_entry", function()
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "symlink fixture requires POSIX" })
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "symlink fixture requires POSIX")
 		local f = h.make_git_fixture()
 		local outside = h.tempdir() .. "/target"
 		write(outside, "outside\n")

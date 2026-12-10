@@ -1,13 +1,7 @@
 local run_file = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p")
 local repo_root = vim.fn.fnamemodify(run_file, ":h:h")
 
-local groups = {
-	"core",
-	"source_control",
-	"blame_signs",
-	"live_diff",
-	"svn",
-}
+local groups = { "core", "source_control", "blame_signs", "live_diff", "svn" }
 
 -- Run each subsystem in a fresh Neovim process. This prevents monkeypatches,
 -- skipped external-tool tests, timers, buffers, and module state from leaking
@@ -28,7 +22,8 @@ if not vim.env.LAZYVCS_TEST_GROUP or vim.env.LAZYVCS_TEST_GROUP == "" then
 	end
 	for _, group in ipairs(groups) do
 		print(string.format("\n===== lazyvcs test group: %s =====", group))
-		-- Hosted macOS SVN fixtures exceed ten minutes even on healthy main runs.
+		-- The SVN group can pass ten minutes on hosted macOS runners and busy Linux
+		-- laptops; the limit only has to catch hangs.
 		local captured, captured_error = {}, {}
 		local result = vim.system({
 			vim.v.progpath,
@@ -48,10 +43,8 @@ if not vim.env.LAZYVCS_TEST_GROUP or vim.env.LAZYVCS_TEST_GROUP == "" then
 			text = true,
 			stdout = forward(io.stdout, captured),
 			stderr = forward(io.stderr, captured_error),
-			env = {
-				LAZYVCS_TEST_GROUP = group,
-			},
-		}):wait(vim.fn.has("macunix") == 1 and 1200000 or 600000)
+			env = { LAZYVCS_TEST_GROUP = group },
+		}):wait(1200000)
 		local output = table.concat(captured) .. table.concat(captured_error)
 		if
 			result.code ~= 0

@@ -10,10 +10,8 @@ local M = {}
 
 local normalize = util.normalize_literal_path
 local canonical_root = util.canonical_path
-local basename = vim.fs.basename
 local sync_badge = repo_status.sync_badge
 local placeholder_status = repo_status.make_placeholder
-local sort_items = status_parse.sort_items
 
 function M.repo_selector_id(root)
 	return normalize(root) .. "::selector"
@@ -220,7 +218,7 @@ local function folder_tree_from_items(repo, section, items, compact)
 
 	for _, item in ipairs(items) do
 		local relpath = item.extra.relpath
-		item.name = basename(relpath)
+		item.name = vim.fs.basename(relpath)
 		if item.extra.renamed_from then
 			item.name = item.name .. " <- " .. item.extra.renamed_from
 		end
@@ -242,7 +240,24 @@ local function folder_tree_from_items(repo, section, items, compact)
 		cursor.files[#cursor.files + 1] = item
 	end
 
-	local function render_folder(node)
+	local render_folder
+	-- Child folders in path order, then the files directly inside.
+	local function children_of(folder)
+		local children = {}
+		local folders = vim.tbl_values(folder.folders)
+		table.sort(folders, function(a, b)
+			return a.path < b.path
+		end)
+		for _, child in ipairs(folders) do
+			children[#children + 1] = render_folder(child)
+		end
+		for _, file in ipairs(folder.files) do
+			children[#children + 1] = file
+		end
+		return children
+	end
+
+	render_folder = function(node)
 		local label = node.name
 		local current = node
 		if compact then
@@ -256,24 +271,12 @@ local function folder_tree_from_items(repo, section, items, compact)
 			end
 		end
 
-		local children = {}
-		local folders = vim.tbl_values(current.folders)
-		table.sort(folders, function(a, b)
-			return a.path < b.path
-		end)
-		for _, folder in ipairs(folders) do
-			children[#children + 1] = render_folder(folder)
-		end
-		for _, file in ipairs(current.files) do
-			children[#children + 1] = file
-		end
-
 		return {
 			id = folder_node_id(repo.root, section.id, current.path),
 			type = "folder",
 			name = label,
 			loaded = true,
-			children = children,
+			children = children_of(current),
 			extra = {
 				repo_root = repo.root,
 				section = section.id,
@@ -281,18 +284,7 @@ local function folder_tree_from_items(repo, section, items, compact)
 		}
 	end
 
-	local nodes = {}
-	local folders = vim.tbl_values(root.folders)
-	table.sort(folders, function(a, b)
-		return a.path < b.path
-	end)
-	for _, folder in ipairs(folders) do
-		nodes[#nodes + 1] = render_folder(folder)
-	end
-	for _, file in ipairs(root.files) do
-		nodes[#nodes + 1] = file
-	end
-	return nodes
+	return children_of(root)
 end
 
 local function make_section_node(repo, section, source_opts, state)
@@ -304,7 +296,7 @@ local function make_section_node(repo, section, source_opts, state)
 		local cache_key = section_content_signature(repo, section, source_opts)
 		children = cached_section_children(state, cache_key, function()
 			local items = vim.deepcopy(section.items)
-			sort_items(items, source_opts.changes_sort)
+			status_parse.sort_items(items, source_opts.changes_sort)
 			return source_opts.changes_view_mode == "tree"
 					and folder_tree_from_items(repo, section, items, source_opts.compact_folders)
 				or items

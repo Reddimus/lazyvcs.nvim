@@ -16,14 +16,8 @@ local base_changes = {}
 
 local function stop_timer(bufnr)
 	local timer = timers[bufnr]
-	if not timer then
-		return
-	end
 	timers[bufnr] = nil
-	pcall(timer.stop, timer)
-	if not timer:is_closing() then
-		pcall(timer.close, timer)
-	end
+	util.close_timer(timer)
 end
 
 local function opts()
@@ -422,10 +416,8 @@ local function ensure_state(bufnr, path)
 	return state
 end
 
-local function path_identity(path, entry, ignorecase)
-	local canonical = entry and util.canonical_entry_path(path) or util.canonical_path(path)
-	return ignorecase and canonical:lower() or canonical
-end
+local build_reads = require("lazyvcs.live_build_reads")
+local path_identity = build_reads.path_identity
 
 local function matches_change(change, state)
 	local _, cached_root = backends.resolve_cached(state.path)
@@ -515,14 +507,7 @@ delegate_to_gitsigns = function(bufnr, state, on_ready)
 end
 
 function M.begin_base_change(root, paths)
-	local change = { ignorecase = vim.o.fileignorecase }
-	change.root = path_identity(root, false, change.ignorecase)
-	if paths then
-		change.paths = {}
-		for _, path in ipairs(paths) do
-			change.paths[path_identity(path, true, change.ignorecase)] = true
-		end
-	end
+	local change = build_reads.change(root, paths)
 	base_changes[change] = true
 	for buf, state in pairs(buffers) do
 		if matches_change(change, state) then

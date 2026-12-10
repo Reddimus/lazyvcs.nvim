@@ -63,9 +63,6 @@ function M.expand(task, repo, entries, callback, opts)
 		end
 		(opts.lstat or vim.uv.fs_lstat)(path, function(stat_err, stat)
 			schedule(task, function()
-				if not task:is_active() then
-					return
-				end
 				if stat_err then
 					if not opts.missing_is_error and tostring(stat_err):match("^ENOENT[: ]") then
 						visit()
@@ -97,10 +94,7 @@ function M.expand(task, repo, entries, callback, opts)
 						end
 						vim.uv.fs_scandir(path, function(scan_err, handle)
 							local consume
-							consume = function()
-								if not task:is_active() then
-									return
-								end
+							consume = task:guard(function()
 								if not handle then
 									if not opts.missing_is_error and tostring(scan_err):match("^ENOENT[: ]") then
 										visit()
@@ -128,7 +122,7 @@ function M.expand(task, repo, entries, callback, opts)
 									end
 								end
 								schedule(task, consume)
-							end
+							end)
 							schedule(task, consume)
 						end)
 					end

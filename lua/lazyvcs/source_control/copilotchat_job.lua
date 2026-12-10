@@ -18,10 +18,7 @@ function M.adopt(job, scope, files)
 	local owned = { cancelled = false, finished = false }
 	local outcome, timer
 	function owned:close_timers()
-		if timer and not timer:is_closing() then
-			timer:stop()
-			timer:close()
-		end
+		util.close_timer(timer)
 		timer = nil
 	end
 	function owned:abandon()

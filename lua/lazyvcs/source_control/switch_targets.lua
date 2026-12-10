@@ -55,6 +55,16 @@ local function parse_git_ref_records(raw)
 	return refs
 end
 
+-- Picker order: group rank, then the order items were added.
+local function sort_items(items)
+	table.sort(items, function(a, b)
+		if (a.order or 99) ~= (b.order or 99) then
+			return (a.order or 99) < (b.order or 99)
+		end
+		return (a.seq or 0) < (b.seq or 0)
+	end)
+end
+
 local function git_command_items()
 	return {
 		{
@@ -121,13 +131,7 @@ function M.git_picker_items(context, opts)
 		end
 	end
 
-	table.sort(items, function(a, b)
-		if (a.order or 99) ~= (b.order or 99) then
-			return (a.order or 99) < (b.order or 99)
-		end
-		return (a.seq or 0) < (b.seq or 0)
-	end)
-
+	sort_items(items)
 	return items
 end
 
@@ -148,46 +152,16 @@ local function detect_svn_layout(url, repository_root)
 	end
 	url = url:sub(#repository_root + 1)
 	local candidates = {}
-	local base, suffix = url:match("^(.-)/trunk/(.*)$")
-	if not base then
-		base = url:match("^(.-)/trunk/?$")
-		suffix = ""
-	end
-	if base then
-		candidates[#candidates + 1] = {
-			layout_root = base,
-			target_kind = "trunk",
-			target_name = "trunk",
-			suffix = suffix or "",
-		}
-	end
-
-	local branch_base, branch_name, branch_suffix = url:match("^(.-)/branches/([^/]+)/(.*)$")
-	if not branch_base then
-		branch_base, branch_name = url:match("^(.-)/branches/([^/]+)/?$")
-		branch_suffix = ""
-	end
-	if branch_base then
-		candidates[#candidates + 1] = {
-			layout_root = branch_base,
-			target_kind = "branch",
-			target_name = branch_name,
-			suffix = branch_suffix or "",
-		}
-	end
-
-	local tag_base, tag_name, tag_suffix = url:match("^(.-)/tags/([^/]+)/(.*)$")
-	if not tag_base then
-		tag_base, tag_name = url:match("^(.-)/tags/([^/]+)/?$")
-		tag_suffix = ""
-	end
-	if tag_base then
-		candidates[#candidates + 1] = {
-			layout_root = tag_base,
-			target_kind = "tag",
-			target_name = tag_name,
-			suffix = tag_suffix or "",
-		}
+	-- Each pattern captures the target name, so trunk names itself.
+	for _, spec in ipairs({ { "trunk", "/(trunk)" }, { "branch", "/branches/([^/]+)" }, { "tag", "/tags/([^/]+)" } }) do
+		local base, name, suffix = url:match("^(.-)" .. spec[2] .. "/(.*)$")
+		if not base then
+			base, name = url:match("^(.-)" .. spec[2] .. "/?$")
+		end
+		if base then
+			candidates[#candidates + 1] =
+				{ layout_root = base, target_kind = spec[1], target_name = name, suffix = suffix or "" }
+		end
 	end
 
 	table.sort(candidates, function(a, b)
@@ -387,12 +361,7 @@ function M.collect_async(repo, run_command, on_done, opts)
 			-- Distinct name: a local `finish` here would shadow the outer `finish`
 			-- above and make the call below recurse into itself.
 			local function finish_sorted()
-				table.sort(items, function(a, b)
-					if (a.order or 99) ~= (b.order or 99) then
-						return (a.order or 99) < (b.order or 99)
-					end
-					return (a.seq or 0) < (b.seq or 0)
-				end)
+				sort_items(items)
 				context.items = items
 				finish(context)
 			end
@@ -415,6 +384,28 @@ function M.collect_async(repo, run_command, on_done, opts)
 				end
 			end
 
+			-- List one layout directory's targets, then continue.
+			local function list(dir, kind, next_step)
+				run(
+					{ "svn", "ls", "--xml", util.svn_target(root .. "/" .. dir) },
+					{ kind = "switch" },
+					function(res, err, raw)
+						if raw and raw.cancelled then
+							return finish(nil, err, raw)
+						end
+						local list_err = svn_list_error(res, err, dir)
+						if list_err then
+							return finish(nil, list_err, raw)
+						end
+						for _, entry in ipairs(res and parse_svn_list_xml(res.stdout) or {}) do
+							local current = layout.target_kind == kind and layout.target_name == entry.name
+							add_svn_target(items, layout, kind, entry, current)
+						end
+						next_step()
+					end
+				)
+			end
+
 			run(
 				{ "svn", "info", "--xml", util.svn_target(root .. "/trunk") },
 				{ kind = "switch" },
@@ -434,55 +425,9 @@ function M.collect_async(repo, run_command, on_done, opts)
 							date = "",
 						}, layout.target_kind == "trunk")
 					end
-					run(
-						{ "svn", "ls", "--xml", util.svn_target(root .. "/branches") },
-						{ kind = "switch" },
-						function(branches, branches_err, branches_raw)
-							if branches_raw and branches_raw.cancelled then
-								return finish(nil, branches_err, branches_raw)
-							end
-							local list_err = svn_list_error(branches, branches_err, "branches")
-							if list_err then
-								return finish(nil, list_err, branches_raw)
-							end
-							if branches then
-								for _, entry in ipairs(parse_svn_list_xml(branches.stdout)) do
-									add_svn_target(
-										items,
-										layout,
-										"branch",
-										entry,
-										layout.target_kind == "branch" and layout.target_name == entry.name
-									)
-								end
-							end
-							run(
-								{ "svn", "ls", "--xml", util.svn_target(root .. "/tags") },
-								{ kind = "switch" },
-								function(tags, tags_err, tags_raw)
-									if tags_raw and tags_raw.cancelled then
-										return finish(nil, tags_err, tags_raw)
-									end
-									local tags_list_err = svn_list_error(tags, tags_err, "tags")
-									if tags_list_err then
-										return finish(nil, tags_list_err, tags_raw)
-									end
-									if tags then
-										for _, entry in ipairs(parse_svn_list_xml(tags.stdout)) do
-											add_svn_target(
-												items,
-												layout,
-												"tag",
-												entry,
-												layout.target_kind == "tag" and layout.target_name == entry.name
-											)
-										end
-									end
-									finish_sorted()
-								end
-							)
-						end
-					)
+					list("branches", "branch", function()
+						list("tags", "tag", finish_sorted)
+					end)
 				end
 			)
 		end

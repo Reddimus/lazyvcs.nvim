@@ -32,11 +32,7 @@ local ok, err = xpcall(function()
 			"mason-null-ls.nvim",
 			"mason-nvim-dap.nvim",
 		}) do
-			offline[#offline + 1] = {
-				name,
-				optional = true,
-				enabled = false,
-			}
+			offline[#offline + 1] = { name, optional = true, enabled = false }
 		end
 		return setup({ spec, offline }, opts)
 	end

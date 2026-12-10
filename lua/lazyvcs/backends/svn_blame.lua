@@ -130,13 +130,9 @@ local function validate_working_blame(document, lines)
 end
 
 function M.blame_lines(path)
-	local root, err = wc.get_root(path)
+	local root, relpath = process.locate(wc.get_root, path, "Not an SVN working copy")
 	if not root then
-		return nil, err or "Not an SVN working copy"
-	end
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
+		return nil, relpath
 	end
 	local target = util.svn_wc_target(relpath)
 	local info, info_err = util.system({ "svn", "info", "--xml", "--", target }, { cwd = root })
@@ -179,10 +175,7 @@ function M.blame_lines_async(path, on_done, opts)
 	end
 	local stat, stat_err, stat_code = vim.uv.fs_stat(path)
 	if not stat then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, (stat_code ~= "ENOENT" and stat_code ~= "ENOTDIR") and stat_err or nil)
-		end))
-		return task
+		return task:finish_later(nil, (stat_code ~= "ENOENT" and stat_code ~= "ENOTDIR") and stat_err or nil)
 	end
 	if opts.contents == nil and opts.text == nil then
 		local timeout_ms = wc.resolve_timeout(opts.timeout_ms)

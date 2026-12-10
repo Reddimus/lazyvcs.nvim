@@ -16,14 +16,12 @@ return function(ctx)
 		end, "preserved command did not exit", 10000)
 	end
 	return {
-		{
-			"test_source_control_preserved_command_writes_after_editor_exit",
-			function()
-				local dir = h.tempdir()
-				-- Default SIGPIPE handling, like Git: a write without a reader kills it.
-				h.write_file(
-					dir .. "/writer.lua",
-					[[
+		h.case("test_source_control_preserved_command_writes_after_editor_exit", function()
+			local dir = h.tempdir()
+			-- Default SIGPIPE handling, like Git: a write without a reader kills it.
+			h.write_file(
+				dir .. "/writer.lua",
+				[[
 local uv, dir = vim.uv, arg[1]
 local function mark(name, text)
   local file = assert(io.open(dir .. "/" .. name, "w"))
@@ -45,79 +43,73 @@ for _ = 1, 256 do
 end
 mark("done", failure and ("write failed: " .. failure) or "ok")
 ]]
+			)
+			p.guarded(dir, function()
+				p.editor(fixture, dir, { root, dir, "writer" })
+				assert_prompt_exit(dir)
+				h.write_file(dir .. "/release", "go")
+				vim.wait(10000, function()
+					return read(dir .. "/done") ~= nil
+				end, 10)
+				assert(
+					read(dir .. "/done") == "ok",
+					"preserved command could not write after editor exit: "
+						.. (read(dir .. "/done") or ("no completion; released=" .. tostring(read(dir .. "/released"))))
 				)
-				p.guarded(dir, function()
-					p.editor(fixture, dir, { root, dir, "writer" })
-					assert_prompt_exit(dir)
-					h.write_file(dir .. "/release", "go")
-					vim.wait(10000, function()
-						return read(dir .. "/done") ~= nil
-					end, 10)
-					assert(
-						read(dir .. "/done") == "ok",
-						"preserved command could not write after editor exit: "
-							.. (
-								read(dir .. "/done")
-								or ("no completion; released=" .. tostring(read(dir .. "/released")))
-							)
-					)
-					wait_for_command(dir)
-				end)
-			end,
-		},
-		{
-			"test_source_control_preserved_push_sets_upstream_after_editor_exit",
-			function()
-				local dir = h.tempdir()
-				local work = dir .. "/work"
-				h.exec({ "git", "init", "--bare", dir .. "/remote.git" }, dir)
-				vim.fn.mkdir(work, "p")
-				h.exec({ "git", "init" }, work)
-				h.exec({ "git", "symbolic-ref", "HEAD", "refs/heads/feature" }, work)
-				h.exec({
-					"git",
-					"-c",
-					"user.name=lazyvcs-test",
-					"-c",
-					"user.email=lazyvcs@example.com",
-					"commit",
-					"--allow-empty",
-					"-m",
-					"init",
-				}, work)
-				h.exec({ "git", "remote", "add", "origin", dir .. "/remote.git" }, work)
-				-- Git prints the push summary and then records the upstream.
-				h.write_file(
-					work .. "/.git/hooks/pre-push",
-					"#!/bin/sh\n: > ready\nwhile [ ! -f release ]; do sleep 0.05; done\n"
-				)
-				vim.uv.fs_chmod(work .. "/.git/hooks/pre-push", 493)
-				p.guarded(dir, function()
-					p.editor(fixture, dir, { root, dir, "push" })
-					assert_prompt_exit(dir)
-					h.write_file(work .. "/release", "go")
-					local upstream
-					vim.wait(10000, function()
-						upstream = vim.system(
-							{ "git", "rev-parse", "--abbrev-ref", "feature@{upstream}" },
-							{ cwd = work, text = true }
-						):wait()
-						return upstream.code == 0
-					end, 50)
-					local remote = vim.system(
-						{ "git", "branch", "--list", "feature" },
-						{ cwd = dir .. "/remote.git", text = true }
+				wait_for_command(dir)
+			end)
+		end),
+		h.case("test_source_control_preserved_push_sets_upstream_after_editor_exit", function()
+			local dir = h.tempdir()
+			local work = dir .. "/work"
+			h.exec({ "git", "init", "--bare", dir .. "/remote.git" }, dir)
+			vim.fn.mkdir(work, "p")
+			h.exec({ "git", "init" }, work)
+			h.exec({ "git", "symbolic-ref", "HEAD", "refs/heads/feature" }, work)
+			h.exec({
+				"git",
+				"-c",
+				"user.name=lazyvcs-test",
+				"-c",
+				"user.email=lazyvcs@example.com",
+				"commit",
+				"--allow-empty",
+				"-m",
+				"init",
+			}, work)
+			h.exec({ "git", "remote", "add", "origin", dir .. "/remote.git" }, work)
+			-- Git prints the push summary and then records the upstream.
+			h.write_file(
+				work .. "/.git/hooks/pre-push",
+				"#!/bin/sh\n: > ready\nwhile [ ! -f release ]; do sleep 0.05; done\n"
+			)
+			vim.uv.fs_chmod(work .. "/.git/hooks/pre-push", 493)
+			p.guarded(dir, function()
+				p.editor(fixture, dir, { root, dir, "push" })
+				assert_prompt_exit(dir)
+				h.write_file(work .. "/release", "go")
+				local upstream
+				vim.wait(10000, function()
+					upstream = vim.system(
+						{ "git", "rev-parse", "--abbrev-ref", "feature@{upstream}" },
+						{ cwd = work, text = true }
 					):wait()
-					assert(
-						upstream.code == 0 and vim.trim(upstream.stdout) == "origin/feature",
-						"push did not finish after editor exit: remote="
-							.. vim.trim(remote.stdout or "")
-							.. " upstream="
-							.. vim.trim((upstream.stdout or "") .. (upstream.stderr or ""))
-					)
-					wait_for_command(dir)
-				end)
-			end,
-		},
+					return upstream.code == 0
+				end, 50)
+				local remote = vim.system(
+					{ "git", "branch", "--list", "feature" },
+					{ cwd = dir .. "/remote.git", text = true }
+				)
+					:wait()
+				assert(
+					upstream.code == 0 and vim.trim(upstream.stdout) == "origin/feature",
+					"push did not finish after editor exit: remote="
+						.. vim.trim(remote.stdout or "")
+						.. " upstream="
+						.. vim.trim((upstream.stdout or "") .. (upstream.stderr or ""))
+				)
+				wait_for_command(dir)
+			end)
+		end),
 	}
 end

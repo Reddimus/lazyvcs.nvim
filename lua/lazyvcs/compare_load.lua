@@ -10,7 +10,6 @@ local buffers = require("lazyvcs.compare_buffers")
 local panes = require("lazyvcs.compare_panes")
 local show = require("lazyvcs.compare_display")
 local M = {}
-local display = view.display
 local sessions, protected, close, alive, cancel =
 	panes.sessions, panes.protected, panes.close, panes.alive, panes.cancel
 local sidebar_shown, selected, capture, restore = panes.sidebar_shown, panes.selected, panes.capture, panes.restore
@@ -183,7 +182,7 @@ function M.refresh(s, context_checked)
 			local paths = {}
 			for _, item in ipairs(items) do
 				if paths[item.relpath] then
-					return failure(s, "Duplicate comparison path: " .. display(item.relpath))
+					return failure(s, "Duplicate comparison path: " .. view.display(item.relpath))
 				end
 				paths[item.relpath] = true
 			end

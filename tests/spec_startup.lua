@@ -2,13 +2,8 @@
 return function(ctx)
 	local h = ctx.helpers
 	local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
-	local startup = {
-		["lazyvcs"] = true,
-		["lazyvcs.bootstrap"] = true,
-		["lazyvcs.compare_actions"] = true,
-		["lazyvcs.config"] = true,
-		["lazyvcs.integrations.resession"] = true,
-	}
+	-- The most setup({}) may load.
+	local startup = { ["lazyvcs"] = true, ["lazyvcs.bootstrap"] = true, ["lazyvcs.config"] = true }
 	local function run(...)
 		local f = h.make_git_fixture()
 		local child = { vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE" }
@@ -31,7 +26,8 @@ return function(ctx)
 		buf_enter = "test_core_startup_signs_reach_targeted_buf_enter",
 		noautocmd_edit = "test_core_startup_cursor_move_sets_up_after_noautocmd_edit",
 		snapshot_order = "test_core_startup_compare_keeps_snapshot_reader_order",
-		lazy_load = "test_core_startup_other_lazy_load_skips_util",
+		lazy_load = "test_core_startup_resession_attaches_on_lazy_load",
+		resession_loaded = "test_core_startup_resession_attaches_when_loaded",
 	}) do
 		cases[#cases + 1] = {
 			title,
@@ -65,6 +61,15 @@ return function(ctx)
 					assert(has(report.file, name), name .. " did not load for the first file")
 				end
 				assert(report.signs, "signs did not attach to the first file")
+			end,
+		},
+		{
+			"test_core_startup_defaults_are_already_valid",
+			function()
+				-- setup({}) skips validation, so the defaults must pass it unchanged.
+				local config = assert(loadfile(root .. "/lua/lazyvcs/config.lua"))()
+				local checked = require("lazyvcs.config_validate").resolve(config.setup({}), {})
+				assert(vim.deep_equal(checked, config.setup({})), "validation changed the defaults")
 			end,
 		},
 		{

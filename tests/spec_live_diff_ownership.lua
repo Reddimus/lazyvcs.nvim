@@ -2,7 +2,7 @@ return function(ctx)
 	local api, h = vim.api, ctx.helpers
 	local function replacement(immediate)
 		local actions, state = require("lazyvcs.actions"), require("lazyvcs.state")
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		for _, side in ipairs({ "editable", "base" }) do
 			local f = h.make_git_transfer_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file1))

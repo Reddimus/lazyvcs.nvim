@@ -1,22 +1,13 @@
 return function(ctx)
 	local h = ctx.helpers
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(bytes))
-		file:close()
-	end
-	local function read(path)
-		local file = assert(io.open(path, "rb"))
-		local bytes = file:read("*a")
-		file:close()
-		return bytes
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function command(args, cwd)
 		return vim.system(args, { cwd = cwd, text = false }):wait(15000)
 	end
 	local cases = {}
 	for _, directory in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_patch_svn_literal_worktree_" .. (directory and "directories" or "files"),
 			function()
 				local fixture = h.make_svn_fixture()
@@ -70,8 +61,8 @@ return function(ctx)
 					assert(applied.code == 0 and (applied.signal or 0) == 0, applied.stderr)
 					assert(read(checkout .. "/" .. leaf(scope)) == "edited " .. leaf(scope) .. "\n")
 				end
-			end,
-		}
+			end
+		)
 	end
 	return cases
 end

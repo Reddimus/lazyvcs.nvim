@@ -27,14 +27,9 @@ local function short_revision(revision)
 end
 
 function M.blame_lines(path)
-	local root, err = git().root(path)
+	local root, relpath = process.locate(git().root, path, "Not a Git working tree")
 	if not root then
-		return nil, err or "Not a Git working tree"
-	end
-
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
+		return nil, relpath
 	end
 	if not is_tracked(root, relpath) then
 		return nil, "File is not tracked by Git"
@@ -75,10 +70,7 @@ function M.blame_lines_async(path, on_done, opts)
 			process.start(
 				{ "git", "ls-files", "--error-unmatch", "--", relpath },
 				{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-				function(_, tracked_err, raw)
-					if not task:is_active() then
-						return
-					end
+				task:guard(function(_, tracked_err, raw)
 					if tracked_err then
 						if raw and raw.code == 1 then
 							return task:finish(nil, nil, root)
@@ -90,10 +82,7 @@ function M.blame_lines_async(path, on_done, opts)
 							root,
 							relpath,
 							opts,
-							function(policy, policy_err)
-								if not task:is_active() then
-									return
-								end
+							task:guard(function(policy, policy_err)
 								if not policy then
 									return task:finish(nil, policy_err)
 								end
@@ -169,10 +158,7 @@ function M.blame_lines_async(path, on_done, opts)
 									end))
 								end
 								if policy.validate and not opts.text then
-									local function captured(bytes, read_err)
-										if not task:is_active() then
-											return
-										end
+									local captured = task:guard(function(bytes, read_err)
 										if not bytes then
 											return task:finish(nil, read_err)
 										end
@@ -187,7 +173,7 @@ function M.blame_lines_async(path, on_done, opts)
 										end
 										opts.text, opts.contents = decoded, bytes
 										blame()
-									end
+									end)
 									if opts.contents ~= nil then
 										captured(
 											type(opts.contents) == "table" and util.join_lines(opts.contents)
@@ -205,10 +191,10 @@ function M.blame_lines_async(path, on_done, opts)
 								else
 									blame()
 								end
-							end
+							end)
 						)
 					)
-				end
+				end)
 			)
 		)
 	end))

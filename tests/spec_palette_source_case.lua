@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function()
 	local root = vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)))
 	local function check(lowercase)
@@ -72,17 +73,11 @@ return function()
 		assert(ok, result)
 	end
 	return {
-		{
-			"test_core_palette_source_case_canonical_first",
-			function()
-				check(false)
-			end,
-		},
-		{
-			"test_core_palette_source_case_lowercase_first",
-			function()
-				check(true)
-			end,
-		},
+		h.case("test_core_palette_source_case_canonical_first", function()
+			check(false)
+		end),
+		h.case("test_core_palette_source_case_lowercase_first", function()
+			check(true)
+		end),
 	}
 end

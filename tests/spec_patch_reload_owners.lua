@@ -1,14 +1,8 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local cases = {}
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		assert(fd:close())
-	end
-	local function keys(k)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(k, true, false, true), "xt", false)
-	end
+	local write = h.write_bytes
+	local keys = h.feed
 	local function wait(fn)
 		ctx.wait_for(fn, "patch reload owner did not settle", 15000)
 	end
@@ -18,9 +12,7 @@ return function(ctx)
 				and not api.nvim_get_option_value("winbar", { win = win }):find("LOADING", 1, true)
 		end)
 	end
-	local function text(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local text = h.buf_text
 	local handles, hooks
 	local function open(opts)
 		local task = require("lazyvcs").patch(opts)
@@ -47,29 +39,22 @@ return function(ctx)
 		hooks[#hooks + 1] = api.nvim_create_autocmd("OptionSet", { pattern = "winbar", nested = true, callback = fn })
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_reload_owners_" .. name,
-			function()
-				handles, hooks = {}, {}
-				local notify, cwd = vim.notify, vim.fn.getcwd()
-				local ok, err = xpcall(fn, debug.traceback)
-				for _, id in ipairs(hooks) do
-					pcall(api.nvim_del_autocmd, id)
-				end
-				vim.notify = notify
-				for _, task in ipairs(handles) do
-					task:cancel()
-				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				vim.cmd.cd(cwd)
-				h.cleanup()
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_reload_owners_" .. name, function()
+			handles, hooks = {}, {}
+			local notify, cwd = vim.notify, vim.fn.getcwd()
+			local ok, err = xpcall(fn, debug.traceback)
+			for _, id in ipairs(hooks) do
+				pcall(api.nvim_del_autocmd, id)
+			end
+			vim.notify = notify
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			h.wipe_patch_buffers()
+			vim.cmd.cd(cwd)
+			h.cleanup()
+			assert(ok, err)
+		end)
 	end
 	case("native_R_revalidates_original_path_owner", function()
 		local f = h.make_git_fixture()

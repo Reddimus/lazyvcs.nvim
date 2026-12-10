@@ -62,10 +62,7 @@ end
 
 local function discover_root_async(path, opts, callback)
 	local task = Task.new(callback)
-	local function probe(cwd, cwd_err)
-		if not task:is_active() then
-			return
-		end
+	local probe = task:guard(function(cwd, cwd_err)
 		if not cwd then
 			return task:finish(nil, cwd_err)
 		end
@@ -76,7 +73,7 @@ local function discover_root_async(path, opts, callback)
 		}, function(root, err, extra)
 			task:finish(root, err, extra)
 		end))
-	end
+	end)
 	if opts.root then
 		vim.schedule(util.safe_callback(function()
 			probe(opts.root)
@@ -106,57 +103,13 @@ function M.probe_async(path, on_done, opts)
 end
 
 function M.load(path)
-	local root, err = get_root(path)
-	if not root then
-		return nil, err or "Not a Git working tree"
+	local payload, err = M.load_base(path)
+	if not payload then
+		return nil, err
 	end
-
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
-	end
-	local item, eligibility_err = base.editable_sync(root, relpath, path)
-	if not item then
-		return nil, eligibility_err
-	end
-	local tracked = not item.untracked
-	local encoding, encoding_err
-	if tracked then
-		encoding, encoding_err = base.encoding_sync(root, relpath)
-		if not encoding then
-			return nil, encoding_err
-		end
-	end
-	local base_bytes = ""
-	local base_label = "EMPTY"
-
-	if tracked then
-		local loaded, load_err =
-			util.system(base.index_command(relpath, item.oid, encoding), { cwd = root, text = false })
-		if not loaded then
-			return nil, load_err or err
-		end
-		base_bytes = loaded.stdout
-		base_label = "INDEX"
-	end
-
-	return base.finalize_payload({
-		name = M.name,
-		root = root,
-		relpath = relpath,
-		tracked = tracked,
-		base_label = base_label,
-		base_bytes = base_bytes,
-		base_encoding = encoding and encoding.encoding,
-		base_identity = {
-			root = root,
-			relpath = relpath,
-			mode = item.mode,
-			oid = item.oid,
-			untracked = item.untracked,
-			working_tree_encoding = encoding and encoding.attribute,
-		},
-	})
+	payload.name = M.name
+	payload.tracked = not payload.base_identity.untracked
+	return payload
 end
 
 function M.root(path)
@@ -164,47 +117,32 @@ function M.root(path)
 end
 
 function M.is_versioned_async(path, on_done, opts)
-	opts = opts or {}
-	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err, extra)
-		if not task:is_active() then
-			return
-		end
-		if not info then
-			return task:finish(false, err, extra)
-		end
-		local relpath, path_err = util.relpath(info.root, path)
-		if not relpath then
-			return task:finish(false, path_err)
-		end
-		task:add(process.start({ "git", "ls-files", "--error-unmatch", "--", relpath }, {
-			cwd = info.root,
-			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-		}, function(result, tracked_err, raw)
-			if result then
-				return task:finish(true)
-			end
-			if raw and raw.code == 1 then
-				return task:finish(false)
-			end
-			task:finish(false, tracked_err)
-		end))
-	end, opts))
-	return task
+	return process.locate_async(M, path, on_done, opts, nil, function(task, root, relpath, timeout)
+		task:add(
+			process.start(
+				{ "git", "ls-files", "--error-unmatch", "--", relpath },
+				{ cwd = root, timeout = timeout },
+				function(result, tracked_err, raw)
+					if result then
+						return task:finish(true)
+					end
+					if raw and raw.code == 1 then
+						return task:finish(false)
+					end
+					task:finish(false, tracked_err)
+				end
+			)
+		)
+	end, false)
 end
 
 -- Base content for gutter signs and previews: the index, matching what the live
 -- diff compares against. Untracked files have an empty base, the Git counterpart
 -- of an SVN file scheduled for addition.
 function M.load_base(path)
-	local root, err = get_root(path)
+	local root, relpath = process.locate(get_root, path, "Not a Git working tree")
 	if not root then
-		return nil, err or "Not a Git working tree"
-	end
-
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
+		return nil, relpath
 	end
 	local item, eligibility_err = base.editable_sync(root, relpath, path)
 	if not item then
@@ -246,6 +184,9 @@ end
 
 local function load_payload_async(path, on_done, opts, base_only)
 	opts = opts or {}
+	local timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS
+	-- Only full session payloads name their backend.
+	local name = not base_only and M.name or nil
 	local task = Task.new(on_done)
 	if executable.missing(task, "git") then
 		return task
@@ -272,11 +213,8 @@ local function load_payload_async(path, on_done, opts, base_only)
 			task:add(
 				process.start(
 					{ "git", "ls-files", "--stage", "-z", "--error-unmatch", "--", relpath },
-					{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-					function(_, tracked_err, raw)
-						if not task:is_active() then
-							return
-						end
+					{ cwd = root, timeout = timeout },
+					task:guard(function(_, tracked_err, raw)
 						if tracked_err then
 							-- `--error-unmatch` uses exit 1 for an ordinary untracked path.
 							-- Other exit codes indicate a real repository/process failure.
@@ -284,6 +222,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 								return task:finish(nil, tracked_err)
 							end
 							local payload = {
+								name = name,
 								root = root,
 								relpath = relpath,
 								tracked = false,
@@ -291,13 +230,10 @@ local function load_payload_async(path, on_done, opts, base_only)
 								base_bytes = "",
 								base_identity = { root = root, relpath = relpath, untracked = true },
 							}
-							if not base_only then
-								payload.name = M.name
-							end
 							return task:add(
 								process.start(
 									{ "git", "check-ignore", "-q", "--", "./" .. relpath },
-									{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
+									{ cwd = root, timeout = timeout },
 									function(ignored, ignore_err, ignore_raw)
 										if ignored then
 											return task:finish(nil, "File is ignored by Git", { code = "untracked" })
@@ -324,12 +260,13 @@ local function load_payload_async(path, on_done, opts, base_only)
 
 						task:add(process.bytes({ "git", "show", item.oid }, {
 							cwd = root,
-							timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
+							timeout = timeout,
 						}, function(bytes, show_err)
 							if bytes == nil then
 								return task:finish(nil, show_err)
 							end
 							local payload = {
+								name = name,
 								root = root,
 								relpath = relpath,
 								tracked = true,
@@ -337,12 +274,9 @@ local function load_payload_async(path, on_done, opts, base_only)
 								base_bytes = bytes,
 								base_identity = { root = root, relpath = relpath, mode = item.mode, oid = item.oid },
 							}
-							if not base_only then
-								payload.name = M.name
-							end
 							base.finish_index_payload(task, root, relpath, payload, opts)
 						end))
-					end
+					end)
 				)
 			)
 		end))
@@ -455,22 +389,10 @@ local function revert_stat_error(stat, err)
 	end
 end
 
--- Windows lstat also calls junctions links. Only symbolic links are eligible.
-local revert_link_command = util.windows_link_command
-
-local function revert_link_valid(result)
-	local is_symlink = util.parse_windows_symlink(result)
-	return is_symlink
-end
-
 function M.revert_file(path)
-	local root, err = get_root(path)
+	local root, relpath = process.locate(get_root, path, "Not a Git working tree")
 	if not root then
-		return nil, err or "Not a Git working tree"
-	end
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
+		return nil, relpath
 	end
 	local result, index_err = util.system(
 		{ "git", "ls-files", "--stage", "-z", "--", relpath },
@@ -493,9 +415,10 @@ function M.revert_file(path)
 	if refusal then
 		return nil, refusal
 	end
+	-- Windows lstat also calls junctions links. Only symbolic links are eligible.
 	if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
-		local command, env = revert_link_command(path)
-		if not revert_link_valid(util.system(command, { cwd = root, env = env })) then
+		local command, env = util.windows_link_command(path)
+		if not util.parse_windows_symlink(util.system(command, { cwd = root, env = env })) then
 			return nil, "Whole-file Discard refuses junction or directory link obstruction"
 		end
 	end
@@ -508,40 +431,26 @@ end
 
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
-	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err)
-		if not task:is_active() then
-			return
-		end
-		if not info then
-			return task:finish(nil, err or "Not a Git working tree")
-		end
-		local relpath, path_err = util.relpath(info.root, path)
-		if not relpath then
-			return task:finish(nil, path_err)
-		end
-		local function perform_restore()
-			if not task:is_active() then
-				return
-			end
-			local current, current_err = util.relpath(info.root, path)
-			if current ~= relpath or util.canonical_path(info.root) ~= info.root then
+	return process.locate_async(M, path, on_done, opts, "Not a Git working tree", function(task, root, relpath, timeout)
+		local perform_restore = task:guard(function()
+			local current, current_err = util.relpath(root, path)
+			if current ~= relpath or util.canonical_path(root) ~= root then
 				return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
 			end
 			local start = opts.start or util.system_start
 			task:add(start({ "git", "restore", "--worktree", "--no-recurse-submodules", "--", relpath }, {
-				cwd = info.root,
-				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
+				cwd = root,
+				timeout = timeout,
 				preserve_on_shutdown = true,
 				scope = "mutation",
 			}, function(result, restore_err)
 				task:finish(result, restore_err)
 			end))
-		end
+		end)
 		local function restore()
 			task:add(
 				require("lazyvcs.backends.git_index").intent_to_add_async(
-					info.root,
+					root,
 					relpath,
 					process.start,
 					function(intent, intent_err)
@@ -558,51 +467,47 @@ function M.revert_file_async(path, on_done, opts)
 			)
 		end
 
-		task:add(process.start({ "git", "ls-files", "--stage", "-z", "--", relpath }, {
-			cwd = info.root,
-			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-		}, function(result, index_err)
-			if not task:is_active() then
-				return
-			end
-			index_err = result and revert_index_error(result, relpath) or index_err
-			if index_err or not result then
-				return task:finish(nil, index_err)
-			end
-			local request, submit_err = vim.uv.fs_lstat(path, function(stat_err, stat)
-				vim.schedule(util.safe_callback(function()
-					if not task:is_active() then
-						return
+		task:add(
+			process.start(
+				{ "git", "ls-files", "--stage", "-z", "--", relpath },
+				{ cwd = root, timeout = timeout },
+				task:guard(function(result, index_err)
+					index_err = result and revert_index_error(result, relpath) or index_err
+					if index_err or not result then
+						return task:finish(nil, index_err)
 					end
-					local refusal = revert_stat_error(stat, stat_err)
-					if refusal then
-						return task:finish(nil, refusal)
-					end
-					if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
-						local command, env = revert_link_command(path)
-						return task:add(process.start(command, {
-							cwd = info.root,
-							env = env,
-							timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-						}, function(link)
-							if not revert_link_valid(link) then
-								return task:finish(
-									nil,
-									"Whole-file Discard refuses junction or directory link obstruction"
-								)
+					local request, submit_err = vim.uv.fs_lstat(path, function(stat_err, stat)
+						vim.schedule(util.safe_callback(task:guard(function()
+							local refusal = revert_stat_error(stat, stat_err)
+							if refusal then
+								return task:finish(nil, refusal)
+							end
+							if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
+								local command, env = util.windows_link_command(path)
+								return task:add(process.start(command, {
+									cwd = root,
+									env = env,
+									timeout = timeout,
+								}, function(link)
+									if not util.parse_windows_symlink(link) then
+										return task:finish(
+											nil,
+											"Whole-file Discard refuses junction or directory link obstruction"
+										)
+									end
+									restore()
+								end))
 							end
 							restore()
-						end))
+						end)))
+					end)
+					if not request then
+						return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
 					end
-					restore()
-				end))
-			end)
-			if not request then
-				return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
-			end
-		end))
-	end, opts))
-	return task
+				end)
+			)
+		)
+	end)
 end
 
 M.blame_lines = blame.blame_lines
@@ -612,16 +517,8 @@ M.parse_blame_metadata = blame.parse_blame_metadata
 M.line_revision = blame.line_revision
 M.line_revision_async = blame.line_revision_async
 
-function M.revision_log(path, revision)
-	local root, err = get_root(path)
-	if not root then
-		return nil, err or "Not a Git working tree"
-	end
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
-	end
-	local lines, log_err = util.system_lines({
+local function revision_log_command(revision)
+	return {
 		"git",
 		"show",
 		"--no-ext-diff",
@@ -632,49 +529,25 @@ function M.revision_log(path, revision)
 		"--end-of-options",
 		tostring(revision),
 		"--",
-	}, { cwd = root })
-	if not lines then
-		return nil, log_err
+	}
+end
+
+function M.revision_log(path, revision)
+	local root, err = process.locate(get_root, path, "Not a Git working tree")
+	if not root then
+		return nil, err
 	end
-	return lines
+	return util.system_lines(revision_log_command(revision), { cwd = root })
 end
 
 function M.revision_log_async(path, revision, on_done, opts)
-	opts = opts or {}
-	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err, extra)
-		if not task:is_active() then
-			return
-		end
-		if not info then
-			return task:finish(nil, err or "Not a Git working tree", extra)
-		end
-		local relpath, path_err = util.relpath(info.root, path)
-		if not relpath then
-			return task:finish(nil, path_err)
-		end
-		task:add(process.lines({
-			"git",
-			"show",
-			"--no-ext-diff",
-			"--no-color",
-			"--stat",
-			"--format=medium",
-			"--encoding=UTF-8",
-			"--end-of-options",
-			tostring(revision),
-			"--",
-		}, {
-			cwd = info.root,
-			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-		}, function(lines, log_err)
-			if not lines then
-				return task:finish(nil, log_err)
-			end
-			task:finish(lines)
-		end))
-	end, opts))
-	return task
+	return process.locate_async(M, path, on_done, opts, "Not a Git working tree", function(task, root, _, timeout)
+		task:add(
+			process.lines(revision_log_command(revision), { cwd = root, timeout = timeout }, function(lines, log_err)
+				task:finish(lines, log_err)
+			end)
+		)
+	end)
 end
 
 return M

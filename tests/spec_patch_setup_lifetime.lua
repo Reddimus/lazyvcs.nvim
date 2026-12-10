@@ -1,9 +1,7 @@
 return function(ctx)
 	local api, h = vim.api, ctx.helpers
 	local cases, handles, group, warnings = {}, {}, nil, {}
-	local function read(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local read = h.buf_text
 	local function wait(fn)
 		ctx.wait_for(fn, "patch setup lifetime did not settle", 15000)
 	end
@@ -13,35 +11,28 @@ return function(ctx)
 		return task
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_setup_lifetime_" .. name,
-			function()
-				group = api.nvim_create_augroup("LazyVCSPatchSetupLifetime", { clear = true })
-				handles = {}
-				local notify, errors = vim.notify, {}
-				warnings = {}
-				vim.notify = function(message, level)
-					if level == vim.log.levels.ERROR then
-						errors[#errors + 1] = tostring(message)
-					elseif level == vim.log.levels.WARN then
-						warnings[#warnings + 1] = tostring(message)
-					end
+		cases[#cases + 1] = h.case("test_patch_setup_lifetime_" .. name, function()
+			group = api.nvim_create_augroup("LazyVCSPatchSetupLifetime", { clear = true })
+			handles = {}
+			local notify, errors = vim.notify, {}
+			warnings = {}
+			vim.notify = function(message, level)
+				if level == vim.log.levels.ERROR then
+					errors[#errors + 1] = tostring(message)
+				elseif level == vim.log.levels.WARN then
+					warnings[#warnings + 1] = tostring(message)
 				end
-				local ok, err = xpcall(fn, debug.traceback)
-				api.nvim_del_augroup_by_id(group)
-				for _, task in ipairs(handles) do
-					task:cancel()
-				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				vim.notify = notify
-				assert(ok, err)
-				assert(#errors == 0, table.concat(errors, "; "))
-			end,
-		}
+			end
+			local ok, err = xpcall(fn, debug.traceback)
+			api.nvim_del_augroup_by_id(group)
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			h.wipe_patch_buffers()
+			vim.notify = notify
+			assert(ok, err)
+			assert(#errors == 0, table.concat(errors, "; "))
+		end)
 	end
 	local function fixture()
 		local f = h.make_git_fixture()
@@ -81,19 +72,18 @@ return function(ctx)
 		hook("BufFilePost", "*", function()
 			require("editorconfig").config(api.nvim_get_current_buf())
 		end)
-		local ok, err = xpcall(function()
-			vim.cmd.cd(f.root)
-			local task = open({ path = f.root })
-			assert(not task.cancelled, "EditorConfig cancelled Patch initialization")
-			wait(function()
-				return task.done
-			end)
-			assert(vim.bo.buftype == "nofile" and not vim.bo.modifiable and vim.bo.filetype == "diff")
-			assert(read(0):find("+changed", 1, true), "EditorConfig prevented Patch rendering")
-			preserved(f)
-		end, debug.traceback)
-		vim.cmd.cd(cwd)
-		assert(ok, err)
+		h.defer(function()
+			vim.cmd.cd(cwd)
+		end)
+		vim.cmd.cd(f.root)
+		local task = open({ path = f.root })
+		assert(not task.cancelled, "EditorConfig cancelled Patch initialization")
+		wait(function()
+			return task.done
+		end)
+		assert(vim.bo.buftype == "nofile" and not vim.bo.modifiable and vim.bo.filetype == "diff")
+		assert(read(0):find("+changed", 1, true), "EditorConfig prevented Patch rendering")
+		preserved(f)
 	end)
 	for _, option in ipairs({ "buftype", "bufhidden", "swapfile", "buflisted", "undolevels", "name" }) do
 		for _, close in ipairs({ false, true }) do
@@ -270,9 +260,10 @@ return function(ctx)
 	end
 	for _, option in ipairs({ "fileformat", "fileencoding", "bomb", "endofline", "fixendofline", "modified" }) do
 		case("final_cancel_" .. option, function()
-			if option == "modified" and not require("lazyvcs.compat").buf_modified_set then
-				error({ lazyvcs_skip = "Neovim 0.13 sends no OptionSet 'modified' for unlisted nofile buffers" })
-			end
+			h.skip_if(
+				option == "modified" and not require("lazyvcs.compat").buf_modified_set,
+				"Neovim 0.13 sends no OptionSet 'modified' for unlisted nofile buffers"
+			)
 			local f, task, fired, before = fixture(), nil, 0, nil
 			hook("OptionSet", option, function()
 				if task and fired == 0 then

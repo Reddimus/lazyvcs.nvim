@@ -5,11 +5,7 @@ return function(ctx)
 	local jobs, session = require("lazyvcs.source_control.jobs"), require("lazyvcs.state")
 	local completion_timeout_ms
 	local function setup()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { confirm_mutations = false, background = { git_workers = 1 } },
-		})
+		h.setup({ source_control = { confirm_mutations = false, background = { git_workers = 1 } } })
 		-- Positive completion includes preflight and mutation under one configured deadline.
 		completion_timeout_ms = require("lazyvcs.config").get().source_control.background.mutation_timeout_ms + 5000
 	end
@@ -115,6 +111,7 @@ return function(ctx)
 			assert(ok, err)
 		end
 	end
+	local case = h.case_with(guarded)
 	local function symlinks(vcs)
 		local windows = vim.fn.has("win32") == 1
 		local function fixture()
@@ -545,20 +542,17 @@ return function(ctx)
 
 	local extra = {}
 	for _, kind in ipairs({ "directory_marker", "file_marker", "index_gitlink", "head_gitlink" }) do
-		extra[#extra + 1] = {
-			"test_source_control_tracked_discard_refuses_ancestor_" .. kind,
-			guarded(function()
-				ancestor_obstruction(kind)
-			end),
-		}
+		extra[#extra + 1] = case("test_source_control_tracked_discard_refuses_ancestor_" .. kind, function()
+			ancestor_obstruction(kind)
+		end)
 	end
 	for _, source in ipairs({ false, true }) do
-		extra[#extra + 1] = {
+		extra[#extra + 1] = case(
 			"test_source_control_rename_discard_refuses_ancestor_" .. (source and "source" or "destination"),
-			guarded(function()
+			function()
 				rename_ancestor_obstruction(source)
-			end),
-		}
+			end
+		)
 	end
 
 	for _, mode in ipairs({
@@ -574,365 +568,325 @@ return function(ctx)
 		"unborn_index_gitlink",
 		"first_gitlink_truncated",
 	}) do
-		extra[#extra + 1] = {
-			"test_source_control_tracked_discard_ancestor_" .. mode,
-			guarded(function()
-				local unborn = mode == "unborn" or mode == "unborn_index_gitlink"
-				local gitlink = mode == "unborn_index_gitlink" or mode == "first_gitlink_truncated"
-				local f
-				if unborn then
-					f = { root = h.tempdir() }
-					h.exec({ "git", "init" }, f.root)
-				else
-					f = h.make_git_fixture()
-				end
-				vim.fn.mkdir(f.root .. "/d/nested", "p")
-				local relative = "d/nested/" .. (mode == "incomplete_record" and string.rep("f", 150) or "f")
-				local path = f.root .. "/" .. relative
-				h.write_file(path, "index version\n")
-				h.exec({ "git", "add", "--", relative }, f.root)
-				h.write_file(path, "working version\n")
-				local state, node = row(f, "git", path, "changes")
-				if gitlink then
-					local oid = util.trim(h.exec({ "git", "hash-object", "-w", path }, f.root))
-					h.exec({ "git", "update-index", "--force-remove", "--", relative }, f.root)
-					h.exec({ "git", "update-index", "--add", "--cacheinfo", "160000", oid, "d" }, f.root)
-				end
-				-- Real Git output exceeds the 128-byte stdout budget. For the gitlink
-				-- case, extra siblings follow the exact ancestor in the index order.
-				for i = 1, 8 do
-					local name = (gitlink and "z-padding-" or "d/nested/z-padding-") .. i
-					h.write_file(f.root .. "/" .. name, "padding\n")
-					h.exec({ "git", "add", "--", name }, f.root)
-				end
-				local before = h.exec({ "git", "ls-files", "--stage" }, f.root)
-				local start, ran, injected, heads, trees = util.system_start, false, false, 0, 0
-				local message
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.notify = function(text)
-					message = text
-				end
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, opts, cb)
-					local head = vim.tbl_contains(args, "rev-parse") and vim.tbl_contains(args, "HEAD^{commit}")
-					if head then
-						heads = heads + 1
-						if mode == "head_spawn_throw" then
-							error("spawn rejected")
-						elseif mode == "head_spawn_error" then
-							return start({ "lazyvcs-missing-head-command" }, opts, cb)
-						elseif mode == "head_scheduler_rejection" or mode == "head_nonexit_error" then
-							vim.schedule(function()
-								cb(nil, "scheduler rejected", {
-									code = 1,
-									stdout = "",
-									stderr = "",
-									signal = mode == "head_nonexit_error" and 0 or nil,
-								})
-							end)
-							return {}
-						elseif mode == "head_output_overflow" then
-							return start(
-								{ "git", "ls-files", "--stage", "-z" },
-								vim.tbl_extend("force", opts, { output_limit = 256 }),
-								cb
-							)
-						elseif mode == "processed_head" then
-							return start(args, opts, function(result, err, raw)
-								assert(result, err)
-								cb({ stdout = result.stdout, stderr = result.stderr }, nil, raw)
-							end)
-						end
-					end
-					if vim.tbl_contains(args, "ls-tree") then
-						trees = trees + 1
-					end
-					if args[2] == "restore" then
-						ran = true
-					end
-					if
-						(
-							mode == "truncated_subtree"
-							or mode == "incomplete_record"
-							or mode == "first_gitlink_truncated"
-						)
-						and vim.tbl_contains(args, "ls-files")
-						and args[#args] == "d"
-					then
-						local command = vim.deepcopy(args)
-						if gitlink then
-							-- Enumerate siblings too, to exercise a gitlink followed by overflow.
-							table.remove(command)
-						end
+		extra[#extra + 1] = case("test_source_control_tracked_discard_ancestor_" .. mode, function()
+			local unborn = mode == "unborn" or mode == "unborn_index_gitlink"
+			local gitlink = mode == "unborn_index_gitlink" or mode == "first_gitlink_truncated"
+			local f
+			if unborn then
+				f = { root = h.tempdir() }
+				h.exec({ "git", "init" }, f.root)
+			else
+				f = h.make_git_fixture()
+			end
+			vim.fn.mkdir(f.root .. "/d/nested", "p")
+			local relative = "d/nested/" .. (mode == "incomplete_record" and string.rep("f", 150) or "f")
+			local path = f.root .. "/" .. relative
+			h.write_file(path, "index version\n")
+			h.exec({ "git", "add", "--", relative }, f.root)
+			h.write_file(path, "working version\n")
+			local state, node = row(f, "git", path, "changes")
+			if gitlink then
+				local oid = util.trim(h.exec({ "git", "hash-object", "-w", path }, f.root))
+				h.exec({ "git", "update-index", "--force-remove", "--", relative }, f.root)
+				h.exec({ "git", "update-index", "--add", "--cacheinfo", "160000", oid, "d" }, f.root)
+			end
+			-- Real Git output exceeds the 128-byte stdout budget. For the gitlink
+			-- case, extra siblings follow the exact ancestor in the index order.
+			for i = 1, 8 do
+				local name = (gitlink and "z-padding-" or "d/nested/z-padding-") .. i
+				h.write_file(f.root .. "/" .. name, "padding\n")
+				h.exec({ "git", "add", "--", name }, f.root)
+			end
+			local before = h.exec({ "git", "ls-files", "--stage" }, f.root)
+			local start, ran, injected, heads, trees = util.system_start, false, false, 0, 0
+			local message
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.notify = function(text)
+				message = text
+			end
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, opts, cb)
+				local head = vim.tbl_contains(args, "rev-parse") and vim.tbl_contains(args, "HEAD^{commit}")
+				if head then
+					heads = heads + 1
+					if mode == "head_spawn_throw" then
+						error("spawn rejected")
+					elseif mode == "head_spawn_error" then
+						return start({ "lazyvcs-missing-head-command" }, opts, cb)
+					elseif mode == "head_scheduler_rejection" or mode == "head_nonexit_error" then
+						vim.schedule(function()
+							cb(nil, "scheduler rejected", {
+								code = 1,
+								stdout = "",
+								stderr = "",
+								signal = mode == "head_nonexit_error" and 0 or nil,
+							})
+						end)
+						return {}
+					elseif mode == "head_output_overflow" then
 						return start(
-							command,
+							{ "git", "ls-files", "--stage", "-z" },
 							vim.tbl_extend("force", opts, { output_limit = 256 }),
-							function(result, err, raw)
-								assert(
-									result and not err and result.code == 0,
-									"overflow did not preserve successful exit"
-								)
-								assert(
-									result.stdout_truncated and #result.stdout <= 128,
-									"real output limit was not exercised"
-								)
-								assert(result.stdout:match("^%d+ %x+ %d\t"), "overflow did not keep stdout beginning")
-								injected = true
-								cb(result, err, raw)
-							end
+							cb
 						)
+					elseif mode == "processed_head" then
+						return start(args, opts, function(result, err, raw)
+							assert(result, err)
+							cb({ stdout = result.stdout, stderr = result.stderr }, nil, raw)
+						end)
 					end
-					return start(args, opts, cb)
 				end
-				ops.revert_file(state, node)
-				finished(f.root)
-				if gitlink then
-					assert(not ran, mode .. ": gitlink ancestor reached restore")
-					assert(message and message:find("nested repository ancestor at d", 1, true), tostring(message))
-					assert(mode ~= "first_gitlink_truncated" or injected, "gitlink overflow was not exercised")
-					assert(heads == 0 and trees == 0, "index refusal unnecessarily queried HEAD")
-				elseif mode == "incomplete_record" or mode:match("^head_") then
-					assert(not ran, mode .. ": unverifiable ancestor reached restore")
-					local expected = mode == "incomplete_record" and "ancestor check could not complete at d"
-						or "Cannot verify HEAD for tracked Discard"
-					assert(
-						message and message:find(expected, 1, true),
-						"unclear verification failure: " .. tostring(message)
+				if vim.tbl_contains(args, "ls-tree") then
+					trees = trees + 1
+				end
+				if args[2] == "restore" then
+					ran = true
+				end
+				if
+					(mode == "truncated_subtree" or mode == "incomplete_record" or mode == "first_gitlink_truncated")
+					and vim.tbl_contains(args, "ls-files")
+					and args[#args] == "d"
+				then
+					local command = vim.deepcopy(args)
+					if gitlink then
+						-- Enumerate siblings too, to exercise a gitlink followed by overflow.
+						table.remove(command)
+					end
+					return start(
+						command,
+						vim.tbl_extend("force", opts, { output_limit = 256 }),
+						function(result, err, raw)
+							assert(result and not err and result.code == 0, "overflow did not preserve successful exit")
+							assert(
+								result.stdout_truncated and #result.stdout <= 128,
+								"real output limit was not exercised"
+							)
+							assert(result.stdout:match("^%d+ %x+ %d\t"), "overflow did not keep stdout beginning")
+							injected = true
+							cb(result, err, raw)
+						end
 					)
-					assert(trees == 0, "unverifiable HEAD queried ls-tree")
-				else
-					assert(ran and not session.get_repo_job(f.root), mode .. ": safe restore was refused")
-					assert(vim.fn.readfile(path)[1] == "index version", "Discard did not restore index bytes")
-					assert(heads == 1, "HEAD availability was not cached once per mutation")
-					assert(unborn and trees == 0 or not unborn and trees >= 1, "wrong HEAD tree query count")
-					assert(mode ~= "truncated_subtree" or injected, "subtree truncation was not exercised")
 				end
-				if not ran then
-					assert(vim.fn.readfile(path)[1] == "working version", "refused check changed file")
-					assert(h.exec({ "git", "ls-files", "--stage" }, f.root) == before, "refused check changed index")
-				end
-			end),
-		}
+				return start(args, opts, cb)
+			end
+			ops.revert_file(state, node)
+			finished(f.root)
+			if gitlink then
+				assert(not ran, mode .. ": gitlink ancestor reached restore")
+				assert(message and message:find("nested repository ancestor at d", 1, true), tostring(message))
+				assert(mode ~= "first_gitlink_truncated" or injected, "gitlink overflow was not exercised")
+				assert(heads == 0 and trees == 0, "index refusal unnecessarily queried HEAD")
+			elseif mode == "incomplete_record" or mode:match("^head_") then
+				assert(not ran, mode .. ": unverifiable ancestor reached restore")
+				local expected = mode == "incomplete_record" and "ancestor check could not complete at d"
+					or "Cannot verify HEAD for tracked Discard"
+				assert(
+					message and message:find(expected, 1, true),
+					"unclear verification failure: " .. tostring(message)
+				)
+				assert(trees == 0, "unverifiable HEAD queried ls-tree")
+			else
+				assert(ran and not session.get_repo_job(f.root), mode .. ": safe restore was refused")
+				assert(vim.fn.readfile(path)[1] == "index version", "Discard did not restore index bytes")
+				assert(heads == 1, "HEAD availability was not cached once per mutation")
+				assert(unborn and trees == 0 or not unborn and trees >= 1, "wrong HEAD tree query count")
+				assert(mode ~= "truncated_subtree" or injected, "subtree truncation was not exercised")
+			end
+			if not ran then
+				assert(vim.fn.readfile(path)[1] == "working version", "refused check changed file")
+				assert(h.exec({ "git", "ls-files", "--stage" }, f.root) == before, "refused check changed index")
+			end
+		end)
 	end
 
 	local cases = {
-		{
-			"test_source_control_staged_discard_preserves_embedded_rename_source",
-			guarded(rename_source_replacement),
-		},
-		{
-			"test_source_control_staged_discard_preserves_embedded_repo_over_blob",
-			guarded(function()
-				embedded_replacement("blob")
-			end),
-		},
-		{
-			"test_source_control_staged_delete_discard_preserves_nested_repository_file",
-			guarded(function()
-				embedded_replacement("tree")
-			end),
-		},
+		{ "test_source_control_staged_discard_preserves_embedded_rename_source", guarded(rename_source_replacement) },
+		case("test_source_control_staged_discard_preserves_embedded_repo_over_blob", function()
+			embedded_replacement("blob")
+		end),
+		case("test_source_control_staged_delete_discard_preserves_nested_repository_file", function()
+			embedded_replacement("tree")
+		end),
 		{ "test_source_control_windows_link_paths_use_environment", guarded(windows_links) },
-		{
-			"test_source_control_windows_link_typographic_quote_uses_environment",
-			guarded(function()
-				windows_links("Dave’s link")
-			end),
-		},
-		{
-			"test_source_control_windows_link_injection_text_uses_environment",
-			guarded(function()
-				windows_links("');Start-Process calc;#")
-			end),
-		},
-		{
-			"test_source_control_tracked_discard_allows_submodules",
-			guarded(function()
-				submodule_discard(false)
-			end),
-		},
-		{
-			"test_source_control_staged_discard_preserves_dirty_submodule",
-			guarded(function()
-				submodule_discard(true)
-			end),
-		},
-		{
-			"test_source_control_tracked_discard_refuses_obstructions",
-			guarded(function()
-				for _, mode in ipairs({
-					"directory",
-					"modified",
-					"nested",
-					"fifo",
-					"socket",
-					"char",
-					"block",
-					"EACCES",
-					"EIO",
-				}) do
-					local f = h.make_git_fixture()
-					assert(vim.uv.fs_unlink(f.file))
-					local state, node = row(f, "git", f.file)
-					directory(f.file)
-					if mode == "nested" then
-						h.exec({ "git", "init", "-q", f.file }, f.root)
-					end
-					local buf
-					if mode == "modified" then
-						buf = vim.fn.bufadd(f.file .. "/child")
-						vim.fn.bufload(buf)
-						vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved child" })
-					end
-					local before = h.exec({ "git", "status", "--porcelain" }, f.root)
-					local start, lstat, spawned = util.system_start, vim.uv.fs_lstat, false
-					---@diagnostic disable-next-line: duplicate-set-field
-					util.system_start = function(args, ...)
-						if vim.tbl_contains(args, "restore") then
-							spawned = true
-						end
-						return start(args, ...)
-					end
-					vim.uv.fs_lstat = function(path, callback)
-						if
-							path == f.file
-							and callback
-							and mode ~= "directory"
-							and mode ~= "modified"
-							and mode ~= "nested"
-						then
-							vim.schedule(function()
-								if mode:sub(1, 1) == "E" then
-									callback(mode .. ": denied")
-								else
-									callback(nil, { type = mode })
-								end
-							end)
-							return {}
-						end
-						return lstat(path, callback)
-					end
-					require("lazyvcs.config").get().source_control.confirm_mutations = true
-					---@diagnostic disable-next-line: duplicate-set-field
-					require("lazyvcs.source_control.confirm").open = function(_, done)
-						done("confirm")
-						return {}
-					end
-					ops.revert_file(state, node)
-					finished(f.root)
-					util.system_start, vim.uv.fs_lstat = start, lstat
-					assert(vim.uv.fs_stat(f.file .. "/child"), mode .. ": tracked discard deleted directory child")
-					assert(not spawned, mode .. ": obstruction reached git restore")
-					assert(vim.fn.readfile(f.file .. "/child")[1] == "precious")
-					assert(h.exec({ "git", "status", "--porcelain" }, f.root) == before)
-					if buf then
-						assert(vim.bo[buf].modified)
-						vim.api.nvim_buf_delete(buf, { force = true })
-					end
-					h.cleanup()
-				end
-				for _, missing in ipairs({ false, true }) do
-					local f = h.make_git_fixture()
-					local state, node = row(f, "git", f.file)
-					if missing then
-						assert(vim.uv.fs_unlink(f.file))
-					end
-					ops.revert_file(state, node)
-					finished(f.root)
-					assert(not session.get_repo_job(f.root), "ordinary tracked discard rejected")
-					assert(vim.fn.readfile(f.file)[2] == "two")
-				end
-				symlinks("git")
-				interrupted()
-			end),
-		},
-		{
-			"test_source_control_tracked_discard_rechecks_queued_rename_sources",
-			guarded(function()
-				for _, obstruct in ipairs({ "sample.txt", "renamed.txt" }) do
-					local f = h.make_git_fixture()
-					h.exec({ "git", "restore", "sample.txt" }, f.root)
-					h.exec({ "git", "mv", "sample.txt", "renamed.txt" }, f.root)
-					local state, node = row(f, "git", f.root .. "/renamed.txt", "staged")
-					local release
-					jobs.command({ root = f.root, vcs = "git" }, "hold", { "git", "status" }, {
-						start = function(_, _, done)
-							release = done
-							return {}
-						end,
-					}, function() end)
-					ops.revert_file(state, node)
-					local path = f.root .. "/" .. obstruct
-					if vim.uv.fs_lstat(path) then
-						assert(vim.uv.fs_unlink(path))
-					end
-					directory(path)
-					release({ code = 0, stdout = "", stderr = "" })
-					finished(f.root)
-					assert(vim.uv.fs_stat(path .. "/child"), "queued rename discard deleted " .. obstruct .. " child")
-					assert(session.get_repo_job(f.root), "queued rename obstruction was accepted")
-				end
-			end),
-		},
-		{
-			"test_source_control_svn_file_discard_refuses_obstructions",
-			guarded(function()
-				local f = h.make_svn_fixture()
-				local state, node = row(f, "svn", f.file)
+		case("test_source_control_windows_link_typographic_quote_uses_environment", function()
+			windows_links("Dave’s link")
+		end),
+		case("test_source_control_windows_link_injection_text_uses_environment", function()
+			windows_links("');Start-Process calc;#")
+		end),
+		case("test_source_control_tracked_discard_allows_submodules", function()
+			submodule_discard(false)
+		end),
+		case("test_source_control_staged_discard_preserves_dirty_submodule", function()
+			submodule_discard(true)
+		end),
+		case("test_source_control_tracked_discard_refuses_obstructions", function()
+			for _, mode in ipairs({
+				"directory",
+				"modified",
+				"nested",
+				"fifo",
+				"socket",
+				"char",
+				"block",
+				"EACCES",
+				"EIO",
+			}) do
+				local f = h.make_git_fixture()
 				assert(vim.uv.fs_unlink(f.file))
+				local state, node = row(f, "git", f.file)
 				directory(f.file)
-				local start, spawned = util.system_start, false
+				if mode == "nested" then
+					h.exec({ "git", "init", "-q", f.file }, f.root)
+				end
+				local buf
+				if mode == "modified" then
+					buf = vim.fn.bufadd(f.file .. "/child")
+					vim.fn.bufload(buf)
+					vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved child" })
+				end
+				local before = h.exec({ "git", "status", "--porcelain" }, f.root)
+				local start, lstat, spawned = util.system_start, vim.uv.fs_lstat, false
 				---@diagnostic disable-next-line: duplicate-set-field
 				util.system_start = function(args, ...)
-					if args[2] == "revert" then
+					if vim.tbl_contains(args, "restore") then
 						spawned = true
 					end
 					return start(args, ...)
 				end
+				vim.uv.fs_lstat = function(path, callback)
+					if
+						path == f.file
+						and callback
+						and mode ~= "directory"
+						and mode ~= "modified"
+						and mode ~= "nested"
+					then
+						vim.schedule(function()
+							if mode:sub(1, 1) == "E" then
+								callback(mode .. ": denied")
+							else
+								callback(nil, { type = mode })
+							end
+						end)
+						return {}
+					end
+					return lstat(path, callback)
+				end
+				require("lazyvcs.config").get().source_control.confirm_mutations = true
+				---@diagnostic disable-next-line: duplicate-set-field
+				require("lazyvcs.source_control.confirm").open = function(_, done)
+					done("confirm")
+					return {}
+				end
 				ops.revert_file(state, node)
 				finished(f.root)
-				assert(not spawned, "SVN file obstruction reached svn revert")
+				util.system_start, vim.uv.fs_lstat = start, lstat
+				assert(vim.uv.fs_stat(f.file .. "/child"), mode .. ": tracked discard deleted directory child")
+				assert(not spawned, mode .. ": obstruction reached git restore")
 				assert(vim.fn.readfile(f.file .. "/child")[1] == "precious")
-				util.system_start = start
-				for _, missing in ipairs({ false, true }) do
-					f = h.make_svn_fixture()
-					state, node = row(f, "svn", f.file)
-					if missing then
-						assert(vim.uv.fs_unlink(f.file))
-					end
-					ops.revert_file(state, node)
-					finished(f.root)
-					assert(not session.get_repo_job(f.root), "ordinary SVN file discard rejected")
-					assert(vim.fn.readfile(f.file)[2] == "two")
+				assert(h.exec({ "git", "status", "--porcelain" }, f.root) == before)
+				if buf then
+					assert(vim.bo[buf].modified)
+					vim.api.nvim_buf_delete(buf, { force = true })
 				end
+				h.cleanup()
+			end
+			for _, missing in ipairs({ false, true }) do
+				local f = h.make_git_fixture()
+				local state, node = row(f, "git", f.file)
+				if missing then
+					assert(vim.uv.fs_unlink(f.file))
+				end
+				ops.revert_file(state, node)
+				finished(f.root)
+				assert(not session.get_repo_job(f.root), "ordinary tracked discard rejected")
+				assert(vim.fn.readfile(f.file)[2] == "two")
+			end
+			symlinks("git")
+			interrupted()
+		end),
+		case("test_source_control_tracked_discard_rechecks_queued_rename_sources", function()
+			for _, obstruct in ipairs({ "sample.txt", "renamed.txt" }) do
+				local f = h.make_git_fixture()
+				h.exec({ "git", "restore", "sample.txt" }, f.root)
+				h.exec({ "git", "mv", "sample.txt", "renamed.txt" }, f.root)
+				local state, node = row(f, "git", f.root .. "/renamed.txt", "staged")
+				local release
+				jobs.command({ root = f.root, vcs = "git" }, "hold", { "git", "status" }, {
+					start = function(_, _, done)
+						release = done
+						return {}
+					end,
+				}, function() end)
+				ops.revert_file(state, node)
+				local path = f.root .. "/" .. obstruct
+				if vim.uv.fs_lstat(path) then
+					assert(vim.uv.fs_unlink(path))
+				end
+				directory(path)
+				release({ code = 0, stdout = "", stderr = "" })
+				finished(f.root)
+				assert(vim.uv.fs_stat(path .. "/child"), "queued rename discard deleted " .. obstruct .. " child")
+				assert(session.get_repo_job(f.root), "queued rename obstruction was accepted")
+			end
+		end),
+		case("test_source_control_svn_file_discard_refuses_obstructions", function()
+			local f = h.make_svn_fixture()
+			local state, node = row(f, "svn", f.file)
+			assert(vim.uv.fs_unlink(f.file))
+			directory(f.file)
+			local start, spawned = util.system_start, false
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, ...)
+				if args[2] == "revert" then
+					spawned = true
+				end
+				return start(args, ...)
+			end
+			ops.revert_file(state, node)
+			finished(f.root)
+			assert(not spawned, "SVN file obstruction reached svn revert")
+			assert(vim.fn.readfile(f.file .. "/child")[1] == "precious")
+			util.system_start = start
+			for _, missing in ipairs({ false, true }) do
 				f = h.make_svn_fixture()
 				state, node = row(f, "svn", f.file)
-				local infos = 0
-				spawned = false
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, opts, cb)
-					if args[2] == "info" then
-						infos = infos + 1
-						return start(args, opts, function(result, err, raw)
-							if result and infos == 2 then
-								result.stdout = result.stdout:gsub('kind="file"', 'kind="dir"')
-							end
-							cb(result, err, raw)
-						end)
-					end
-					if args[2] == "revert" then
-						spawned = true
-					end
-					return start(args, opts, cb)
+				if missing then
+					assert(vim.uv.fs_unlink(f.file))
 				end
 				ops.revert_file(state, node)
 				finished(f.root)
-				assert(infos == 2 and not spawned, "SVN changed file kind was accepted")
-				assert(vim.fn.readfile(f.file)[2] == "changed")
-				util.system_start = start
-				symlinks("svn")
-			end),
-		},
+				assert(not session.get_repo_job(f.root), "ordinary SVN file discard rejected")
+				assert(vim.fn.readfile(f.file)[2] == "two")
+			end
+			f = h.make_svn_fixture()
+			state, node = row(f, "svn", f.file)
+			local infos = 0
+			spawned = false
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, opts, cb)
+				if args[2] == "info" then
+					infos = infos + 1
+					return start(args, opts, function(result, err, raw)
+						if result and infos == 2 then
+							result.stdout = result.stdout:gsub('kind="file"', 'kind="dir"')
+						end
+						cb(result, err, raw)
+					end)
+				end
+				if args[2] == "revert" then
+					spawned = true
+				end
+				return start(args, opts, cb)
+			end
+			ops.revert_file(state, node)
+			finished(f.root)
+			assert(infos == 2 and not spawned, "SVN changed file kind was accepted")
+			assert(vim.fn.readfile(f.file)[2] == "changed")
+			util.system_start = start
+			symlinks("svn")
+		end),
 	}
 	return vim.list_extend(cases, extra)
 end

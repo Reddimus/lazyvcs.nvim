@@ -23,7 +23,7 @@ return function(ctx)
 		end
 	end
 	local function fixture()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local source = h.make_git_fixture()
 		local root = h.tempdir() .. "/UPPERREPO"
 		h.exec({ "git", "clone", "--quiet", "--no-hardlinks", source.root, root }, source.root)
@@ -47,9 +47,9 @@ return function(ctx)
 		return task
 	end
 	local cases = {
-		{
+		h.case(
 			"test_core_case_policy_explicit_literal_membership",
-			guard(function()
+			guard(h.scoped(function()
 				local relative = require("lazyvcs.util").relative_literal_path
 				vim.o.fileignorecase = true
 				assert(
@@ -66,8 +66,8 @@ return function(ctx)
 					relative("/UpperRoot", "/upperroot/file") == nil,
 					"omitted policy no longer follows current global"
 				)
-			end),
-		},
+			end))
+		),
 	}
 	for _, mode in ipairs({ "actions", "signs", "pending" }) do
 		for _, scenario in ipairs({ "true_to_false", "false_to_true", "overlapping" }) do

@@ -349,6 +349,15 @@ local function load_saved_side(task, snapshot, item, done)
 	end)
 end
 
+-- `git diff` of one item against the snapshot; `mode` selects the output.
+local function diff_args(snapshot, item, mode)
+	local args = { "diff", "--no-color", "--no-ext-diff", "--no-textconv", mode, snapshot.revision, "--", item.relpath }
+	if item.old_path then
+		args[#args + 1] = item.old_path
+	end
+	return args
+end
+
 function M.preview(snapshot, item, callback, opts)
 	local task = common.task(callback)
 	local result = {
@@ -358,20 +367,7 @@ function M.preview(snapshot, item, callback, opts)
 		loaded = { text = not (opts and opts.mode == "metadata"), metadata = true },
 	}
 	local function finish()
-		local args = {
-			"diff",
-			"--no-color",
-			"--no-ext-diff",
-			"--no-textconv",
-			"--summary",
-			snapshot.revision,
-			"--",
-			item.relpath,
-		}
-		if item.old_path then
-			args[#args + 1] = item.old_path
-		end
-		command(task, snapshot, args, function(raw, err)
+		command(task, snapshot, diff_args(snapshot, item, "--summary"), function(raw, err)
 			if not raw then
 				return task:finish(nil, err)
 			end
@@ -397,20 +393,7 @@ function M.preview(snapshot, item, callback, opts)
 	result.right_kind = stat and (stat.type == "file" and "regular" or stat.type == "link" and "symlink" or stat.type)
 		or "missing"
 	local function submodule()
-		local args = {
-			"diff",
-			"--no-color",
-			"--no-ext-diff",
-			"--no-textconv",
-			"--submodule=log",
-			snapshot.revision,
-			"--",
-			item.relpath,
-		}
-		if item.old_path then
-			args[#args + 1] = item.old_path
-		end
-		command(task, snapshot, args, function(raw, err, output)
+		command(task, snapshot, diff_args(snapshot, item, "--submodule=log"), function(raw, err, output)
 			if (output and output.stdout_truncated) or (raw and #raw > common.max_file_bytes) then
 				return task:finish(nil, "Submodule log exceeds the 1 MiB preview limit")
 			end

@@ -33,6 +33,14 @@ local function svn_side(label, revision, path, remote)
 	}
 end
 
+local function property_patch_side(path, remote, base_revision)
+	return {
+		label = remote and "REMOTE PROPERTIES" or "LOCAL PROPERTIES",
+		source = { kind = "svn_property_patch", path = path, remote = remote, base_revision = base_revision },
+		modifiable = false,
+	}
+end
+
 function M.resolve_diff_target(target)
 	target = target or {}
 	local root = target.root or target.repo_root
@@ -100,16 +108,7 @@ function M.resolve_diff_target(target)
 	end
 
 	if property_only then
-		comparison.property_patch = {
-			label = section == "remote" and "REMOTE PROPERTIES" or "LOCAL PROPERTIES",
-			source = {
-				kind = "svn_property_patch",
-				path = path,
-				remote = section == "remote",
-				base_revision = target.base_revision,
-			},
-			modifiable = false,
-		}
+		comparison.property_patch = property_patch_side(path, section == "remote", target.base_revision)
 	end
 	comparison.title = string.format("%s ↔ %s", comparison.left.label, comparison.right.label)
 	return comparison
@@ -125,10 +124,7 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	local task = Task.new(on_done)
 	if not comparison then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, resolve_err)
-		end))
-		return task
+		return task:finish_later(nil, resolve_err)
 	end
 
 	local needs_remote_url = comparison.section == "remote"
@@ -207,15 +203,12 @@ function M.load_diff_target_async(target, on_done, opts)
 					task:set_deadline(timeout_ms, "SVN comparison timed out")
 				end
 				vim.uv.fs_lstat(comparison.path, function(err, stat)
-					vim.schedule(util.safe_callback(function()
-						if not task:is_active() then
-							return
-						end
+					vim.schedule(util.safe_callback(task:guard(function()
 						if not stat and err and tostring(err):match("^ENOENT[: ]") then
 							comparison.presence.right = "absent"
 						end
 						task:finish(comparison)
-					end))
+					end)))
 				end)
 			else
 				task:finish(comparison)
@@ -320,10 +313,7 @@ function M.load_diff_target_async(target, on_done, opts)
 		local keys, cursor, kinds = { "left", "right" }, 0, {}
 		local base_source
 		local next_side
-		next_side = function()
-			if not task:is_active() then
-				return
-			end
+		next_side = task:guard(function()
 			cursor = cursor + 1
 			local key = keys[cursor]
 			if not key then
@@ -333,16 +323,8 @@ function M.load_diff_target_async(target, on_done, opts)
 					comparison.editable_side = nil
 					if not text_side then
 						comparison.property_only = true
-						comparison.property_patch = {
-							label = needs_remote_url and "REMOTE PROPERTIES" or "LOCAL PROPERTIES",
-							source = {
-								kind = "svn_property_patch",
-								path = comparison.path,
-								remote = needs_remote_url,
-								base_revision = comparison.base_revision,
-							},
-							modifiable = false,
-						}
+						comparison.property_patch =
+							property_patch_side(comparison.path, needs_remote_url, comparison.base_revision)
 					else
 						if kinds.left == "file" and base_source then
 							comparison.left.source = base_source
@@ -423,7 +405,7 @@ function M.load_diff_target_async(target, on_done, opts)
 				end
 				next_side()
 			end))
-		end
+		end)
 		next_side()
 	end
 

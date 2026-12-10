@@ -15,20 +15,13 @@ local util = require("lazyvcs.util")
 local M = {}
 
 local draft_record = commit_drafts.draft_record
-local cancel_ticket = commit_drafts.cancel_ticket
-local set_commit_draft = commit_drafts.set_commit_draft
-local begin_commit_generation = commit_drafts.begin_commit_generation
 local finish_commit_generation = commit_drafts.finish_commit_generation
-local navigate = sidebar_state.navigate
 local window_exists = sidebar_state.window_exists
 local current_repo = sidebar_state.current_repo
-local navigate_if_visible = sidebar_state.navigate_if_visible
-local confirm_mutation = repo_jobs.confirm_mutation
 local repo_is_busy = repo_jobs.repo_is_busy
 local notify_repo_busy = repo_jobs.notify_repo_busy
-local set_repo_job = repo_jobs.set_repo_job
-local start_repo_job = repo_jobs.start_repo_job
 local start_command = repo_jobs.start_command
+local settle = repo_jobs.settle
 
 local function start_commit_command(repo, message, on_done)
 	local args = repo.vcs == "git" and { "git", "-c", "i18n.commitEncoding=UTF-8", "commit", "-F", "-" }
@@ -91,8 +84,8 @@ function M.edit_commit_message(state, node)
 		if value == nil then
 			return
 		end
-		set_commit_draft(state, repo.root, util.trim(value))
-		navigate(state)
+		commit_drafts.set_commit_draft(state, repo.root, util.trim(value))
+		sidebar_state.navigate(state)
 	end)
 end
 
@@ -105,7 +98,7 @@ function M.generate_commit_message(state, node)
 	if busy then
 		return notify_repo_busy(repo, job)
 	end
-	local ticket = begin_commit_generation(state, repo.root)
+	local ticket = commit_drafts.begin_commit_generation(state, repo.root)
 	if state.lazyvcs_repaint then
 		state.lazyvcs_repaint(state)
 	end
@@ -149,7 +142,7 @@ function M.generate_commit_message(state, node)
 	end
 	ticket.task = task
 	if not ticket.active then
-		cancel_ticket(ticket)
+		commit_drafts.cancel_ticket(ticket)
 	end
 end
 
@@ -171,7 +164,7 @@ function M.commit_repo(state, node)
 
 	local origin_path = state.path
 	local preparing = { status = "running", action = "commit", label = "Preparing commit...", owner = state }
-	set_repo_job(state, repo.root, preparing)
+	repo_jobs.set_repo_job(state, repo.root, preparing)
 	preparing = session_state.get_repo_job(repo.root)
 
 	model.load_repo_summary_async(repo, { remote_refresh = false }, function(args, opts, done)
@@ -190,7 +183,7 @@ function M.commit_repo(state, node)
 		if state.lazyvcs_tearing_down or not window_exists(state) or state.path ~= origin_path then
 			return
 		end
-		navigate_if_visible(state)
+		sidebar_state.navigate_if_visible(state)
 		if not fresh or fresh.incomplete or fresh.error then
 			return util.notify(
 				"Commit status failed; refresh and retry: " .. tostring(err or fresh and fresh.error),
@@ -206,7 +199,7 @@ function M.commit_repo(state, node)
 			return
 		end
 		local function start_commit(stage_all)
-			confirm_mutation(state, "Commit changes in " .. repo.name .. "?", function()
+			repo_jobs.confirm_mutation(state, "Commit changes in " .. repo.name .. "?", function()
 				if state.lazyvcs_tearing_down or not window_exists(state) or state.path ~= origin_path then
 					return
 				end
@@ -214,31 +207,7 @@ function M.commit_repo(state, node)
 				if busy_now then
 					return notify_repo_busy(repo, current_job)
 				end
-				if stage_all then
-					start_repo_job(state, repo, {
-						action = "commit",
-						label = "Committing...",
-						sync_text = "Commit",
-						remote_refresh = repo.vcs == "svn",
-						clear_draft = true,
-						draft_revision = draft_revision,
-						start = function(resolve, reject)
-							start_command(repo, "git_stage_all", { "git", "add", "-A" }, function(_, add_err, add_raw)
-								if add_err then
-									return reject(add_err, add_raw)
-								end
-								start_commit_command(repo, message, function(result, commit_err, commit_raw)
-									if commit_err then
-										return reject(commit_err, commit_raw)
-									end
-									resolve(result, commit_raw)
-								end)
-							end, { git_require_resolved = true })
-						end,
-					})
-					return
-				end
-				start_repo_job(state, repo, {
+				repo_jobs.start_repo_job(state, repo, {
 					action = "commit",
 					label = "Committing...",
 					sync_text = "Commit",
@@ -246,12 +215,15 @@ function M.commit_repo(state, node)
 					clear_draft = true,
 					draft_revision = draft_revision,
 					start = function(resolve, reject)
-						start_commit_command(repo, message, function(result, commit_err, commit_raw)
-							if commit_err then
-								return reject(commit_err, commit_raw)
+						if not stage_all then
+							return start_commit_command(repo, message, settle(resolve, reject))
+						end
+						start_command(repo, "git_stage_all", { "git", "add", "-A" }, function(_, add_err, add_raw)
+							if add_err then
+								return reject(add_err, add_raw)
 							end
-							resolve(result, commit_raw)
-						end)
+							start_commit_command(repo, message, settle(resolve, reject))
+						end, { git_require_resolved = true })
 					end,
 				})
 			end)

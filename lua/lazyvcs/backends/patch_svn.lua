@@ -1,5 +1,4 @@
 -- Bounded, asynchronous filesystem work for SVN's unversioned diff sections.
-local uv = vim.uv
 local util = require("lazyvcs.util")
 local paths = require("lazyvcs.backends.patch_path")
 local filenames = require("lazyvcs.backends.patch_svn_filenames")
@@ -62,7 +61,7 @@ function M.read(task, file, limit, guard, done, expected)
 				return fail("Patch file changed during collection; retry or narrow the patch path")
 			end
 			local function open()
-				local constants = uv.constants
+				local constants = vim.uv.constants
 				-- Nonblocking protects a late FIFO; no-follow rejects late symlinks where
 				-- supported. The descriptor identity check also protects portable fallbacks.
 				local flags = bit.bor(constants.O_RDONLY, constants.O_NONBLOCK or 0, constants.O_NOFOLLOW or 0)

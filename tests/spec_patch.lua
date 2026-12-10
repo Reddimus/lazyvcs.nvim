@@ -1,17 +1,8 @@
 return function(ctx)
 	local h = ctx.helpers
 	local patch = require("lazyvcs.patch")
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		fd:close()
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local bytes = fd:read("*a")
-		fd:close()
-		return bytes
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "patch did not finish", 15000)
 	end
@@ -37,9 +28,7 @@ return function(ctx)
 		end)
 		return buf, vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 	end
-	local function keys(text)
-		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(text, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function contains(text, part)
 		assert(text:find(part, 1, true), "missing " .. vim.inspect(part) .. " in " .. text)
 	end
@@ -51,35 +40,28 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_" .. name,
-			function()
-				local cwd = vim.fn.getcwd()
-				local config = require("lazyvcs.config")
-				local original = vim.deepcopy(config.get())
-				local process = require("lazyvcs.backends.process")
-				local start, facade = process.start, require("lazyvcs.backends").patch_repository_async
-				local group = vim.api.nvim_create_augroup("lazyvcs_patch_tests", { clear = true })
-				local ok, err = xpcall(fn, debug.traceback)
-				vim.api.nvim_del_augroup_by_id(group)
-				process.start, require("lazyvcs.backends").patch_repository_async = start, facade
-				patch._test_output_limit = nil
-				for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-					if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(vim.api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				if package.loaded["lazyvcs.compare"] then
-					pcall(require("lazyvcs.compare").close)
-				end
-				if package.loaded["lazyvcs.source_control.native"] then
-					pcall(require("lazyvcs.source_control.native").close)
-				end
-				vim.cmd.cd(cwd)
-				config.setup(original)
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_" .. name, function()
+			local cwd = vim.fn.getcwd()
+			local config = require("lazyvcs.config")
+			local original = vim.deepcopy(config.get())
+			local process = require("lazyvcs.backends.process")
+			local start, facade = process.start, require("lazyvcs.backends").patch_repository_async
+			local group = vim.api.nvim_create_augroup("lazyvcs_patch_tests", { clear = true })
+			local ok, err = xpcall(fn, debug.traceback)
+			vim.api.nvim_del_augroup_by_id(group)
+			process.start, require("lazyvcs.backends").patch_repository_async = start, facade
+			patch._test_output_limit = nil
+			h.wipe_patch_buffers()
+			if package.loaded["lazyvcs.compare"] then
+				pcall(require("lazyvcs.compare").close)
+			end
+			if package.loaded["lazyvcs.source_control.native"] then
+				pcall(require("lazyvcs.source_control.native").close)
+			end
+			vim.cmd.cd(cwd)
+			config.setup(original)
+			assert(ok, err)
+		end)
 	end
 	case("git_staged_and_unstaged_against_head", function()
 		local f = fixture()
@@ -159,9 +141,7 @@ return function(ctx)
 	case("git_unborn_sha256", function()
 		local root = h.tempdir()
 		local result = vim.system({ "git", "init", "--object-format=sha256" }, { cwd = root }):wait()
-		if result.code ~= 0 then
-			error({ lazyvcs_skip = "Git does not support SHA-256 repositories" })
-		end
+		h.skip_if(result.code ~= 0, "Git does not support SHA-256 repositories")
 		write(root .. "/new.txt", "sha256\n")
 		h.exec({ "git", "add", "new.txt" }, root)
 		contains(get(root), "+sha256")
@@ -698,9 +678,7 @@ return function(ctx)
 		contains(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"), "+literal")
 	end)
 	case("git_quoted_filename_navigation_and_apply", function()
-		if vim.fn.has("win32") == 1 then
-			error({ lazyvcs_skip = "Control and backslash filenames are POSIX only" })
-		end
+		h.skip_if(vim.fn.has("win32") == 1, "Control and backslash filenames are POSIX only")
 		local f = fixture()
 		local name = 'tab\tquote"slash\\123.txt'
 		write(f.root .. "/" .. name, "quoted\n")

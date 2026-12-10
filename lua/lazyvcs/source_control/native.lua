@@ -28,10 +28,7 @@ local owns_window = window.owns_window
 local restore_window = window.restore_window
 local safely = window.safely
 local schedule = window.schedule
-local setup_highlights = render.setup_highlights
 local reset_discovery = hydration.reset_discovery
-local remember_details = hydration.remember_details
-local reset_for_path = hydration.reset_for_path
 local start_discovery = hydration.start_discovery
 local should_remote_refresh = hydration.should_remote_refresh
 local invalidate_hydration = hydration.invalidate_hydration
@@ -101,7 +98,7 @@ local function bind(bufnr, lhs, rhs, desc)
 end
 
 local function setup_buffer(state)
-	setup_highlights()
+	render.setup_highlights()
 	local bufnr = state.bufnr
 	vim.bo[bufnr].buftype = "nofile"
 	vim.bo[bufnr].bufhidden = "hide"
@@ -132,12 +129,11 @@ local function setup_buffer(state)
 	bind(bufnr, "q", function()
 		M.close()
 	end, "Close lazyvcs source control")
-	bind(bufnr, "<cr>", function()
-		M.dispatch("open")
-	end, "Open lazyvcs node")
-	bind(bufnr, "<2-LeftMouse>", function()
-		M.dispatch("open")
-	end, "Open lazyvcs node")
+	for _, lhs in ipairs({ "<cr>", "<2-LeftMouse>" }) do
+		bind(bufnr, lhs, function()
+			M.dispatch("open")
+		end, "Open lazyvcs node")
+	end
 	bind(bufnr, "l", function()
 		local node = current_node(state)
 		if node and node_can_expand(node) and state.lazyvcs_expanded[node.id] then
@@ -168,57 +164,31 @@ local function setup_buffer(state)
 			"v: tree/list   S: change sort order   C: compare against base",
 		})
 	end, "Show source control help")
-	bind(bufnr, "<space>", function()
-		M.dispatch("toggle_repo_visibility")
-	end, "Toggle repository visibility")
-	bind(bufnr, "<tab>", function()
-		M.dispatch("toggle_repo_visibility")
-	end, "Toggle repository visibility")
-	bind(bufnr, "R", function()
-		M.dispatch("refresh_source")
-	end, "Refresh source control")
-	bind(bufnr, "e", function()
-		M.dispatch("smart_e")
-	end, "Edit commit message or auto-fit width")
-	bind(bufnr, "H", function()
-		M.dispatch("toggle_show_clean")
-	end, "Toggle clean repositories")
-	bind(bufnr, "s", function()
-		M.dispatch("sync_repo")
-	end, "Sync repository (sync_button_behavior)")
-	bind(bufnr, ".", function()
-		M.dispatch("repo_actions")
-	end, "Repository actions")
+	for _, map in ipairs({
+		{ "<space>", "toggle_repo_visibility", "Toggle repository visibility" },
+		{ "<tab>", "toggle_repo_visibility", "Toggle repository visibility" },
+		{ "R", "refresh_source", "Refresh source control" },
+		{ "e", "smart_e", "Edit commit message or auto-fit width" },
+		{ "H", "toggle_show_clean", "Toggle clean repositories" },
+		{ "s", "sync_repo", "Sync repository (sync_button_behavior)" },
+		{ ".", "repo_actions", "Repository actions" },
+		{ "c", "commit_repo", "Commit repository" },
+		{ "b", "switch_repo", "Switch branch or target" },
+		{ "gm", "generate_commit_message", "Generate commit message" },
+		{ "ga", "stage_file", "Stage file" },
+		{ "gu", "unstage_file", "Unstage file" },
+		{ "gr", "revert_file", "Revert file" },
+		{ "X", "cancel_repo", "Cancel repository operation" },
+		{ "v", "toggle_changes_view_mode", "Toggle changes view" },
+		{ "S", "cycle_changes_sort", "Cycle changes sort" },
+	}) do
+		bind(bufnr, map[1], function()
+			M.dispatch(map[2])
+		end, map[3])
+	end
 	bind(bufnr, "C", function()
 		require("lazyvcs.compare").open()
 	end, "Compare repository against base")
-	bind(bufnr, "c", function()
-		M.dispatch("commit_repo")
-	end, "Commit repository")
-	bind(bufnr, "b", function()
-		M.dispatch("switch_repo")
-	end, "Switch branch or target")
-	bind(bufnr, "gm", function()
-		M.dispatch("generate_commit_message")
-	end, "Generate commit message")
-	bind(bufnr, "ga", function()
-		M.dispatch("stage_file")
-	end, "Stage file")
-	bind(bufnr, "gu", function()
-		M.dispatch("unstage_file")
-	end, "Unstage file")
-	bind(bufnr, "gr", function()
-		M.dispatch("revert_file")
-	end, "Revert file")
-	bind(bufnr, "X", function()
-		M.dispatch("cancel_repo")
-	end, "Cancel repository operation")
-	bind(bufnr, "v", function()
-		M.dispatch("toggle_changes_view_mode")
-	end, "Toggle changes view")
-	bind(bufnr, "S", function()
-		M.dispatch("cycle_changes_sort")
-	end, "Cycle changes sort")
 end
 
 local function ensure_window(state, opts)
@@ -242,28 +212,21 @@ local function ensure_window(state, opts)
 		setup_buffer(state)
 	end
 	util.show_win_buffer(state.winid, state.bufnr)
-	local names = {
-		"number",
-		"relativenumber",
-		"signcolumn",
-		"foldcolumn",
-		"foldenable",
-		"wrap",
-		"cursorline",
-		"winfixwidth",
-		"scrollbind",
-		"cursorbind",
+	local applied = {
+		number = false,
+		relativenumber = false,
+		signcolumn = "no",
+		foldcolumn = "0",
+		foldenable = false,
+		wrap = false,
+		cursorline = true,
+		winfixwidth = true,
 	}
+	-- unbind_window clears the bindings; capture them for the restore too.
+	local names = vim.list_extend(vim.tbl_keys(applied), { "scrollbind", "cursorbind" })
 	state.lazyvcs_window_options = util.capture_win_options(state.winid, names)
 	util.unbind_window(state.winid)
-	util.set_win_option(state.winid, "number", false)
-	util.set_win_option(state.winid, "relativenumber", false)
-	util.set_win_option(state.winid, "signcolumn", "no")
-	util.set_win_option(state.winid, "foldcolumn", "0")
-	util.set_win_option(state.winid, "foldenable", false)
-	util.set_win_option(state.winid, "wrap", false)
-	util.set_win_option(state.winid, "cursorline", true)
-	util.set_win_option(state.winid, "winfixwidth", true)
+	util.set_win_options(state.winid, applied)
 	state.lazyvcs_applied_options = util.capture_win_options(state.winid, names)
 	compat.win_set_width(state.winid, source_opts.width)
 	if opts.focus == false and valid_win(current) then
@@ -311,7 +274,7 @@ local function prepare_state(path)
 			util.editor_window(state.editor_winid)
 		end
 	end
-	reset_for_path(state, state.path)
+	hydration.reset_for_path(state, state.path)
 	return state
 end
 
@@ -414,7 +377,7 @@ function M.refresh(remote_refresh)
 	if not state then
 		return M.open()
 	end
-	remember_details(state)
+	hydration.remember_details(state)
 	invalidate_hydration(state, nil, "source refreshed")
 	state.lazyvcs_repo_cache = model.refresh_cache(state.lazyvcs_repo_cache)
 	state.lazyvcs_loading_details = {}
@@ -483,6 +446,23 @@ function M.cancel(path)
 	return count + hydration_count
 end
 
+-- Actions that run a sidebar operation on the current node.
+local NODE_OPS = {
+	toggle_show_clean = "toggle_show_clean",
+	toggle_repo_visibility = "toggle_repo_visibility",
+	toggle_changes_view_mode = "toggle_changes_view_mode",
+	cycle_changes_sort = "cycle_changes_sort",
+	sync_repo = "sync_repo",
+	repo_actions = "repo_action_picker",
+	commit_repo = "commit_repo",
+	switch_repo = "switch_repo",
+	generate_commit_message = "generate_commit_message",
+	stage_file = "stage_file",
+	unstage_file = "unstage_file",
+	revert_file = "revert_file",
+	cancel_repo = "cancel_repo",
+}
+
 function M.dispatch(action)
 	local state = states[tabid()]
 	if not state then
@@ -529,47 +509,12 @@ function M.dispatch(action)
 		end
 		return toggle_auto_expand_width(state)
 	end
-	if action == "toggle_show_clean" then
-		return ops.toggle_show_clean(state)
+	if action == "toggle_repo_visibility" and node_can_expand(node) then
+		return toggle_node(state)
 	end
-	if action == "toggle_repo_visibility" then
-		if node_can_expand(node) then
-			return toggle_node(state)
-		end
-		return ops.toggle_repo_visibility(state, node)
-	end
-	if action == "toggle_changes_view_mode" then
-		return ops.toggle_changes_view_mode(state)
-	end
-	if action == "cycle_changes_sort" then
-		return ops.cycle_changes_sort(state)
-	end
-	if action == "sync_repo" then
-		return ops.sync_repo(state, node)
-	end
-	if action == "repo_actions" then
-		return ops.repo_action_picker(state, node)
-	end
-	if action == "commit_repo" then
-		return ops.commit_repo(state, node)
-	end
-	if action == "switch_repo" then
-		return ops.switch_repo(state, node)
-	end
-	if action == "generate_commit_message" then
-		return ops.generate_commit_message(state, node)
-	end
-	if action == "stage_file" then
-		return ops.stage_file(state, node)
-	end
-	if action == "unstage_file" then
-		return ops.unstage_file(state, node)
-	end
-	if action == "revert_file" then
-		return ops.revert_file(state, node)
-	end
-	if action == "cancel_repo" and type(ops.cancel_repo) == "function" then
-		return ops.cancel_repo(state, node)
+	local op = NODE_OPS[action]
+	if op then
+		return ops[op](state, node)
 	end
 end
 

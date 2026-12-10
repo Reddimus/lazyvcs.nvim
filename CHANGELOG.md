@@ -8,6 +8,25 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- `setup()` without options loads 3 lazyvcs modules and skips option checks,
+  since the defaults are already valid. The Resession integration loads only
+  when Resession does.
+- README images are lossless WebP, about half their previous size.
+- The README's sidebar, hunk, and Compare screenshots are now short animations
+  with key captions. New diagrams show what Compare compares and how a file
+  nested in both Git and SVN picks its backend, and every image and diagram has
+  a description for screen readers.
+- Each test group may run for 20 minutes on every platform, so slower Linux
+  machines no longer time out.
+- The test suite is about 10% shorter: cases share setup and teardown helpers,
+  and stubs are restored even when a case fails.
+- Files outside any SVN working copy no longer run `svn info` when svn is
+  installed, which makes the first signs on a Git file about 8 ms faster.
+- About 1,000 lines of runtime code are simpler: Git and SVN share root lookup,
+  and blame windows, sidebar actions, and commands share their plumbing.
+
 ## [0.15.0] - 2026-12-10
 
 ### Changed

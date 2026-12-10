@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function()
 	local api, highlighting = vim.api, require("lazyvcs.highlighting")
 	local function rendered(win)
@@ -50,17 +51,11 @@ return function()
 		assert(ok, err)
 	end
 	return {
-		{
-			"test_core_highlighting_defaults_update_reused_pool",
-			function()
-				check(false)
-			end,
-		},
-		{
-			"test_core_highlighting_defaults_update_on_colorscheme",
-			function()
-				check(true)
-			end,
-		},
+		h.case("test_core_highlighting_defaults_update_reused_pool", function()
+			check(false)
+		end),
+		h.case("test_core_highlighting_defaults_update_on_colorscheme", function()
+			check(true)
+		end),
 	}
 end

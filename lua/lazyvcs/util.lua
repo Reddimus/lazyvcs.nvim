@@ -126,6 +126,18 @@ function M.show_text(title, lines)
 	return buf
 end
 
+---Stop and close a libuv timer unless it is missing or already closing.
+function M.close_timer(timer)
+	if not timer then
+		return
+	end
+	local ok, closing = pcall(timer.is_closing, timer)
+	if ok and not closing then
+		pcall(timer.stop, timer)
+		pcall(timer.close, timer)
+	end
+end
+
 function M.notify(msg, level)
 	vim.notify(tostring(msg):gsub("%s*\n%s*", " "), level or vim.log.levels.INFO, { title = "lazyvcs.nvim" })
 end

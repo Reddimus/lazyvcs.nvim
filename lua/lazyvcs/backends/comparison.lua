@@ -63,17 +63,15 @@ function M.command(task, repo, args, callback, opts)
 	end
 end
 
+-- Run `callback` on the main loop while `task` is active; an error cancels it.
 local function schedule_read(task, callback)
-	vim.schedule(util.safe_callback(function()
-		if not task:is_active() then
-			return
-		end
+	vim.schedule(util.safe_callback(task:guard(function()
 		local ok, err = pcall(callback)
 		if not ok then
 			task:kill()
 			util.notify("Comparison read: " .. tostring(err):gsub("%s+", " "), vim.log.levels.ERROR)
 		end
-	end))
+	end)))
 end
 
 M.schedule_read = schedule_read
@@ -81,18 +79,13 @@ M.schedule_read = schedule_read
 function M.read_file(task, path, callback)
 	vim.uv.fs_lstat(path, function(err, stat)
 		schedule_read(task, function()
-			if not task:is_active() then
-				return
-			end
 			if err then
 				return callback(nil, err)
 			end
 			if stat.type == "link" then
 				vim.uv.fs_readlink(path, function(link_err, target)
 					schedule_read(task, function()
-						if task:is_active() then
-							callback(target, link_err, "link")
-						end
+						callback(target, link_err, "link")
 					end)
 				end)
 				return
@@ -110,18 +103,14 @@ function M.read_file(task, path, callback)
 				util.safe_callback(function(open_err, fd)
 					if not fd then
 						return schedule_read(task, function()
-							if task:is_active() then
-								callback(nil, open_err)
-							end
+							callback(nil, open_err)
 						end)
 					end
 					local chunks, total = {}, 0
 					local function finish(data, read_err, kind)
 						pcall(vim.uv.fs_close, fd)
 						schedule_read(task, function()
-							if task:is_active() then
-								callback(data, read_err, kind)
-							end
+							callback(data, read_err, kind)
 						end)
 					end
 					local function read_next(offset)

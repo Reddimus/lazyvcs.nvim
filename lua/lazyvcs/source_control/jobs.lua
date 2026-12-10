@@ -11,24 +11,10 @@ local MAX_HISTORY_ARG_BYTES = 512
 local MAX_HISTORY_ERROR_BYTES = 4096
 local MAX_GENERATION_KEYS = 4096
 
-local queues = {
-	git = {},
-	svn = {},
-	git_buffer = {},
-	svn_buffer = {},
-}
-local active = {
-	git = 0,
-	svn = 0,
-	git_buffer = 0,
-	svn_buffer = 0,
-}
-local pumping = {
-	git = false,
-	svn = false,
-	git_buffer = false,
-	svn_buffer = false,
-}
+-- One queue per worker pool: repository commands and buffer reads, per VCS.
+local queues = { git = {}, svn = {}, git_buffer = {}, svn_buffer = {} }
+local active = { git = 0, svn = 0, git_buffer = 0, svn_buffer = 0 }
+local pumping = { git = false, svn = false, git_buffer = false, svn_buffer = false }
 -- Depth counter rather than a boolean: `M.cancel` can re-enter through a
 -- cancelled job's own `on_done` callback.
 local cancelling = 0

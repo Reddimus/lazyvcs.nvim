@@ -12,15 +12,58 @@ local function backend_module(name)
 	return require("lazyvcs.backends." .. name)
 end
 
--- Without an svn executable the SVN probe can only fail, so repository lookups
--- skip loading the SVN backend. An explicit SVN diff target still loads it.
-local function probe_backend(name)
-	if
-		name == "svn"
-		and not package.loaded["lazyvcs.backends.svn"]
-		and not require("lazyvcs.backends.executable").available("svn")
-	then
-		return nil
+-- Every SVN working copy has an administrative directory at its root (`_svn`
+-- under SVN_ASP_DOT_NET_HACK), so a path with none above it, literally or after
+-- resolving links, cannot be in one. Checking that first avoids running
+-- `svn info` for every Git file.
+local function ancestors(path, visit)
+	while path do
+		if visit(path) then
+			return true
+		end
+		local parent = vim.fs.dirname(path)
+		path = parent ~= path and parent or nil
+	end
+	return false
+end
+
+local function has_svn_admin(path)
+	return ancestors(path, function(current)
+		for _, admin in ipairs({ ".svn", "_svn" }) do
+			local stat = vim.uv.fs_stat(current .. "/" .. admin)
+			if stat and stat.type == "directory" then
+				return true
+			end
+		end
+	end)
+end
+
+local function inside_svn_admin(dir)
+	if has_svn_admin(dir) then
+		return true
+	end
+	-- A new directory has no real path yet; resolve its nearest existing parent.
+	local real
+	ancestors(dir, function(current)
+		real = vim.uv.fs_realpath(current)
+		return real ~= nil
+	end)
+	return real ~= nil and has_svn_admin(vim.fs.normalize(real))
+end
+
+-- Without an svn executable, or outside any working copy, the SVN probe can
+-- only fail, so repository lookups skip it; the reason says which. An explicit
+-- SVN diff target still loads the backend.
+local function probe_backend(name, dir)
+	if name == "svn" then
+		if
+			not package.loaded["lazyvcs.backends.svn"] and not require("lazyvcs.backends.executable").available("svn")
+		then
+			return nil
+		end
+		if dir and not inside_svn_admin(dir) then
+			return nil, "not a working copy"
+		end
 	end
 	return backend_module(name)
 end
@@ -151,7 +194,7 @@ function M.resolve(path, opts)
 
 	local best, errors = nil, {}
 	for _, name in ipairs(names) do
-		local backend = probe_backend(name)
+		local backend = probe_backend(name, key)
 		local info, probe_err
 		if backend then
 			info, probe_err = backend.probe(key)
@@ -202,16 +245,10 @@ function M.resolve_async(path, on_done, opts)
 	local hit = probe_cache[key]
 	if hit ~= nil and not opts.revalidate then
 		if hit.backend then
-			vim.schedule(util.safe_callback(function()
-				task:finish(hit.backend, hit.root, nil)
-			end))
-			return task
+			return task:finish_later(hit.backend, hit.root, nil)
 		end
 		if vim.uv.now() - hit.at < NEGATIVE_TTL_MS then
-			vim.schedule(util.safe_callback(function()
-				task:finish(nil, nil, hit.err)
-			end))
-			return task
+			return task:finish_later(nil, nil, hit.err)
 		end
 		cache_evict(key)
 	end
@@ -299,14 +336,14 @@ function M.resolve_async(path, on_done, opts)
 	local probe_opts = vim.tbl_extend("force", opts, {})
 	probe_opts.root = nil
 	for _, name in ipairs(names) do
-		local backend = probe_backend(name)
+		local backend, skipped = probe_backend(name, key)
 		if backend then
 			shared.owner:add(backend.probe_async(key, function(info, err)
 				completed(name, info, err)
 			end, probe_opts))
 		else
 			vim.schedule(util.safe_callback(function()
-				completed(name, nil, name .. " executable not found")
+				completed(name, nil, skipped or (name .. " executable not found"))
 			end))
 		end
 	end
@@ -390,10 +427,7 @@ end
 function M.validate_editable_base_async(path, base_identity, callback, opts)
 	local task = Task.new(callback)
 	if not base_identity then
-		vim.schedule(util.safe_callback(function()
-			task:finish(true)
-		end))
-		return task
+		return task:finish_later(true)
 	end
 	task:add(M.resolve_async(path, function(backend, root, err)
 		if not backend then
@@ -507,9 +541,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			load(backend)
 		end, opts))
 	else
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, "Diff target requires vcs or path")
-		end))
+		task:finish_later(nil, "Diff target requires vcs or path")
 	end
 	return task
 end

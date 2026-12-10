@@ -35,17 +35,14 @@ function M.collect(path, opts, done, test)
 		end
 	end
 	local function checked(fn)
-		return function(...)
-			if not task:is_active() then
-				return
-			end
+		return task:guard(function(...)
 			local ok, result = pcall(fn, ...)
 			if not ok then
 				finish(tostring(result))
 				return false
 			end
 			return result
-		end
+		end)
 	end
 	local function append(text, overflow)
 		local remaining = cap - size

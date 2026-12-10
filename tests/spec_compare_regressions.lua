@@ -4,17 +4,9 @@ return function(ctx)
 	local common = require("lazyvcs.backends.comparison")
 	local util = require("lazyvcs.util")
 	local cases, sessions = {}, {}
-	local function keys(value)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(value, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "comparison request did not finish", 15000)
+		local value, failure = h.await(start, "comparison request did not finish", 15000)
 		return value, failure
 	end
 	local function ready(s)
@@ -50,11 +42,7 @@ return function(ctx)
 			end,
 		}
 	end
-	local function bytes(path, value)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(value))
-		file:close()
-	end
+	local bytes = h.write_bytes
 	local function fixture(vcs, mixed)
 		local f = vcs == "svn" and h.make_svn_fixture() or h.make_git_fixture()
 		local lines = {}

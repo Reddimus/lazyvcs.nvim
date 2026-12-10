@@ -2,20 +2,15 @@
 -- and loads this module on first use; handlers load feature modules as they run.
 local M = {}
 
-local function actions()
-	return require("lazyvcs.actions")
-end
-
-local function blame()
-	return require("lazyvcs.blame")
-end
-
-local function buffer_ops()
-	return require("lazyvcs.buffer_ops")
-end
-
 local function sidebar()
 	return require("lazyvcs")
+end
+
+-- A handler that loads `module` and runs its `name` function without arguments.
+local function call(module, name)
+	return function()
+		return require(module)[name]()
+	end
 end
 
 -- Paths passed to `:LazyVCS sidebar` or `:LazyVCS patch` expand `~` and
@@ -82,36 +77,16 @@ local spec = {
 		desc = "Total saved comparison",
 		default = "open",
 		verbs = {
-			next = {
-				run = function()
-					return sidebar().compare_next()
-				end,
-			},
-			prev = {
-				run = function()
-					return sidebar().compare_prev()
-				end,
-			},
+			next = { run = call("lazyvcs", "compare_next") },
+			prev = { run = call("lazyvcs", "compare_prev") },
 			open = {
 				run = function(a)
 					require("lazyvcs.compare").open({ base = path_arg(a) })
 				end,
 			},
-			base = {
-				run = function()
-					require("lazyvcs.compare").base()
-				end,
-			},
-			refresh = {
-				run = function()
-					require("lazyvcs.compare").refresh()
-				end,
-			},
-			close = {
-				run = function()
-					require("lazyvcs.compare").close()
-				end,
-			},
+			base = { run = call("lazyvcs.compare", "base") },
+			refresh = { run = call("lazyvcs.compare", "refresh") },
+			close = { run = call("lazyvcs.compare", "close") },
 		},
 	},
 	sidebar = {
@@ -124,22 +99,14 @@ local spec = {
 				end,
 				complete = "dir",
 			},
-			close = {
-				run = function()
-					sidebar().source_control_close()
-				end,
-			},
+			close = { run = call("lazyvcs", "source_control_close") },
 			toggle = {
 				run = function(a)
 					sidebar().source_control_toggle({ path = path_arg(a, true) })
 				end,
 				complete = "dir",
 			},
-			refresh = {
-				run = function()
-					sidebar().source_control_refresh()
-				end,
-			},
+			refresh = { run = call("lazyvcs", "source_control_refresh") },
 			cancel = {
 				run = function(a)
 					local count = sidebar().source_control_cancel(path_arg(a, true))
@@ -157,89 +124,37 @@ local spec = {
 		desc = "Live diff view",
 		default = "toggle",
 		verbs = {
-			open = {
-				run = function()
-					actions().open()
-				end,
-			},
-			close = {
-				run = function()
-					actions().close()
-				end,
-			},
-			toggle = {
-				run = function()
-					actions().toggle()
-				end,
-			},
-			refresh = {
-				run = function()
-					actions().refresh_current()
-				end,
-			},
+			open = { run = call("lazyvcs.actions", "open") },
+			close = { run = call("lazyvcs.actions", "close") },
+			toggle = { run = call("lazyvcs.actions", "toggle") },
+			refresh = { run = call("lazyvcs.actions", "refresh_current") },
 		},
 	},
 	hunk = {
 		desc = "Hunk navigation and revert",
 		default = "next",
 		verbs = {
-			next = {
-				run = function()
-					actions().next_hunk()
-				end,
-			},
-			prev = {
-				run = function()
-					actions().prev_hunk()
-				end,
-			},
-			revert = {
-				run = function()
-					actions().revert_hunk()
-				end,
-			},
+			next = { run = call("lazyvcs.actions", "next_hunk") },
+			prev = { run = call("lazyvcs.actions", "prev_hunk") },
+			revert = { run = call("lazyvcs.actions", "revert_hunk") },
 		},
 	},
 	blame = {
 		desc = "Inline, split, and selected-line blame",
 		default = "toggle",
 		verbs = {
-			selection = {
-				run = function()
-					return require("lazyvcs.blame_selection").open()
-				end,
-			},
-			toggle = {
-				run = function()
-					blame().blame()
-				end,
-			},
-			split = {
-				run = function()
-					blame().blame_split()
-				end,
-			},
-			clear = {
-				run = function()
-					blame().blame_clear()
-				end,
-			},
-			log = {
-				run = function()
-					blame().line_log()
-				end,
-			},
+			selection = { run = call("lazyvcs.blame_selection", "open") },
+			toggle = { run = call("lazyvcs.blame", "blame") },
+			split = { run = call("lazyvcs.blame", "blame_split") },
+			clear = { run = call("lazyvcs.blame", "blame_clear") },
+			log = { run = call("lazyvcs.blame", "line_log") },
 		},
 	},
 	signs = {
 		desc = "Gutter signs",
 		default = "refresh",
 		verbs = {
-			refresh = {
-				run = function()
-					buffer_ops().refresh()
-				end,
-			},
+			refresh = { run = call("lazyvcs.buffer_ops", "refresh") },
 		},
 	},
 	profile = {
@@ -252,21 +167,15 @@ local spec = {
 	},
 	files = {
 		desc = "Browse changed files",
-		run = function()
-			buffer_ops().files()
-		end,
+		run = call("lazyvcs.buffer_ops", "files"),
 	},
 	preview = {
 		desc = "Preview the current buffer diff",
-		run = function()
-			buffer_ops().preview_diff()
-		end,
+		run = call("lazyvcs.buffer_ops", "preview_diff"),
 	},
 	revert = {
 		desc = "Revert the current buffer",
-		run = function()
-			buffer_ops().revert_buffer()
-		end,
+		run = call("lazyvcs.buffer_ops", "revert_buffer"),
 	},
 	health = {
 		desc = "Run :checkhealth lazyvcs",

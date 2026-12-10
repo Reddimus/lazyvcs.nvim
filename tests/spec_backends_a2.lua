@@ -6,20 +6,10 @@ return function(ctx)
 		cases[#cases + 1] = { name, fn }
 	end
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			value, failure, done = result, err, true
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "backend request did not finish", 15000)
+		local value, failure = h.await(start, "backend request did not finish", 15000)
 		return assert(value, failure)
 	end
-	local function bytes(path, value)
-		local file = assert(io.open(path, "wb"))
-		file:write(value)
-		file:close()
-	end
+	local bytes = h.write_bytes
 	local function setup(opts)
 		require("lazyvcs").setup(vim.tbl_deep_extend("force", {
 			use_gitsigns = false,
