@@ -85,10 +85,11 @@ Subversion installed so missing SVN tools fail loudly instead of skipping.
   `lua/lazyvcs/commands.lua`, and sync help docs + `:helptags doc`.
 - **File size:** Keep each runtime file under 1,000 lines; split a module before
   it grows past that. `tests/spec_repository_audit.lua` checks this.
-- **Tests:** Keep new regression specs in focused sibling `tests/spec_*.lua`
-  modules (`tests/spec.lua` is near LuaJIT's local-variable cap), use
-  condition-polled waits (`wait_for`), and run disposable fixtures via
-  `helpers`.
+- **Tests:** Add regression cases to a focused `tests/spec_*.lua` module as
+  `h.case("test_<group>_<what>", function() ... end)`. Restore stubs with
+  `h.stub`/`h.defer` so they come back even when a case fails, wait on
+  conditions (`ctx.wait_for`, `h.await`) instead of fixed sleeps, and build
+  fixtures with the `tests/helpers.lua` helpers.
 
 ## Writing PRs, docs, and comments
 

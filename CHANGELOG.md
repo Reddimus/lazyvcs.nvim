@@ -20,6 +20,10 @@ and this project adheres to
   a description for screen readers.
 - Each test group may run for 20 minutes on every platform, so slower Linux
   machines no longer time out.
+- The test suite is about 10% shorter: cases share setup and teardown helpers,
+  and stubs are restored even when a case fails.
+- About 1,000 lines of runtime code are simpler: Git and SVN share root lookup,
+  and blame windows, sidebar actions, and commands share their plumbing.
 
 ## [0.15.0] - 2026-12-10
 
