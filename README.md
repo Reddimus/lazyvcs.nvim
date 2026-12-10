@@ -7,7 +7,7 @@ Git and Subversion workflows in Neovim. Browse changes, edit diffs, compare
 branches, stage files, commit, and follow blame. Works in vanilla Neovim and
 AstroNvim on Linux, macOS, and Windows, without required Lua dependencies.
 
-![Repository sidebar and editable comparison](.github/images/hero.png)
+![Repository sidebar and editable comparison](.github/images/hero.webp)
 
 ## Install
 
@@ -69,7 +69,7 @@ flowchart LR
   Compare -->|"o / <leader>ve"| EditBuf["Editable Worktree"]
 ```
 
-![LazyVCS workflow tour across sidebar, live diff, compare, patch, and blame](.github/images/workflow.gif)
+![LazyVCS workflow tour across sidebar, live diff, compare, patch, and blame](.github/images/workflow.webp)
 
 ## Default keys
 
@@ -108,7 +108,7 @@ any Git or SVN repositories nested below it. Each repository lists staged,
 unstaged, untracked, and incoming changes, and keeps working while another one
 syncs or commits.
 
-![Sidebar with a Git repository and an SVN working copy](.github/images/sidebar.png)
+![Sidebar with a Git repository and an SVN working copy](.github/images/sidebar.webp)
 
 | Key                | Action                                            |
 | ------------------ | ------------------------------------------------- |
@@ -127,7 +127,7 @@ More: `:help lazyvcs-source-control`.
 editable, on the right (top screenshot). Git compares against the index, SVN
 against BASE. Every Git and SVN buffer also gets gutter signs.
 
-![Gutter signs and the diff preview float](.github/images/hunks.png)
+![Gutter signs and the diff preview float](.github/images/hunks.webp)
 
 | Key or command         | Action                                          |
 | ---------------------- | ----------------------------------------------- |
@@ -147,7 +147,7 @@ More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 you choose. The right pane edits the real file, so `:write`, undo, and search
 work as usual; the base stays read-only.
 
-![Compare branch review with base snapshot and editable worktree](.github/images/compare.png)
+![Compare branch review with base snapshot and editable worktree](.github/images/compare.webp)
 
 | Key          | Action                                             |
 | ------------ | -------------------------------------------------- |
@@ -167,7 +167,7 @@ expand it. Set `compare.editable = false` for a read-only review. More:
 Inline blame shows the author, date, and revision at the end of the cursor line.
 The split shows the whole file and follows unsaved edits.
 
-![Blame split beside a file with inline blame](.github/images/blame.png)
+![Blame split beside a file with inline blame](.github/images/blame.webp)
 
 | Command                 | Action                                      |
 | ----------------------- | ------------------------------------------- |
@@ -184,7 +184,7 @@ More: `:help lazyvcs-inline-signs` and `:help lazyvcs-blame-selection`.
 including untracked files that are not ignored. A directory holding several
 repositories gets one section per repository.
 
-![Working-directory patch review split](.github/images/patch.png)
+![Working-directory patch review split](.github/images/patch.webp)
 
 | Key             | Action                                         |
 | --------------- | ---------------------------------------------- |
@@ -202,7 +202,7 @@ SVN working copies use the same sidebar, signs, live diff, Compare, blame, and
 patch as Git. Live diff compares against BASE, Compare against any
 `URL@revision`, and the sidebar lists incoming changes after a refresh.
 
-![SVN working copy with incoming changes, a BASE diff, and inline blame](.github/images/svn.png)
+![SVN working copy with incoming changes, a BASE diff, and inline blame](.github/images/svn.webp)
 
 | Key or command     | Action                                       |
 | ------------------ | -------------------------------------------- |
@@ -221,7 +221,7 @@ repository's changes. The default provider is
 `provider = "auto"` also tries the Claude, Codex, Gemini, and GitHub Copilot
 CLIs. LazyVCS asks once per session before it sends a diff.
 
-![Generated commit message in the sidebar's commit input](.github/images/commit-message.png)
+![Generated commit message in the sidebar's commit input](.github/images/commit-message.webp)
 
 | Key                    | Action                                |
 | ---------------------- | ------------------------------------- |
