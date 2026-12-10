@@ -6978,7 +6978,7 @@ for _, case in ipairs(cases) do
 			end
 			return debug.traceback(tostring(e), 2)
 		end)
-		local cleanup_ok, cleanup_err = pcall(helpers.cleanup)
+		local cleanup_ok, cleanup_err = pcall(helpers.finish_case)
 		if ok and cleanup_ok then
 			passed = passed + 1
 			print(string.format("PASS  %s", name))

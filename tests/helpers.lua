@@ -1,5 +1,6 @@
 local M = {}
 local temp_roots = {}
+local deferred = {}
 local native_executable = vim.fn.executable
 
 -- Isolate fixture and plugin Git subprocesses from developer signing settings. Git 2.32+
@@ -51,6 +52,21 @@ function M.case_with(wrap)
 	return function(name, fn)
 		return { name, wrap(fn) }
 	end
+end
+
+-- Runs fn when the current case ends, even when it fails. Later calls run first.
+function M.defer(fn)
+	deferred[#deferred + 1] = fn
+end
+
+-- Sets object[key] to value until the current case ends; returns the old value.
+function M.stub(object, key, value)
+	local previous = object[key]
+	object[key] = value
+	M.defer(function()
+		object[key] = previous
+	end)
+	return previous
 end
 
 function M.cleanup()
@@ -125,6 +141,22 @@ function M.cleanup()
 		pcall(vim.fn.delete, temp_roots[index], "rf")
 	end
 	temp_roots = {}
+end
+
+-- The runner calls this after each case: undo the case's stubs, then remove its
+-- fixtures. Cases may call cleanup() alone without losing their stubs.
+function M.finish_case()
+	local pending = deferred
+	deferred = {}
+	local failure
+	for index = #pending, 1, -1 do
+		local ok, err = pcall(pending[index])
+		failure = failure or (not ok and err or nil)
+	end
+	M.cleanup()
+	if failure then
+		error(failure, 0)
+	end
 end
 
 function M.write_file(path, text)
