@@ -1559,6 +1559,31 @@ local function fake_details_jobs()
 	return processes
 end
 
+-- The sidebar node for a repository's Changes row, plus `fields`.
+local function repo_changes_node(root, fields)
+	return vim.tbl_extend("force", {
+		type = "repo_changes",
+		path = root,
+		extra = { repo_root = root },
+		get_id = function()
+			return root
+		end,
+	}, fields or {})
+end
+
+-- A dirty cached Git repository at /tmp/repo for open_repo cases.
+local function dirty_tmp_repo(details_loaded)
+	return {
+		root = "/tmp/repo",
+		name = "repo",
+		vcs = "git",
+		order = 1,
+		counts = { local_changes = 1, staged = 0, remote = 0 },
+		sync = { status = "dirty" },
+		details_loaded = details_loaded,
+	}
+end
+
 local function fake_details_state(repo)
 	local state = {
 		lazyvcs_repo_cache = { [repo.root] = vim.tbl_extend("force", {}, repo) },
@@ -1566,14 +1591,7 @@ local function fake_details_state(repo)
 		lazyvcs_loading_details = {},
 	}
 	state.lazyvcs_get_node = function()
-		return {
-			type = "repo_changes",
-			path = repo.root,
-			extra = { repo_root = repo.root },
-			get_id = function()
-				return repo.root
-			end,
-		}
+		return repo_changes_node(repo.root)
 	end
 	return state
 end
@@ -2130,25 +2148,10 @@ function tests.test_source_control_open_repo_recreates_force_expand_after_interm
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
 
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-		counts = { local_changes = 1, staged = 0, remote = 0 },
-		sync = { status = "dirty" },
-		details_loaded = false,
-	}
+	local repo = dirty_tmp_repo(false)
 	local state = { path = "/tmp", lazyvcs_repo_cache = { [repo.root] = repo } }
 	state.lazyvcs_get_node = function()
-		return {
-			type = "repo_changes",
-			path = repo.root,
-			extra = { repo_root = repo.root },
-			get_id = function()
-				return repo.root
-			end,
-		}
+		return repo_changes_node(repo.root)
 	end
 
 	local navigate_count = 0
@@ -2169,32 +2172,18 @@ end
 function tests.test_source_control_open_repo_loads_expanded_stale_node()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-		counts = { local_changes = 1, staged = 0, remote = 0 },
-		sync = { status = "dirty" },
-		details_loaded = false,
-	}
+	local repo = dirty_tmp_repo(false)
 	local state = {
 		path = "/tmp",
 		lazyvcs_repo_cache = { [repo.root] = repo },
 		lazyvcs_expanded = { [model.repo_changes_id(repo.root)] = true },
 		lazyvcs_force_expand = { [model.repo_changes_id(repo.root)] = true },
 	}
-	local node = {
-		type = "repo_changes",
-		path = repo.root,
-		extra = { repo_root = repo.root },
+	local node = repo_changes_node(repo.root, {
 		is_expanded = function()
 			return true
 		end,
-		get_id = function()
-			return repo.root
-		end,
-	}
+	})
 	local loaded = false
 	helpers.stub(model, "load_repo_details_async", function()
 		loaded = true
@@ -2210,15 +2199,7 @@ end
 function tests.test_source_control_open_repo_expands_loaded_collapsed_node()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-		counts = { local_changes = 1, staged = 0, remote = 0 },
-		sync = { status = "dirty" },
-		details_loaded = true,
-	}
+	local repo = dirty_tmp_repo(true)
 	local state = {
 		path = "/tmp",
 		lazyvcs_repo_cache = { [repo.root] = repo },
@@ -2247,31 +2228,17 @@ function tests.test_source_control_open_repo_can_collapse_while_busy()
 	local ops = require("lazyvcs.source_control.ops")
 	local model = require("lazyvcs.source_control.model")
 	local state_mod = require("lazyvcs.state")
-	local repo = {
-		root = "/tmp/repo",
-		name = "repo",
-		vcs = "git",
-		order = 1,
-		counts = { local_changes = 1, staged = 0, remote = 0 },
-		sync = { status = "dirty" },
-		details_loaded = true,
-	}
+	local repo = dirty_tmp_repo(true)
 	local state = {
 		path = "/tmp",
 		lazyvcs_repo_cache = { [repo.root] = repo },
 		lazyvcs_expanded = { [model.repo_changes_id(repo.root)] = true },
 	}
-	local node = {
-		type = "repo_changes",
-		path = repo.root,
-		extra = { repo_root = repo.root },
+	local node = repo_changes_node(repo.root, {
 		is_expanded = function()
 			return true
 		end,
-		get_id = function()
-			return repo.root
-		end,
-	}
+	})
 
 	state_mod.set_repo_job(repo.root, { status = "running", action = "sync", label = "Syncing...", sync_text = "Sync" })
 	ops.open_repo(state, node)
@@ -4566,14 +4533,7 @@ function tests.test_source_control_git_file_actions_commit_and_sync()
 	remote_state.lazyvcs_repo_cache[remote_fixture.root] = assert(load_repo_summary(model, remote_specs[1], {
 		remote_refresh = false,
 	}))
-	local remote_node = {
-		type = "repo_changes",
-		path = remote_fixture.root,
-		extra = { repo_root = remote_fixture.root },
-		get_id = function()
-			return remote_fixture.root
-		end,
-	}
+	local remote_node = repo_changes_node(remote_fixture.root)
 	ops.sync_repo(remote_state, remote_node)
 	wait_for(function()
 		return util.trim(
@@ -4902,14 +4862,7 @@ function tests.test_source_control_svn_commit_and_update()
 	update_state.lazyvcs_repo_cache[update_fixture.root] = assert(load_repo_summary(model, update_specs[1], {
 		remote_refresh = false,
 	}))
-	local update_node = {
-		type = "repo_changes",
-		path = update_fixture.root,
-		extra = { repo_root = update_fixture.root },
-		get_id = function()
-			return update_fixture.root
-		end,
-	}
+	local update_node = repo_changes_node(update_fixture.root)
 	ops.sync_repo(update_state, update_node)
 	wait_for(function()
 		local ok, lines = pcall(vim.fn.readfile, update_fixture.file)
@@ -5256,14 +5209,7 @@ function tests.test_source_control_switch_repo_closes_matching_sessions_and_refr
 		},
 		lazyvcs_loading_details = {},
 	})
-	local node = {
-		type = "repo_changes",
-		path = fixture.root,
-		extra = { repo_root = fixture.root },
-		get_id = function()
-			return fixture.root
-		end,
-	}
+	local node = repo_changes_node(fixture.root)
 
 	local closed = {}
 
