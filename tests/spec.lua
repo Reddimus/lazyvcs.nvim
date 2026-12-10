@@ -1074,12 +1074,17 @@ function tests.test_svn_async_blame_cancels_active_child_process()
 	end
 end
 
-function tests.test_source_control_collects_dirty_nested_repos()
+-- Sets up a depth-3 scan that hides clean repositories, builds make()'s fixture, and
+-- discovers it. Returns the fixture and its repository specs.
+local function discovered(make)
 	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
+	local fixture = make()
+	return fixture, helpers.discover(fixture.root, 3)
+end
 
-	local fixture = helpers.make_mixed_source_control_fixture()
+function tests.test_source_control_collects_dirty_nested_repos()
+	local fixture, specs = discovered(helpers.make_mixed_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
-	local specs = helpers.discover(fixture.root, 3)
 	local by_root = {}
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
@@ -1116,11 +1121,8 @@ function tests.test_source_control_collects_dirty_nested_repos()
 end
 
 function tests.test_source_control_progressive_collect_shows_unhydrated_repos()
-	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
-
-	local fixture = helpers.make_git_source_control_fixture()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
-	local specs = helpers.discover(fixture.root, 3)
 	local state = sidebar_state(fixture.root, specs)
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	eq(root.children[1].name, "Repositories (2)")
@@ -1927,11 +1929,8 @@ function tests.test_source_control_duplicate_repo_names_use_root_identity()
 end
 
 function tests.test_source_control_can_show_clean_repos()
-	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
-
-	local fixture = helpers.make_git_source_control_fixture()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
-	local specs = helpers.discover(fixture.root, 3)
 	local by_root = {}
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
@@ -1947,12 +1946,9 @@ function tests.test_source_control_can_show_clean_repos()
 end
 
 function tests.test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
-	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
-
-	local fixture = helpers.make_git_source_control_fixture()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
-	local specs = helpers.discover(fixture.root, 3)
 	local state = sidebar_state(fixture.root, specs)
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local first_repo = root.children[1].children[1]
@@ -1973,12 +1969,9 @@ function tests.test_source_control_toggle_repo_visibility_keeps_a_visible_repo()
 end
 
 function tests.test_source_control_toggle_repo_visibility_ignores_section_rows()
-	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
-
-	local fixture = helpers.make_git_source_control_fixture()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
-	local specs = helpers.discover(fixture.root, 3)
 	local state = sidebar_state(fixture.root, specs, { lazyvcs_render = function() end })
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local repositories = assert(find_view_section(root, "repositories"))
@@ -1993,12 +1986,9 @@ function tests.test_source_control_toggle_repo_visibility_ignores_section_rows()
 end
 
 function tests.test_source_control_repo_actions_ignore_non_repo_rows()
-	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
-
-	local fixture = helpers.make_git_source_control_fixture()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
 	local ops = require("lazyvcs.source_control.ops")
-	local specs = helpers.discover(fixture.root, 3)
 	local state = sidebar_state(fixture.root, specs, { lazyvcs_render = function() end })
 	local root = model.collect(state, { root = fixture.root, scan_depth = 3 })
 	local section = assert(find_view_section(root, "repositories"))
@@ -2089,9 +2079,7 @@ function tests.test_source_control_tree_view_groups_files_into_folders()
 
 	-- Resolved at creation; see the note in the duplicate-repo-names spec.
 	local root = helpers.tempdir()
-	helpers.exec({ "git", "init" }, root)
-	helpers.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-	helpers.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+	helpers.git_init(root)
 	vim.fn.mkdir(root .. "/src/module", "p")
 	helpers.write_file(root .. "/src/module/app.lua", "return 1\n")
 	helpers.exec({ "git", "add", "src/module/app.lua" }, root)
@@ -2123,11 +2111,8 @@ function tests.test_source_control_tree_view_groups_files_into_folders()
 end
 
 function tests.test_source_control_hides_clean_repo_after_summary_hydration()
-	require("lazyvcs").setup({ source_control = { scan_depth = 3, show_clean = false } })
-
-	local fixture = helpers.make_git_source_control_fixture()
+	local fixture, specs = discovered(helpers.make_git_source_control_fixture)
 	local model = require("lazyvcs.source_control.model")
-	local specs = helpers.discover(fixture.root, 3)
 	local by_root = {}
 	for _, spec in ipairs(specs) do
 		by_root[spec.root] = spec
@@ -3185,9 +3170,7 @@ function tests.test_live_diff_sync_scroll_catches_unfocused_pane()
 	local ok, err = pcall(function()
 		local root = vim.fs.normalize(vim.fn.tempname())
 		vim.fn.mkdir(root, "p")
-		helpers.exec({ "git", "init" }, root)
-		helpers.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-		helpers.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+		helpers.git_init(root)
 
 		local base, current = {}, {}
 		for i = 1, 120 do
@@ -3317,9 +3300,7 @@ end
 function align_specs.open_wrapped_mismatch_session()
 	local root = vim.fs.normalize(vim.fn.tempname())
 	vim.fn.mkdir(root, "p")
-	helpers.exec({ "git", "init" }, root)
-	helpers.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-	helpers.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+	helpers.git_init(root)
 
 	local long_a = "AAAA " .. string.rep("alpha beta gamma delta ", 20)
 	local long_b = "BBBB " .. string.rep("omega psi chi phi ", 20)

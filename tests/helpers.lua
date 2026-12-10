@@ -39,14 +39,15 @@ end
 
 M.tempdir = tempdir
 
-local function git_identity(dir)
+function M.git_identity(dir)
 	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, dir)
 	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, dir)
 end
 
-local function git_init(dir)
+-- Creates a Git repository in dir with the test identity.
+function M.git_init(dir)
 	M.exec({ "git", "init" }, dir)
-	git_identity(dir)
+	M.git_identity(dir)
 end
 
 -- One runner entry. Writing cases as calls keeps each body one level shallower
@@ -335,7 +336,7 @@ end
 function M.make_git_fixture()
 	local root = tempdir()
 
-	git_init(root)
+	M.git_init(root)
 
 	local file = join(root, "sample.txt")
 	M.write_file(file, "one\ntwo\nthree\n")
@@ -349,7 +350,7 @@ end
 function M.make_git_transfer_fixture()
 	local root = tempdir()
 
-	git_init(root)
+	M.git_init(root)
 
 	local file1 = join(root, "alpha.txt")
 	local file2 = join(root, "beta.txt")
@@ -370,7 +371,7 @@ function M.make_git_markdown_transfer_fixture()
 	local lua_root = join(root, "lua", "lazyvcs")
 	vim.fn.mkdir(lua_root, "p")
 
-	git_init(root)
+	M.git_init(root)
 
 	local lua_file = join(lua_root, "actions.lua")
 	local readme = join(root, "README.md")
@@ -523,7 +524,7 @@ function M.make_git_remote_fixture()
 	vim.fn.mkdir(root, "p")
 	vim.fn.mkdir(seed, "p")
 	M.exec({ "git", "init", "--bare", origin }, root)
-	git_init(seed)
+	M.git_init(seed)
 
 	local seed_file = join(seed, "sample.txt")
 	M.write_file(seed_file, "one\ntwo\n")
@@ -535,7 +536,7 @@ function M.make_git_remote_fixture()
 	M.exec({ "git", "--git-dir", origin, "symbolic-ref", "HEAD", "refs/heads/main" }, root)
 
 	M.exec({ "git", "clone", origin, clone }, root)
-	git_identity(clone)
+	M.git_identity(clone)
 
 	local clone_file = join(clone, "sample.txt")
 	M.write_file(clone_file, "one\ntwo\nthree\n")
@@ -553,7 +554,7 @@ function M.make_git_switch_fixture()
 	vim.fn.mkdir(root, "p")
 	vim.fn.mkdir(seed, "p")
 	M.exec({ "git", "init", "--bare", origin }, root)
-	git_init(seed)
+	M.git_init(seed)
 
 	M.write_file(join(seed, "sample.txt"), "one\ntwo\n")
 	M.exec({ "git", "add", "sample.txt" }, seed)
@@ -571,7 +572,7 @@ function M.make_git_switch_fixture()
 	M.exec({ "git", "checkout", "main" }, seed)
 
 	M.exec({ "git", "clone", origin, clone }, root)
-	git_identity(clone)
+	M.git_identity(clone)
 
 	M.exec({ "git", "checkout", "-b", "feature/local" }, clone)
 	M.write_file(join(clone, "local.txt"), "local branch\n")
@@ -686,7 +687,7 @@ function M.make_git_source_control_fixture()
 
 	local git_dirty = join(root, "apps", "git-dirty")
 	vim.fn.mkdir(git_dirty, "p")
-	git_init(git_dirty)
+	M.git_init(git_dirty)
 	M.write_file(join(git_dirty, "sample.txt"), "one\ntwo\nthree\n")
 	M.exec({ "git", "add", "sample.txt" }, git_dirty)
 	M.exec({ "git", "commit", "-m", "init" }, git_dirty)
@@ -694,7 +695,7 @@ function M.make_git_source_control_fixture()
 
 	local git_clean = join(root, "libs", "git-clean")
 	vim.fn.mkdir(git_clean, "p")
-	git_init(git_clean)
+	M.git_init(git_clean)
 	M.write_file(join(git_clean, "clean.txt"), "alpha\nbeta\n")
 	M.exec({ "git", "add", "clean.txt" }, git_clean)
 	M.exec({ "git", "commit", "-m", "init" }, git_clean)

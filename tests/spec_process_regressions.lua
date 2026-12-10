@@ -154,9 +154,7 @@ return function(ctx)
 			local f = dotfiles_fixture()
 			local nested = f.root .. "/projects/nested"
 			vim.fn.mkdir(nested .. "/src", "p")
-			h.exec({ "git", "init" }, nested)
-			h.exec({ "git", "config", "user.name", "lazyvcs-test" }, nested)
-			h.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, nested)
+			h.git_init(nested)
 			local nested_file = nested .. "/src/nested.txt"
 			h.write_file(nested_file, "nested\n")
 			h.exec({ "git", "add", "src/nested.txt" }, nested)

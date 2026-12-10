@@ -266,9 +266,7 @@ return function(ctx)
 
 			local function init_repo(dir)
 				vim.fn.mkdir(dir, "p")
-				helpers.exec({ "git", "init" }, dir)
-				helpers.exec({ "git", "config", "user.name", "lazyvcs-test" }, dir)
-				helpers.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, dir)
+				helpers.git_init(dir)
 			end
 
 			local workspace = helpers.tempdir()
