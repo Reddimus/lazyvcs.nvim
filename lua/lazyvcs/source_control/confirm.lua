@@ -40,36 +40,32 @@ local function popup_content(prompt)
 		end
 		for ws, word in text:gmatch("(%s*)(%S+)") do
 			local word_width = vim.fn.strdisplaywidth(word)
+			local piece = ws .. word
+			local piece_width = vim.fn.strdisplaywidth(piece)
 			if line == "" then
-				local piece = ws .. word
-				local piece_width = vim.fn.strdisplaywidth(piece)
 				if piece_width <= width then
 					line, cells = piece, piece_width
 				else
 					append_chars(piece)
 				end
+			elseif cells + piece_width <= width then
+				line, cells = line .. piece, cells + piece_width
 			else
-				local piece = ws .. word
-				local piece_width = vim.fn.strdisplaywidth(piece)
-				if cells + piece_width <= width then
-					line, cells = line .. piece, cells + piece_width
-				else
-					local ws_width = vim.fn.strdisplaywidth(ws)
-					if cells + ws_width <= width then
-						line, cells = line .. ws, cells + ws_width
-						flush_line()
-						if word_width <= width then
-							line, cells = word, word_width
-						else
-							append_chars(word)
-						end
+				local ws_width = vim.fn.strdisplaywidth(ws)
+				if cells + ws_width <= width then
+					line, cells = line .. ws, cells + ws_width
+					flush_line()
+					if word_width <= width then
+						line, cells = word, word_width
 					else
-						flush_line()
-						if piece_width <= width then
-							line, cells = piece, piece_width
-						else
-							append_chars(piece)
-						end
+						append_chars(word)
+					end
+				else
+					flush_line()
+					if piece_width <= width then
+						line, cells = piece, piece_width
+					else
+						append_chars(piece)
 					end
 				end
 			end
@@ -186,14 +182,9 @@ function M.open(opts, on_choice)
 	end
 
 	local map_opts = { buffer = bufnr, nowait = true, silent = true }
-	for _, lhs in ipairs({ "j", "<Down>" }) do
+	for lhs, delta in pairs({ j = 1, ["<Down>"] = 1, k = -1, ["<Up>"] = -1 }) do
 		compat.keymap_set("n", lhs, function()
-			move(1)
-		end, map_opts)
-	end
-	for _, lhs in ipairs({ "k", "<Up>" }) do
-		compat.keymap_set("n", lhs, function()
-			move(-1)
+			move(delta)
 		end, map_opts)
 	end
 	for index, item in ipairs(options) do
@@ -204,12 +195,11 @@ function M.open(opts, on_choice)
 	compat.keymap_set("n", "<CR>", function()
 		choose(selection())
 	end, map_opts)
-	compat.keymap_set("n", "q", function()
-		owner:finish("cancel")
-	end, map_opts)
-	compat.keymap_set("n", "<Esc>", function()
-		owner:finish("cancel")
-	end, map_opts)
+	for _, lhs in ipairs({ "q", "<Esc>" }) do
+		compat.keymap_set("n", lhs, function()
+			owner:finish("cancel")
+		end, map_opts)
+	end
 
 	return {
 		bufnr = bufnr,

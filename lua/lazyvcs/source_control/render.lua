@@ -128,29 +128,21 @@ local function compose_right_meta(primary, sync, counts, max_width)
 	return fit_right_text(primary, max_width, 8) or ""
 end
 
+local ICONS = {
+	root = "󰉋",
+	commit_input = "󰏫",
+	action_button = "󰒓",
+	view_section = "󰉋",
+	section = "󰉋",
+	folder = "",
+	message = "󰍩",
+}
+
 local function icon(node)
-	if node.type == "root" then
-		return "󰉋"
-	end
 	if node.type == "repo_selector" or node.type == "repo_changes" then
 		return node.extra and node.extra.vcs == "svn" and "󰘦" or "󰊢"
 	end
-	if node.type == "commit_input" then
-		return "󰏫"
-	end
-	if node.type == "action_button" then
-		return "󰒓"
-	end
-	if node.type == "view_section" or node.type == "section" then
-		return "󰉋"
-	end
-	if node.type == "folder" then
-		return ""
-	end
-	if node.type == "message" then
-		return "󰍩"
-	end
-	return "󰈙"
+	return ICONS[node.type] or "󰈙"
 end
 
 local function right_meta(node, max_width)
@@ -194,6 +186,17 @@ local function display_name(node)
 	return display.label(node.name)
 end
 
+local TYPE_HIGHLIGHTS = {
+	repo_selector = "Directory",
+	repo_changes = "Directory",
+	folder = "Directory",
+	commit_input = "String",
+	action_button = "Function",
+	file = "LazyVcsFile",
+	section = "LazyVcsSection",
+	view_section = "LazyVcsSection",
+}
+
 local function highlight_for(node)
 	if node.extra and node.extra.disabled then
 		return "LazyVcsDisabled"
@@ -201,22 +204,7 @@ local function highlight_for(node)
 	if node.extra and node.extra.error then
 		return "DiagnosticError"
 	end
-	if node.type == "repo_selector" or node.type == "repo_changes" or node.type == "folder" then
-		return "Directory"
-	end
-	if node.type == "commit_input" then
-		return "String"
-	end
-	if node.type == "action_button" then
-		return "Function"
-	end
-	if node.type == "file" then
-		return "LazyVcsFile"
-	end
-	if node.type == "section" or node.type == "view_section" then
-		return "LazyVcsSection"
-	end
-	return "LazyVcsSecondary"
+	return TYPE_HIGHLIGHTS[node.type] or "LazyVcsSecondary"
 end
 
 local function desired_line_width(node, depth)

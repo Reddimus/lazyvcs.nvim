@@ -240,7 +240,24 @@ local function folder_tree_from_items(repo, section, items, compact)
 		cursor.files[#cursor.files + 1] = item
 	end
 
-	local function render_folder(node)
+	local render_folder
+	-- Child folders in path order, then the files directly inside.
+	local function children_of(folder)
+		local children = {}
+		local folders = vim.tbl_values(folder.folders)
+		table.sort(folders, function(a, b)
+			return a.path < b.path
+		end)
+		for _, child in ipairs(folders) do
+			children[#children + 1] = render_folder(child)
+		end
+		for _, file in ipairs(folder.files) do
+			children[#children + 1] = file
+		end
+		return children
+	end
+
+	render_folder = function(node)
 		local label = node.name
 		local current = node
 		if compact then
@@ -254,24 +271,12 @@ local function folder_tree_from_items(repo, section, items, compact)
 			end
 		end
 
-		local children = {}
-		local folders = vim.tbl_values(current.folders)
-		table.sort(folders, function(a, b)
-			return a.path < b.path
-		end)
-		for _, folder in ipairs(folders) do
-			children[#children + 1] = render_folder(folder)
-		end
-		for _, file in ipairs(current.files) do
-			children[#children + 1] = file
-		end
-
 		return {
 			id = folder_node_id(repo.root, section.id, current.path),
 			type = "folder",
 			name = label,
 			loaded = true,
-			children = children,
+			children = children_of(current),
 			extra = {
 				repo_root = repo.root,
 				section = section.id,
@@ -279,18 +284,7 @@ local function folder_tree_from_items(repo, section, items, compact)
 		}
 	end
 
-	local nodes = {}
-	local folders = vim.tbl_values(root.folders)
-	table.sort(folders, function(a, b)
-		return a.path < b.path
-	end)
-	for _, folder in ipairs(folders) do
-		nodes[#nodes + 1] = render_folder(folder)
-	end
-	for _, file in ipairs(root.files) do
-		nodes[#nodes + 1] = file
-	end
-	return nodes
+	return children_of(root)
 end
 
 local function make_section_node(repo, section, source_opts, state)
