@@ -2869,29 +2869,54 @@ function tests.test_git_blame_parser()
 	eq(entries[2].uncommitted, true)
 end
 
+-- Opens the fixture with inline blame on `line` through `entry` (lazyvcs or lazyvcs.blame),
+-- waits for its single annotation, and returns the source window and a clear-and-check step.
+local function check_inline_blame(fixture, line, entry, msg)
+	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+	local source_win = vim.api.nvim_get_current_win()
+	local source_buf = vim.api.nvim_get_current_buf()
+	vim.api.nvim_win_set_cursor(source_win, { line, 0 })
+	local function marks()
+		local namespace = require("lazyvcs.blame")._test_inline_state().namespace
+		return vim.api.nvim_buf_get_extmarks(source_buf, namespace, 0, -1, { details = true })
+	end
+	assert(entry.blame())
+	wait_for(function()
+		local found = marks()
+		return #found == 1 and found[1][4].virt_text and found[1][4].virt_text[1][2] == "LazyVcsBlame"
+	end, msg, 5000)
+	eq(vim.api.nvim_get_current_win(), source_win)
+	return source_win, function()
+		entry.blame_clear()
+		eq(#marks(), 0)
+	end
+end
+
+-- Opens the SVN fixture with blame_lines_async replaced by `fake` and starts inline blame.
+local function svn_inline_blame(opts, fake, line)
+	require("lazyvcs").setup({ blame = vim.tbl_extend("force", { persist = false, delay_ms = 0 }, opts) })
+	helpers.stub(require("lazyvcs.backends.svn"), "blame_lines_async", fake)
+	local fixture = helpers.make_svn_fixture()
+	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+	if line then
+		vim.api.nvim_win_set_cursor(0, { line, 0 })
+	end
+	local source_buf, source_win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+	assert(require("lazyvcs.blame").blame())
+	return source_buf, source_win
+end
+
 function tests.test_git_blame_inline_virtual_text()
 	require("lazyvcs").setup({
 		blame = { persist = false, delay_ms = 0, format = "{author} {revision}", max_width = 40 },
 	})
-
-	local fixture = helpers.make_git_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_win = vim.api.nvim_get_current_win()
-	local source_buf = vim.api.nvim_get_current_buf()
-	vim.api.nvim_win_set_cursor(source_win, { 1, 0 })
-
-	assert(require("lazyvcs").blame())
-	wait_for(function()
-		local test_state = require("lazyvcs.blame")._test_inline_state()
-		local marks = vim.api.nvim_buf_get_extmarks(source_buf, test_state.namespace, 0, -1, { details = true })
-		return #marks == 1 and marks[1][4].virt_text and marks[1][4].virt_text[1][2] == "LazyVcsBlame"
-	end, "git inline blame virtual text should render", 5000)
-	eq(vim.api.nvim_get_current_win(), source_win)
-
-	require("lazyvcs").blame_clear()
-	local test_state = require("lazyvcs.blame")._test_inline_state()
-	local marks = vim.api.nvim_buf_get_extmarks(source_buf, test_state.namespace, 0, -1, { details = true })
-	eq(#marks, 0)
+	local _, clear = check_inline_blame(
+		helpers.make_git_fixture(),
+		1,
+		require("lazyvcs"),
+		"git inline blame virtual text should render"
+	)
+	clear()
 end
 
 function tests.test_svn_blame_inline_virtual_text()
@@ -2899,44 +2924,22 @@ function tests.test_svn_blame_inline_virtual_text()
 		blame = { persist = false, delay_ms = 0, format = "{author} r{revision}", max_width = 40 },
 		signs = { debounce_ms = 10 },
 	})
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_win = vim.api.nvim_get_current_win()
-	local source_buf = vim.api.nvim_get_current_buf()
-	vim.api.nvim_win_set_cursor(source_win, { 2, 0 })
-
-	assert(require("lazyvcs.blame").blame())
-	wait_for(function()
-		local test_state = require("lazyvcs.blame")._test_inline_state()
-		local marks = vim.api.nvim_buf_get_extmarks(source_buf, test_state.namespace, 0, -1, { details = true })
-		return #marks == 1 and marks[1][4].virt_text and marks[1][4].virt_text[1][2] == "LazyVcsBlame"
-	end, "inline blame virtual text should render", 5000)
-	eq(vim.api.nvim_get_current_win(), source_win)
+	local source_win, clear = check_inline_blame(
+		helpers.make_svn_fixture(),
+		2,
+		require("lazyvcs.blame"),
+		"inline blame virtual text should render"
+	)
 	eq(vim.api.nvim_win_get_cursor(source_win), { 2, 0 })
-
-	require("lazyvcs.blame").blame_clear()
-	local test_state = require("lazyvcs.blame")._test_inline_state()
-	local marks = vim.api.nvim_buf_get_extmarks(source_buf, test_state.namespace, 0, -1, { details = true })
-	eq(#marks, 0)
+	clear()
 end
 
 function tests.test_svn_blame_inline_delays_loading_indicator()
-	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0, loading_delay_ms = 1000 } })
-
-	local backend = require("lazyvcs.backends.svn")
 	local callback
-	helpers.stub(backend, "blame_lines_async", function(_, on_done)
+	local source_buf = svn_inline_blame({ loading_delay_ms = 1000 }, function(_, on_done)
 		callback = on_done
-		return {
-			kill = function() end,
-		}
+		return { kill = function() end }
 	end)
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_buf = vim.api.nvim_get_current_buf()
-	assert(require("lazyvcs.blame").blame())
 	wait_for(function()
 		local view = require("lazyvcs.blame")._test_inline_state().views[source_buf]
 		return view and view.loading and callback
@@ -2952,32 +2955,17 @@ function tests.test_svn_blame_inline_delays_loading_indicator()
 end
 
 function tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line()
-	require("lazyvcs").setup({
-		blame = {
-			persist = false,
-			delay_ms = 0,
-			loading_delay_ms = 10,
-			loading_text = "Blame loading...",
-			uncommitted_text = "Uncommitted line",
-			format = "{author} r{revision}",
-			max_width = 40,
-		},
-	})
-
-	local backend = require("lazyvcs.backends.svn")
 	local callback
-	helpers.stub(backend, "blame_lines_async", function(_, on_done)
+	local source_buf = svn_inline_blame({
+		loading_delay_ms = 10,
+		loading_text = "Blame loading...",
+		uncommitted_text = "Uncommitted line",
+		format = "{author} r{revision}",
+		max_width = 40,
+	}, function(_, on_done)
 		callback = on_done
-		return {
-			kill = function() end,
-		}
-	end)
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_buf = vim.api.nvim_get_current_buf()
-	vim.api.nvim_win_set_cursor(0, { 2, 0 })
-	assert(require("lazyvcs.blame").blame())
+		return { kill = function() end }
+	end, 2)
 	wait_for(function()
 		return inline_blame_text(source_buf) == "  Blame loading..."
 	end, "inline blame loading indicator should render after delay", ASYNC_TIMEOUT_MS)
@@ -2994,23 +2982,13 @@ function tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line()
 end
 
 function tests.test_svn_blame_inline_loading_indicator_follows_cursor()
-	require("lazyvcs").setup({
-		blame = { persist = false, delay_ms = 0, loading_delay_ms = 10, loading_text = "Blame loading..." },
-	})
-
-	local backend = require("lazyvcs.backends.svn")
-	helpers.stub(backend, "blame_lines_async", function()
-		return {
-			kill = function() end,
-		}
-	end)
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_buf = vim.api.nvim_get_current_buf()
-	local source_win = vim.api.nvim_get_current_win()
-	vim.api.nvim_win_set_cursor(source_win, { 1, 0 })
-	assert(require("lazyvcs.blame").blame())
+	local source_buf, source_win = svn_inline_blame(
+		{ loading_delay_ms = 10, loading_text = "Blame loading..." },
+		function()
+			return { kill = function() end }
+		end,
+		1
+	)
 	wait_for(function()
 		return inline_blame_text(source_buf) == "  Blame loading..."
 	end, "inline blame loading indicator should render after delay", ASYNC_TIMEOUT_MS)
@@ -3026,27 +3004,15 @@ function tests.test_svn_blame_inline_loading_indicator_follows_cursor()
 end
 
 function tests.test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
-	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0 } })
-
-	local backend = require("lazyvcs.backends.svn")
-	local util = require("lazyvcs.util")
 	local calls = 0
-	helpers.stub(backend, "blame_lines_async", function(_, on_done)
+	helpers.stub(require("lazyvcs.util"), "notify", function() end)
+	local source_buf, source_win = svn_inline_blame({}, function(_, on_done)
 		calls = calls + 1
 		vim.schedule(function()
 			on_done(nil, "simulated blame failure")
 		end)
-		return {
-			kill = function() end,
-		}
+		return { kill = function() end }
 	end)
-	helpers.stub(util, "notify", function() end)
-
-	local fixture = helpers.make_svn_fixture()
-	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-	local source_buf = vim.api.nvim_get_current_buf()
-	local source_win = vim.api.nvim_get_current_win()
-	assert(require("lazyvcs.blame").blame())
 	wait_for(function()
 		local view = require("lazyvcs.blame")._test_inline_state().views[source_buf]
 		return view and view.error
