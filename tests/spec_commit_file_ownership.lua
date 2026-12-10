@@ -700,7 +700,7 @@ return function(ctx)
 	}
 	vim.list_extend(cases, extra)
 	for _, case in ipairs(cases) do
-		case[2] = pruning.notified(case[2])
+		case[2] = pruning.notified(h.scoped(case[2]))
 	end
 	return cases
 end

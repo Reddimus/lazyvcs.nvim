@@ -24,7 +24,7 @@ return function(ctx)
 		cases[#cases + 1] = h.case(
 			encoded and "test_signs_ident_encoding_is_decoded_once"
 				or "test_signs_ident_checkout_form_avoids_external_filters",
-			s.guard(function()
+			s.guard(h.scoped(function()
 				local f, buf = fixture(encoded)
 				local state, err = s.refresh(buf, true)
 				assert(state, err)
@@ -64,7 +64,7 @@ return function(ctx)
 					assert(state.base_lines[1] == "$Id$", "filtered index must retain raw bytes")
 					assert(assert(git.load_base(f.file)).base_bytes:match("^%$Id%$"))
 				end
-			end)
+			end))
 		)
 	end
 	return cases

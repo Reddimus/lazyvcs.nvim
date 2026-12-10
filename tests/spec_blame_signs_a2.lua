@@ -302,7 +302,7 @@ return function(ctx)
 	end
 	cases[#cases + 1] = h.case(
 		"test_signs_large_revert_serialized_empty_eof_row",
-		s.guard(function()
+		s.guard(h.scoped(function()
 			local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
 			write_bytes(f.file, "alpha")
 			s.h.exec({ "git", "add", "sample.txt" }, f.root)
@@ -334,11 +334,11 @@ return function(ctx)
 			assert(not vim.bo[buf].endofline)
 			vim.cmd("silent write")
 			assert(table.concat(vim.fn.readfile(f.file, "b"), "\n") == "alpha", "saved bytes differ")
-		end)
+		end))
 	)
 	cases[#cases + 1] = h.case(
 		"test_signs_large_index_revert_uses_gitsigns_fallback",
-		s.guard(function()
+		s.guard(h.scoped(function()
 			local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 64 } })
 			local base = string.rep("base", 30)
 			s.h.write_file(f.file, base .. "\n")
@@ -360,11 +360,11 @@ return function(ctx)
 				return api.nvim_buf_get_lines(buf, 0, 1, false)[1] == base
 			end, "oversized index revert did not fall back", 2000)
 			assert((s.signs.current_state(buf).native_holds or 0) == 0, "native ownership leaked")
-		end)
+		end))
 	)
 	cases[#cases + 1] = h.case(
 		"test_signs_profile_correction_retries_suspended_base",
-		s.guard(function()
+		s.guard(h.scoped(function()
 			local f, buf = s.fixture(false)
 			write_bytes(f.file, "\255\254" .. vim.iconv("one\ntwo\nthree\n", "utf-8", "utf-16le"))
 			s.h.exec({ "git", "add", "sample.txt" }, f.root)
@@ -386,7 +386,7 @@ return function(ctx)
 			s.wait(function()
 				return #s.marks(buf) == 1
 			end, "corrected profile left signs suspended", 2000)
-		end)
+		end))
 	)
 	cases[#cases + 1] = case("test_signs_preview_disables_inherited_folds", function()
 		local _, _, win = t.open(false)

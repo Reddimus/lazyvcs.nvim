@@ -59,13 +59,36 @@ end
 -- restores stubs.
 function M.case_with(wrap)
 	return function(name, fn)
-		return { name, wrap(fn) }
+		return { name, wrap(M.scoped(fn)) }
 	end
 end
 
 -- Runs fn when the current case ends, even when it fails. Later calls run first.
 function M.defer(fn)
 	deferred[#deferred + 1] = fn
+end
+
+-- Wraps a case body so the teardown it registers runs when the body returns or
+-- fails. Guards wrap bodies with this so that teardown runs before their own.
+function M.scoped(fn)
+	return function(...)
+		local mark = #deferred
+		local result = vim.F.pack_len(xpcall(fn, function(err)
+			return type(err) == "table" and err or debug.traceback(tostring(err), 2)
+		end, ...))
+		local failure
+		while #deferred > mark do
+			local ok, err = pcall(table.remove(deferred))
+			failure = failure or (not ok and err or nil)
+		end
+		if not result[1] then
+			error(result[2], 0)
+		end
+		if failure then
+			error(failure, 0)
+		end
+		return unpack(result, 2, result.n)
+	end
 end
 
 -- Sets object[key] to value until the current case ends; returns the old value.
@@ -706,7 +729,7 @@ function M.isolate_blame(run)
 	return function()
 		local backend, util = require("lazyvcs.backends.svn"), require("lazyvcs.util")
 		local blame, notify = backend.blame_lines_async, util.notify
-		local ok, err = xpcall(run, function(value)
+		local ok, err = xpcall(M.scoped(run), function(value)
 			return type(value) == "table" and value or debug.traceback(tostring(value), 2)
 		end)
 		backend.blame_lines_async, util.notify = blame, notify

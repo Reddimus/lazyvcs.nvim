@@ -49,7 +49,7 @@ return function(ctx)
 	local cases = {
 		h.case(
 			"test_core_case_policy_explicit_literal_membership",
-			guard(function()
+			guard(h.scoped(function()
 				local relative = require("lazyvcs.util").relative_literal_path
 				vim.o.fileignorecase = true
 				assert(
@@ -66,7 +66,7 @@ return function(ctx)
 					relative("/UpperRoot", "/upperroot/file") == nil,
 					"omitted policy no longer follows current global"
 				)
-			end)
+			end))
 		),
 	}
 	for _, mode in ipairs({ "actions", "signs", "pending" }) do

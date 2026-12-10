@@ -380,7 +380,7 @@ return function(ctx)
 		{ "test_svn_source_control_commit_refreshes_sibling_with_unknown_remote", svn_commit },
 	}
 	for _, case in ipairs(cases) do
-		local fn = case[2]
+		local fn = h.scoped(case[2])
 		case[2] = function()
 			h.setup({
 				source_control = {

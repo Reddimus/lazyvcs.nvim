@@ -55,7 +55,7 @@ return function(ctx)
 	local cases = {
 		h.case(
 			"test_live_diff_alignment_is_inactive_with_a_shared_buffer",
-			guarded(function()
+			guarded(h.scoped(function()
 				local s = open(true)
 				assert(align.is_active(s), "wrapped fixture is not aligned")
 				api.nvim_set_current_win(s.editable_win)
@@ -64,7 +64,7 @@ return function(ctx)
 				assert(not align.apply(s), "shared buffer unexpectedly received padding")
 				assert(not align.is_active(s), "scroll correction still considers suspended alignment active")
 				api.nvim_win_close(extra, true)
-			end)
+			end))
 		),
 
 		h.case("test_live_diff_alignment_rejects_invisible_samples", function()
@@ -157,7 +157,7 @@ end
 		end),
 	}
 	for _, case in ipairs(cases) do
-		case[2] = guarded(case[2])
+		case[2] = guarded(h.scoped(case[2]))
 	end
 	return cases
 end

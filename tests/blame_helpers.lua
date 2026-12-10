@@ -57,7 +57,7 @@ function M.new(ctx)
 	end
 	function t.cases(cases)
 		for _, case in ipairs(cases) do
-			case[2] = t.guard(case[2])
+			case[2] = t.guard(h.scoped(case[2]))
 		end
 		return cases
 	end

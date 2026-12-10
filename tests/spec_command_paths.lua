@@ -94,17 +94,20 @@ return function(ctx)
 		end),
 		h.case(
 			"test_core_named_home_expansion_ignores_wildignore",
-			directory_case(function()
-				local user = assert(vim.uv.os_get_passwd()).username
-				local home = vim.fn.expand("~" .. user, true)
-				assert(home ~= "" and home ~= "~" .. user, "current user home did not resolve")
-				vim.o.wildignore = "*"
-				assert(vim.fn.expand("~" .. user) == "", "wildignore fixture did not suppress expand")
-				assert(
-					util.expand_user_path("~" .. user .. "/project") == home:gsub("[/\\]$", "") .. "/project",
-					"wildignore rewrote named home to the filesystem root"
-				)
-			end, true)
+			directory_case(
+				h.scoped(function()
+					local user = assert(vim.uv.os_get_passwd()).username
+					local home = vim.fn.expand("~" .. user, true)
+					assert(home ~= "" and home ~= "~" .. user, "current user home did not resolve")
+					vim.o.wildignore = "*"
+					assert(vim.fn.expand("~" .. user) == "", "wildignore fixture did not suppress expand")
+					assert(
+						util.expand_user_path("~" .. user .. "/project") == home:gsub("[/\\]$", "") .. "/project",
+						"wildignore rewrote named home to the filesystem root"
+					)
+				end),
+				true
+			)
 		),
 		h.case("test_core_named_home_empty_expansion_preserves_argument", function()
 			local expand = vim.fn.expand

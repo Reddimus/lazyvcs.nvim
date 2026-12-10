@@ -48,7 +48,7 @@ return function(ctx)
 		end),
 		h.case(
 			"test_signs_a3_noncurrent_buffer_edits_refresh",
-			signs.guard(function()
+			signs.guard(h.scoped(function()
 				local f, buf = signs.fixture(false)
 				assert(signs.refresh(buf, true))
 				vim.cmd("vnew")
@@ -60,11 +60,11 @@ return function(ctx)
 				end, "noncurrent signs stale", 15000)
 				assert(api.nvim_get_current_buf() == other and #signs.marks(buf) > 0)
 				assert(f.file)
-			end)
+			end))
 		),
 		h.case(
 			"test_signs_a3_attached_preview_is_whole_buffer_off_hunk",
-			signs.guard(function()
+			signs.guard(h.scoped(function()
 				local _, buf = signs.fixture(false, { use_gitsigns = true })
 				local calls = 0
 				package.loaded.gitsigns = {
@@ -90,7 +90,7 @@ return function(ctx)
 				)
 				api.nvim_win_close(0, true)
 				assert(api.nvim_get_current_buf() == buf)
-			end)
+			end))
 		),
 		case("test_live_diff_a3_conflicting_sessions_get_separate_tabs", function()
 			h.setup({ blame = { persist = false } })

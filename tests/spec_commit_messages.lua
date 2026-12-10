@@ -172,39 +172,42 @@ return function(ctx)
 		end),
 		h.case(
 			"test_source_control_setup_prunes_legacy_commit_files_with_one_day_margin_asynchronously",
-			guarded(function()
-				for _, platform in ipairs({ "Linux", "Darwin", "Windows_NT" }) do
-					local restore = pruning.scope(h, platform)
-					local ok, err = xpcall(function()
-						local dir = vim.fn.stdpath("cache") .. "/lazyvcs/commit"
-						vim.fn.mkdir(dir, "p")
-						assert(vim.uv.fs_chmod(dir, 448))
-						local old, recent = dir .. "/old.txt", dir .. "/recent.txt"
-						local barrier = dir .. "/zzzz-barrier.txt"
-						h.write_file(old, "old")
-						h.write_file(recent, "recent")
-						h.write_file(barrier, "barrier")
-						local expired = os.time() - vim.uv.uptime() - 86410
-						assert(vim.uv.fs_utime(old, expired, expired))
-						assert(vim.uv.fs_utime(barrier, expired, expired))
-						assert(vim.uv.fs_utime(recent, expired + 86400, expired + 86400))
-						vim.fn.mkdir(dir .. "/subdir", "p")
-						assert(vim.uv.fs_utime(dir .. "/subdir", expired, expired))
-						pruning.scan(function()
-							setup()
-							assert(vim.uv.fs_stat(old), "setup blocked to prune files")
-							pruning.settle(wait)
-						end, wait)
-						assert(not vim.uv.fs_stat(barrier), "stale messages were not pruned")
-						assert(not vim.uv.fs_stat(old), "stale message was not pruned")
-						assert(vim.uv.fs_stat(recent), "recent message was pruned")
-						assert(vim.uv.fs_stat(dir .. "/subdir"), "pruning removed a directory")
-					end, debug.traceback)
-					restore()
-					assert(ok, platform .. ": " .. tostring(err))
-				end
-				-- Fixtures must exist before the first setup starts its asynchronous scan.
-			end, { setup = false })
+			guarded(
+				h.scoped(function()
+					for _, platform in ipairs({ "Linux", "Darwin", "Windows_NT" }) do
+						local restore = pruning.scope(h, platform)
+						local ok, err = xpcall(function()
+							local dir = vim.fn.stdpath("cache") .. "/lazyvcs/commit"
+							vim.fn.mkdir(dir, "p")
+							assert(vim.uv.fs_chmod(dir, 448))
+							local old, recent = dir .. "/old.txt", dir .. "/recent.txt"
+							local barrier = dir .. "/zzzz-barrier.txt"
+							h.write_file(old, "old")
+							h.write_file(recent, "recent")
+							h.write_file(barrier, "barrier")
+							local expired = os.time() - vim.uv.uptime() - 86410
+							assert(vim.uv.fs_utime(old, expired, expired))
+							assert(vim.uv.fs_utime(barrier, expired, expired))
+							assert(vim.uv.fs_utime(recent, expired + 86400, expired + 86400))
+							vim.fn.mkdir(dir .. "/subdir", "p")
+							assert(vim.uv.fs_utime(dir .. "/subdir", expired, expired))
+							pruning.scan(function()
+								setup()
+								assert(vim.uv.fs_stat(old), "setup blocked to prune files")
+								pruning.settle(wait)
+							end, wait)
+							assert(not vim.uv.fs_stat(barrier), "stale messages were not pruned")
+							assert(not vim.uv.fs_stat(old), "stale message was not pruned")
+							assert(vim.uv.fs_stat(recent), "recent message was pruned")
+							assert(vim.uv.fs_stat(dir .. "/subdir"), "pruning removed a directory")
+						end, debug.traceback)
+						restore()
+						assert(ok, platform .. ": " .. tostring(err))
+					end
+					-- Fixtures must exist before the first setup starts its asynchronous scan.
+				end),
+				{ setup = false }
+			)
 		),
 
 		case("test_source_control_utf8_git_commit_message_c_locale", function()

@@ -314,7 +314,7 @@ return function(ctx)
 		}
 	end
 	for _, case in ipairs(cases) do
-		local fn = case[2]
+		local fn = h.scoped(case[2])
 		case[2] = function()
 			local ok, err = xpcall(fn, debug.traceback)
 			pcall(native.close)

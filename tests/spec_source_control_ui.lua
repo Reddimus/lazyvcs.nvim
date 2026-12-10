@@ -889,7 +889,7 @@ return function(ctx)
 		end),
 	}
 	for _, case in ipairs(cases) do
-		case[2] = guarded(case[2])
+		case[2] = guarded(h.scoped(case[2]))
 	end
 	return cases
 end
