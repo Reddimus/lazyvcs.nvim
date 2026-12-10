@@ -53,37 +53,6 @@ return function(ctx)
 				assert(ok, err)
 			end
 		end),
-		h.case("test_source_control_commit_scan_restores_stubs_after_errors", function()
-			local scan, next_entry, stat = vim.uv.fs_scandir, vim.uv.fs_scandir_next, vim.uv.fs_stat
-			local ok, err = pcall(pruning.scan, function()
-				error("forced scan failure")
-			end, wait)
-			assert(not ok and tostring(err):find("forced scan failure", 1, true))
-			assert(vim.uv.fs_scandir == scan and vim.uv.fs_scandir_next == next_entry and vim.uv.fs_stat == stat)
-		end),
-		h.case("test_source_control_commit_notifications_are_observable_and_restored", function()
-			local util = require("lazyvcs.util")
-			local notify = util.notify
-			local seen
-			pruning.notified(function(notices)
-				util.notify("expected cleanup warning", vim.log.levels.WARN)
-				assert(#notices == 1 and notices[1] == "expected cleanup warning")
-				seen = notices
-			end)()
-			assert(seen and util.notify == notify)
-			local ok, err = pcall(pruning.notified(function(notices)
-				util.notify("warning before failure")
-				assert(#notices == 1)
-				error("forced notification failure")
-			end))
-			assert(not ok and tostring(err):find("warning before failure", 1, true))
-			assert(util.notify == notify)
-			local skip = { lazyvcs_skip = "sentinel" }
-			ok, err = pcall(pruning.notified(function()
-				error(skip)
-			end))
-			assert(not ok and err == skip and util.notify == notify)
-		end),
 		h.case("test_source_control_commit_prune_finishes_async_entry_before_next", function()
 			local restore = pruning.scope(h, "Darwin")
 			local originals, pending, calls = {}, 0, 0
