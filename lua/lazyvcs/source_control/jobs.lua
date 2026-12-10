@@ -1,6 +1,7 @@
 local config = require("lazyvcs.config")
 local util = require("lazyvcs.util")
 local runtime = require("lazyvcs.process_runtime")
+local spawn = require("lazyvcs.process_spawn")
 
 local M = {}
 
@@ -78,20 +79,10 @@ local function history_limit()
 	return math.min(10000, math.max(1, background_config().history_limit or 100))
 end
 
-local function history_text(value, limit)
-	value = type(value) == "string" and value or ""
-	if #value <= limit then
-		return value
-	end
-	local suffix = string.format("\n... [truncated %d bytes]", #value - limit)
-	local keep = math.max(0, limit - #suffix)
-	return value:sub(1, keep) .. suffix
-end
-
 local function bounded_args(args)
 	local result = {}
 	for index = 1, math.min(#(args or {}), MAX_HISTORY_ARG_COUNT) do
-		result[index] = history_text(tostring(args[index]), MAX_HISTORY_ARG_BYTES)
+		result[index] = spawn.bounded_text(tostring(args[index]), MAX_HISTORY_ARG_BYTES)
 	end
 	if #(args or {}) > MAX_HISTORY_ARG_COUNT then
 		result[#result + 1] = string.format("... [%d arguments omitted]", #args - MAX_HISTORY_ARG_COUNT)
@@ -104,7 +95,7 @@ local function record(job, status, err)
 	local item = {
 		id = job.id,
 		root = job.root,
-		owner = history_text(
+		owner = spawn.bounded_text(
 			(type(job.owner) == "string" and job.owner)
 				or string.format("<%s:%s>", type(job.owner), tostring(job.owner)),
 			256
@@ -116,7 +107,7 @@ local function record(job, status, err)
 		kind = job.kind,
 		args = bounded_args(job.args),
 		status = status,
-		error = err and history_text(tostring(err), MAX_HISTORY_ERROR_BYTES) or nil,
+		error = err and spawn.bounded_text(tostring(err), MAX_HISTORY_ERROR_BYTES) or nil,
 		started_at = job.started_at,
 		ended_at = ended_at,
 		duration_ms = job.started_at and math.floor((ended_at - job.started_at) / 1e6) or 0,
@@ -168,6 +159,10 @@ local function finish(job, status, result, err, raw)
 	invoke_done(job, result, err, raw or result)
 	pump(job.queue)
 	return true
+end
+
+local function cancel_job(job, message, reason)
+	return finish(job, "cancelled", nil, message, spawn.cancelled_result(message, reason))
 end
 
 local function on_process_exit(job, result, err, raw)
@@ -411,14 +406,7 @@ function M.command(repo, kind, args, opts, on_done)
 		if job.generation == nil or latest == nil or job.generation >= latest then
 			return false
 		end
-		local reason = string.format("Cancelled stale generation %s (latest is %s)", job.generation, latest)
-		finish(job, "cancelled", nil, reason, {
-			code = 130,
-			stdout = "",
-			stderr = reason,
-			cancelled = true,
-			reason = "stale",
-		})
+		cancel_job(job, string.format("Cancelled stale generation %s (latest is %s)", job.generation, latest), "stale")
 		return true
 	end
 	if job.generation ~= nil then
@@ -522,15 +510,8 @@ function M.cancel(filter, reason)
 					-- Native unlink keeps its result authoritative until its callback.
 					job.cancel_pending = handled and state == "pending"
 				end
-				local message = reason == "cancelled" and "Cancelled" or ("Cancelled: " .. reason)
 				if not job.finalized and not job.cancel_pending then
-					finish(job, "cancelled", nil, message, {
-						code = 130,
-						stdout = "",
-						stderr = message,
-						cancelled = true,
-						reason = reason,
-					})
+					cancel_job(job, reason == "cancelled" and "Cancelled" or ("Cancelled: " .. reason), reason)
 				end
 			end
 		end
@@ -556,31 +537,25 @@ function M.cancel(filter, reason)
 	return cancelled
 end
 
-function M.cancel_repo(root, opts)
+-- Cancel jobs that `matches` accepts, limited to `opts.scope` when set.
+local function cancel_matching(matches, opts)
 	opts = opts or {}
-	root = normalize_root(root)
 	return M.cancel(function(job)
-		if root and job.root ~= root then
-			return false
-		end
-		if opts.scope and job.scope ~= opts.scope then
-			return false
-		end
-		return true
+		return matches(job) and (not opts.scope or job.scope == opts.scope)
 	end, opts.reason)
 end
 
+function M.cancel_repo(root, opts)
+	root = normalize_root(root)
+	return cancel_matching(function(job)
+		return not root or job.root == root
+	end, opts)
+end
+
 function M.cancel_owner(owner, opts)
-	opts = opts or {}
-	return M.cancel(function(job)
-		if job.owner ~= owner then
-			return false
-		end
-		if opts.scope and job.scope ~= opts.scope then
-			return false
-		end
-		return true
-	end, opts.reason)
+	return cancel_matching(function(job)
+		return job.owner == owner
+	end, opts)
 end
 
 function M.has_active_repo(root)
@@ -610,13 +585,7 @@ end
 
 runtime.before_shutdown(function()
 	local function cancel(job)
-		finish(job, "cancelled", nil, "Cancelled: editor shutdown", {
-			code = 130,
-			stdout = "",
-			stderr = "Cancelled: editor shutdown",
-			cancelled = true,
-			reason = "editor shutdown",
-		})
+		cancel_job(job, "Cancelled: editor shutdown", "editor shutdown")
 	end
 	for vcs, queue in pairs(queues) do
 		queues[vcs] = {}
