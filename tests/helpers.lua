@@ -69,6 +69,24 @@ function M.stub(object, key, value)
 	return previous
 end
 
+-- Answers util.system_start from replies keyed by the joined argv until the case
+-- ends. on_call(key), when given, runs before each reply. Returns the commands run.
+function M.stub_replies(replies, on_call)
+	local calls = {}
+	M.stub(require("lazyvcs.util"), "system_start", function(args, _, on_exit)
+		local key = table.concat(args, " ")
+		calls[#calls + 1] = key
+		assert(replies[key] ~= nil, "unexpected command: " .. key)
+		if on_call then
+			on_call(key)
+		end
+		local result = { code = 0, stdout = replies[key], stderr = "" }
+		on_exit(result, nil, result)
+		return {}
+	end)
+	return calls
+end
+
 function M.cleanup()
 	local confirm = package.loaded["lazyvcs.source_control.confirm"]
 	if confirm and type(confirm._test_reset_session) == "function" then

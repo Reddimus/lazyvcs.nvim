@@ -4957,7 +4957,7 @@ function git_sync.run(opts)
 	})
 	local util, session_state = require("lazyvcs.util"), require("lazyvcs.state")
 	local root = vim.fs.normalize(vim.fn.tempname())
-	local calls, notices = {}, {}
+	local notices = {}
 	local repo = {
 		root = root,
 		name = "repo",
@@ -4975,13 +4975,7 @@ function git_sync.run(opts)
 			return root
 		end,
 	}
-	helpers.stub(util, "system_start", function(args, _opts, on_exit)
-		local key = table.concat(args, " ")
-		calls[#calls + 1] = key
-		assert(opts.responses[key] ~= nil, "unexpected command: " .. key)
-		on_exit({ code = 0, stdout = opts.responses[key], stderr = "" }, nil)
-		return {}
-	end)
+	local calls = helpers.stub_replies(opts.responses)
 	helpers.stub(util, "notify", function(message)
 		notices[#notices + 1] = message
 	end)
