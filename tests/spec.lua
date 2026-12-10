@@ -564,72 +564,54 @@ function tests.test_ai_commit_message_auto_falls_back_to_next_cli_provider()
 end
 
 function tests.test_picker_uses_snacks_select_module_when_available()
-	local previous_picker = package.loaded["lazyvcs.picker"]
-	local previous_snacks = package.loaded["snacks.picker.select"]
-	package.loaded["lazyvcs.picker"] = nil
+	helpers.stub(package.loaded, "lazyvcs.picker", nil)
 
 	local calls = {}
-	package.loaded["snacks.picker.select"] = {
+	helpers.stub(package.loaded, "snacks.picker.select", {
 		select = function(items, opts, on_choice)
 			calls[#calls + 1] = { items = items, opts = opts }
 			on_choice(items[1])
 		end,
-	}
+	})
 
-	local ok, err = xpcall(function()
-		local selected
-		require("lazyvcs.picker").select({ { label = "first" } }, {
-			prompt = "Pick",
-			snacks = { layout = "select", matcher = { sort_empty = true } },
-		}, function(item)
-			selected = item
-		end)
+	local selected
+	require("lazyvcs.picker").select({ { label = "first" } }, {
+		prompt = "Pick",
+		snacks = { layout = "select", matcher = { sort_empty = true } },
+	}, function(item)
+		selected = item
+	end)
 
-		eq(#calls, 1)
-		eq(calls[1].opts.prompt, "Pick")
-		eq(calls[1].opts.snacks, { layout = "select", matcher = { sort_empty = true } })
-		eq(selected, { label = "first" })
-	end, debug.traceback)
-
-	package.loaded["lazyvcs.picker"] = previous_picker
-	package.loaded["snacks.picker.select"] = previous_snacks
-	assert(ok, err)
+	eq(#calls, 1)
+	eq(calls[1].opts.prompt, "Pick")
+	eq(calls[1].opts.snacks, { layout = "select", matcher = { sort_empty = true } })
+	eq(selected, { label = "first" })
 end
 
 function tests.test_picker_uses_fzf_lua_when_snacks_select_is_unavailable()
-	local previous_picker = package.loaded["lazyvcs.picker"]
-	local previous_snacks = package.loaded["snacks.picker.select"]
-	local previous_fzf = package.loaded["fzf-lua"]
-	package.loaded["lazyvcs.picker"] = nil
-	package.loaded["snacks.picker.select"] = {}
+	helpers.stub(package.loaded, "lazyvcs.picker", nil)
+	helpers.stub(package.loaded, "snacks.picker.select", {})
 
 	local captured
-	package.loaded["fzf-lua"] = {
+	helpers.stub(package.loaded, "fzf-lua", {
 		fzf_exec = function(entries, opts)
 			captured = { entries = entries, opts = opts }
 			opts.actions.default({ entries[2] })
 		end,
-	}
+	})
 
-	local ok, err = xpcall(function()
-		local selected
-		require("lazyvcs.picker").select({ { label = "first" }, { label = "second" } }, {
-			prompt = "Choose> ",
-		}, function(item)
-			selected = item
-		end)
+	local selected
+	require("lazyvcs.picker").select({ { label = "first" }, { label = "second" } }, {
+		prompt = "Choose> ",
+	}, function(item)
+		selected = item
+	end)
 
-		assert(captured, "fzf-lua should receive the shared picker request")
-		eq(captured.opts.prompt, "Choose> ")
-		assert(captured.entries[1]:match("^00000001\tfirst$"), captured.entries[1])
-		assert(captured.entries[2]:match("^00000002\tsecond$"), captured.entries[2])
-		eq(selected, { label = "second" })
-	end, debug.traceback)
-
-	package.loaded["lazyvcs.picker"] = previous_picker
-	package.loaded["snacks.picker.select"] = previous_snacks
-	package.loaded["fzf-lua"] = previous_fzf
-	assert(ok, err)
+	assert(captured, "fzf-lua should receive the shared picker request")
+	eq(captured.opts.prompt, "Choose> ")
+	assert(captured.entries[1]:match("^00000001\tfirst$"), captured.entries[1])
+	assert(captured.entries[2]:match("^00000002\tsecond$"), captured.entries[2])
+	eq(selected, { label = "second" })
 end
 
 function tests.test_core_backend_task_cancellation_finish_and_late_add()
@@ -923,17 +905,13 @@ end
 
 function tests.test_source_control_persist_owns_state_serialization_and_apply()
 	local persist = require("lazyvcs.source_control.persist")
-	local previous_save = persist.save
-	local previous_load = persist.load
 	local saved_root
 	local saved_value
-	---@diagnostic disable-next-line: duplicate-set-field
-	persist.save = function(root, value)
+	helpers.stub(persist, "save", function(root, value)
 		saved_root = root
 		saved_value = value
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	persist.load = function(root)
+	end)
+	helpers.stub(persist, "load", function(root)
 		eq(root, "/workspace")
 		return {
 			visible_repos = { "/repo/a" },
@@ -944,43 +922,36 @@ function tests.test_source_control_persist_owns_state_serialization_and_apply()
 			changes_view_mode = "list",
 			changes_sort = "status",
 		}
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		persist.save_state({
-			path = "/workspace",
-			lazyvcs_repo_visibility_overrides = { ["/repo/z"] = true, ["/repo/a"] = true, ["/repo/b"] = false },
-			lazyvcs_focused_repo = "/repo/z",
-			lazyvcs_show_clean = false,
-			lazyvcs_selection_mode = "single",
-			lazyvcs_changes_view_mode = "tree",
-			lazyvcs_changes_sort = "path",
-		})
-		eq(saved_root, "/workspace")
-		eq(saved_value, {
-			visible_repos = { "/repo/a", "/repo/z" },
-			hidden_repos = { "/repo/b" },
-			focused_repo = "/repo/z",
-			show_clean = false,
-			changes_view_mode = "tree",
-			changes_sort = "path",
-		})
+	persist.save_state({
+		path = "/workspace",
+		lazyvcs_repo_visibility_overrides = { ["/repo/z"] = true, ["/repo/a"] = true, ["/repo/b"] = false },
+		lazyvcs_focused_repo = "/repo/z",
+		lazyvcs_show_clean = false,
+		lazyvcs_selection_mode = "single",
+		lazyvcs_changes_view_mode = "tree",
+		lazyvcs_changes_sort = "path",
+	})
+	eq(saved_root, "/workspace")
+	eq(saved_value, {
+		visible_repos = { "/repo/a", "/repo/z" },
+		hidden_repos = { "/repo/b" },
+		focused_repo = "/repo/z",
+		show_clean = false,
+		changes_view_mode = "tree",
+		changes_sort = "path",
+	})
 
-		local state = {}
-		persist.apply_state(state, "/workspace")
-		eq(state.lazyvcs_repo_visibility, {})
-		eq(state.lazyvcs_repo_visibility_overrides, { ["/repo/a"] = true, ["/repo/b"] = false })
-		eq(state.lazyvcs_focused_repo, "/repo/a")
-		eq(state.lazyvcs_show_clean, true)
-		eq(state.lazyvcs_selection_mode, nil)
-		eq(state.lazyvcs_changes_view_mode, "list")
-		eq(state.lazyvcs_changes_sort, "status")
-	end, debug.traceback)
-	persist.save = previous_save
-	persist.load = previous_load
-	if not ok then
-		error(err, 0)
-	end
+	local state = {}
+	persist.apply_state(state, "/workspace")
+	eq(state.lazyvcs_repo_visibility, {})
+	eq(state.lazyvcs_repo_visibility_overrides, { ["/repo/a"] = true, ["/repo/b"] = false })
+	eq(state.lazyvcs_focused_repo, "/repo/a")
+	eq(state.lazyvcs_show_clean, true)
+	eq(state.lazyvcs_selection_mode, nil)
+	eq(state.lazyvcs_changes_view_mode, "list")
+	eq(state.lazyvcs_changes_sort, "status")
 end
 
 function tests.test_source_control_discovery_error_is_rendered_in_sidebar()
@@ -2304,23 +2275,19 @@ function tests.test_source_control_open_repo_recreates_force_expand_after_interm
 		}
 	end
 
-	local previous_load = model.load_repo_details_async
 	local navigate_count = 0
 	state.lazyvcs_render = function()
 		navigate_count = navigate_count + 1
 	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	model.load_repo_details_async = function(_, _, _, on_done)
+	helpers.stub(model, "load_repo_details_async", function(_, _, _, on_done)
 		on_done(vim.tbl_extend("force", repo, { details_loaded = true, sections = {} }))
-	end
+	end)
 
 	ops.open_repo(state)
 
 	eq(state.lazyvcs_repo_cache[repo.root].details_loaded, true)
 	assert(navigate_count >= 1, "open_repo should render after details load")
 	assert(state.lazyvcs_force_expand[model.repo_changes_id(repo.root)], "open_repo should keep force-expand state")
-
-	model.load_repo_details_async = previous_load
 end
 
 function tests.test_source_control_open_repo_loads_expanded_stale_node()
@@ -2352,20 +2319,16 @@ function tests.test_source_control_open_repo_loads_expanded_stale_node()
 			return repo.root
 		end,
 	}
-	local previous_load = model.load_repo_details_async
 	local loaded = false
-	---@diagnostic disable-next-line: duplicate-set-field
-	model.load_repo_details_async = function()
+	helpers.stub(model, "load_repo_details_async", function()
 		loaded = true
-	end
+	end)
 
 	ops.open_repo(state, node)
 
 	eq(state.lazyvcs_expanded[model.repo_changes_id(repo.root)], true)
 	eq(state.lazyvcs_force_expand[model.repo_changes_id(repo.root)], true)
 	eq(loaded, true)
-
-	model.load_repo_details_async = previous_load
 end
 
 function tests.test_source_control_open_repo_expands_loaded_collapsed_node()
@@ -2498,8 +2461,7 @@ function tests.test_source_control_native_smart_e_toggles_auto_width_and_restore
 		},
 	})
 
-	local previous_columns = vim.o.columns
-	vim.o.columns = 100
+	helpers.stub(vim.o, "columns", 100)
 	local fixture = helpers.make_git_fixture()
 	local native = require("lazyvcs.source_control.native")
 	require("lazyvcs").source_control_open({ path = fixture.root })
@@ -2518,7 +2480,6 @@ function tests.test_source_control_native_smart_e_toggles_auto_width_and_restore
 	eq(vim.api.nvim_win_get_width(state.winid), 24, "auto-fit should restore the previous user width")
 
 	require("lazyvcs").source_control_close()
-	vim.o.columns = previous_columns
 end
 
 function tests.test_source_control_native_render_preserves_active_window_and_repo_meta_spacing()
@@ -2874,45 +2835,36 @@ end
 
 function tests.test_async_system_cancel_waits_for_real_process_exit()
 	local util = require("lazyvcs.util")
-	local previous_system = vim.system
 	local process_exit
 	local signals = {}
 	local callback_count = 0
 	local callback_raw
-	---@diagnostic disable-next-line: duplicate-set-field
-	vim.system = function(_, _, on_exit)
+	helpers.stub(vim, "system", function(_, _, on_exit)
 		process_exit = on_exit
 		return {
 			kill = function(_, signal)
 				signals[#signals + 1] = signal
 			end,
 		}
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		local handle = assert(util.system_start({ "fake-process" }, { kill_grace_ms = 100 }, function(_, _, raw)
-			callback_count = callback_count + 1
-			callback_raw = raw
-		end))
-		assert(handle:kill(15))
-		eq(signals, { 15 })
-		eq(callback_count, 0, "logical cancellation must not masquerade as a process exit")
-		process_exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-		wait_for(function()
-			return callback_count == 1
-		end, "system callback should run after the fake child exits")
-		assert(callback_raw and callback_raw.cancelled)
-		eq(callback_count, 1)
-	end, debug.traceback)
-	vim.system = previous_system
-	if not ok then
-		error(err, 0)
-	end
+	local handle = assert(util.system_start({ "fake-process" }, { kill_grace_ms = 100 }, function(_, _, raw)
+		callback_count = callback_count + 1
+		callback_raw = raw
+	end))
+	assert(handle:kill(15))
+	eq(signals, { 15 })
+	eq(callback_count, 0, "logical cancellation must not masquerade as a process exit")
+	process_exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+	wait_for(function()
+		return callback_count == 1
+	end, "system callback should run after the fake child exits")
+	assert(callback_raw and callback_raw.cancelled)
+	eq(callback_count, 1)
 end
 
 function tests.test_async_system_owns_timeout_escalation_and_bounded_output()
 	local util = require("lazyvcs.util")
-	local previous_system = vim.system
 	local process_exit
 	local system_opts
 	local signals = {}
@@ -2920,8 +2872,7 @@ function tests.test_async_system_owns_timeout_escalation_and_bounded_output()
 	local termination_err, termination_raw
 	local callback_count = 0
 	local callback_raw
-	---@diagnostic disable-next-line: duplicate-set-field
-	vim.system = function(_, opts, on_exit)
+	helpers.stub(vim, "system", function(_, opts, on_exit)
 		system_opts = opts
 		process_exit = on_exit
 		return {
@@ -2929,58 +2880,49 @@ function tests.test_async_system_owns_timeout_escalation_and_bounded_output()
 				signals[#signals + 1] = signal
 			end,
 		}
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		assert(util.system_start({ "fake-timeout" }, {
-			timeout = 10,
-			kill_grace_ms = 10,
-			output_limit = 256,
-			on_terminate = function(_, terminate_err, raw)
-				termination_count = termination_count + 1
-				termination_err, termination_raw = terminate_err, raw
-			end,
-		}, function(_, _, raw)
-			callback_count = callback_count + 1
-			callback_raw = raw
-		end))
-		eq(system_opts.timeout, nil)
-		eq(system_opts.output_limit, nil)
-		eq(system_opts.kill_grace_ms, nil)
-		eq(system_opts.on_terminate, nil)
-		assert(type(system_opts.stdout) == "function")
-		assert(type(system_opts.stderr) == "function")
-		system_opts.stdout(nil, string.rep("x", 400))
-		system_opts.stderr(nil, string.rep("y", 400))
+	assert(util.system_start({ "fake-timeout" }, {
+		timeout = 10,
+		kill_grace_ms = 10,
+		output_limit = 256,
+		on_terminate = function(_, terminate_err, raw)
+			termination_count = termination_count + 1
+			termination_err, termination_raw = terminate_err, raw
+		end,
+	}, function(_, _, raw)
+		callback_count = callback_count + 1
+		callback_raw = raw
+	end))
+	eq(system_opts.timeout, nil)
+	eq(system_opts.output_limit, nil)
+	eq(system_opts.kill_grace_ms, nil)
+	eq(system_opts.on_terminate, nil)
+	assert(type(system_opts.stdout) == "function")
+	assert(type(system_opts.stderr) == "function")
+	system_opts.stdout(nil, string.rep("x", 400))
+	system_opts.stderr(nil, string.rep("y", 400))
 
-		wait_for(function()
-			return termination_count == 1
-		end, "system timeout should report logical termination")
-		assert(termination_err and termination_err:match("Timed out"), "logical timeout should report an error")
-		assert(
-			termination_raw and termination_raw.timed_out,
-			"the logical timeout should be reported by the process owner"
-		)
-		eq(signals, { 15 })
-		eq(callback_count, 0, "physical completion must wait for the child exit")
-		wait_for(function()
-			return vim.deep_equal(signals, { 15, 9 })
-		end, "the process owner should escalate TERM to KILL")
-		eq(callback_count, 0, "KILL delivery must not masquerade as physical completion")
+	wait_for(function()
+		return termination_count == 1
+	end, "system timeout should report logical termination")
+	assert(termination_err and termination_err:match("Timed out"), "logical timeout should report an error")
+	assert(termination_raw and termination_raw.timed_out, "the logical timeout should be reported by the process owner")
+	eq(signals, { 15 })
+	eq(callback_count, 0, "physical completion must wait for the child exit")
+	wait_for(function()
+		return vim.deep_equal(signals, { 15, 9 })
+	end, "the process owner should escalate TERM to KILL")
+	eq(callback_count, 0, "KILL delivery must not masquerade as physical completion")
 
-		process_exit({ code = 137, signal = 9, stdout = "", stderr = "" })
-		wait_for(function()
-			return callback_count == 1
-		end, "the timeout callback should run after physical exit")
-		assert(callback_raw and callback_raw.timed_out)
-		assert(#callback_raw.stdout <= 128, "bounded stdout should honor half the total output limit")
-		assert(callback_raw.stdout:match("truncated"), callback_raw.stdout)
-		eq(callback_count, 1)
-	end, debug.traceback)
-	vim.system = previous_system
-	if not ok then
-		error(err, 0)
-	end
+	process_exit({ code = 137, signal = 9, stdout = "", stderr = "" })
+	wait_for(function()
+		return callback_count == 1
+	end, "the timeout callback should run after physical exit")
+	assert(callback_raw and callback_raw.timed_out)
+	assert(#callback_raw.stdout <= 128, "bounded stdout should honor half the total output limit")
+	assert(callback_raw.stdout:match("truncated"), callback_raw.stdout)
+	eq(callback_count, 1)
 end
 
 function tests.test_svn_backend()
@@ -3158,15 +3100,13 @@ function tests.test_svn_blame_inline_delays_loading_indicator()
 	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0, loading_delay_ms = 1000 } })
 
 	local backend = require("lazyvcs.backends.svn")
-	local original_blame_lines_async = backend.blame_lines_async
 	local callback
-	---@diagnostic disable-next-line: duplicate-set-field
-	backend.blame_lines_async = function(_, on_done)
+	helpers.stub(backend, "blame_lines_async", function(_, on_done)
 		callback = on_done
 		return {
 			kill = function() end,
 		}
-	end
+	end)
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -3184,7 +3124,6 @@ function tests.test_svn_blame_inline_delays_loading_indicator()
 	end, "inline blame result should render", ASYNC_TIMEOUT_MS)
 
 	require("lazyvcs.blame").blame_clear()
-	backend.blame_lines_async = original_blame_lines_async
 end
 
 function tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line()
@@ -3201,15 +3140,13 @@ function tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line()
 	})
 
 	local backend = require("lazyvcs.backends.svn")
-	local original_blame_lines_async = backend.blame_lines_async
 	local callback
-	---@diagnostic disable-next-line: duplicate-set-field
-	backend.blame_lines_async = function(_, on_done)
+	helpers.stub(backend, "blame_lines_async", function(_, on_done)
 		callback = on_done
 		return {
 			kill = function() end,
 		}
-	end
+	end)
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -3229,7 +3166,6 @@ function tests.test_svn_blame_inline_loading_indicator_and_uncommitted_line()
 	end, "inline blame should render a friendly uncommitted label", ASYNC_TIMEOUT_MS)
 
 	require("lazyvcs.blame").blame_clear()
-	backend.blame_lines_async = original_blame_lines_async
 end
 
 function tests.test_svn_blame_inline_loading_indicator_follows_cursor()
@@ -3238,13 +3174,11 @@ function tests.test_svn_blame_inline_loading_indicator_follows_cursor()
 	})
 
 	local backend = require("lazyvcs.backends.svn")
-	local original_blame_lines_async = backend.blame_lines_async
-	---@diagnostic disable-next-line: duplicate-set-field
-	backend.blame_lines_async = function()
+	helpers.stub(backend, "blame_lines_async", function()
 		return {
 			kill = function() end,
 		}
-	end
+	end)
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -3264,19 +3198,15 @@ function tests.test_svn_blame_inline_loading_indicator_follows_cursor()
 	eq(marks[1][2] + 1, 3, "loading inline blame should follow the cursor immediately once visible")
 
 	require("lazyvcs.blame").blame_clear()
-	backend.blame_lines_async = original_blame_lines_async
 end
 
 function tests.test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
 	require("lazyvcs").setup({ blame = { persist = false, delay_ms = 0 } })
 
 	local backend = require("lazyvcs.backends.svn")
-	local original_blame_lines_async = backend.blame_lines_async
 	local util = require("lazyvcs.util")
-	local original_notify = util.notify
 	local calls = 0
-	---@diagnostic disable-next-line: duplicate-set-field
-	backend.blame_lines_async = function(_, on_done)
+	helpers.stub(backend, "blame_lines_async", function(_, on_done)
 		calls = calls + 1
 		vim.schedule(function()
 			on_done(nil, "simulated blame failure")
@@ -3284,9 +3214,8 @@ function tests.test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
 		return {
 			kill = function() end,
 		}
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.notify = function() end
+	end)
+	helpers.stub(util, "notify", function() end)
 
 	local fixture = helpers.make_svn_fixture()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file))
@@ -3307,8 +3236,6 @@ function tests.test_svn_blame_inline_failure_does_not_retry_on_cursor_move()
 	eq(calls, 1, "failed inline blame should not refetch until the buffer is invalidated")
 
 	require("lazyvcs.blame").blame_clear()
-	backend.blame_lines_async = original_blame_lines_async
-	util.notify = original_notify
 end
 
 function tests.test_svn_blame_split_is_fixed_width_and_muted()
@@ -4742,8 +4669,7 @@ function tests.test_git_win_resized_rebalances_active_diff_pair()
 end
 
 function tests.test_git_base_window_leader_q_closes_session()
-	local previous_leader = vim.g.mapleader
-	vim.g.mapleader = " "
+	helpers.stub(vim.g, "mapleader", " ")
 
 	require("lazyvcs").setup({ debounce_ms = 10 })
 
@@ -4772,7 +4698,6 @@ function tests.test_git_base_window_leader_q_closes_session()
 	end)
 
 	eq(state.get(session.base_bufnr), nil)
-	vim.g.mapleader = previous_leader
 end
 
 function tests.test_markdown_transfer_sets_editor_guards_and_reopens_cleanly()
@@ -5403,9 +5328,8 @@ function tests.test_source_control_git_switch_picker_is_vscode_like()
 end
 
 function tests.test_source_control_git_switch_snacks_picker_omits_indices()
-	local previous_snacks_picker = package.loaded["snacks.picker"]
 	local captured
-	package.loaded["snacks.picker"] = {
+	helpers.stub(package.loaded, "snacks.picker", {
 		pick = function(opts)
 			local items = opts.finder()
 			captured = {
@@ -5416,7 +5340,7 @@ function tests.test_source_control_git_switch_snacks_picker_omits_indices()
 			}
 			return {}
 		end,
-	}
+	})
 
 	local fixture = helpers.make_git_switch_fixture()
 	local repo = { root = fixture.root, name = "clone", vcs = "git" }
@@ -5434,8 +5358,6 @@ function tests.test_source_control_git_switch_snacks_picker_omits_indices()
 	assert(not captured.first_line:match("^%s*%d+%."), captured.first_line)
 	assert(captured.first_line:match("^%+ Create new branch%.%.%."), captured.first_line)
 	assert(not captured.second_line:match("^%s*%d+%."), captured.second_line)
-
-	package.loaded["snacks.picker"] = previous_snacks_picker
 end
 
 function tests.test_source_control_git_switch_executes_checkout_flows()
@@ -5510,15 +5432,11 @@ end
 function tests.test_source_control_switch_open_async_uses_async_default_mutation()
 	local switch = require("lazyvcs.source_control.switch")
 	local util = require("lazyvcs.util")
-	local previous_collect_async = switch.collect_async
-	local previous_system = util.system
-	local previous_system_start = util.system_start
 	local command
 	local exit_callback
 	local after_count = 0
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	switch.collect_async = function(_, _, on_done)
+	helpers.stub(switch, "collect_async", function(_, _, on_done)
 		on_done({
 			vcs = "svn",
 			info = { url = "https://example.test/svn/trunk" },
@@ -5527,47 +5445,37 @@ function tests.test_source_control_switch_open_async_uses_async_default_mutation
 			},
 		}, nil)
 		return require("lazyvcs.backends.task").new()
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system = function()
+	end)
+	helpers.stub(util, "system", function()
 		error("switch.open_async must not call the synchronous system runner")
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _, on_exit)
+	end)
+	helpers.stub(util, "system_start", function(args, _, on_exit)
 		command = args
 		exit_callback = on_exit
 		return { kill = function() end }
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		switch.open_async({ root = vim.fn.getcwd(), name = "repo", vcs = "svn" }, {
-			select = function(items, _, on_choice)
-				on_choice(items[1])
-			end,
-			notify = function() end,
-			after_mutation = function()
-				after_count = after_count + 1
-			end,
-		})
-		eq(command, {
-			"svn",
-			"switch",
-			"--ignore-ancestry",
-			"--",
-			"https://example.test/svn/branches/next@",
-			vim.fn.getcwd(),
-		})
-		eq(after_count, 0, "async switch completion must wait for the process callback")
-		assert(exit_callback, "async switch should retain the process callback")
-		exit_callback({ code = 0, stdout = "", stderr = "" }, nil, { code = 0, stdout = "", stderr = "" })
-		eq(after_count, 1)
-	end, debug.traceback)
-	switch.collect_async = previous_collect_async
-	util.system = previous_system
-	util.system_start = previous_system_start
-	if not ok then
-		error(err, 0)
-	end
+	switch.open_async({ root = vim.fn.getcwd(), name = "repo", vcs = "svn" }, {
+		select = function(items, _, on_choice)
+			on_choice(items[1])
+		end,
+		notify = function() end,
+		after_mutation = function()
+			after_count = after_count + 1
+		end,
+	})
+	eq(command, {
+		"svn",
+		"switch",
+		"--ignore-ancestry",
+		"--",
+		"https://example.test/svn/branches/next@",
+		vim.fn.getcwd(),
+	})
+	eq(after_count, 0, "async switch completion must wait for the process callback")
+	assert(exit_callback, "async switch should retain the process callback")
+	exit_callback({ code = 0, stdout = "", stderr = "" }, nil, { code = 0, stdout = "", stderr = "" })
+	eq(after_count, 1)
 end
 
 function tests.test_source_control_svn_switch_supports_standard_and_manual_layouts()
@@ -5646,35 +5554,27 @@ function tests.test_source_control_switch_repo_closes_matching_sessions_and_refr
 		end,
 	}
 
-	local previous_open_async = switch.open_async
-	local previous_close = actions.close
-	local previous_system_start = util.system_start
-	local previous_sessions = session_state.sessions
-	local previous_buffer_index = session_state.buffer_index
 	local closed = {}
 
-	session_state.sessions = {
+	helpers.stub(session_state, "sessions", {
 		[11] = { root = fixture.root, editable_bufnr = 11 },
 		[22] = { root = "/tmp/other", editable_bufnr = 22 },
-	}
-	session_state.buffer_index = {}
-	---@diagnostic disable-next-line: duplicate-set-field
-	switch.open_async = function(repo, opts)
+	})
+	helpers.stub(session_state, "buffer_index", {})
+	helpers.stub(switch, "open_async", function(repo, opts)
 		opts.on_complete()
 		opts.on_ready(repo)
 		opts.before_mutation(repo)
 		opts.run_mutation(repo, { short = "main" }, { "git", "switch", "main" }, { cwd = repo.root })
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	actions.close = function(session)
+	end)
+	helpers.stub(actions, "close", function(session)
 		assert(type(session) == "table", "repository cleanup must target the exact view")
 		closed[#closed + 1] = session.editable_bufnr
-	end
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(_args, _opts, on_exit)
+	end)
+	helpers.stub(util, "system_start", function(_args, _opts, on_exit)
 		on_exit({ code = 0, stdout = "", stderr = "" }, nil)
 		return {}
-	end
+	end)
 
 	ops.switch_repo(state, node)
 	wait_for(function()
@@ -5683,12 +5583,6 @@ function tests.test_source_control_switch_repo_closes_matching_sessions_and_refr
 	eq(closed, { 11 })
 	eq(state.lazyvcs_repo_cache[fixture.root], nil)
 	assert(state.lazyvcs_repo_cache["/tmp/other"], "other repo cache should stay intact")
-
-	switch.open_async = previous_open_async
-	actions.close = previous_close
-	util.system_start = previous_system_start
-	session_state.sessions = previous_sessions
-	session_state.buffer_index = previous_buffer_index
 end
 
 function tests.test_svn_buffer_transfer_reopens_session()
