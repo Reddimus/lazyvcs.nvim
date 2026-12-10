@@ -80,11 +80,12 @@ function M.setup(load_plugin)
 			vim.api.nvim_create_autocmd("User", {
 				group = group,
 				pattern = "LazyLoad",
-				callback = safe(function()
+				callback = function()
+					-- Check before safe() so another plugin's LazyLoad doesn't load util.
 					if package.loaded.resession then
-						M.setup()
+						safe(M.setup)()
 					end
-				end),
+				end,
 			})
 		end
 		return false

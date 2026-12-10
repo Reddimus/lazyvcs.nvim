@@ -17,10 +17,18 @@ local function real_file(bufnr)
 		and vim.api.nvim_buf_get_name(bufnr) ~= ""
 end
 
+-- Features set up since the last first_file() call or main-loop tick.
+local fresh = {}
+
 local function settle()
 	if group and not next(pending) then
-		pcall(vim.api.nvim_del_augroup_by_id, group)
+		-- Delete after the current event, so first_file() still runs for it.
 		group = nil
+		vim.schedule(function()
+			if not group then
+				pcall(vim.api.nvim_del_augroup_by_name, "lazyvcs_first_file")
+			end
+		end)
 	end
 end
 
@@ -33,20 +41,23 @@ local function activate()
 	settle()
 end
 
--- Autocmds created while an event runs miss that event. Signs setup() refreshes
--- the current buffer, so only a read or write of another buffer is passed on.
-local handoff = { BufReadPost = true, BufFilePost = true, BufWritePost = true }
+-- Autocmds created while an event runs miss that event, even when an earlier
+-- callback set signs up. Signs setup() refreshes the current buffer, so an event
+-- for another buffer is passed on, with the reload_base value signs uses for it.
+local handoff = { BufReadPost = true, BufFilePost = true, BufWritePost = true, BufEnter = false }
 
 local function first_file(args)
-	local signs_waiting = pending["lazyvcs.signs"]
 	activate()
+	local signs_new = fresh["lazyvcs.signs"]
+	fresh = {}
+	local reload = handoff[args.event]
 	if
-		signs_waiting
-		and handoff[args.event]
+		signs_new
+		and reload ~= nil
 		and args.buf ~= vim.api.nvim_get_current_buf()
 		and require("lazyvcs.config").get().signs.enabled
 	then
-		require("lazyvcs.signs").refresh(args.buf, true)
+		require("lazyvcs.signs").refresh(args.buf, reload)
 	end
 end
 
@@ -55,6 +66,10 @@ end
 function M.attach(name, module)
 	if pending[name] then
 		pending[name] = nil
+		fresh[name] = true
+		vim.schedule(function()
+			fresh[name] = nil
+		end)
 		-- setup() can reach code that requires the module still being loaded.
 		package.loaded[name] = module
 		module.setup()
@@ -110,9 +125,14 @@ function M.commands()
 end
 
 -- A restored session can reread a Compare snapshot before any Compare opens.
+-- Registering only once keeps the reader's place among other BufReadCmd handlers.
 function M.snapshots()
+	local group = vim.api.nvim_create_augroup("lazyvcs_compare_snapshots", { clear = false })
+	if #vim.api.nvim_get_autocmds({ group = group }) > 0 then
+		return
+	end
 	vim.api.nvim_create_autocmd("BufReadCmd", {
-		group = vim.api.nvim_create_augroup("lazyvcs_compare_snapshots", { clear = true }),
+		group = group,
 		pattern = "lazyvcs://compare/*",
 		callback = function(args)
 			require("lazyvcs.compare_buffers").read(args)
@@ -137,7 +157,8 @@ function M.setup()
 	end
 	group = vim.api.nvim_create_augroup("lazyvcs_first_file", { clear = true })
 	vim.api.nvim_create_autocmd(
-		{ "BufReadPost", "BufNewFile", "BufFilePost", "BufEnter", "BufWinEnter", "BufWritePost" },
+		-- CursorMoved covers a first file opened with :noautocmd.
+		{ "BufReadPost", "BufNewFile", "BufFilePost", "BufEnter", "BufWinEnter", "BufWritePost", "CursorMoved" },
 		{
 			group = group,
 			callback = function(args)

@@ -18,7 +18,32 @@ return function(ctx)
 	local function has(list, name)
 		return vim.tbl_contains(list, name)
 	end
-	return {
+	-- Each scenario reports ok when the feature still reaches its buffer.
+	local function scenario(name)
+		local f = h.make_git_fixture()
+		local child = { vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE" }
+		vim.list_extend(child, { "-l", root .. "/tests/fixtures/startup_events.lua", root, f.file, name })
+		assert(vim.json.decode(h.exec(child, f.root)).ok, name .. " failed")
+	end
+	local cases = {}
+	for name, title in pairs({
+		earlier_callback = "test_core_startup_signs_reach_read_when_earlier_callback_loads_them",
+		buf_enter = "test_core_startup_signs_reach_targeted_buf_enter",
+		noautocmd_edit = "test_core_startup_cursor_move_sets_up_after_noautocmd_edit",
+		snapshot_order = "test_core_startup_compare_keeps_snapshot_reader_order",
+		lazy_load = "test_core_startup_other_lazy_load_skips_util",
+	}) do
+		cases[#cases + 1] = {
+			title,
+			function()
+				scenario(name)
+			end,
+		}
+	end
+	table.sort(cases, function(a, b)
+		return a[1] < b[1]
+	end)
+	return vim.list_extend({
 		{
 			"test_core_startup_loads_features_on_first_use",
 			function()
@@ -51,5 +76,5 @@ return function(ctx)
 				assert(not has(report.file, "lazyvcs.backends.xml"), vim.inspect(report.file))
 			end,
 		},
-	}
+	}, cases)
 end
