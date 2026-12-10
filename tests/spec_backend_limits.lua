@@ -7,15 +7,19 @@ return function(ctx)
 				local attrs =
 					xml.attributes([[path="value fake='wrong' &amp; more" other='say fake2="wrong"' final="ok"]])
 
+				-- The fastest of several runs ignores pauses caused by other processes.
 				local function elapsed(size)
 					local tag = 'path="' .. string.rep("a", size) .. '" item="modified"'
-					local start = vim.uv.hrtime()
-					for _ = 1, 600 do
-						assert(xml.attributes(tag).path == string.rep("a", size))
+					local fastest = math.huge
+					for _ = 1, 5 do
+						local start = vim.uv.hrtime()
+						for _ = 1, 600 do
+							assert(xml.attributes(tag).path == string.rep("a", size))
+						end
+						fastest = math.min(fastest, vim.uv.hrtime() - start)
 					end
-					return vim.uv.hrtime() - start
+					return fastest
 				end
-				elapsed(64)
 				local short, long = elapsed(64), elapsed(254)
 				assert(long / short < 8, "XML attribute scaling exceeded eightfold")
 				assert(attrs.fake == nil and attrs.fake2 == nil, "XML parsed an assignment inside a quoted value")

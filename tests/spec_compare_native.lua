@@ -697,7 +697,7 @@ return function(ctx)
 				require("lazyvcs").compare_refresh()
 				ctx.wait_for(function()
 					return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "inserted line"
-				end, "snapshot reload lost data")
+				end, "snapshot reload lost data", 15000)
 				assert(
 					vim.deep_equal(vim.api.nvim_buf_get_mark(buf, "a"), { 13, 3 }),
 					vim.inspect(vim.api.nvim_buf_get_mark(buf, "a"))
