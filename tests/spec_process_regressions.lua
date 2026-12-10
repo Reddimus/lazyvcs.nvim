@@ -362,7 +362,7 @@ return function(ctx)
 			assert(util.trim(result.stdout) == "ordinary configuration", "ordinary configuration was lost")
 		end),
 		case("test_core_process_termination_is_failure", function()
-			local system = vim.system
+			h.keep(vim, "system")
 			for _, signal in ipairs({ 0, 15, 9 }) do
 				vim.system = function(_, _, cb)
 					local raw = { code = 0, signal = signal, stdout = "partial", stderr = "" }
@@ -395,7 +395,6 @@ return function(ctx)
 					assert(failure and failure:find(tostring(signal), 1, true))
 				end
 			end
-			vim.system = system
 		end),
 		case("test_source_control_termination_custom_starter_is_failure", function()
 			setup("staged")

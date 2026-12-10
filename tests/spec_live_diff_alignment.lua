@@ -140,6 +140,7 @@ end
 				return false
 			end)
 			local schedule, calls = align.schedule, 0
+			h.keep(align, "schedule")
 			---@diagnostic disable-next-line: duplicate-set-field
 			align.schedule = function(live)
 				calls = calls + 1
@@ -153,7 +154,6 @@ end
 			assert(calls == 1, "global showbreak did not schedule owned alignment")
 			vim.cmd("set showbreak=>>>")
 			assert(calls == 2, "set showbreak did not schedule owned alignment")
-			align.schedule = schedule
 		end),
 	}
 	for _, case in ipairs(cases) do

@@ -111,7 +111,7 @@ return function(ctx)
 		)
 	end
 	cases[#cases + 1] = h.case("test_comparison_file_views_survive_sidebar_metadata_resize_and_refresh", function()
-		local width = vim.o.columns
+		h.keep(vim.o, "columns")
 		local f, s = fixture("git")
 		keys("<CR>]v<leader>vf")
 		vim.api.nvim_win_set_cursor(s.sidewin, { s.row_by_path["b.txt"], 0 })
@@ -143,12 +143,12 @@ return function(ctx)
 		ready(s)
 		assert(#s.items == 2 and s.file_views["c.txt"] == nil)
 		compare.close(s)
-		vim.o.columns = width
 	end)
 	cases[#cases + 1] = h.case("test_comparison_file_navigation_delayed_latest_request_and_cancellation", function()
 		local _, s = fixture("git")
 		keys("<CR>]v")
-		local provider, requests = s.provider.preview, {}
+		local requests = {}
+		h.keep(s.provider, "preview")
 		s.provider.preview = function(_, item, callback)
 			requests[#requests + 1] = { item = item, callback = callback, killed = false }
 			local request = requests[#requests]
@@ -178,7 +178,6 @@ return function(ctx)
 		local closed = requests[#requests]
 		compare.close(s)
 		closed.callback(result)
-		s.provider.preview = provider
 	end)
 	cases[#cases + 1] = h.case("test_comparison_file_navigation_zero_single_and_unavailable_entries", function()
 		require("lazyvcs.commands").setup()
@@ -519,7 +518,7 @@ return function(ctx)
 	end)
 
 	cases[#cases + 1] = h.case("test_comparison_file_opening_resize_preserves_unsaved_wipe_buffer", function()
-		local width = vim.o.columns
+		h.keep(vim.o, "columns")
 		vim.o.columns = 160
 		local f, s = fixture("git")
 		keys("<CR>")
@@ -537,7 +536,6 @@ return function(ctx)
 		assert(s.stacked and vim.bo[buf].modified and vim.bo[buf].bufhidden == "wipe")
 		vim.bo[buf].bufhidden, vim.bo[buf].modified = "", false
 		compare.close(s)
-		vim.o.columns = width
 	end)
 
 	cases[#cases + 1] = h.case(

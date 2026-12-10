@@ -347,7 +347,7 @@ return function(ctx)
 			compare.close(s)
 		end),
 		h.case("test_comparison_width_theme_and_search_preserve_preview", function()
-			local columns = vim.o.columns
+			h.keep(vim.o, "columns")
 			vim.o.columns = 180
 			local fixture = ctx.helpers.make_git_fixture()
 			vim.fn.mkdir(fixture.root .. "/long-directory/another-directory", "p")
@@ -374,7 +374,6 @@ return function(ctx)
 			vim.api.nvim_exec_autocmds("VimResized", {})
 			assert(s.stacked and vim.wo[s.leftwin].diff and vim.wo[s.rightwin].diff)
 			compare.close(s)
-			vim.o.columns = columns
 		end),
 		h.case("test_comparison_cancel_initial_base_prompt_closes_tab", function()
 			local fixture = ctx.helpers.make_git_fixture()

@@ -72,7 +72,7 @@ return function(ctx)
 			h.write_file(f.root .. "/a.txt", "first\n")
 			h.write_file(f.root .. "/b.txt", "second\n")
 			vim.cmd.edit(f.file)
-			local hidden = vim.o.hidden
+			h.keep(vim.o, "hidden")
 			vim.o.hidden = false
 			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
 			ready(s)
@@ -108,7 +108,6 @@ return function(ctx)
 			if mode == "clean" then
 				assert(not api.nvim_buf_is_valid(buf), "private jump target survived close")
 			end
-			vim.o.hidden = hidden
 		end)
 	end
 	-- Batched commands finish before change autocmds run, so the buffer can
@@ -379,7 +378,7 @@ return function(ctx)
 			local f = h.make_git_fixture()
 			h.write_file(f.root .. "/a.txt", "private\n")
 			vim.cmd.edit(f.file)
-			local hidden = vim.o.hidden
+			h.keep(vim.o, "hidden")
 			vim.o.hidden = false
 			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
 			ready(s)
@@ -402,7 +401,6 @@ return function(ctx)
 				assert(not vim.bo[s.right].modifiable)
 				compare.close(s)
 			end
-			vim.o.hidden = hidden
 		end)
 	end
 	cases[#cases + 1] = h.case("test_core_compare_worktree_exact_ownership_and_shared_hide_lease", function()

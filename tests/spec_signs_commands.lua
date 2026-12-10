@@ -83,7 +83,8 @@ return function(ctx)
 				s.api.nvim_win_close(0, true)
 			end
 		end
-		local resolve, pending = backends.resolve_async, nil
+		local pending
+		h.keep(backends, "resolve_async")
 		---@diagnostic disable-next-line: duplicate-set-field
 		backends.resolve_async = function(_, cb)
 			pending = cb
@@ -110,7 +111,6 @@ return function(ctx)
 			pending({ name = "git" })
 			assert(#calls == 2, "stale command executed after " .. change)
 		end
-		backends.resolve_async = resolve
 	end)
 	cases[#cases + 1] = case("test_signs_unattached_gitsigns_uses_native_fallback", function()
 		local f, buf = s.fixture(false, { use_gitsigns = true })
