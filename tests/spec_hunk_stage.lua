@@ -53,6 +53,26 @@ return function(ctx)
 			end
 		end, "missing message '" .. text .. "' in " .. vim.inspect(seen), 15000)
 	end
+	-- Wait for the confirmation popup and return its Confirm action.
+	local function wait_confirm()
+		s.wait(function()
+			return vim.fn.maparg("1", "n", false, true).callback ~= nil
+		end, "confirmation did not open", 15000)
+		return vim.fn.maparg("1", "n", false, true).callback
+	end
+	local function gitsigns_stub(stage_hunk)
+		package.loaded.gitsigns = {
+			get_hunks = function()
+				return {
+					{
+						removed = { start = 2, count = 1, lines = { "two" } },
+						added = { start = 2, count = 1, lines = { "changed" } },
+					},
+				}
+			end,
+			stage_hunk = stage_hunk,
+		}
+	end
 	-- A committed ten-line file whose buffer changes lines 2 and 9, unsaved.
 	local function two_hunks(options)
 		local f, buf = s.fixture(false, options)
@@ -274,6 +294,24 @@ return function(ctx)
 			wait_staged(f.root, { "-short", "+SHORT" })
 			local seconds = (vim.uv.hrtime() - started) / 1e9
 			assert(seconds < 5, string.format("staging beside a 128 KiB line took %.1f s", seconds))
+		end),
+
+		case("test_signs_stage_hunk_gitsigns_confirms_from_the_popup", function()
+			local _, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
+			local calls = 0
+			gitsigns_stub(function(_, _, callback)
+				calls = calls + 1
+				callback()
+			end)
+			s.signs.refresh(buf, false)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local source = api.nvim_get_current_win()
+			vim.cmd("LazyVCS hunk stage")
+			wait_confirm()()
+			s.wait(function()
+				return calls == 1
+			end, "Confirm cancelled the gitsigns stage")
+			assert(api.nvim_get_current_win() == source)
 		end),
 
 		case("test_signs_stage_hunk_keys_map_in_live_diff", function()

@@ -308,8 +308,11 @@ end
 
 -- gitsigns stages the hunk its own signs show; a range stages those lines.
 local function stage_with_gitsigns(context, range, stage_hunk)
-	local function unchanged()
-		local valid = util.buffer_context_is_unchanged(context) and vim.api.nvim_get_current_win() == context.winid
+	-- Confirm validates while its popup has focus; the source window is
+	-- current again by the time the action runs.
+	local function unchanged(focused)
+		local valid = util.buffer_context_is_unchanged(context)
+			and (not focused or vim.api.nvim_get_current_win() == context.winid)
 		if not valid then
 			util.notify("Hunk context changed while confirmation was open; nothing was staged", vim.log.levels.WARN)
 		end
@@ -317,9 +320,11 @@ local function stage_with_gitsigns(context, range, stage_hunk)
 	end
 	return confirm.mutation({
 		prompt = range and "Stage the selected lines?" or "Stage hunk under cursor?",
-		before_confirm = unchanged,
+		before_confirm = function()
+			return unchanged(false)
+		end,
 	}, function()
-		if not unchanged() then
+		if not unchanged(true) then
 			return false
 		end
 		stage_hunk(range, nil, function()
