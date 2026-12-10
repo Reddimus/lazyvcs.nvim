@@ -109,6 +109,22 @@ function M.keep(object, ...)
 	end
 end
 
+-- Fails with msg, or both values, unless left and right are deeply equal.
+function M.eq(left, right, msg)
+	assert(vim.deep_equal(left, right), msg or (vim.inspect(left) .. " ~= " .. vim.inspect(right)))
+end
+
+-- Counts the current tab's windows that are in diff mode.
+function M.diff_window_count()
+	local count = 0
+	for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+		if vim.wo[winid].diff then
+			count = count + 1
+		end
+	end
+	return count
+end
+
 -- Sets lazyvcs up without gitsigns or the sign column, plus `opts`.
 function M.setup(opts)
 	return require("lazyvcs").setup(
@@ -723,21 +739,6 @@ function M.make_mixed_source_control_fixture()
 
 	fixture.svn_wc = svn_wc
 	return fixture
-end
-
--- Inline-blame cases must restore stubs even when fixture setup skips or fails.
-function M.isolate_blame(run)
-	return function()
-		local backend, util = require("lazyvcs.backends.svn"), require("lazyvcs.util")
-		local blame, notify = backend.blame_lines_async, util.notify
-		local ok, err = xpcall(M.scoped(run), function(value)
-			return type(value) == "table" and value or debug.traceback(tostring(value), 2)
-		end)
-		backend.blame_lines_async, util.notify = blame, notify
-		if not ok then
-			error(err, 0)
-		end
-	end
 end
 
 return M
