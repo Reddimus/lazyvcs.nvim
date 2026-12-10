@@ -6,31 +6,14 @@ return function(ctx)
 	local cases = {}
 
 	-- Resetting the only hunk between base and current restores base.
-	for _, row in ipairs({
-		{ "test_diff_reset", { "one", "two", "three" }, { "one", "changed", "three" }, "hunk", "restore base lines" },
-		{
-			"test_diff_reset_for_insertion",
-			{ "one", "two", "three" },
-			{ "one", "inserted", "two", "three" },
-			"insertion hunk",
-			"remove inserted lines",
-		},
-		{
-			"test_diff_reset_for_deletion",
-			{ "one", "two", "three" },
-			{ "one", "three" },
-			"deletion hunk",
-			"restore deleted lines",
-		},
-		{
-			"test_diff_reset_for_top_deletion",
-			{ "zero", "one", "two" },
-			{ "one", "two" },
-			"top deletion hunk",
-			"restore top-of-file deletions",
-		},
+	for suffix, row in pairs({
+		[""] = { "one two three", "one changed three", "hunk", "restore base lines" },
+		_for_insertion = { "one two three", "one inserted two three", "insertion hunk", "remove inserted lines" },
+		_for_deletion = { "one two three", "one three", "deletion hunk", "restore deleted lines" },
+		_for_top_deletion = { "zero one two", "one two", "top deletion hunk", "restore top-of-file deletions" },
 	}) do
-		local name, base, current, kind, restored = unpack(row)
+		local base, current = vim.split(row[1], " "), vim.split(row[2], " ")
+		local name, kind, restored = "test_diff_reset" .. suffix, row[3], row[4]
 		cases[#cases + 1] = h.case(name, function()
 			local diff = require("lazyvcs.diff")
 			eq(#diff.compute_hunks(base, current), 1, "expected one " .. kind)
