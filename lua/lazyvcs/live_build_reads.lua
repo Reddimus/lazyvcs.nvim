@@ -4,13 +4,30 @@ local text = require("lazyvcs.compare_text")
 local Task = require("lazyvcs.backends.task")
 local M = {}
 
+---Identity of a repository root, or of an entry when `entry` is set, under the
+---case policy a base change captured.
+function M.path_identity(path, entry, ignorecase)
+	local canonical = entry and util.canonical_entry_path(path) or util.canonical_path(path)
+	return ignorecase and canonical:lower() or canonical
+end
+
+---A base change for `root`, limited to `paths` when given.
+function M.change(root, paths)
+	local change = { ignorecase = vim.o.fileignorecase }
+	change.root = M.path_identity(root, false, change.ignorecase)
+	if paths then
+		change.paths = {}
+		for _, path in ipairs(paths) do
+			change.paths[M.path_identity(path, true, change.ignorecase)] = true
+		end
+	end
+	return change
+end
+
 function M.new(changes)
 	local requests = {}
 	local gate = {}
-	local function identity(path, entry, ignorecase)
-		local canonical = entry and util.canonical_entry_path(path) or util.canonical_path(path)
-		return ignorecase and canonical:lower() or canonical
-	end
+	local identity = M.path_identity
 	local function matches(change, request)
 		local path = identity(request.path, true, change.ignorecase)
 		return (not request.root or identity(request.root, false, change.ignorecase) == change.root)
