@@ -67,6 +67,71 @@ return function(ctx)
 		["git fetch --prune --quiet -- origin"] = "",
 	}
 
+	-- Opens the Git fixture with a fake gitsigns hunk on line 2 and starts a hunk revert.
+	-- Returns the pending confirmation and the fake's { hunks, resets } state.
+	local function pending_gitsigns_revert(signs_opts)
+		require("lazyvcs").setup({
+			use_gitsigns = true,
+			signs = signs_opts,
+			source_control = { confirm_mutations = true },
+		})
+		local fixture = helpers.make_git_fixture()
+		local fake = {
+			resets = 0,
+			hunks = {
+				{
+					added = { start = 2, count = 1, lines = { "changed" } },
+					removed = { start = 2, count = 1, lines = { "two" } },
+				},
+			},
+		}
+		helpers.stub(package.loaded, "gitsigns", {
+			get_hunks = function()
+				return fake.hunks
+			end,
+			reset_hunk = function()
+				fake.resets = fake.resets + 1
+			end,
+		})
+		helpers.stub(require("lazyvcs.backends"), "resolve_cached", function()
+			return { name = "git" }
+		end)
+		vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+		local confirm_choice
+		helpers.stub(require("lazyvcs.source_control.confirm"), "open", function(_, on_choice)
+			confirm_choice = on_choice
+			return {}
+		end)
+		vim.api.nvim_win_set_cursor(0, { 2, 0 })
+		require("lazyvcs.signs").revert_hunk()
+		wait_for(function()
+			return type(confirm_choice) == "function"
+		end, "confirmation absent", 15000)
+		assert(type(confirm_choice) == "function", "gitsigns revert should wait for confirmation")
+		return confirm_choice, fake
+	end
+
+	-- Opens the Git fixture's sample file with native signs loaded for direct hunk actions.
+	local function edited_with_signs(confirm_mutations)
+		require("lazyvcs").setup({
+			debounce_ms = 0,
+			use_gitsigns = false,
+			source_control = { confirm_mutations = confirm_mutations },
+		})
+		local fixture = helpers.make_git_fixture()
+		local signs = require("lazyvcs.signs")
+		vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+		local bufnr = vim.api.nvim_get_current_buf()
+		local loaded = false
+		signs.refresh(bufnr, true, function(state)
+			loaded = state ~= nil
+		end)
+		wait_for(function()
+			return loaded
+		end, "direct signs state should load", ASYNC_TIMEOUT_MS)
+		return bufnr, signs
+	end
+
 	return {
 		helpers.case("test_source_control_discard_refuses_loaded_modified_buffer", function()
 			require("lazyvcs").setup({
@@ -307,24 +372,8 @@ return function(ctx)
 			assert(prompt_count == 1, "sidebar reopen should not restore mutation prompts for this session")
 		end),
 		helpers.case("test_direct_hunk_revert_uses_session_confirmation", function()
-			require("lazyvcs").setup({
-				debounce_ms = 0,
-				use_gitsigns = false,
-				source_control = { confirm_mutations = true },
-			})
-
-			local fixture = helpers.make_git_fixture()
+			local bufnr, signs = edited_with_signs(true)
 			local confirm = require("lazyvcs.source_control.confirm")
-			local signs = require("lazyvcs.signs")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			local bufnr = vim.api.nvim_get_current_buf()
-			local loaded = false
-			signs.refresh(bufnr, true, function(state)
-				loaded = state ~= nil
-			end)
-			wait_for(function()
-				return loaded
-			end, "direct signs state should load", ASYNC_TIMEOUT_MS)
 
 			local prompt_count = 0
 			helpers.stub(confirm, "open", function(_, on_choice)
@@ -348,24 +397,8 @@ return function(ctx)
 			assert(prompt_count == 1, "option 2 should suppress the second direct hunk revert prompt")
 		end),
 		helpers.case("test_direct_hunk_revert_returns_failed_validation", function()
-			require("lazyvcs").setup({
-				debounce_ms = 0,
-				use_gitsigns = false,
-				source_control = { confirm_mutations = false },
-			})
-
-			local fixture = helpers.make_git_fixture()
-			local signs = require("lazyvcs.signs")
+			local bufnr, signs = edited_with_signs(false)
 			local util = require("lazyvcs.util")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			local bufnr = vim.api.nvim_get_current_buf()
-			local loaded = false
-			signs.refresh(bufnr, true, function(state)
-				loaded = state ~= nil
-			end)
-			wait_for(function()
-				return loaded
-			end, "direct signs state should load", ASYNC_TIMEOUT_MS)
 
 			local check_count = 0
 			helpers.stub(util, "buffer_context_is_unchanged", function()
@@ -382,24 +415,8 @@ return function(ctx)
 			)
 		end),
 		helpers.case("test_direct_hunk_revert_requires_explicit_confirmation", function()
-			require("lazyvcs").setup({
-				debounce_ms = 0,
-				use_gitsigns = false,
-				source_control = { confirm_mutations = true },
-			})
-
-			local fixture = helpers.make_git_fixture()
+			local bufnr, signs = edited_with_signs(true)
 			local confirm = require("lazyvcs.source_control.confirm")
-			local signs = require("lazyvcs.signs")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			local bufnr = vim.api.nvim_get_current_buf()
-			local loaded = false
-			signs.refresh(bufnr, true, function(state)
-				loaded = state ~= nil
-			end)
-			wait_for(function()
-				return loaded
-			end, "direct signs state should load", ASYNC_TIMEOUT_MS)
 
 			helpers.stub(confirm, "open", function(_, on_choice)
 				on_choice(nil)
@@ -415,24 +432,8 @@ return function(ctx)
 			)
 		end),
 		helpers.case("test_direct_hunk_revert_refuses_stale_buffer_state", function()
-			require("lazyvcs").setup({
-				debounce_ms = 0,
-				use_gitsigns = false,
-				source_control = { confirm_mutations = true },
-			})
-
-			local fixture = helpers.make_git_fixture()
+			local bufnr, signs = edited_with_signs(true)
 			local confirm = require("lazyvcs.source_control.confirm")
-			local signs = require("lazyvcs.signs")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			local bufnr = vim.api.nvim_get_current_buf()
-			local loaded = false
-			signs.refresh(bufnr, true, function(state)
-				loaded = state ~= nil
-			end)
-			wait_for(function()
-				return loaded
-			end, "direct signs state should load", ASYNC_TIMEOUT_MS)
 
 			local confirm_choice
 			helpers.stub(confirm, "open", function(_, on_choice)
@@ -482,97 +483,18 @@ return function(ctx)
 			assert(signs.current_state(second_bufnr) == second_state, "wiping one buffer must preserve another's state")
 		end),
 		helpers.case("test_gitsigns_hunk_revert_refuses_changed_window", function()
-			require("lazyvcs").setup({ use_gitsigns = true, source_control = { confirm_mutations = true } })
-
-			local fixture = helpers.make_git_fixture()
-			local backends = require("lazyvcs.backends")
-			local confirm = require("lazyvcs.source_control.confirm")
-			local signs = require("lazyvcs.signs")
-			local reset_count = 0
-			local hunks = {
-				{
-					added = { start = 2, count = 1, lines = { "changed" } },
-					removed = { start = 2, count = 1, lines = { "two" } },
-				},
-			}
-			helpers.stub(package.loaded, "gitsigns", {
-				get_hunks = function()
-					return hunks
-				end,
-				reset_hunk = function()
-					reset_count = reset_count + 1
-				end,
-			})
-			helpers.stub(backends, "resolve_cached", function()
-				return { name = "git" }
-			end)
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-
-			local confirm_choice
-			helpers.stub(confirm, "open", function(_, on_choice)
-				confirm_choice = on_choice
-				return {}
-			end)
-
-			vim.api.nvim_win_set_cursor(0, { 2, 0 })
-			signs.revert_hunk()
-			wait_for(function()
-				return type(confirm_choice) == "function"
-			end, "confirmation absent", 15000)
-			assert(type(confirm_choice) == "function", "gitsigns revert should wait for confirmation")
+			local confirm_choice, fake = pending_gitsigns_revert()
 			vim.cmd.enew()
 			confirm_choice("confirm")
-			assert(reset_count == 0, "confirmation must not invoke gitsigns in a different buffer")
+			assert(fake.resets == 0, "confirmation must not invoke gitsigns in a different buffer")
 		end),
 		helpers.case("test_gitsigns_hunk_revert_refuses_changed_hunk_state", function()
-			require("lazyvcs").setup({
-				use_gitsigns = true,
-				signs = { max_file_bytes = 1 },
-				source_control = { confirm_mutations = true },
-			})
-
-			local fixture = helpers.make_git_fixture()
-			local backends = require("lazyvcs.backends")
-			local confirm = require("lazyvcs.source_control.confirm")
-			local signs = require("lazyvcs.signs")
-			local hunks = {
-				{
-					added = { start = 2, count = 1, lines = { "changed" } },
-					removed = { start = 2, count = 1, lines = { "two" } },
-				},
-			}
-			local reset_count = 0
-			helpers.stub(package.loaded, "gitsigns", {
-				get_hunks = function()
-					return hunks
-				end,
-				reset_hunk = function()
-					reset_count = reset_count + 1
-				end,
-			})
-			helpers.stub(backends, "resolve_cached", function()
-				return { name = "git" }
-			end)
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			vim.api.nvim_win_set_cursor(0, { 2, 0 })
-
-			local confirm_choice
-			helpers.stub(confirm, "open", function(_, on_choice)
-				confirm_choice = on_choice
-				return {}
-			end)
-
-			vim.api.nvim_win_set_cursor(0, { 2, 0 })
-			signs.revert_hunk()
-			wait_for(function()
-				return type(confirm_choice) == "function"
-			end, "confirmation absent", 15000)
-			assert(type(confirm_choice) == "function", "gitsigns revert should wait for confirmation")
-			hunks = { { added = { start = 4, count = 1 }, removed = { start = 4, count = 1 } } }
+			local confirm_choice, fake = pending_gitsigns_revert({ max_file_bytes = 1 })
+			fake.hunks = { { added = { start = 4, count = 1 }, removed = { start = 4, count = 1 } } }
 			local before = vim.api.nvim_buf_get_lines(0, 0, -1, false)
 			confirm_choice("confirm")
 			vim.wait(50)
-			assert(reset_count == 0, "confirmation must not invoke gitsigns after its hunk state changes")
+			assert(fake.resets == 0, "confirmation must not invoke gitsigns after its hunk state changes")
 			assert(
 				vim.deep_equal(before, vim.api.nvim_buf_get_lines(0, 0, -1, false)),
 				"native fallback must not revert the buffer"
