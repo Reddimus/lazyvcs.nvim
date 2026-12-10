@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local ops, store = require("lazyvcs.source_control.ops"), require("lazyvcs.state")
@@ -30,7 +31,7 @@ return function(ctx)
 		assert(s.signs.current_state(buf) == nil, "unload retained suspended metadata")
 	end
 	return {
-		{
+		h.case(
 			"test_signs_recover_after_queued_conflict_stage",
 			s.guard(function()
 				local f, buf = s.fixture(false, { source_control = { background = { git_workers = 1 } } })
@@ -72,9 +73,9 @@ return function(ctx)
 				exit({ code = 0, stdout = "", stderr = "" })
 				assert(retained, "unavailable conflict base lost eligibility metadata")
 				recovered(f, buf)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_recover_after_staging_shrunk_oversized_base",
 			s.guard(function()
 				local f, buf = s.fixture(false, { signs = { max_file_bytes = 64 } })
@@ -98,9 +99,9 @@ return function(ctx)
 				assert(state.base_generation == generation, "unrelated root retried suspended base")
 				stage(f)
 				recovered(f, buf)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_suspended_base_ignores_edits_until_base_change",
 			s.guard(function()
 				local f, buf = s.fixture(false, { debounce_ms = 10, signs = { max_file_bytes = 64 } })
@@ -120,9 +121,9 @@ return function(ctx)
 				s.edit(buf, { "resolved" })
 				stage(f)
 				recovered(f, buf)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_suspended_base_resumes_native_after_gitsigns_detach",
 			s.guard(function()
 				local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 64 } })
@@ -153,7 +154,7 @@ return function(ctx)
 					local state = s.signs.current_state(buf)
 					return state and state.loaded and #state.hunks == 1 and #s.marks(buf) > 0
 				end, "native signs did not resume after gitsigns detached", 15000)
-			end),
-		},
+			end)
+		),
 	}
 end

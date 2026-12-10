@@ -46,27 +46,24 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_bundle_" .. name,
-			function()
-				local lstat, open, realpath = fs.fs_lstat, fs.fs_open, uv.fs_realpath
-				local start, read = util.system_start, reader.read
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				fs.fs_lstat, fs.fs_open, uv.fs_realpath = lstat, open, realpath
-				util.system_start, reader.read = start, read
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
+		cases[#cases + 1] = h.case("test_patch_bundle_" .. name, function()
+			local lstat, open, realpath = fs.fs_lstat, fs.fs_open, uv.fs_realpath
+			local start, read = util.system_start, reader.read
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			fs.fs_lstat, fs.fs_open, uv.fs_realpath = lstat, open, realpath
+			util.system_start, reader.read = start, read
+			for _, buf in ipairs(api.nvim_list_bufs()) do
+				if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+			end
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	case("cancel_owns_shared_numeric_ignore_job", function()
 		local f = h.make_svn_fixture()

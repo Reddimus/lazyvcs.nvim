@@ -48,42 +48,36 @@ return function(ctx)
 		return result, failure
 	end
 	return {
-		{
-			"test_core_git_intent_tree_replacement_restores_ordinary_index_files",
-			function()
-				for _, contents in ipairs({ "indexed replacement\n", "" }) do
-					for _, async in ipairs({ false, true }) do
-						local f = fixture(contents, false)
-						write(f.path, "working replacement\n")
-						local result, err = discard(f, async)
-						assert(result, tostring(err))
-						assert(read(f.path) == contents, "ordinary tree replacement did not restore INDEX")
-					end
+		h.case("test_core_git_intent_tree_replacement_restores_ordinary_index_files", function()
+			for _, contents in ipairs({ "indexed replacement\n", "" }) do
+				for _, async in ipairs({ false, true }) do
+					local f = fixture(contents, false)
+					write(f.path, "working replacement\n")
+					local result, err = discard(f, async)
+					assert(result, tostring(err))
+					assert(read(f.path) == contents, "ordinary tree replacement did not restore INDEX")
 				end
-			end,
-		},
-		{
-			"test_core_git_intent_tree_replacement_refuses_hidden_intent_files",
-			function()
-				for _, flags in ipairs({
-					{},
-					{ "--assume-unchanged" },
-					{ "--skip-worktree" },
-					{ "--assume-unchanged", "--skip-worktree" },
-				}) do
-					for _, async in ipairs({ false, true }) do
-						local f = fixture("private replacement\n", true, flags)
-						local index = h.exec({ "git", "ls-files", "--stage", "-z", "--", f.relpath }, f.root)
-						local result, err = discard(f, async)
-						assert(not result and err and err:find("Intent-to-add", 1, true), tostring(err))
-						assert(read(f.path) == "private replacement\n", "tree replacement lost ITA bytes")
-						assert(
-							h.exec({ "git", "ls-files", "--stage", "-z", "--", f.relpath }, f.root) == index,
-							"refused tree replacement changed INDEX"
-						)
-					end
+			end
+		end),
+		h.case("test_core_git_intent_tree_replacement_refuses_hidden_intent_files", function()
+			for _, flags in ipairs({
+				{},
+				{ "--assume-unchanged" },
+				{ "--skip-worktree" },
+				{ "--assume-unchanged", "--skip-worktree" },
+			}) do
+				for _, async in ipairs({ false, true }) do
+					local f = fixture("private replacement\n", true, flags)
+					local index = h.exec({ "git", "ls-files", "--stage", "-z", "--", f.relpath }, f.root)
+					local result, err = discard(f, async)
+					assert(not result and err and err:find("Intent-to-add", 1, true), tostring(err))
+					assert(read(f.path) == "private replacement\n", "tree replacement lost ITA bytes")
+					assert(
+						h.exec({ "git", "ls-files", "--stage", "-z", "--", f.relpath }, f.root) == index,
+						"refused tree replacement changed INDEX"
+					)
 				end
-			end,
-		},
+			end
+		end),
 	}
 end

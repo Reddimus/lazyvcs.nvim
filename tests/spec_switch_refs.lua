@@ -60,7 +60,7 @@ return function(ctx)
 		end
 	end
 	return {
-		{
+		h.case(
 			"test_source_control_switch_remote_name_ignores_tag_collision",
 			guarded(function()
 				for _, collision in ipairs({ false, true }) do
@@ -81,9 +81,9 @@ return function(ctx)
 							== "refs/remotes/origin/feature/remote"
 					)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_switch_branch_tag_collision",
 			guarded(function()
 				local f = h.make_git_switch_fixture()
@@ -111,9 +111,9 @@ return function(ctx)
 					return #notices > 0
 				end)
 				assert(notices[1] == "Local branch already exists: collision")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_switch_tracking_branch_tag_collision",
 			guarded(function()
 				local f = h.make_git_switch_fixture()
@@ -129,9 +129,9 @@ return function(ctx)
 				)
 				assert(pick(repo, { "refs/remotes/origin/feature/remote" }) == 0)
 				assert(collect(repo).locals_by_upstream["refs/remotes/origin/feature/remote"])
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_switch_keeps_real_head_suffix_refs",
 			guarded(function()
 				local f = h.make_git_switch_fixture()
@@ -155,25 +155,22 @@ return function(ctx)
 				pick(repo, { "git_create_branch_from", "refs/heads/feature/HEAD" }, "from-head")
 				assert(git(f.root, "branch", "--show-current") == "from-head")
 				assert(git(f.root, "rev-parse", "HEAD") == git(f.root, "rev-parse", "refs/tags/release/HEAD"))
-			end),
-		},
-		{
-			"test_source_control_switch_rejects_truncated_refs",
-			function()
-				local result, err
-				switch.collect_async({ root = h.tempdir(), vcs = "git" }, function(args, _, done)
-					if args[2] == "branch" then
-						done({ stdout = "main\n" })
-					else
-						done({ stdout = "", stdout_truncated = true })
-					end
-				end, function(value, failure)
-					result, err = value, failure
-				end)
-				assert(not result and err and err:match("output limit"), "truncated refs accepted as complete")
-			end,
-		},
-		{
+			end)
+		),
+		h.case("test_source_control_switch_rejects_truncated_refs", function()
+			local result, err
+			switch.collect_async({ root = h.tempdir(), vcs = "git" }, function(args, _, done)
+				if args[2] == "branch" then
+					done({ stdout = "main\n" })
+				else
+					done({ stdout = "", stdout_truncated = true })
+				end
+			end, function(value, failure)
+				result, err = value, failure
+			end)
+			assert(not result and err and err:match("output limit"), "truncated refs accepted as complete")
+		end),
+		h.case(
 			"test_source_control_switch_close_releases_owned_marker",
 			guarded(function()
 				require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
@@ -225,9 +222,9 @@ return function(ctx)
 				jobs.cancel_owner(state)
 				session.clear_repo_job(f.root)
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_svn_switch_literal_at_targets_and_manual_pegs",
 			guarded(function()
 				local f = h.make_svn_switch_fixture()
@@ -250,7 +247,7 @@ return function(ctx)
 					pick(repo, { "svn_switch_url" }, expression)
 					assert(current() == expression:gsub("@HEAD$", ""):gsub("@$", ""), "manual peg expression changed")
 				end
-			end),
-		},
+			end)
+		),
 	}
 end

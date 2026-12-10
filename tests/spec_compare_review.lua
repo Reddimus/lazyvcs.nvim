@@ -39,7 +39,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, ending in ipairs({ "mixed_loaded", "unix_only", "stale_mac" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_compare_review_endings_" .. ending,
 			guarded(function()
 				vim.o.fileencodings, vim.o.fileformats = "ucs-bom,utf-8,latin1", "unix,dos"
@@ -89,10 +89,10 @@ return function(ctx)
 					)
 				)
 				assert(vim.deep_equal(lone.lines, { "a\rb\rc\r" }), "lone CR split a display line")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_core_compare_review_exact_encoding_hint",
 		guarded(function()
 			local root = h.tempdir()
@@ -111,10 +111,10 @@ return function(ctx)
 				assert(ok, "literal path threw: " .. tostring(options))
 				assert(not options.hint)
 			end
-		end),
-	}
+		end)
+	)
 	for _, key in ipairs({ "]v", "[v" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_compare_review_metadata_jump_" .. (key == "]v" and "next" or "previous"),
 			guarded(function()
 				local f = h.make_git_fixture()
@@ -161,10 +161,10 @@ return function(ctx)
 					"metadata jump lost its intent"
 				)
 				assert(#notices == 0, vim.inspect(notices))
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_core_compare_review_attribute_source_failure",
 		guarded(function()
 			local f = h.make_git_fixture()
@@ -186,9 +186,9 @@ return function(ctx)
 				end)
 				assert(result and result.left[1] == "one", err)
 			end
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_core_compare_review_attribute_empty_sides",
 		guarded(function()
 			local f = h.make_git_fixture()
@@ -213,9 +213,9 @@ return function(ctx)
 				assert(#calls == 1, item.status .. " inspected an empty side: " .. #calls)
 				assert(vim.tbl_contains(calls[1], "--source=" .. pinned.revision) == (item.status == "D"))
 			end
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_core_compare_review_parallel_attributes",
 		guarded(function()
 			local f = h.make_git_fixture()
@@ -245,9 +245,9 @@ return function(ctx)
 				return result or failure
 			end, "parallel attributes", 15000)
 			assert(result and result.left[1] == "one" and result.right[2] == "changed", failure)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_core_compare_review_stale_encoding_hint_fallback",
 		guarded(function()
 			local root = h.tempdir()
@@ -259,9 +259,9 @@ return function(ctx)
 			local result, err = require("lazyvcs.compare_text").decode_preview("caf\233\r\n", opts, 100)
 			assert(result and result.lines[1] == "café", err)
 			assert(result.encoding == "latin1")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_core_compare_review_decode_error_sides",
 		guarded(function()
 			for _, side in ipairs({ "left", "right" }) do
@@ -274,10 +274,10 @@ return function(ctx)
 					assert(err and not err:find("VCS base", 1, true), err)
 				end
 			end
-		end),
-	}
+		end)
+	)
 	for _, endian in ipairs({ "LE", "BE" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_compare_review_utf16" .. endian:lower() .. "_bom_attribute",
 			guarded(function()
 				local f = h.make_git_fixture()
@@ -303,10 +303,10 @@ return function(ctx)
 					assert(result.left[1] == "café" and result.right[1] == "café", encoding)
 					assert(result.right_document.bom and result.right_bytes == encoded(after))
 				end
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_svn_compare_review_metadata_property_gate",
 		guarded(function()
 			local f = h.make_svn_fixture()
@@ -363,9 +363,9 @@ return function(ctx)
 				svn.preview(pinned, { relpath = "added.txt", status = "A" }, done, { mode = "metadata" })
 			end))
 			assert(result.properties and table.concat(result.properties, "\n"):find("custom:added", 1, true))
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_svn_compare_review_replacement_property_label",
 		guarded(function()
 			local svn = require("lazyvcs.backends.compare_svn")
@@ -404,9 +404,9 @@ return function(ctx)
 				end))
 				assert((result.properties ~= nil) == with_properties)
 			end
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_svn_compare_review_blame_maps_decoded_raw_sources",
 		guarded(function()
 			local svn = require("lazyvcs.backends.compare_svn")
@@ -465,7 +465,7 @@ return function(ctx)
 			end)
 			assert(not entries and tostring(err):find("^SVN BASE for blame: "), "BASE decode error: " .. tostring(err))
 			compare.close(s)
-		end),
-	}
+		end)
+	)
 	return cases
 end

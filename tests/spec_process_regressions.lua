@@ -47,7 +47,7 @@ return function(ctx)
 		return { root = root, git_dir = git_dir, file = file, source = source, parent = parent }
 	end
 	return {
-		{
+		h.case(
 			"test_core_git_work_tree_environment_selection",
 			guarded(function()
 				local f = dotfiles_fixture()
@@ -116,9 +116,9 @@ return function(ctx)
 				end, debug.traceback)
 				util.canonical_path, vim.fn.has = canonical, has
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_git_dotfiles_environment_discovery_and_status",
 			guarded(function()
 				local f = dotfiles_fixture()
@@ -157,9 +157,9 @@ return function(ctx)
 					assert(info, failure)
 					assert(info.stdout == "?? config/settings.txt\n", "nested dotfiles status failed")
 				end)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_git_dotfiles_environment_nested_repository",
 			guarded(function()
 				local f = dotfiles_fixture()
@@ -211,9 +211,9 @@ return function(ctx)
 						"dotfiles status entered the nested repository"
 					)
 				end)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_git_work_tree_nested_entry_cache",
 			guarded(function()
 				local f = dotfiles_fixture()
@@ -288,9 +288,9 @@ return function(ctx)
 				end, debug.traceback)
 				vim.uv.fs_stat, vim.uv.now = fs_stat, now
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_git_dotfiles_environment_unrelated_repository",
 			guarded(function()
 				local f = dotfiles_fixture()
@@ -313,9 +313,9 @@ return function(ctx)
 					assert(result_async, failure)
 					assert(util.canonical_path(util.trim(result_async.stdout)) == other)
 				end)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_git_environment_fast_event",
 			guarded(function()
 				local f = dotfiles_fixture()
@@ -343,9 +343,9 @@ return function(ctx)
 					assert(result, failure)
 					assert(util.canonical_path(util.trim(result.stdout)) == f.root)
 				end)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_git_repository_environment_isolation",
 			guarded(function()
 				local a, b = h.make_git_fixture(), h.make_git_fixture()
@@ -407,9 +407,9 @@ return function(ctx)
 					vim.env[key] = saved[key]
 				end
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_process_termination_is_failure",
 			guarded(function()
 				local system = vim.system
@@ -446,9 +446,9 @@ return function(ctx)
 					end
 				end
 				vim.system = system
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_termination_custom_starter_is_failure",
 			guarded(function()
 				setup("staged")
@@ -475,9 +475,9 @@ return function(ctx)
 					end
 				end
 				assert(failed, "scheduler did not record signal error")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_termination_commit_preserves_draft",
 			guarded(function()
 				if vim.fn.has("win32") == 1 then
@@ -516,9 +516,9 @@ return function(ctx)
 					assert(h.exec({ "git", "rev-parse", "HEAD" }, f.root) == head)
 					assert(h.exec({ "git", "diff", "--cached", "--name-only" }, f.root) == "sample.txt\n")
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_ai_termination_rejects_partial_provider_output",
 			guarded(function()
 				if vim.fn.has("win32") == 1 then
@@ -542,9 +542,9 @@ return function(ctx)
 					return done
 				end, "provider did not settle", 15000)
 				assert(not message and failure and failure:find("15", 1, true), "provider accepted partial output")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_git_pathspec_environment_is_literal",
 			guarded(function()
 				local f = h.make_git_fixture()
@@ -575,9 +575,9 @@ return function(ctx)
 					vim.env[key] = saved[key]
 				end
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_ai_discovers_native_copilotchat_without_loading",
 			guarded(function()
 				setup("staged")
@@ -593,9 +593,9 @@ return function(ctx)
 					assert(not package.loaded.CopilotChat)
 					vim.opt.runtimepath:remove(dir)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_ai_context_ignores_external_diff_and_color",
 			guarded(function()
 				local start = util.system_start
@@ -634,7 +634,7 @@ return function(ctx)
 					assert(prompt and prompt:find("+changed", 1, true), "patch missing for " .. context)
 					assert(not prompt:find("\27", 1, true), "ANSI color in context")
 				end
-			end),
-		},
+			end)
+		),
 	}
 end

@@ -11,48 +11,45 @@ return function(ctx)
 			or value:lower():find("lazyvcsdiffowner", 1, true)
 	end
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_core_diff_style_palette_" .. name,
-			function()
-				local saved = {}
-				for _, name in ipairs({ "Normal", "DiffAdd", "DiffDelete", "LazyVcsDiffFiller", "LazyVcsDiffRemoved" }) do
-					saved[name] = api.nvim_get_hl(0, { name = name, create = false })
-				end
-				local filler, global, colors = vim.go.fillchars, api.nvim_get_hl_ns({}), vim.o.termguicolors
-				vim.cmd.tabnew()
-				local tab = api.nvim_get_current_tabpage()
-				vim.wo.fillchars, vim.wo.winhighlight = "", ""
-				local ok, err = xpcall(fn, debug.traceback)
-				if api.nvim_tabpage_is_valid(tab) then
-					for _, win in ipairs(api.nvim_tabpage_list_wins(tab)) do
-						pcall(g.release, win)
-						if vim.wo[win].diff then
-							require("lazyvcs.util").diff_off(win)
-						end
-					end
-					api.nvim_set_current_tabpage(tab)
-					vim.cmd.tabclose({ bang = true })
-				end
-				local defaults = false
-				for name, value in pairs(saved) do
-					if name:match("^LazyVcsDiff") and (value.default or not next(value)) then
-						-- Recreate module-owned defaults after this test's explicit overrides.
-						api.nvim_set_hl(0, name, {})
-						defaults = true
-					else
-						---@diagnostic disable-next-line: param-type-mismatch
-						api.nvim_set_hl(0, name, vim.tbl_extend("force", value, { force = true }))
+		cases[#cases + 1] = h.case("test_core_diff_style_palette_" .. name, function()
+			local saved = {}
+			for _, name in ipairs({ "Normal", "DiffAdd", "DiffDelete", "LazyVcsDiffFiller", "LazyVcsDiffRemoved" }) do
+				saved[name] = api.nvim_get_hl(0, { name = name, create = false })
+			end
+			local filler, global, colors = vim.go.fillchars, api.nvim_get_hl_ns({}), vim.o.termguicolors
+			vim.cmd.tabnew()
+			local tab = api.nvim_get_current_tabpage()
+			vim.wo.fillchars, vim.wo.winhighlight = "", ""
+			local ok, err = xpcall(fn, debug.traceback)
+			if api.nvim_tabpage_is_valid(tab) then
+				for _, win in ipairs(api.nvim_tabpage_list_wins(tab)) do
+					pcall(g.release, win)
+					if vim.wo[win].diff then
+						require("lazyvcs.util").diff_off(win)
 					end
 				end
-				api.nvim_set_hl_ns(global)
-				if defaults then
-					api.nvim_exec_autocmds("ColorScheme", {})
+				api.nvim_set_current_tabpage(tab)
+				vim.cmd.tabclose({ bang = true })
+			end
+			local defaults = false
+			for name, value in pairs(saved) do
+				if name:match("^LazyVcsDiff") and (value.default or not next(value)) then
+					-- Recreate module-owned defaults after this test's explicit overrides.
+					api.nvim_set_hl(0, name, {})
+					defaults = true
+				else
+					---@diagnostic disable-next-line: param-type-mismatch
+					api.nvim_set_hl(0, name, vim.tbl_extend("force", value, { force = true }))
 				end
-				vim.go.fillchars = filler
-				vim.o.termguicolors = colors
-				assert(ok, err)
-			end,
-		}
+			end
+			api.nvim_set_hl_ns(global)
+			if defaults then
+				api.nvim_exec_autocmds("ColorScheme", {})
+			end
+			vim.go.fillchars = filler
+			vim.o.termguicolors = colors
+			assert(ok, err)
+		end)
 	end
 	local style = { enabled = true, filler = "/", removed = true }
 	local function settle()

@@ -47,29 +47,26 @@ return function(ctx)
 		hooks[#hooks + 1] = api.nvim_create_autocmd("OptionSet", { pattern = "winbar", nested = true, callback = fn })
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_reload_owners_" .. name,
-			function()
-				handles, hooks = {}, {}
-				local notify, cwd = vim.notify, vim.fn.getcwd()
-				local ok, err = xpcall(fn, debug.traceback)
-				for _, id in ipairs(hooks) do
-					pcall(api.nvim_del_autocmd, id)
+		cases[#cases + 1] = h.case("test_patch_reload_owners_" .. name, function()
+			handles, hooks = {}, {}
+			local notify, cwd = vim.notify, vim.fn.getcwd()
+			local ok, err = xpcall(fn, debug.traceback)
+			for _, id in ipairs(hooks) do
+				pcall(api.nvim_del_autocmd, id)
+			end
+			vim.notify = notify
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			for _, buf in ipairs(api.nvim_list_bufs()) do
+				if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
-				vim.notify = notify
-				for _, task in ipairs(handles) do
-					task:cancel()
-				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				vim.cmd.cd(cwd)
-				h.cleanup()
-				assert(ok, err)
-			end,
-		}
+			end
+			vim.cmd.cd(cwd)
+			h.cleanup()
+			assert(ok, err)
+		end)
 	end
 	case("native_R_revalidates_original_path_owner", function()
 		local f = h.make_git_fixture()

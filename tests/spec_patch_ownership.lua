@@ -53,7 +53,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, kind in ipairs({ "directory", "worktree", "linked_directory", "linked_file" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_patch_ownership_nested_git_" .. kind,
 			guard(function()
 				local f = fixture()
@@ -81,10 +81,10 @@ return function(ctx)
 				local text = get(f.root)
 				assert(not text:find("INNER OWNER PRIVATE", 1, true), "outer SVN patch exported a nested Git file")
 				assert(text:find("+ordinary outer content", 1, true), "ordinary outer leaf disappeared")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_patch_ownership_nested_svn_and_external_are_not_parent_additions",
 		guard(function()
 			local f, inner = fixture(), h.make_svn_fixture()
@@ -100,9 +100,9 @@ return function(ctx)
 			assert(not text:find("INNER SVN PRIVATE", 1, true), "nested SVN owner leaked")
 			assert(not text:find("EXTERNAL SVN PRIVATE", 1, true), "external owner leaked")
 			assert(text:find("+ordinary outer content", 1, true))
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_patch_ownership_regular_only_ignores_inert_markers_and_applies",
 		guard(function()
 			local f = fixture()
@@ -123,9 +123,9 @@ return function(ctx)
 			write(dir .. "/patch.diff", text)
 			h.exec({ "svn", "patch", dir .. "/patch.diff" }, dir .. "/wc")
 			assert(uv.fs_stat(dir .. "/wc/vendor/ordinary.txt"), "ordinary addition did not apply")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_patch_ownership_cancel_during_admin_lookup_suppresses_callback",
 		guard(function()
 			local f = fixture()
@@ -151,9 +151,9 @@ return function(ctx)
 			assert(held)(nil, nil)
 			vim.wait(50)
 			assert(task.cancelled and not called, "canceled patch published a late traversal result")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_patch_ownership_missing_errors_and_flat_path_budget_remain_strict",
 		guard(function()
 			local f = fixture()
@@ -207,9 +207,9 @@ return function(ctx)
 			ctx.wait_for(function()
 				return done
 			end, "default walker did not settle", 15000)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_patch_ownership_missing_scan_is_strict_without_changing_legacy_skip",
 		guard(function()
 			local f = fixture()
@@ -244,9 +244,9 @@ return function(ctx)
 			ctx.wait_for(function()
 				return done
 			end, "legacy missing scan did not settle", 15000)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_patch_ownership_marker_stat_errors_fail_closed",
 		guard(function()
 			for _, marker in ipairs({ ".git", ".svn" }) do
@@ -280,7 +280,7 @@ return function(ctx)
 					"marker stat error on " .. marker .. " failed open"
 				)
 			end
-		end),
-	}
+		end)
+	)
 	return cases
 end

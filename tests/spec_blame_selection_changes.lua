@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
 	local api, selection = t.api, require("lazyvcs.blame_selection")
@@ -52,17 +53,11 @@ return function(ctx)
 		end
 	end
 	return t.cases({
-		{
-			"test_blame_selection_cancels_further_unsaved_edits",
-			function()
-				edits(false)
-			end,
-		},
-		{
-			"test_svn_blame_selection_cancels_further_unsaved_edits",
-			function()
-				edits(true)
-			end,
-		},
+		h.case("test_blame_selection_cancels_further_unsaved_edits", function()
+			edits(false)
+		end),
+		h.case("test_svn_blame_selection_cancels_further_unsaved_edits", function()
+			edits(true)
+		end),
 	})
 end

@@ -22,7 +22,7 @@ return function(ctx)
 		end
 	end
 	return {
-		{
+		h.case(
 			"test_core_compare_sparse_preview_uses_full_byte_limit",
 			guarded(function()
 				local f = h.make_git_fixture()
@@ -65,9 +65,9 @@ return function(ctx)
 					end
 					assert(not vim.uv.fs_lstat(f.root .. "/" .. path), "sparse preview materialized the file")
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_sparse_omitted_path_uses_index",
 			guarded(function()
 				local f = h.make_git_fixture()
@@ -211,7 +211,7 @@ return function(ctx)
 				}):wait()
 				assert(stages.code == 0, stages.stderr)
 				assert(not preview(), "unmerged index entries were treated as stage zero")
-			end),
-		},
+			end)
+		),
 	}
 end

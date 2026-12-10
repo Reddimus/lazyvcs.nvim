@@ -43,7 +43,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, operation in ipairs({ "decode", "capture" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_compare_mac_embedded_lf_native_" .. operation,
 			guarded(function()
 				local text = require("lazyvcs.compare_text")
@@ -76,10 +76,10 @@ return function(ctx)
 						end
 					end
 				end
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_core_compare_mac_embedded_lf_editable_preview",
 		guarded(function()
 			local f = h.make_git_fixture()
@@ -95,10 +95,10 @@ return function(ctx)
 			assert(s.right == buf and s.worktree)
 			assert(vim.deep_equal(api.nvim_buf_get_lines(s.left, 0, -1, false), { "first\rinside", "old" }))
 			assert(#s.navigation.saved == 1 and s.navigation.saved[1].current_start == 2)
-		end),
-	}
+		end)
+	)
 	vim.list_extend(cases, {
-		{
+		h.case(
 			"test_core_compare_decodes_worktree_encoding_per_source",
 			guarded(function()
 				vim.o.fileencodings, vim.o.fileformats = "ucs-bom,utf-8,latin1", "unix,dos"
@@ -190,9 +190,9 @@ return function(ctx)
 						and result.right_bytes == "café\nnew\n"
 				)
 				assert(not vim.uv.fs_lstat(f.root .. "/excluded/latin.txt"))
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_preview_detects_native_sources_and_profiles",
 			guarded(function()
 				vim.o.fileencodings, vim.o.fileformats = "ucs-bom,utf-8,latin1", "unix,dos,mac"
@@ -272,9 +272,9 @@ return function(ctx)
 					not s.navigation.reviewed and not s.file_views[item.relpath],
 					"review history reused a different source profile"
 				)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_svn_compare_decodes_preview_sources",
 			guarded(function()
 				vim.o.fileencodings = "ucs-bom,utf-8,latin1"
@@ -313,8 +313,8 @@ return function(ctx)
 					result.left[1] == "café" and result.right[1] == "café",
 					"worktree hint rejected SVN legacy history"
 				)
-			end),
-		},
+			end)
+		),
 	})
 	return cases
 end

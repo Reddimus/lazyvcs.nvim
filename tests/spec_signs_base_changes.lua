@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local ops, store = require("lazyvcs.source_control.ops"), require("lazyvcs.state")
@@ -32,7 +33,7 @@ return function(ctx)
 		end, message, 15000)
 	end
 	local cases = {
-		{
+		h.case(
 			"test_signs_native_stage_then_growth_clears_stale_marks",
 			s.guard(function()
 				local f, buf = s.fixture(false, { signs = { max_file_bytes = 64 } })
@@ -52,9 +53,9 @@ return function(ctx)
 				local state = assert(s.signs.current_state(buf))
 				assert(state.skipped and not state.base_text and not state.current_text)
 				assert(not state.gitsigns_refresh_needed, "native stage set a gitsigns freshness mark")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_stage_reloads_index_before_hunk_actions",
 			s.guard(function()
 				local f, buf = s.fixture(false)
@@ -78,9 +79,9 @@ return function(ctx)
 				ops.run_primary_action(state, { extra = { repo_root = f.root, action = "stage_all" } })
 				finished(f)
 				hunk_count(buf, 0, "stage-all did not reload index")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_base_change_rejects_pending_revert",
 			s.guard(function()
 				local f, buf = s.fixture(false)
@@ -120,9 +121,9 @@ return function(ctx)
 				hunk_count(buf, 0, "replacement index did not load")
 				assert(held)({ root = f.root, relpath = "sample.txt", base_lines = { "one", "two", "three" } })
 				assert(#s.signs.current_state(buf).hunks == 0, "obsolete load replaced the new index")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_failed_commit_keeps_successfully_staged_base",
 			s.guard(function()
 				local f, buf = s.fixture(false)
@@ -137,9 +138,9 @@ return function(ctx)
 				finished(f)
 				hunk_count(buf, 0, "failed commit restored obsolete pre-stage base")
 				assert(store.get_repo_job(f.root), "commit should fail without an author")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_mutation_ownership_waits_for_process_settlement",
 			s.guard(function()
 				local f, buf = s.fixture(false)
@@ -209,9 +210,9 @@ return function(ctx)
 				end)
 				util.system_start = start
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_svn_signs_commit_reloads_base",
 			s.guard(function()
 				local f, buf = s.fixture(true)
@@ -221,10 +222,10 @@ return function(ctx)
 				finished(f)
 				hunk_count(buf, 0, "SVN commit left previous BASE cached")
 				assert(#s.marks(buf) == 0)
-			end),
-		},
+			end)
+		),
 	}
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_confirmed_revert_warns_when_validation_base_changes",
 		s.guard(function()
 			local f, buf = s.fixture(false, { source_control = { confirm_mutations = true } })
@@ -256,9 +257,9 @@ return function(ctx)
 			end)
 			backends.validate_editable_base_async = validate
 			assert(ok, err)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_spawn_failure_releases_base_change_and_waiting_command",
 		s.guard(function()
 			local f, buf = s.fixture(false)
@@ -288,10 +289,10 @@ return function(ctx)
 			end)
 			util.system_start = start
 			assert(ok, err)
-		end),
-	}
+		end)
+	)
 	for _, svn in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			(svn and "test_svn_" or "test_") .. "signs_base_change_matches_symlinked_directory",
 			s.guard(function()
 				local f, buf = s.fixture(svn)
@@ -306,10 +307,10 @@ return function(ctx)
 				local invalidated = not s.signs.current_state(buf).loaded
 				s.signs.finish_base_change(change)
 				assert(invalidated, "symlinked mutation path did not invalidate sign base")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_base_change_matches_windows_drive_case",
 		s.guard(function()
 			local _, buf = s.fixture(false)
@@ -327,7 +328,7 @@ return function(ctx)
 			end)
 			state.path, state.root, vim.o.fileignorecase = path, root, ignorecase
 			assert(ok, err)
-		end),
-	}
+		end)
+	)
 	return cases
 end

@@ -39,6 +39,12 @@ end
 
 M.tempdir = tempdir
 
+-- One runner entry. Writing cases as calls keeps each body one level shallower
+-- than a `{ name, function() ... end }` table.
+function M.case(name, fn)
+	return { name, fn }
+end
+
 function M.cleanup()
 	local confirm = package.loaded["lazyvcs.source_control.confirm"]
 	if confirm and type(confirm._test_reset_session) == "function" then

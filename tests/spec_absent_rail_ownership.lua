@@ -185,25 +185,22 @@ return function(ctx)
 		end
 	end
 	return {
-		{
-			"test_core_absent_rail_early_winnew_user_preferences",
-			function()
-				local script = debug.getinfo(1, "S").source:sub(2)
-				local command = "lua vim.schedule(function() local ok, err = pcall(dofile, "
-					.. string.format("%q", script)
-					.. "); if not ok then io.stderr:write(tostring(err) .. '\\n'); vim.cmd('cquit 1') end end)"
-				local result = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-c", command }, {
-					text = true,
-					env = { LAZYVCS_RAIL_EARLY_CHILD = "1" },
-				}):wait(30000)
-				assert(result.code == 0 and (result.signal or 0) == 0, (result.stdout or "") .. (result.stderr or ""))
-				assert(
-					((result.stdout or "") .. (result.stderr or "")):find("8 passed", 1, true),
-					"early-hook matrix did not finish"
-				)
-			end,
-		},
-		{
+		h.case("test_core_absent_rail_early_winnew_user_preferences", function()
+			local script = debug.getinfo(1, "S").source:sub(2)
+			local command = "lua vim.schedule(function() local ok, err = pcall(dofile, "
+				.. string.format("%q", script)
+				.. "); if not ok then io.stderr:write(tostring(err) .. '\\n'); vim.cmd('cquit 1') end end)"
+			local result = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-c", command }, {
+				text = true,
+				env = { LAZYVCS_RAIL_EARLY_CHILD = "1" },
+			}):wait(30000)
+			assert(result.code == 0 and (result.signal or 0) == 0, (result.stdout or "") .. (result.stderr or ""))
+			assert(
+				((result.stdout or "") .. (result.stderr or "")):find("8 passed", 1, true),
+				"early-hook matrix did not finish"
+			)
+		end),
+		h.case(
 			"test_live_diff_absent_rail_released_equal_user_options_survive_focus",
 			guarded(function()
 				local f = h.make_git_fixture()
@@ -223,9 +220,9 @@ return function(ctx)
 				api.nvim_set_current_win(s.base_win)
 				assert(not vim.wo[s.base_win].number, "released rail resurrected a common write")
 				require("lazyvcs.actions").close(s)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_absent_rail_active_equal_edits_and_global_defaults",
 			guarded(function()
 				local win = api.nvim_get_current_win()
@@ -259,9 +256,9 @@ return function(ctx)
 				assert(s.rail.before.statuscolumn == "PLAIN")
 				rail.release(s)
 				assert(not vim.wo[win].number and vim.wo[win].statuscolumn == "PLAIN" and vim.wo[win].winfixwidth)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_absent_rail_tokens_preserve_both_native_clone_origins",
 			guarded(function()
 				api.nvim_buf_set_lines(0, 0, -1, false, { "shared text" })
@@ -305,9 +302,9 @@ return function(ctx)
 					api.nvim_win_close(clone, true)
 					api.nvim_set_current_win(focus)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_absent_rail_closed_and_wiped_origins_clean_saved_options",
 			guarded(function()
 				local host = api.nvim_get_current_win()
@@ -337,9 +334,9 @@ return function(ctx)
 						api.nvim_set_current_win(host)
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_absent_rail_hidden_lifetimes_and_bounded_reuse",
 			guarded(function()
 				local path = h.tempdir() .. "/hidden.txt"
@@ -371,7 +368,7 @@ return function(ctx)
 				vim.go.statuscolumn = "LATER"
 				rail.release(s)
 				assert(api.nvim_get_option_value("statuscolumn", { win = win, scope = "local" }) == "")
-			end),
-		},
+			end)
+		),
 	}
 end

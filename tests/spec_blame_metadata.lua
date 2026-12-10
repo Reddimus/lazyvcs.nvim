@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
 	local function default_format(svn)
@@ -146,17 +147,11 @@ return function(ctx)
 	return t.cases({
 		{ "test_svn_blame_preserves_spaced_authors", svn_authors },
 		{ "test_blame_git_metadata_is_utf8", git_encoding },
-		{
-			"test_blame_default_format_expands_revision_label",
-			function()
-				default_format(false)
-			end,
-		},
-		{
-			"test_svn_blame_default_format_expands_revision_label",
-			function()
-				default_format(true)
-			end,
-		},
+		h.case("test_blame_default_format_expands_revision_label", function()
+			default_format(false)
+		end),
+		h.case("test_svn_blame_default_format_expands_revision_label", function()
+			default_format(true)
+		end),
 	})
 end

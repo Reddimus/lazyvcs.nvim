@@ -98,7 +98,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, ordering in ipairs({ "before_leave", "while_away", "during_return", "after_return", "start_away", "overlap" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_live_diff_transfer_settlement_" .. ordering,
 			guard(function()
 				local f, buf, s = fixture()
@@ -171,10 +171,10 @@ return function(ctx)
 				late()
 				assert(state.get(buf) == s and s.phase == "active" and s.base_lines[2] == "changed")
 				assert(api.nvim_get_current_win() == focused, "base completion stole focus")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_live_diff_transfer_settlement_keeps_deferred_refresh_completion",
 		guard(function()
 			local f, buf, s = fixture()
@@ -204,10 +204,10 @@ return function(ctx)
 			fresh(s)
 			assert(loads == 1, "return replaced a completed deferred base read")
 			late()
-		end),
-	}
+		end)
+	)
 	for _, change in ipairs({ "edit", "profile" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_live_diff_transfer_settlement_retained_source_" .. change,
 			guard(function()
 				local f, buf, s = fixture()
@@ -233,8 +233,8 @@ return function(ctx)
 				end, "return kept an obsolete source " .. change, 15000)
 				late()
 				assert(state.get(buf) == s)
-			end),
-		}
+			end)
+		)
 	end
 	return cases
 end

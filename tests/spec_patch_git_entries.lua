@@ -33,20 +33,17 @@ return function(ctx)
 		assert(ok, err)
 	end
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_git_entry_" .. name,
-			function()
-				local start, realpath = util.system_start, uv.fs_realpath
-				local ok, err = xpcall(fn, function(e)
-					return type(e) == "table" and e or debug.traceback(e, 2)
-				end)
-				util.system_start, uv.fs_realpath = start, realpath
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_git_entry_" .. name, function()
+			local start, realpath = util.system_start, uv.fs_realpath
+			local ok, err = xpcall(fn, function(e)
+				return type(e) == "table" and e or debug.traceback(e, 2)
+			end)
+			util.system_start, uv.fs_realpath = start, realpath
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	local function fixture()
 		local f = h.make_git_fixture()

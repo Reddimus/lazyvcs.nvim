@@ -60,114 +60,102 @@ return function(ctx)
 		assert(ok, err)
 	end
 	return {
-		{
-			"test_core_staged_utf16_eof_uses_decoded_text_boundaries",
-			function()
-				local text = require("lazyvcs.compare_text")
-				require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
-				for _, encoding in ipairs({ "utf-16le", "utf-16be" }) do
-					for _, line in ipairs({ "same", "same" .. vim.fn.nr2char(0x010A), "same" .. vim.fn.nr2char(0x0A00) }) do
-						for _, base_eol in ipairs({ false, true }) do
-							for _, index_eol in ipairs({ false, true }) do
-								local before = encode(line .. (base_eol and "\n" or ""), encoding)
-								local after = encode(line .. (index_eol and "\n" or ""), encoding)
-								local value = staged(encoding, before, after)
-								assert(
-									value.left.document.eol == base_eol and value.right.document.eol == index_eol,
-									encoding .. ": raw byte 0x0A was mistaken for an encoded newline"
-								)
-								assert(
-									value.left.lines[1] == line and value.right.lines[1] == line,
-									vim.inspect({
-										encoding = encoding,
-										expected = line,
-										left = value.left.lines,
-										right = value.right.lines,
-										source_encoding = value.left.document.encoding,
-										buffer_encoding = vim.bo.fileencoding,
-									})
-								)
-								assert(
-									(text.serialize(value.left.document) == text.serialize(value.right.document))
-										== (base_eol == index_eol),
-									"staged newline-only change disappeared"
-								)
-								assert(
-									encode(text.serialize(value.left.document), encoding) == before,
-									"base text did not round trip"
-								)
-								assert(
-									encode(text.serialize(value.right.document), encoding) == after,
-									"index text did not round trip"
-								)
-								visible(value, base_eol ~= index_eol)
-							end
+		h.case("test_core_staged_utf16_eof_uses_decoded_text_boundaries", function()
+			local text = require("lazyvcs.compare_text")
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			for _, encoding in ipairs({ "utf-16le", "utf-16be" }) do
+				for _, line in ipairs({ "same", "same" .. vim.fn.nr2char(0x010A), "same" .. vim.fn.nr2char(0x0A00) }) do
+					for _, base_eol in ipairs({ false, true }) do
+						for _, index_eol in ipairs({ false, true }) do
+							local before = encode(line .. (base_eol and "\n" or ""), encoding)
+							local after = encode(line .. (index_eol and "\n" or ""), encoding)
+							local value = staged(encoding, before, after)
+							assert(
+								value.left.document.eol == base_eol and value.right.document.eol == index_eol,
+								encoding .. ": raw byte 0x0A was mistaken for an encoded newline"
+							)
+							assert(
+								value.left.lines[1] == line and value.right.lines[1] == line,
+								vim.inspect({
+									encoding = encoding,
+									expected = line,
+									left = value.left.lines,
+									right = value.right.lines,
+									source_encoding = value.left.document.encoding,
+									buffer_encoding = vim.bo.fileencoding,
+								})
+							)
+							assert(
+								(text.serialize(value.left.document) == text.serialize(value.right.document))
+									== (base_eol == index_eol),
+								"staged newline-only change disappeared"
+							)
+							assert(
+								encode(text.serialize(value.left.document), encoding) == before,
+								"base text did not round trip"
+							)
+							assert(
+								encode(text.serialize(value.right.document), encoding) == after,
+								"index text did not round trip"
+							)
+							visible(value, base_eol ~= index_eol)
 						end
 					end
 				end
-			end,
-		},
-		{
-			"test_core_staged_utf8_raw_cr_bom_and_eof_remain_visible",
-			function()
-				local text = require("lazyvcs.compare_text")
-				require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
-				for _, before in ipairs({ "same\n", "same\r\n", "\239\187\191same\n", "\239\187\191" }) do
-					for _, after in ipairs({ "same", "same\n", "\239\187\191same" }) do
-						local value = staged("utf-8", before, after)
-						assert(
-							text.serialize(value.left.document) == before,
-							"UTF-8 base raw CR/BOM/EOF semantics changed"
-						)
-						assert(
-							text.serialize(value.right.document) == after,
-							"UTF-8 index raw CR/BOM/EOF semantics changed"
-						)
-						visible(value, before ~= after)
-					end
+			end
+		end),
+		h.case("test_core_staged_utf8_raw_cr_bom_and_eof_remain_visible", function()
+			local text = require("lazyvcs.compare_text")
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			for _, before in ipairs({ "same\n", "same\r\n", "\239\187\191same\n", "\239\187\191" }) do
+				for _, after in ipairs({ "same", "same\n", "\239\187\191same" }) do
+					local value = staged("utf-8", before, after)
+					assert(text.serialize(value.left.document) == before, "UTF-8 base raw CR/BOM/EOF semantics changed")
+					assert(
+						text.serialize(value.right.document) == after,
+						"UTF-8 index raw CR/BOM/EOF semantics changed"
+					)
+					visible(value, before ~= after)
 				end
-			end,
-		},
+			end
+		end),
 
-		{
-			"test_core_staged_wide_bom_only_changes_create_visible_hunks",
-			function()
-				require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
-				local text = require("lazyvcs.compare_text")
-				for _, format in ipairs({
-					{ "utf-16le", "\255\254" },
-					{ "utf-16be", "\254\255" },
-					{ "ucs-4le", "\255\254\0\0" },
-					{ "ucs-4be", "\0\0\254\255" },
-				}) do
-					for _, content in ipairs({ "same\n", "" }) do
-						for _, add_bom in ipairs({ false, true }) do
-							local raw = encode(content, format[1])
-							local before = (add_bom and "" or format[2]) .. raw
-							local after = (add_bom and format[2] or "") .. raw
-							local value = staged(format[1], before, after)
-							assert(
-								text.serialize(value.left.document) ~= text.serialize(value.right.document),
-								"encoded BOM-only change disappeared"
-							)
-							local function roundtrip(document)
-								local serialized = text.serialize(document)
-								local prefix = ""
-								if serialized:sub(1, 3) == "\239\187\191" then
-									prefix = format[2]
-									serialized = serialized:sub(4)
-								end
-								return prefix .. encode(serialized, format[1])
+		h.case("test_core_staged_wide_bom_only_changes_create_visible_hunks", function()
+			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			local text = require("lazyvcs.compare_text")
+			for _, format in ipairs({
+				{ "utf-16le", "\255\254" },
+				{ "utf-16be", "\254\255" },
+				{ "ucs-4le", "\255\254\0\0" },
+				{ "ucs-4be", "\0\0\254\255" },
+			}) do
+				for _, content in ipairs({ "same\n", "" }) do
+					for _, add_bom in ipairs({ false, true }) do
+						local raw = encode(content, format[1])
+						local before = (add_bom and "" or format[2]) .. raw
+						local after = (add_bom and format[2] or "") .. raw
+						local value = staged(format[1], before, after)
+						assert(
+							text.serialize(value.left.document) ~= text.serialize(value.right.document),
+							"encoded BOM-only change disappeared"
+						)
+						local function roundtrip(document)
+							local serialized = text.serialize(document)
+							local prefix = ""
+							if serialized:sub(1, 3) == "\239\187\191" then
+								prefix = format[2]
+								serialized = serialized:sub(4)
 							end
-							assert(
-								roundtrip(value.left.document) == before and roundtrip(value.right.document) == after,
-								"BOM text did not round trip to raw source"
-							)
-							visible(value, true)
+							return prefix .. encode(serialized, format[1])
 						end
+						assert(
+							roundtrip(value.left.document) == before and roundtrip(value.right.document) == after,
+							"BOM text did not round trip to raw source"
+						)
+						visible(value, true)
 					end
 				end
-			end,
-		},
+			end
+		end),
 	}
 end

@@ -1,5 +1,6 @@
 -- These tests stub vim.uv file functions, whose Neovim 0.13 types are overloaded.
 ---@diagnostic disable: return-type-mismatch, need-check-nil
+local h = require("helpers")
 return function(ctx)
 	local uv, fs, Task = vim.uv, require("lazyvcs.fs"), require("lazyvcs.backends.task")
 	local function write(path, bytes)
@@ -22,15 +23,12 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_core_file_read_" .. name,
-			function()
-				local read, stat, close = uv.fs_read, uv.fs_fstat, uv.fs_close
-				local ok, err = xpcall(fn, debug.traceback)
-				uv.fs_read, uv.fs_fstat, uv.fs_close = read, stat, close
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_core_file_read_" .. name, function()
+			local read, stat, close = uv.fs_read, uv.fs_fstat, uv.fs_close
+			local ok, err = xpcall(fn, debug.traceback)
+			uv.fs_read, uv.fs_fstat, uv.fs_close = read, stat, close
+			assert(ok, err)
+		end)
 	end
 	case("preserves_bytes_across_short_async_reads", function()
 		local path = ctx.helpers.tempdir() .. "/bytes"

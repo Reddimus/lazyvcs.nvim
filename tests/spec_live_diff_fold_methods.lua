@@ -62,7 +62,7 @@ return function(ctx)
 	local cases = {}
 	for _, method in ipairs({ "manual", "indent", "marker", "expr", "syntax" }) do
 		for _, owned in ipairs({ false, true }) do
-			cases[#cases + 1] = {
+			cases[#cases + 1] = h.case(
 				"test_live_diff_resession_untouched_" .. method .. "_" .. (owned and "owned" or "neighbour"),
 				guarded(function()
 					for _, shape in ipairs({ "closed-child", "open-child", "coincident" }) do
@@ -162,11 +162,11 @@ return function(ctx)
 						vim.cmd("silent! only!")
 						vim.cmd.diffoff()
 					end
-				end),
-			}
+				end)
+			)
 		end
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_live_diff_resession_preserves_coincident_open_child",
 		guarded(function()
 			local s, lines = fixture()
@@ -195,8 +195,8 @@ return function(ctx)
 				vim.cmd("5normal! zo")
 				assert(vim.fn.foldclosed(5) == -1, "coincident open child became closed")
 			end)
-		end),
-	}
+		end)
+	)
 	local function diff_window(owned)
 		local s, lines = fixture()
 		local win = s.editable_win
@@ -223,17 +223,17 @@ return function(ctx)
 		return s, win
 	end
 	for _, owned in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_live_diff_resession_diff_folds_" .. (owned and "owned" or "neighbour"),
 			guarded(function()
 				local s, win = diff_window(owned)
 				local level = util.get_win_option(win, "foldlevel")
 				intact(s, win)
 				assert(util.get_win_option(win, "foldlevel") == level, "restore changed foldlevel option")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_live_diff_resession_fold_capture_failure_is_atomic",
 		guarded(function()
 			local s, win = diff_window(true)
@@ -301,9 +301,9 @@ return function(ctx)
 			)
 			assert(vim.deep_equal(api.nvim_win_call(win, vim.fn.winsaveview), view), "failure changed view")
 			assert(fs.capture(-1) == nil and not fs.restore(-1, snapshot), "invalid window failure escaped")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_live_diff_resession_diff_fold_mismatch_is_skipped",
 		guarded(function()
 			local _, win = diff_window(true)
@@ -320,9 +320,9 @@ return function(ctx)
 					"mismatch stopped later range"
 				)
 			end)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_live_diff_resession_preexisting_diff_marker_folds_untouched",
 		guarded(function()
 			-- A window already in diff mode keeps its own foldmethod when the live diff opens.
@@ -357,7 +357,7 @@ return function(ctx)
 			local s = assert(require("lazyvcs.state").get(buf))
 			assert(s.editable_win == win and util.get_win_option(win, "foldmethod") == "marker")
 			intact(s, win)
-		end),
-	}
+		end)
+	)
 	return cases
 end

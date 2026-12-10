@@ -20,7 +20,7 @@ return function(ctx)
 		}
 	end
 	local cases = {
-		{
+		h.case(
 			"test_source_control_a3_actual_ai_notice_is_one_row",
 			guarded(function()
 				local notice
@@ -31,9 +31,9 @@ return function(ctx)
 				local ok, err = pcall(ai.notify_error, h.tempdir(), "provider failure\n" .. string.rep("é", 300))
 				assert(ok, err)
 				assert(not notice:find("[\r\n]") and vim.fn.strdisplaywidth(notice) < vim.o.columns)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_a3_empty_draft_repaints_after_generated_write",
 			guarded(function()
 				local root = h.tempdir()
@@ -50,9 +50,9 @@ return function(ctx)
 				ops.generate_commit_message(state, node)
 				callback("Visible generated subject")
 				assert(paint == "Visible generated subject", "last repaint did not include generated draft")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_a3_ai_success_clears_only_own_diagnostic",
 			guarded(function()
 				local root, other = h.tempdir(), h.tempdir()
@@ -71,106 +71,94 @@ return function(ctx)
 				callback("Successful subject")
 				assert(not ai.last_error(root), "successful generation retained obsolete diagnostic")
 				assert(ai.last_error(other) == "other failure", "success cleared another repository error")
-			end),
-		},
+			end)
+		),
 	}
 	local model = require("lazyvcs.source_control.model")
 	vim.list_extend(cases, {
-		{
-			"test_source_control_a3_git_status_cap_retains_complete_header",
-			function()
-				local repo = { root = h.tempdir(), vcs = "git", name = "repo" }
-				local status
-				model.load_repo_summary_async(repo, {}, function(_, _, done)
-					done({
-						code = 0,
-						signal = 0,
-						stdout = "## feature...origin/feature [ahead 2]\n M partial",
-						stdout_truncated = true,
-					})
-				end, function(value)
-					status = value
-				end)
-				assert(
-					status and status.incomplete and status.counts_complete == false,
-					"cap did not return explicit incomplete state"
-				)
-				assert(
-					status.branch == "feature" and status.upstream == "origin/feature" and status.root == repo.root,
-					"complete header lost"
-				)
-				assert(
-					#status.sections == 0 and status.counts.local_changes == 0 and status.counts.complete == false,
-					"partial rows became authoritative"
-				)
-			end,
-		},
-		{
-			"test_source_control_a3_v2_status_cap_and_merge_keep_cached_counts_unknown",
-			function()
-				local repo = { root = h.tempdir(), vcs = "git", name = "repo" }
-				local previous =
-					{ branch = "old", sections = {}, counts = { local_changes = 7, staged = 3 }, details_loaded = true }
-				local status
-				model.load_repo_details_async(repo, { previous = previous }, function(_, _, done)
-					done(nil, "output cap", {
-						code = 0,
-						signal = 0,
-						stdout = "# branch.oid abc\0# branch.head feature\0# branch.upstream origin/feature\0# branch.ab +2 -1\0? partial",
-						stdout_truncated = true,
-					})
-				end, function(value)
-					status = value
-				end)
-				assert(
-					status and status.incomplete and status.branch == "feature",
-					"v2 cap lost complete branch headers"
-				)
-				assert(status.counts.local_changes == 7 and not status.counts_complete, "cached counts claimed current")
-				local merged = model.merge_details(previous, status)
-				assert(merged.incomplete and merged.detail_incomplete and merged.counts.complete == false)
-				merged = model.merge_summary(merged, {
-					root = repo.root,
-					vcs = "git",
-					name = "repo",
-					sections = {},
-					counts = { local_changes = 8, staged = 0 },
-					sync = {},
-					summary_loaded = true,
-					details_loaded = false,
+		h.case("test_source_control_a3_git_status_cap_retains_complete_header", function()
+			local repo = { root = h.tempdir(), vcs = "git", name = "repo" }
+			local status
+			model.load_repo_summary_async(repo, {}, function(_, _, done)
+				done({
+					code = 0,
+					signal = 0,
+					stdout = "## feature...origin/feature [ahead 2]\n M partial",
+					stdout_truncated = true,
 				})
+			end, function(value)
+				status = value
+			end)
+			assert(
+				status and status.incomplete and status.counts_complete == false,
+				"cap did not return explicit incomplete state"
+			)
+			assert(
+				status.branch == "feature" and status.upstream == "origin/feature" and status.root == repo.root,
+				"complete header lost"
+			)
+			assert(
+				#status.sections == 0 and status.counts.local_changes == 0 and status.counts.complete == false,
+				"partial rows became authoritative"
+			)
+		end),
+		h.case("test_source_control_a3_v2_status_cap_and_merge_keep_cached_counts_unknown", function()
+			local repo = { root = h.tempdir(), vcs = "git", name = "repo" }
+			local previous =
+				{ branch = "old", sections = {}, counts = { local_changes = 7, staged = 3 }, details_loaded = true }
+			local status
+			model.load_repo_details_async(repo, { previous = previous }, function(_, _, done)
+				done(nil, "output cap", {
+					code = 0,
+					signal = 0,
+					stdout = "# branch.oid abc\0# branch.head feature\0# branch.upstream origin/feature\0# branch.ab +2 -1\0? partial",
+					stdout_truncated = true,
+				})
+			end, function(value)
+				status = value
+			end)
+			assert(status and status.incomplete and status.branch == "feature", "v2 cap lost complete branch headers")
+			assert(status.counts.local_changes == 7 and not status.counts_complete, "cached counts claimed current")
+			local merged = model.merge_details(previous, status)
+			assert(merged.incomplete and merged.detail_incomplete and merged.counts.complete == false)
+			merged = model.merge_summary(merged, {
+				root = repo.root,
+				vcs = "git",
+				name = "repo",
+				sections = {},
+				counts = { local_changes = 8, staged = 0 },
+				sync = {},
+				summary_loaded = true,
+				details_loaded = false,
+			})
+			assert(
+				merged.incomplete and merged.counts.complete == false,
+				"complete sibling summary cleared incomplete details"
+			)
+		end),
+		h.case("test_source_control_a3_svn_status_cap_loads_independent_info", function()
+			local repo = { root = h.tempdir(), vcs = "svn", name = "repo" }
+			local status, calls = nil, 0
+			model.load_repo_summary_async(repo, {}, function(args, _, done)
+				calls = calls + 1
+				if args[2] == "status" then
+					return done({ code = 0, stdout = "<status><target><entry", stdout_truncated = true })
+				end
 				assert(
-					merged.incomplete and merged.counts.complete == false,
-					"complete sibling summary cleared incomplete details"
+					args[2] == "info" and vim.tbl_contains(args, "empty"),
+					"overflow did not use shallow independent local info"
 				)
-			end,
-		},
-		{
-			"test_source_control_a3_svn_status_cap_loads_independent_info",
-			function()
-				local repo = { root = h.tempdir(), vcs = "svn", name = "repo" }
-				local status, calls = nil, 0
-				model.load_repo_summary_async(repo, {}, function(args, _, done)
-					calls = calls + 1
-					if args[2] == "status" then
-						return done({ code = 0, stdout = "<status><target><entry", stdout_truncated = true })
-					end
-					assert(
-						args[2] == "info" and vim.tbl_contains(args, "empty"),
-						"overflow did not use shallow independent local info"
-					)
-					done({
-						code = 0,
-						stdout = '<info><entry kind="dir" path="."><url>file:///repo/branches/feature%20one</url><repository><root>file:///repo</root></repository></entry></info>',
-					})
-				end, function(value)
-					status = value
-				end)
-				assert(calls == 2 and status and status.incomplete and status.branch == "feature one")
-				assert(status.counts.complete == false and #status.sections == 0, "truncated XML became local rows")
-			end,
-		},
-		{
+				done({
+					code = 0,
+					stdout = '<info><entry kind="dir" path="."><url>file:///repo/branches/feature%20one</url><repository><root>file:///repo</root></repository></entry></info>',
+				})
+			end, function(value)
+				status = value
+			end)
+			assert(calls == 2 and status and status.incomplete and status.branch == "feature one")
+			assert(status.counts.complete == false and #status.sections == 0, "truncated XML became local rows")
+		end),
+		h.case(
 			"test_source_control_a3_incomplete_status_refuses_bulk_mutations",
 			guarded(function()
 				local root = h.tempdir()
@@ -208,8 +196,8 @@ return function(ctx)
 				picker.select, jobs.command, model.load_repo_summary_async = select, command, summary
 				assert(ok, err)
 				assert(spawned == 0, "incomplete state reached bulk mutation")
-			end),
-		},
+			end)
+		),
 	})
 	local function push_fixture()
 		local f = h.make_git_fixture()
@@ -228,7 +216,7 @@ return function(ctx)
 		return f
 	end
 	vim.list_extend(cases, {
-		{
+		h.case(
 			"test_source_control_a3_mismatched_push_requires_explicit_upstream_policy",
 			guarded(function()
 				local picker = require("lazyvcs.picker")
@@ -288,9 +276,9 @@ return function(ctx)
 				end, debug.traceback)
 				picker.select = select
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_a3_push_worker_rechecks_destination_and_policy",
 			guarded(function()
 				for _, changed in ipairs({ "destination", "policy", "branch" }) do
@@ -331,12 +319,12 @@ return function(ctx)
 							== f.before
 					)
 				end
-			end),
-		},
+			end)
+		),
 	})
 
 	vim.list_extend(cases, {
-		{
+		h.case(
 			"test_source_control_a3_ai_reerror_eviction_keeps_fresh_diagnostic",
 			guarded(function()
 				local root = h.tempdir()
@@ -350,9 +338,9 @@ return function(ctx)
 				ai.notify_error(root, "fresh")
 				ai.notify_error(root .. "/last", "last")
 				assert(ai.last_error(root) == "fresh", "old cleared order slot evicted the new error")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_a3_upstream_policy_confirmation_names_actual_destination",
 			guarded(function()
 				local confirm, picker = require("lazyvcs.source_control.confirm"), require("lazyvcs.picker")
@@ -410,11 +398,11 @@ return function(ctx)
 				end, debug.traceback)
 				confirm.mutation, picker.select = mutation, select
 				assert(ok, err)
-			end),
-		},
+			end)
+		),
 	})
 
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_source_control_a3_cached_row_hidden_intent_never_loses_bytes",
 		guarded(function()
 			require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
@@ -465,10 +453,10 @@ return function(ctx)
 					"hidden intent-to-add restore was not refused"
 				)
 			end
-		end),
-	}
+		end)
+	)
 
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_source_control_a3_stale_ai_success_keeps_newer_diagnostic",
 		guarded(function()
 			local root = h.tempdir()
@@ -486,10 +474,10 @@ return function(ctx)
 			ai.notify_error(root, "newer failure")
 			callback("obsolete subject")
 			assert(ai.last_error(root) == "newer failure" and state.lazyvcs_commit_drafts[root] == nil)
-		end),
-	}
+		end)
+	)
 
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_source_control_a3_generated_subject_is_rendered_immediately",
 		guarded(function()
 			require("lazyvcs").setup({
@@ -524,8 +512,8 @@ return function(ctx)
 				"generated draft absent from actual sidebar buffer"
 			)
 			native.close()
-		end),
-	}
+		end)
+	)
 
 	return cases
 end

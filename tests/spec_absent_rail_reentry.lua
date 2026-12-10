@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function()
 	local api, util = vim.api, require("lazyvcs.util")
 	local rail = require("lazyvcs.absent_rail")
@@ -48,7 +49,7 @@ return function()
 	local cases = {}
 	for _, same_session in ipairs({ true, false }) do
 		for _, same_window in ipairs({ true, false }) do
-			cases[#cases + 1] = {
+			cases[#cases + 1] = h.case(
 				"test_core_absent_rail_release_reentry_"
 					.. (same_session and "same" or "new")
 					.. "_session_"
@@ -121,12 +122,12 @@ return function()
 						not target.rail and vim.deep_equal(capture(newwin), replacement.before),
 						"replacement did not restore its own preferences"
 					)
-				end),
-			}
+				end)
+			)
 		end
 	end
 	for _, close in ipairs({ true, false }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_absent_rail_restore_stops_after_" .. (close and "window_close" or "buffer_replacement"),
 			guarded(function(hooks, own)
 				local win = api.nvim_get_current_win()
@@ -165,10 +166,10 @@ return function()
 				if not close then
 					assert(vim.deep_equal(capture(win), after), "old restore altered the unrelated buffer")
 				end
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_core_absent_rail_release_skips_copy_closed_by_restore_callback",
 		guarded(function(hooks, own)
 			local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
@@ -225,9 +226,9 @@ return function()
 			assert(fired == 1 and not api.nvim_win_is_valid(later), "native callback did not close a later listed copy")
 			assert(not s.rail, "release did not settle after a captured copy closed")
 			assert(vim.deep_equal(capture(first), record.before) and vim.deep_equal(capture(origin), record.before))
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_core_absent_rail_partial_apply_still_restores_registered_writes",
 		guarded(function(_, own)
 			local win = api.nvim_get_current_win()
@@ -249,7 +250,7 @@ return function()
 			own(s)
 			rail.release(s)
 			assert(not s.rail and vim.deep_equal(capture(win), before), "unpublished rail writes were not restored")
-		end),
-	}
+		end)
+	)
 	return cases
 end

@@ -48,20 +48,17 @@ return function(ctx)
 		assert(not text:find(".SVN/", 1, true), "administration alias was exported")
 	end
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_admin_alias_" .. name,
-			function()
-				local realpath, lstat = uv.fs_realpath, fs.fs_lstat
-				local ok, err = xpcall(fn, function(e)
-					return type(e) == "table" and e or debug.traceback(e, 2)
-				end)
-				uv.fs_realpath, fs.fs_lstat = realpath, lstat
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_admin_alias_" .. name, function()
+			local realpath, lstat = uv.fs_realpath, fs.fs_lstat
+			local ok, err = xpcall(fn, function(e)
+				return type(e) == "table" and e or debug.traceback(e, 2)
+			end)
+			uv.fs_realpath, fs.fs_lstat = realpath, lstat
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	local function controlled()
 		local f, realpath = fixture(), uv.fs_realpath

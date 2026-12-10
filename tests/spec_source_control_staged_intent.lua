@@ -87,7 +87,7 @@ return function(ctx)
 		return f.root .. "/" .. rel
 	end
 	return {
-		{
+		h.case(
 			"test_source_control_staged_discard_refuses_every_intent_destination",
 			guard(function()
 				for _, kind in ipairs({
@@ -122,9 +122,9 @@ return function(ctx)
 						)
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_staged_discard_keeps_ordinary_index_controls",
 			guard(function()
 				for _, kind in ipairs({ "modified", "addition", "tree" }) do
@@ -144,9 +144,9 @@ return function(ctx)
 						end
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_staged_intent_preflight_failures_and_cancel_settle",
 			guard(function()
 				local start = util.system_start
@@ -243,7 +243,7 @@ return function(ctx)
 						assert(mutations == 0, "late cancelled completion mutated")
 					end
 				end
-			end),
-		},
+			end)
+		),
 	}
 end

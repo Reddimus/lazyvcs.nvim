@@ -1,8 +1,9 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local cases = {}
 	for _, svn in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			(svn and "test_svn_" or "test_") .. "signs_exact_limit_without_final_newline_is_supported",
 			s.guard(function()
 				local f = s.fixture(svn, { signs = { max_file_bytes = 10 } })
@@ -53,10 +54,10 @@ return function(ctx)
 				assert(not s.refresh(buf, true), "nofixendofline content one byte over the limit was admitted")
 				local skipped = s.signs.current_state(buf)
 				assert(not skipped or skipped.skipped, "nofixendofline content one byte over the limit was not skipped")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_one_byte_over_limit_uses_large_revert",
 		s.guard(function()
 			local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 10 } })
@@ -95,7 +96,7 @@ return function(ctx)
 			end, "one-byte-over-limit revert did not finish")
 			assert(reads > 0 and loads == 0, "oversized revert used the native base path")
 			assert(table.concat(vim.fn.readfile(f.file, "b"), "\n") == "123456789\n", "revert changed disk")
-		end),
-	}
+		end)
+	)
 	return cases
 end

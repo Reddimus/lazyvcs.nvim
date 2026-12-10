@@ -8,124 +8,121 @@ return function(ctx)
 		ctx.wait_for(fn, "active Patch ownership did not settle", 15000)
 	end
 	local function case(name, fn, initialize)
-		cases[#cases + 1] = {
-			"test_patch_active_ownership_" .. name,
-			function()
-				local backend = require("lazyvcs.backends")
-				local original, defer, notify = backend.patch_repository_async, vim.defer_fn, vim.notify
-				local original_set_lines = api.nvim_buf_set_lines
-				local held, group, errors, handles, callbacks = nil, nil, {}, {}, {}
-				local owned_buffers = {}
-				local holding = true
-				vim.notify = function(message, level)
-					if level == vim.log.levels.ERROR then
-						errors[#errors + 1] = tostring(message)
-					end
+		cases[#cases + 1] = h.case("test_patch_active_ownership_" .. name, function()
+			local backend = require("lazyvcs.backends")
+			local original, defer, notify = backend.patch_repository_async, vim.defer_fn, vim.notify
+			local original_set_lines = api.nvim_buf_set_lines
+			local held, group, errors, handles, callbacks = nil, nil, {}, {}, {}
+			local owned_buffers = {}
+			local holding = true
+			vim.notify = function(message, level)
+				if level == vim.log.levels.ERROR then
+					errors[#errors + 1] = tostring(message)
 				end
-				---@diagnostic disable-next-line: duplicate-set-field
-				backend.patch_repository_async = function(repo, path, opts, done)
-					return original(repo, path, opts, function(...)
-						if holding then
-							local args = { ... }
-							held = function()
-								done(unpack(args))
-							end
-						else
-							done(...)
+			end
+			---@diagnostic disable-next-line: duplicate-set-field
+			backend.patch_repository_async = function(repo, path, opts, done)
+				return original(repo, path, opts, function(...)
+					if holding then
+						local args = { ... }
+						held = function()
+							done(unpack(args))
 						end
+					else
+						done(...)
+					end
+				end)
+			end
+			local ok, err = xpcall(function()
+				local f = h.make_git_fixture()
+				vim.cmd.edit(vim.fn.fnameescape(f.file))
+				local editor = api.nvim_get_current_buf()
+				owned_buffers[editor] = true
+				api.nvim_buf_set_lines(editor, 0, -1, false, { "original unsaved editor" })
+				if initialize then
+					group = api.nvim_create_augroup("LazyVCSPatchActiveOwnership", { clear = true })
+					initialize(f, group)
+				end
+				local function open()
+					local task = require("lazyvcs").patch({ path = f.root })
+					handles[#handles + 1] = task
+					return task
+				end
+				local request = open()
+				local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
+				owned_buffers[buf] = true
+				if not initialize then
+					wait(function()
+						return held ~= nil
 					end)
 				end
-				local ok, err = xpcall(function()
-					local f = h.make_git_fixture()
-					vim.cmd.edit(vim.fn.fnameescape(f.file))
-					local editor = api.nvim_get_current_buf()
-					owned_buffers[editor] = true
-					api.nvim_buf_set_lines(editor, 0, -1, false, { "original unsaved editor" })
-					if initialize then
+				fn({
+					fixture = f,
+					buf = buf,
+					win = win,
+					request = request,
+					open = open,
+					group = function()
 						group = api.nvim_create_augroup("LazyVCSPatchActiveOwnership", { clear = true })
-						initialize(f, group)
-					end
-					local function open()
-						local task = require("lazyvcs").patch({ path = f.root })
-						handles[#handles + 1] = task
-						return task
-					end
-					local request = open()
-					local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
-					owned_buffers[buf] = true
-					if not initialize then
-						wait(function()
-							return held ~= nil
-						end)
-					end
-					fn({
-						fixture = f,
-						buf = buf,
-						win = win,
-						request = request,
-						open = open,
-						group = function()
-							group = api.nvim_create_augroup("LazyVCSPatchActiveOwnership", { clear = true })
-							return group
-						end,
-						index = function()
-							vim.defer_fn = function(callback, ms)
-								if ms == 1 then
-									callbacks[#callbacks + 1] = callback
-									return nil
-								end
-								return defer(callback, ms)
+						return group
+					end,
+					index = function()
+						vim.defer_fn = function(callback, ms)
+							if ms == 1 then
+								callbacks[#callbacks + 1] = callback
+								return nil
 							end
-							assert(held)()
-							wait(function()
-								return #callbacks > 0
-							end)
-						end,
-						release = function()
-							holding = false
-							vim.defer_fn = defer
-							if #callbacks > 0 then
-								for _, callback in ipairs(callbacks) do
-									callback()
-								end
-							else
-								assert(held)()
-							end
-							wait(function()
-								return not request:is_active()
-							end)
-						end,
-					})
-					assert(api.nvim_buf_is_valid(editor) and vim.bo[editor].modified)
-					assert(text(editor) == "original unsaved editor")
-				end, debug.traceback)
-				if group then
-					api.nvim_del_augroup_by_id(group)
-				end
-				backend.patch_repository_async, vim.defer_fn = original, defer
-				api.nvim_buf_set_lines = original_set_lines
-				for _, task in ipairs(handles) do
-					task:cancel()
-				end
-				local cleanup_errors = {}
-				for buf in pairs(owned_buffers) do
-					if api.nvim_buf_is_valid(buf) then
-						local clean, why = pcall(api.nvim_buf_delete, buf, { force = true })
-						if not clean then
-							cleanup_errors[#cleanup_errors + 1] = tostring(why)
+							return defer(callback, ms)
 						end
+						assert(held)()
+						wait(function()
+							return #callbacks > 0
+						end)
+					end,
+					release = function()
+						holding = false
+						vim.defer_fn = defer
+						if #callbacks > 0 then
+							for _, callback in ipairs(callbacks) do
+								callback()
+							end
+						else
+							assert(held)()
+						end
+						wait(function()
+							return not request:is_active()
+						end)
+					end,
+				})
+				assert(api.nvim_buf_is_valid(editor) and vim.bo[editor].modified)
+				assert(text(editor) == "original unsaved editor")
+			end, debug.traceback)
+			if group then
+				api.nvim_del_augroup_by_id(group)
+			end
+			backend.patch_repository_async, vim.defer_fn = original, defer
+			api.nvim_buf_set_lines = original_set_lines
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			local cleanup_errors = {}
+			for buf in pairs(owned_buffers) do
+				if api.nvim_buf_is_valid(buf) then
+					local clean, why = pcall(api.nvim_buf_delete, buf, { force = true })
+					if not clean then
+						cleanup_errors[#cleanup_errors + 1] = tostring(why)
 					end
 				end
-				vim.notify = notify
-				assert(ok, err)
-				assert(#cleanup_errors == 0, table.concat(cleanup_errors, "; "))
-				if name == "failing_line_setter" then
-					assert(#errors == 1 and errors[1]:find("injected line setter failure", 1, true))
-				else
-					assert(#errors == 0, table.concat(errors, "; "))
-				end
-			end,
-		}
+			end
+			vim.notify = notify
+			assert(ok, err)
+			assert(#cleanup_errors == 0, table.concat(cleanup_errors, "; "))
+			if name == "failing_line_setter" then
+				assert(#errors == 1 and errors[1]:find("injected line setter failure", 1, true))
+			else
+				assert(#errors == 0, table.concat(errors, "; "))
+			end
+		end)
 	end
 	for _, phase in ipairs({ "pending", "indexing" }) do
 		for _, mode in ipairs({ "edit", "rename", "profile" }) do

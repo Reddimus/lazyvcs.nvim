@@ -6,7 +6,7 @@ return function(ctx)
 	local session = require("lazyvcs.state")
 	local cases = {}
 	for _, stage_all in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_source_control_git_commit_overrides_legacy_message_encoding_"
 				.. (stage_all and "stage_all" or "staged"),
 			function()
@@ -77,8 +77,8 @@ return function(ctx)
 				end, debug.traceback)
 				util.system_start, picker.select = start, select
 				assert(ok, err)
-			end,
-		}
+			end
+		)
 	end
 	return cases
 end

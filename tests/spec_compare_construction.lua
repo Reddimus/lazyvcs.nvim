@@ -43,7 +43,7 @@ return function(ctx)
 		assert(vim.deep_equal(api.nvim_buf_get_lines(s.right, 0, -1, false), { "one", "changed", "three" }))
 	end
 	return {
-		{
+		h.case(
 			"test_core_compare_rollback_owns_tab_when_autocmd_switches_tabs",
 			guarded(function()
 				local f = fixture()
@@ -85,9 +85,9 @@ return function(ctx)
 						assert(api.nvim_get_current_tabpage() == origin, "rollback lost origin focus")
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_opens_stacked_with_large_minimum_width",
 			guarded(function()
 				local f = fixture()
@@ -111,9 +111,9 @@ return function(ctx)
 				for _, buf in ipairs(owned) do
 					assert(not api.nvim_buf_is_valid(buf), "closed comparison retained scratch buffer")
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_failed_construction_rolls_back",
 			guarded(function()
 				local f = fixture()
@@ -192,7 +192,7 @@ return function(ctx)
 				local s = assert(compare.open({ editable = false, path = f.root, base = "HEAD" }))
 				loaded(s)
 				compare.close(s)
-			end),
-		},
+			end)
+		),
 	}
 end

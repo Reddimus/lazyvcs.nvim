@@ -23,7 +23,7 @@ return function(ctx)
 		{ "user_renamed", "winbar" },
 	}) do
 		local mode, boundary = scenario[1], scenario[2]
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_patch_cancel_ownership_post_event_retry_" .. mode .. "_" .. boundary,
 			function()
 				local errors, warnings, notify = {}, {}, vim.notify
@@ -165,8 +165,8 @@ return function(ctx)
 				vim.notify = notify
 				assert(ok, err)
 				assert(#errors == 0, table.concat(errors, "; "))
-			end,
-		}
+			end
+		)
 	end
 	return cases
 end

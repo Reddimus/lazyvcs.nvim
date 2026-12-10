@@ -3,18 +3,14 @@ return function(ctx)
 	local util, svn = require("lazyvcs.util"), require("lazyvcs.backends.svn")
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_svn_unicode_roots_" .. name,
-			function()
-				local start, system, executable, env_path =
-					util.system_start, util.system_result, vim.fn.executable, vim.env.PATH
-				local ok, err = xpcall(fn, debug.traceback)
-				util.system_start, util.system_result, vim.fn.executable, vim.env.PATH =
-					start, system, executable, env_path
-				h.cleanup()
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_svn_unicode_roots_" .. name, function()
+			local start, system, executable, env_path =
+				util.system_start, util.system_result, vim.fn.executable, vim.env.PATH
+			local ok, err = xpcall(fn, debug.traceback)
+			util.system_start, util.system_result, vim.fn.executable, vim.env.PATH = start, system, executable, env_path
+			h.cleanup()
+			assert(ok, err)
+		end)
 	end
 	case("xml_entities_decode_once", function()
 		local parser = require("lazyvcs.backends.xml")

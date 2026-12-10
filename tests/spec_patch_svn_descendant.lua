@@ -42,22 +42,19 @@ return function(ctx)
 		return f
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_svn_descendant_" .. name,
-			function()
-				local start, scandir, lstat, realpath, open, read_file =
-					util.system_start, uv.fs_scandir, fs.fs_lstat, uv.fs_realpath, fs.fs_open, reader.read
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				util.system_start, uv.fs_scandir, fs.fs_lstat, uv.fs_realpath, fs.fs_open, reader.read =
-					start, scandir, lstat, realpath, open, read_file
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_svn_descendant_" .. name, function()
+			local start, scandir, lstat, realpath, open, read_file =
+				util.system_start, uv.fs_scandir, fs.fs_lstat, uv.fs_realpath, fs.fs_open, reader.read
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			util.system_start, uv.fs_scandir, fs.fs_lstat, uv.fs_realpath, fs.fs_open, reader.read =
+				start, scandir, lstat, realpath, open, read_file
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	case("selected_leaf_never_scans_ancestor_siblings", function()
 		local f = fixture()

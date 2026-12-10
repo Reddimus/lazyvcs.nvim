@@ -61,16 +61,13 @@ return function(ctx)
 		end
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_svn_encoding_" .. name,
-			function()
-				local has, system = vim.fn.has, vim.system
-				local ok, err = xpcall(fn, debug.traceback)
-				vim.fn.has, vim.system = has, system
-				h.cleanup()
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_patch_svn_encoding_" .. name, function()
+			local has, system = vim.fn.has, vim.system
+			local ok, err = xpcall(fn, debug.traceback)
+			vim.fn.has, vim.system = has, system
+			h.cleanup()
+			assert(ok, err)
+		end)
 	end
 	case("selected_operand_refused", function()
 		local f = h.make_svn_fixture()

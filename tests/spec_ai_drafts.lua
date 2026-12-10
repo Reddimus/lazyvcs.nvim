@@ -70,7 +70,7 @@ return function(ctx)
 		return state, { path = f.root }, f
 	end
 	return {
-		{
+		h.case(
 			"test_source_control_ai_newest_request_owns_draft",
 			guarded(function(calls, notices, state_for)
 				local state, node, repo = state_for()
@@ -83,9 +83,9 @@ return function(ctx)
 				calls[1].done(nil, "stale failure")
 				assert(state.lazyvcs_commit_drafts[repo.root] == "newer", "older AI response replaced newer draft")
 				assert(state.renders == renders and #notices == 0, "obsolete AI callback affected UI")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_preserves_submitted_draft",
 			guarded(function(calls, _, state_for)
 				local state, node, repo = state_for()
@@ -96,9 +96,9 @@ return function(ctx)
 					assert(state.lazyvcs_commit_drafts[repo.root] == text, "AI replaced submitted draft")
 					assert(calls[#calls].cancelled == 1, "submission did not cancel AI request")
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_commit_clear_invalidates_pending",
 			guarded(function(calls, _, state_for)
 				local f = h.make_git_fixture()
@@ -112,9 +112,9 @@ return function(ctx)
 				end, "commit did not finish", 15000)
 				calls[1].done("obsolete")
 				assert(state.lazyvcs_commit_drafts[f.root] == "", "late AI response repopulated committed draft")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_close_cancels_generation",
 			guarded(function(calls, notices)
 				local state, node, f = native_state()
@@ -126,9 +126,9 @@ return function(ctx)
 					"sidebar close retained AI generation"
 				)
 				assert(#notices == 0, "closed generation reported an error")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_path_change_cancels_generation",
 			guarded(function(calls)
 				local state, node, f = native_state()
@@ -139,9 +139,9 @@ return function(ctx)
 					calls[1].cancelled == 1 and not state.lazyvcs_commit_drafts[f.root],
 					"sidebar path change retained AI generation"
 				)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_explicit_cancel_stops_provider",
 			guarded(function(calls, _, state_for)
 				local state, node, repo = state_for()
@@ -155,9 +155,9 @@ return function(ctx)
 				ops.generate_commit_message(state, node)
 				ops.cancel(repo.root, { all_owners = true })
 				assert(calls[2].cancelled == 1, "command cancellation retained AI provider")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_synchronous_completion_detaches_handle",
 			guarded(function(calls, _, state_for)
 				local state, node, repo = state_for()
@@ -176,9 +176,9 @@ return function(ctx)
 				calls[1].done("obsolete")
 				ops.cancel_repo(state, node)
 				assert(calls[2].cancelled == 1, "obsolete callback detached newer handle")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_state_and_root_ownership",
 			guarded(function(calls, _, state_for)
 				local a, node, repo = state_for()
@@ -194,7 +194,7 @@ return function(ctx)
 				calls[3].done("root C")
 				assert(a.lazyvcs_commit_drafts[repo.root] == "manual", "state/root draft ownership missing")
 				assert(b.lazyvcs_commit_drafts[repo.root] == "state B" and a.lazyvcs_commit_drafts[other] == "root C")
-			end),
-		},
+			end)
+		),
 	}
 end

@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
 	local s = require("signs_helpers")(ctx)
@@ -65,125 +66,107 @@ return function(ctx)
 		end, "commit left stale inline or split blame", 2000)
 	end
 	local cases = t.cases({
-		{
-			"test_svn_blame_commit_reloads_inline_and_split",
-			function()
-				commit_reloads(true)
-			end,
-		},
-		{
-			"test_blame_commit_reloads_inline_and_split",
-			function()
-				commit_reloads(false)
-			end,
-		},
-		{
-			"test_blame_split_aligns_native_diff_filler",
-			function()
-				local _, buf, win = t.open(false)
-				t.cleanups[#t.cleanups + 1] = function()
-					vim.cmd("diffoff!")
-				end
-				vim.cmd("leftabove vnew")
-				local other = api.nvim_get_current_win()
-				require("lazyvcs.compat").win_set_width(other, 20)
-				api.nvim_buf_set_lines(0, 0, -1, false, { "one", "inserted", "changed", "three" })
-				vim.cmd("diffthis")
-				api.nvim_set_current_win(win)
-				vim.cmd("diffthis")
-				vim.cmd("diffupdate")
-				assert(vim.fn.diff_filler(2) == 1, "fixture has no filler")
-				local v = split(buf)
-				local function aligned()
-					t.wait(function()
-						vim.cmd.redraw()
-						return vim.fn.screenpos(win, 2, 1).row == vim.fn.screenpos(v.winid, 2, 1).row
-					end, "native filler misaligns blame", 1000)
-				end
-				aligned()
-				api.nvim_win_call(win, function()
-					vim.fn.winrestview({ lnum = 2, topline = 2, topfill = 1 })
-				end)
-				api.nvim_exec_autocmds("WinScrolled", { pattern = tostring(win) })
-				aligned()
-				assert(api.nvim_win_call(v.winid, vim.fn.winsaveview).topfill == 1, "filler scroll offset lost")
-				api.nvim_buf_set_lines(api.nvim_win_get_buf(other), 1, 2, false, {})
-				vim.cmd("diffupdate")
-				aligned()
-				assert(vim.wo[win].diff and vim.wo[other].diff, "blame changed the diff session")
-			end,
-		},
-		{
-			"test_blame_hidden_tab_skips_virtual_row_reads",
-			function()
-				local _, buf, win = t.open(false)
-				local v = split(buf)
-				local tab = api.nvim_get_current_tabpage()
-				local get, reads = api.nvim_buf_get_extmarks, 0
-				t.patch(api, "nvim_buf_get_extmarks", function(b, ns, first, last, opts)
-					if b == buf and opts and opts.type == "virt_lines" then
-						reads = reads + 1
-					end
-					return get(b, ns, first, last, opts)
-				end)
-				vim.cmd("tabnew")
-				vim.wait(50)
-				reads = 0
-				local ns = api.nvim_create_namespace("lazyvcs_a2_hidden")
-				api.nvim_buf_set_extmark(buf, ns, 0, 0, { virt_lines = { { { "hidden change", "Normal" } } } })
-				for _ = 1, 3 do
-					vim.cmd.redraw()
-				end
-				assert(reads == 0, "hidden blame scanned source extmarks: " .. reads)
-				api.nvim_set_current_tabpage(tab)
+		h.case("test_svn_blame_commit_reloads_inline_and_split", function()
+			commit_reloads(true)
+		end),
+		h.case("test_blame_commit_reloads_inline_and_split", function()
+			commit_reloads(false)
+		end),
+		h.case("test_blame_split_aligns_native_diff_filler", function()
+			local _, buf, win = t.open(false)
+			t.cleanups[#t.cleanups + 1] = function()
+				vim.cmd("diffoff!")
+			end
+			vim.cmd("leftabove vnew")
+			local other = api.nvim_get_current_win()
+			require("lazyvcs.compat").win_set_width(other, 20)
+			api.nvim_buf_set_lines(0, 0, -1, false, { "one", "inserted", "changed", "three" })
+			vim.cmd("diffthis")
+			api.nvim_set_current_win(win)
+			vim.cmd("diffthis")
+			vim.cmd("diffupdate")
+			assert(vim.fn.diff_filler(2) == 1, "fixture has no filler")
+			local v = split(buf)
+			local function aligned()
 				t.wait(function()
 					vim.cmd.redraw()
 					return vim.fn.screenpos(win, 2, 1).row == vim.fn.screenpos(v.winid, 2, 1).row
-				end, "visible blame did not reconcile padding", 1000)
-				assert(reads > 0)
-			end,
-		},
-		{
-			"test_blame_selection_disables_inherited_folds",
-			function()
-				local _, _, win = t.open(false)
-				folds()
-				local request = assert(require("lazyvcs.blame_selection").open(1, 3))
-				t.wait(function()
-					return not request.handle
-				end, "selection absent", 15000)
-				assert(request.entries, "selection failed")
-				assert(api.nvim_win_call(request.win, function()
-					return vim.fn.foldclosed(1)
-				end) == -1, "report is folded")
-				assert(vim.wo[win].foldenable and vim.go.foldenable, "report changed source/global folds")
-				api.nvim_win_close(request.win, true)
-			end,
-		},
-		{
-			"test_blame_split_reserves_date_cells",
-			function()
-				for _, author in ipairs({
-					"Ordinary Author",
-					"A very long author name that exceeds the split",
-					"長い著者の名前と追加の文字列",
-				}) do
-					local f, buf = t.open(false)
-					t.h.exec({ "git", "config", "user.name", author }, f.root)
-					t.h.write_file(f.file, "authored one\nauthored two\nauthored three\n")
-					t.h.exec({ "git", "commit", "-am", "authored" }, f.root)
-					vim.cmd("edit!")
-					local v = split(buf)
-					local line = api.nvim_buf_get_lines(v.bufnr, 0, 1, false)[1]
-					local width = api.nvim_win_get_width(v.winid)
-					assert(vim.fn.strdisplaywidth(line) <= width, "date clipped at width " .. width .. ": " .. line)
-					assert(line:match("%d%d%d%d%-%d%d%-%d%d$"), "complete date absent")
-					blame.blame_split()
+				end, "native filler misaligns blame", 1000)
+			end
+			aligned()
+			api.nvim_win_call(win, function()
+				vim.fn.winrestview({ lnum = 2, topline = 2, topfill = 1 })
+			end)
+			api.nvim_exec_autocmds("WinScrolled", { pattern = tostring(win) })
+			aligned()
+			assert(api.nvim_win_call(v.winid, vim.fn.winsaveview).topfill == 1, "filler scroll offset lost")
+			api.nvim_buf_set_lines(api.nvim_win_get_buf(other), 1, 2, false, {})
+			vim.cmd("diffupdate")
+			aligned()
+			assert(vim.wo[win].diff and vim.wo[other].diff, "blame changed the diff session")
+		end),
+		h.case("test_blame_hidden_tab_skips_virtual_row_reads", function()
+			local _, buf, win = t.open(false)
+			local v = split(buf)
+			local tab = api.nvim_get_current_tabpage()
+			local get, reads = api.nvim_buf_get_extmarks, 0
+			t.patch(api, "nvim_buf_get_extmarks", function(b, ns, first, last, opts)
+				if b == buf and opts and opts.type == "virt_lines" then
+					reads = reads + 1
 				end
-			end,
-		},
+				return get(b, ns, first, last, opts)
+			end)
+			vim.cmd("tabnew")
+			vim.wait(50)
+			reads = 0
+			local ns = api.nvim_create_namespace("lazyvcs_a2_hidden")
+			api.nvim_buf_set_extmark(buf, ns, 0, 0, { virt_lines = { { { "hidden change", "Normal" } } } })
+			for _ = 1, 3 do
+				vim.cmd.redraw()
+			end
+			assert(reads == 0, "hidden blame scanned source extmarks: " .. reads)
+			api.nvim_set_current_tabpage(tab)
+			t.wait(function()
+				vim.cmd.redraw()
+				return vim.fn.screenpos(win, 2, 1).row == vim.fn.screenpos(v.winid, 2, 1).row
+			end, "visible blame did not reconcile padding", 1000)
+			assert(reads > 0)
+		end),
+		h.case("test_blame_selection_disables_inherited_folds", function()
+			local _, _, win = t.open(false)
+			folds()
+			local request = assert(require("lazyvcs.blame_selection").open(1, 3))
+			t.wait(function()
+				return not request.handle
+			end, "selection absent", 15000)
+			assert(request.entries, "selection failed")
+			assert(api.nvim_win_call(request.win, function()
+				return vim.fn.foldclosed(1)
+			end) == -1, "report is folded")
+			assert(vim.wo[win].foldenable and vim.go.foldenable, "report changed source/global folds")
+			api.nvim_win_close(request.win, true)
+		end),
+		h.case("test_blame_split_reserves_date_cells", function()
+			for _, author in ipairs({
+				"Ordinary Author",
+				"A very long author name that exceeds the split",
+				"長い著者の名前と追加の文字列",
+			}) do
+				local f, buf = t.open(false)
+				t.h.exec({ "git", "config", "user.name", author }, f.root)
+				t.h.write_file(f.file, "authored one\nauthored two\nauthored three\n")
+				t.h.exec({ "git", "commit", "-am", "authored" }, f.root)
+				vim.cmd("edit!")
+				local v = split(buf)
+				local line = api.nvim_buf_get_lines(v.bufnr, 0, 1, false)[1]
+				local width = api.nvim_win_get_width(v.winid)
+				assert(vim.fn.strdisplaywidth(line) <= width, "date clipped at width " .. width .. ": " .. line)
+				assert(line:match("%d%d%d%d%-%d%d%-%d%d$"), "complete date absent")
+				blame.blame_split()
+			end
+		end),
 	})
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_blame_history_change_cancels_pending_and_scopes_reloads",
 		t.guard(function()
 			local f, buf, _, backend = t.open(false)
@@ -226,9 +209,9 @@ return function(ctx)
 			t.wait(function()
 				return v.winid
 			end, "settled split did not reload", 15000)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_blame_split_narrow_width_keeps_date",
 		t.guard(function()
 			for _, width in ipairs({ 24, 20, 16, 10 }) do
@@ -240,9 +223,9 @@ return function(ctx)
 				assert(line:match("%d%d%d%d%-%d%d%-%d%d$"), "narrow split clipped date")
 				blame.blame_split()
 			end
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_blame_split_clamped_width_keeps_date",
 		t.guard(function()
 			local columns = vim.o.columns
@@ -257,12 +240,12 @@ return function(ctx)
 			local line = api.nvim_buf_get_lines(v.bufnr, 0, 1, false)[1]
 			assert(vim.fn.strdisplaywidth(line) <= api.nvim_win_get_width(v.winid), "clamped split overflowed")
 			assert(line:match("%d%d%d%d%-%d%d%-%d%d$"), "clamped split clipped date")
-		end),
-	}
+		end)
+	)
 	local legacy_variants =
 		{ "latin1", "bom", "eof", "normalized", "encoding_change", "cp1252", "reopened", "reopened_edit" }
 	for _, variant in ipairs(legacy_variants) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_blame_legacy_saved_document_" .. variant,
 			t.guard(function()
 				local f, buf = t.open(false)
@@ -329,10 +312,10 @@ return function(ctx)
 				assert(not entries[1].uncommitted and not entries[2].uncommitted, "unchanged encoded text lost history")
 				local changed = variant == "eof" or variant == "reopened_edit"
 				assert((entries[3].uncommitted or false) == changed, "last line history incorrect")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_large_revert_serialized_empty_eof_row",
 		s.guard(function()
 			local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
@@ -370,9 +353,9 @@ return function(ctx)
 			assert(not vim.bo[buf].endofline)
 			vim.cmd("silent write")
 			assert(table.concat(vim.fn.readfile(f.file, "b"), "\n") == "alpha", "saved bytes differ")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_large_index_revert_uses_gitsigns_fallback",
 		s.guard(function()
 			local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 64 } })
@@ -396,9 +379,9 @@ return function(ctx)
 				return api.nvim_buf_get_lines(buf, 0, 1, false)[1] == base
 			end, "oversized index revert did not fall back", 2000)
 			assert((s.signs.current_state(buf).native_holds or 0) == 0, "native ownership leaked")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_profile_correction_retries_suspended_base",
 		s.guard(function()
 			local f, buf = s.fixture(false)
@@ -422,9 +405,9 @@ return function(ctx)
 			s.wait(function()
 				return #s.marks(buf) == 1
 			end, "corrected profile left signs suspended", 2000)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_preview_disables_inherited_folds",
 		t.guard(function()
 			local _, _, win = t.open(false)
@@ -437,7 +420,7 @@ return function(ctx)
 			assert(vim.fn.foldclosed(1) == -1, "preview is folded")
 			assert(vim.wo[win].foldenable and vim.go.foldenable, "preview changed source/global folds")
 			api.nvim_win_close(0, true)
-		end),
-	}
+		end)
+	)
 	return cases
 end

@@ -1,8 +1,9 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local cases = {}
 	for _, svn in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			(svn and "test_svn_" or "test_") .. "signs_resume_after_shrinking_below_limit",
 			s.guard(function()
 				local f, buf = s.fixture(svn, { signs = { max_file_bytes = 64 } })
@@ -27,10 +28,10 @@ return function(ctx)
 				s.wait(function()
 					return #s.marks(buf) > 0
 				end, "disk size recovery should resume signs")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_unload_releases_base_and_rejects_late_work",
 		s.guard(function()
 			local f, buf = s.fixture(false)
@@ -81,7 +82,7 @@ return function(ctx)
 				s.signs.current_state(buf) == replacement and not replacement.loaded,
 				"old work changed reloaded state"
 			)
-		end),
-	}
+		end)
+	)
 	return cases
 end

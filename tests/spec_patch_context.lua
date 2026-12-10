@@ -53,51 +53,48 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_context_" .. name,
-			function()
-				local tabs, buffers = {}, {}
-				for _, tab in ipairs(api.nvim_list_tabpages()) do
-					tabs[tab] = true
+		cases[#cases + 1] = h.case("test_patch_context_" .. name, function()
+			local tabs, buffers = {}, {}
+			for _, tab in ipairs(api.nvim_list_tabpages()) do
+				tabs[tab] = true
+			end
+			for _, buf in ipairs(api.nvim_list_bufs()) do
+				buffers[buf] = true
+			end
+			local win = api.nvim_get_current_win()
+			local scan = vim.uv.fs_scandir
+			local backend = require("lazyvcs.backends")
+			local facade = backend.patch_repository_async
+			local config = require("lazyvcs.config")
+			local original = vim.deepcopy(config.get())
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			vim.uv.fs_scandir, backend.patch_repository_async = scan, facade
+			for _, session in ipairs(comparisons) do
+				pcall(require("lazyvcs.compare").close, session, false)
+			end
+			comparisons = {}
+			for _, buf in ipairs(api.nvim_list_bufs()) do
+				if not buffers[buf] and api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					buffers[buf] = true
+			end
+			for _, tab in ipairs(api.nvim_list_tabpages()) do
+				if not tabs[tab] and api.nvim_tabpage_is_valid(tab) then
+					api.nvim_set_current_tabpage(tab)
+					vim.cmd("tabclose!")
 				end
-				local win = api.nvim_get_current_win()
-				local scan = vim.uv.fs_scandir
-				local backend = require("lazyvcs.backends")
-				local facade = backend.patch_repository_async
-				local config = require("lazyvcs.config")
-				local original = vim.deepcopy(config.get())
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				vim.uv.fs_scandir, backend.patch_repository_async = scan, facade
-				for _, session in ipairs(comparisons) do
-					pcall(require("lazyvcs.compare").close, session, false)
-				end
-				comparisons = {}
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if not buffers[buf] and api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				for _, tab in ipairs(api.nvim_list_tabpages()) do
-					if not tabs[tab] and api.nvim_tabpage_is_valid(tab) then
-						api.nvim_set_current_tabpage(tab)
-						vim.cmd("tabclose!")
-					end
-				end
-				if api.nvim_win_is_valid(win) then
-					api.nvim_set_current_win(win)
-				end
-				config.setup(original)
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+			end
+			if api.nvim_win_is_valid(win) then
+				api.nvim_set_current_win(win)
+			end
+			config.setup(original)
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	for _, mode in ipairs({ "default", "tab", "0tab", "vertical" }) do
 		case("compare_tab_placement_" .. mode, function()

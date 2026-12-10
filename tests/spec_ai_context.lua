@@ -77,7 +77,7 @@ return function(ctx)
 		end
 	end
 	return {
-		{
+		h.case(
 			"test_source_control_ai_unavailable_skips_consent_and_context",
 			guarded(function()
 				setup()
@@ -111,9 +111,9 @@ return function(ctx)
 				end, debug.traceback)
 				vim.ui.select = select
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_git_context_disables_textconv",
 			guarded(function()
 				local f, dir = h.make_git_fixture(), h.tempdir()
@@ -151,9 +151,9 @@ return function(ctx)
 					assert(not failure, failure)
 					assert(not vim.uv.fs_stat(marker), "AI context executed a text conversion helper")
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_svn_ai_context_ignores_external_diff",
 			guarded(function()
 				local f = h.make_svn_fixture()
@@ -199,9 +199,9 @@ return function(ctx)
 						"provider did not receive changed lines"
 					)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_ai_codex_approval_option_is_global",
 			guarded(function()
 				setup()
@@ -238,9 +238,9 @@ return function(ctx)
 					"Codex approval option is not global"
 				)
 				assert(prompt:find("staged change", 1, true), "context was not passed over stdin")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_ai_context_errors_stop_fallback",
 			guarded(function()
 				setup()
@@ -290,9 +290,9 @@ return function(ctx)
 					return completed
 				end)
 				assert(calls == 3, "successful empty context must fall back")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_ai_context_uses_truncated_single_command",
 			guarded(function()
 				for _, vcs in ipairs({ "git", "svn" }) do
@@ -328,9 +328,9 @@ return function(ctx)
 						assert(not prompt:find(stdout, 1, true), "provider prompt exceeded max_context_chars")
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_ai_context_all_rejects_truncation",
 			guarded(function()
 				for _, vcs in ipairs({ "git", "svn" }) do
@@ -363,9 +363,9 @@ return function(ctx)
 						)
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_svn_ai_status_context_accepts_at_paths",
 			guarded(function()
 				local f = h.make_svn_fixture()
@@ -397,15 +397,21 @@ return function(ctx)
 					assert(finished, failure)
 					assert(prompts[#prompts]:find(#prompts == 4 and "untracked.txt" or "sample.txt", 1, true))
 				end
-			end),
-		},
-		{ "test_ai_context_scheduler_bounds_collectors", guarded(function()
-			scheduler("git")
-		end) },
-		{ "test_svn_ai_context_scheduler_bounds_collectors", guarded(function()
-			scheduler("svn")
-		end) },
-		{
+			end)
+		),
+		h.case(
+			"test_ai_context_scheduler_bounds_collectors",
+			guarded(function()
+				scheduler("git")
+			end)
+		),
+		h.case(
+			"test_svn_ai_context_scheduler_bounds_collectors",
+			guarded(function()
+				scheduler("svn")
+			end)
+		),
+		h.case(
 			"test_source_control_ai_cancellation_reaches_context_and_provider",
 			guarded(function()
 				if vim.env.LAZYVCS_AI_CONTEXT_CHILD ~= "1" then
@@ -499,7 +505,7 @@ return function(ctx)
 				end
 				util.notify = notify
 				assert(ok, err)
-			end),
-		},
+			end)
+		),
 	}
 end

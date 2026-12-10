@@ -31,27 +31,24 @@ return function(ctx)
 		return out
 	end
 	local function add(name, flag, fn)
-		cases[#cases + 1] = {
-			"test_patch_physical_case_" .. name .. "_" .. tostring(flag),
-			function()
-				local saved, start = vim.o.fileignorecase, util.system_start
-				vim.o.fileignorecase = flag
-				local ok, err = xpcall(fn, function(e)
-					return type(e) == "table" and e or debug.traceback(e, 2)
-				end)
-				vim.o.fileignorecase, util.system_start = saved, start
-				for _, path in ipairs(links) do
-					if uv.fs_lstat(path) then
-						assert(uv.fs_unlink(path) or uv.fs_rmdir(path))
-					end
+		cases[#cases + 1] = h.case("test_patch_physical_case_" .. name .. "_" .. tostring(flag), function()
+			local saved, start = vim.o.fileignorecase, util.system_start
+			vim.o.fileignorecase = flag
+			local ok, err = xpcall(fn, function(e)
+				return type(e) == "table" and e or debug.traceback(e, 2)
+			end)
+			vim.o.fileignorecase, util.system_start = saved, start
+			for _, path in ipairs(links) do
+				if uv.fs_lstat(path) then
+					assert(uv.fs_unlink(path) or uv.fs_rmdir(path))
 				end
-				links = {}
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+			end
+			links = {}
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	for _, flag in ipairs({ false, true }) do
 		add("changed_case_parent", flag, function()

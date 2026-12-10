@@ -97,7 +97,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, added in ipairs({ true, false }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_diff_style_staged_replacement_" .. (added and "directory_to_file" or "file_to_directory"),
 			function()
 				require("lazyvcs").setup({
@@ -108,28 +108,25 @@ return function(ctx)
 				local f, full = fixture("literal-[x]", added)
 				load(f, "literal-[x]", added)
 				enter(f, full, added)
-			end,
-		}
+			end
+		)
 	end
-	cases[#cases + 1] = {
-		"test_core_diff_style_staged_replacement_large_subtree_bounded",
-		function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
-			local f, full = fixture("large-[x]", false, 100)
-			local result = vim.system(
-				{ "git", "--literal-pathspecs", "ls-files", "--stage", "-z", "--", "large-[x]" },
-				{ cwd = f.root, text = false }
-			):wait()
-			assert(
-				result.code == 0 and #result.stdout > 2 * (2 * #"large-[x]" + 2048),
-				"fixture does not exceed previous metadata limit"
-			)
-			load(f, "large-[x]", false)
-			enter(f, full, false)
-		end,
-	}
+	cases[#cases + 1] = h.case("test_core_diff_style_staged_replacement_large_subtree_bounded", function()
+		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		local f, full = fixture("large-[x]", false, 100)
+		local result = vim.system(
+			{ "git", "--literal-pathspecs", "ls-files", "--stage", "-z", "--", "large-[x]" },
+			{ cwd = f.root, text = false }
+		):wait()
+		assert(
+			result.code == 0 and #result.stdout > 2 * (2 * #"large-[x]" + 2048),
+			"fixture does not exceed previous metadata limit"
+		)
+		load(f, "large-[x]", false)
+		enter(f, full, false)
+	end)
 	for _, extended in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_diff_style_staged_replacement_literal_" .. (extended and "posix" or "portable"),
 			function()
 				if extended and vim.fn.has("win32") == 1 then
@@ -152,8 +149,8 @@ return function(ctx)
 						h.cleanup()
 					end
 				end
-			end,
-		}
+			end
+		)
 	end
 	return cases
 end

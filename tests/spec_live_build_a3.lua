@@ -88,7 +88,7 @@ return function(ctx)
 		return marker
 	end
 	local cases = {
-		{
+		h.case(
 			"test_live_diff_a3_base_read_retries_after_last_overlapping_mutation",
 			guard(function()
 				local f, buf = fixture()
@@ -108,9 +108,9 @@ return function(ctx)
 				stage(f, f.file, "second staged base")
 				actions.finish_base_change(next_change)
 				fresh(buf, "second staged base")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_base_read_waits_before_active_mutation_read",
 			guard(function()
 				local f, buf = fixture()
@@ -128,9 +128,9 @@ return function(ctx)
 				reader.held()
 				fresh(buf, "new staged base")
 				assert(reader.calls == 1, "active mutation caused redundant base reads")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_base_read_retries_transferred_target",
 			guard(function()
 				local f, source = fixture()
@@ -151,11 +151,11 @@ return function(ctx)
 				reader.held()
 				fresh(target, "new target base")
 				assert(not state.get(source) and reader.calls == 2, "transfer did not replace old base once")
-			end),
-		},
+			end)
+		),
 	}
 	-- The nested-root control uses a real nested Git owner, not only lexical paths.
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_live_diff_a3_base_read_scopes_unrelated_paths_and_nested_roots",
 		guard(function()
 			local f, buf = fixture()
@@ -182,10 +182,10 @@ return function(ctx)
 			fresh(buf, "one")
 			actions.finish_base_change(change)
 			assert(reader.calls == 1, "parent repository mutation restarted nested owner read")
-		end),
-	}
+		end)
+	)
 	for _, intent in ipairs({ "close", "rename", "window", "window_close" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_live_diff_a3_base_read_waiter_cancel_" .. intent,
 			guard(function()
 				local f, buf = fixture()
@@ -220,10 +220,10 @@ return function(ctx)
 				for _, event in ipairs(api.nvim_get_autocmds({})) do
 					assert(event.desc ~= "LazyVCS pending base read", "cancelled waiter retained an autocmd")
 				end
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_live_diff_a3_base_read_same_tick_rename_finish_keeps_multiple_waiters",
 		guard(function()
 			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
@@ -285,12 +285,12 @@ return function(ctx)
 				"pending owners were not resumed exactly once"
 			)
 			assert(not state.peek_pending_transfer(first.editable_win), "renamed owner retained transfer state")
-		end),
-	}
+		end)
+	)
 	for _, svn in ipairs({ false, true }) do
 		for _, change_kind in ipairs({ "profile", "rename" }) do
 			for _, waiting in ipairs({ false, true }) do
-				cases[#cases + 1] = {
+				cases[#cases + 1] = h.case(
 					"test_live_diff_a3_base_read_context_"
 						.. (svn and "svn_" or "git_")
 						.. change_kind
@@ -380,8 +380,8 @@ return function(ctx)
 							not state.peek_pending_transfer(current.editable_win),
 							"recovery retained a pending transfer"
 						)
-					end),
-				}
+					end)
+				)
 			end
 		end
 	end

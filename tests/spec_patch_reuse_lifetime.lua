@@ -24,38 +24,35 @@ return function(ctx)
 		return task
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_reuse_lifetime_" .. name,
-			function()
-				local start, ignorecase, notify = util.system_start, vim.o.fileignorecase, vim.notify
-				local errors = {}
-				vim.notify = function(message, level)
-					if level == vim.log.levels.ERROR then
-						errors[#errors + 1] = tostring(message)
-					end
+		cases[#cases + 1] = h.case("test_patch_reuse_lifetime_" .. name, function()
+			local start, ignorecase, notify = util.system_start, vim.o.fileignorecase, vim.notify
+			local errors = {}
+			vim.notify = function(message, level)
+				if level == vim.log.levels.ERROR then
+					errors[#errors + 1] = tostring(message)
 				end
-				handles = {}
-				group = api.nvim_create_augroup("lazyvcs_patch_reuse_lifetime", { clear = true })
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				api.nvim_del_augroup_by_id(group)
-				util.system_start, vim.o.fileignorecase, vim.notify = start, ignorecase, notify
-				for _, task in ipairs(handles) do
-					task:cancel()
+			end
+			handles = {}
+			group = api.nvim_create_augroup("lazyvcs_patch_reuse_lifetime", { clear = true })
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			api.nvim_del_augroup_by_id(group)
+			util.system_start, vim.o.fileignorecase, vim.notify = start, ignorecase, notify
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			for _, buf in ipairs(api.nvim_list_bufs()) do
+				if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-				assert(#errors == 0, table.concat(errors, "; "))
-			end,
-		}
+			end
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+			assert(#errors == 0, table.concat(errors, "; "))
+		end)
 	end
 	local function fixture()
 		local f = h.make_git_fixture()

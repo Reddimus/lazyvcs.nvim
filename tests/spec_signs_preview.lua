@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local text, compat = require("lazyvcs.compare_text"), require("lazyvcs.compat")
@@ -55,7 +56,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, svn in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			(svn and "test_svn_" or "test_") .. "signs_large_preview_uses_worker_after_cached_hunks",
 			s.guard(function()
 				local _, buf, state, expected = fixture(svn, 4000)
@@ -103,10 +104,10 @@ return function(ctx)
 					#notices == 3 and state.native_holds == 0 and not state.preview_pending and not state.preview_work,
 					"worker creation failure stranded preview"
 				)
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_large_preview_keeps_main_loop_responsive",
 		s.guard(function()
 			local _, _, state, expected, synchronous_ms = fixture(false, 50000)
@@ -148,9 +149,9 @@ return function(ctx)
 			timer:stop()
 			timer:close()
 			assert(ok, err)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_preview_rejects_stale_completion",
 		s.guard(function()
 			local original = vim.uv.new_work
@@ -254,9 +255,9 @@ return function(ctx)
 					vim.cmd("silent! only!")
 				end
 			end
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_preview_retries_cancelled_worker_with_latest_context",
 		s.guard(function()
 			local _, buf, state, expected = fixture(false, 4000)
@@ -285,7 +286,7 @@ return function(ctx)
 			end, "newest preview did not open")
 			preview_text(latest)
 			assert(state.native_holds == 0 and not state.preview_work, "retry retained work or hold")
-		end),
-	}
+		end)
+	)
 	return cases
 end

@@ -26,53 +26,50 @@ return function(ctx)
 		api.nvim_set_hl(0, name, value)
 	end
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_core_diff_style_resume_" .. name,
-			function()
-				local anchor_tab, anchor_win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
-				local anchor = {
-					filler = raw(anchor_win),
-					mapping = vim.wo[anchor_win].winhighlight,
-					namespace = api.nvim_get_hl_ns({ winid = anchor_win }),
-				}
-				local get = api.nvim_get_hl
-				local global = api.nvim_get_hl_ns({})
-				local filler = vim.go.fillchars
-				local colors = vim.o.termguicolors
-				cleanups = {}
-				local ok, err = xpcall(fn, function(e)
-					return type(e) == "table" and e or debug.traceback(e, 2)
-				end)
-				api.nvim_get_hl = get
-				for i = #cleanups, 1, -1 do
-					pcall(cleanups[i])
-				end
-				api.nvim_set_hl_ns(global)
-				h.cleanup()
-				vim.go.fillchars = filler
-				if api.nvim_tabpage_is_valid(anchor_tab) then
-					api.nvim_set_current_tabpage(anchor_tab)
-				end
-				if api.nvim_win_is_valid(anchor_win) then
-					api.nvim_set_current_win(anchor_win)
-				end
-				vim.cmd("silent! tabonly!")
-				vim.cmd("silent! only!")
-				if raw(0) ~= anchor.filler then
-					vim.wo.fillchars = anchor.filler
-				end
-				if vim.wo.winhighlight ~= anchor.mapping then
-					vim.wo.winhighlight = anchor.mapping
-				end
-				if api.nvim_get_hl_ns({ winid = 0 }) ~= anchor.namespace then
-					api.nvim_win_set_hl_ns(0, anchor.namespace)
-				end
-				vim.o.termguicolors = colors
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+		cases[#cases + 1] = h.case("test_core_diff_style_resume_" .. name, function()
+			local anchor_tab, anchor_win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
+			local anchor = {
+				filler = raw(anchor_win),
+				mapping = vim.wo[anchor_win].winhighlight,
+				namespace = api.nvim_get_hl_ns({ winid = anchor_win }),
+			}
+			local get = api.nvim_get_hl
+			local global = api.nvim_get_hl_ns({})
+			local filler = vim.go.fillchars
+			local colors = vim.o.termguicolors
+			cleanups = {}
+			local ok, err = xpcall(fn, function(e)
+				return type(e) == "table" and e or debug.traceback(e, 2)
+			end)
+			api.nvim_get_hl = get
+			for i = #cleanups, 1, -1 do
+				pcall(cleanups[i])
+			end
+			api.nvim_set_hl_ns(global)
+			h.cleanup()
+			vim.go.fillchars = filler
+			if api.nvim_tabpage_is_valid(anchor_tab) then
+				api.nvim_set_current_tabpage(anchor_tab)
+			end
+			if api.nvim_win_is_valid(anchor_win) then
+				api.nvim_set_current_win(anchor_win)
+			end
+			vim.cmd("silent! tabonly!")
+			vim.cmd("silent! only!")
+			if raw(0) ~= anchor.filler then
+				vim.wo.fillchars = anchor.filler
+			end
+			if vim.wo.winhighlight ~= anchor.mapping then
+				vim.wo.winhighlight = anchor.mapping
+			end
+			if api.nvim_get_hl_ns({ winid = 0 }) ~= anchor.namespace then
+				api.nvim_win_set_hl_ns(0, anchor.namespace)
+			end
+			vim.o.termguicolors = colors
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	local function opened()
 		vim.cmd.tabnew()

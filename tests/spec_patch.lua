@@ -51,35 +51,32 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_" .. name,
-			function()
-				local cwd = vim.fn.getcwd()
-				local config = require("lazyvcs.config")
-				local original = vim.deepcopy(config.get())
-				local process = require("lazyvcs.backends.process")
-				local start, facade = process.start, require("lazyvcs.backends").patch_repository_async
-				local group = vim.api.nvim_create_augroup("lazyvcs_patch_tests", { clear = true })
-				local ok, err = xpcall(fn, debug.traceback)
-				vim.api.nvim_del_augroup_by_id(group)
-				process.start, require("lazyvcs.backends").patch_repository_async = start, facade
-				patch._test_output_limit = nil
-				for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-					if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(vim.api.nvim_buf_delete, buf, { force = true })
-					end
+		cases[#cases + 1] = h.case("test_patch_" .. name, function()
+			local cwd = vim.fn.getcwd()
+			local config = require("lazyvcs.config")
+			local original = vim.deepcopy(config.get())
+			local process = require("lazyvcs.backends.process")
+			local start, facade = process.start, require("lazyvcs.backends").patch_repository_async
+			local group = vim.api.nvim_create_augroup("lazyvcs_patch_tests", { clear = true })
+			local ok, err = xpcall(fn, debug.traceback)
+			vim.api.nvim_del_augroup_by_id(group)
+			process.start, require("lazyvcs.backends").patch_repository_async = start, facade
+			patch._test_output_limit = nil
+			for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+				if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+					pcall(vim.api.nvim_buf_delete, buf, { force = true })
 				end
-				if package.loaded["lazyvcs.compare"] then
-					pcall(require("lazyvcs.compare").close)
-				end
-				if package.loaded["lazyvcs.source_control.native"] then
-					pcall(require("lazyvcs.source_control.native").close)
-				end
-				vim.cmd.cd(cwd)
-				config.setup(original)
-				assert(ok, err)
-			end,
-		}
+			end
+			if package.loaded["lazyvcs.compare"] then
+				pcall(require("lazyvcs.compare").close)
+			end
+			if package.loaded["lazyvcs.source_control.native"] then
+				pcall(require("lazyvcs.source_control.native").close)
+			end
+			vim.cmd.cd(cwd)
+			config.setup(original)
+			assert(ok, err)
+		end)
 	end
 	case("git_staged_and_unstaged_against_head", function()
 		local f = fixture()

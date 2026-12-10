@@ -13,34 +13,31 @@ return function(ctx)
 		return task
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_rerun_cancel_" .. name,
-			function()
-				handles = {}
-				local notify, errors = vim.notify, {}
-				vim.notify = function(message, level)
-					if level == vim.log.levels.ERROR then
-						errors[#errors + 1] = tostring(message)
-					end
+		cases[#cases + 1] = h.case("test_patch_rerun_cancel_" .. name, function()
+			handles = {}
+			local notify, errors = vim.notify, {}
+			vim.notify = function(message, level)
+				if level == vim.log.levels.ERROR then
+					errors[#errors + 1] = tostring(message)
 				end
-				local ok, err = xpcall(function()
-					local f = h.make_git_fixture()
-					h.write_file(f.root .. "/loose.txt", "untracked request bytes\n")
-					vim.cmd.edit(vim.fn.fnameescape(f.file))
-					local original = api.nvim_get_current_buf()
-					api.nvim_buf_set_lines(original, 0, -1, false, { "unsaved original bytes" })
-					fn(f)
-					assert(api.nvim_buf_is_valid(original) and vim.bo[original].modified)
-					assert(text(original) == "unsaved original bytes")
-				end, debug.traceback)
-				for _, task in ipairs(handles) do
-					task:cancel()
-				end
-				vim.notify = notify
-				assert(ok, err)
-				assert(#errors == 0, table.concat(errors, "; "))
-			end,
-		}
+			end
+			local ok, err = xpcall(function()
+				local f = h.make_git_fixture()
+				h.write_file(f.root .. "/loose.txt", "untracked request bytes\n")
+				vim.cmd.edit(vim.fn.fnameescape(f.file))
+				local original = api.nvim_get_current_buf()
+				api.nvim_buf_set_lines(original, 0, -1, false, { "unsaved original bytes" })
+				fn(f)
+				assert(api.nvim_buf_is_valid(original) and vim.bo[original].modified)
+				assert(text(original) == "unsaved original bytes")
+			end, debug.traceback)
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			vim.notify = notify
+			assert(ok, err)
+			assert(#errors == 0, table.concat(errors, "; "))
+		end)
 	end
 	case("unchanged_callback_reloads", function(f)
 		local first, fired = open(f.root, true), 0

@@ -16,7 +16,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, directory in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_patch_svn_literal_worktree_" .. (directory and "directories" or "files"),
 			function()
 				local fixture = h.make_svn_fixture()
@@ -70,8 +70,8 @@ return function(ctx)
 					assert(applied.code == 0 and (applied.signal or 0) == 0, applied.stderr)
 					assert(read(checkout .. "/" .. leaf(scope)) == "edited " .. leaf(scope) .. "\n")
 				end
-			end,
-		}
+			end
+		)
 	end
 	return cases
 end

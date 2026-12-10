@@ -14,43 +14,40 @@ return function(ctx)
 		end, 10)
 	end
 	local function add(name, fn)
-		cases[#cases + 1] = {
-			"test_" .. name,
-			function()
-				local saved = {
-					columns = vim.o.columns,
-					lines = vim.o.lines,
-					winminwidth = vim.o.winminwidth,
-					winminheight = vim.o.winminheight,
-					winwidth = vim.o.winwidth,
-					winheight = vim.o.winheight,
-				}
-				vim.o.columns, vim.o.lines = 180, 42
-				vim.o.winminwidth, vim.o.winminheight = 1, 1
-				vim.wo.signcolumn = "yes:1"
-				vim.wo.number = true
-				vim.wo.relativenumber = true
-				vim.wo.foldcolumn = "2"
-				vim.wo.statuscolumn = "%l"
-				vim.wo.winfixwidth = false
-				vim.wo.winfixheight = false
-				require("lazyvcs").setup({ signs = { enabled = false }, blame = { persist = false }, debounce_ms = 10 })
-				require("lazyvcs.commands").setup()
-				local ok, err = xpcall(fn, debug.traceback)
-				local current = compare.current()
-				if current then
-					compare.close(current)
-				end
-				for _, s in ipairs(require("lazyvcs.state").list()) do
-					actions.close(s)
-				end
-				vim.o.winminwidth, vim.o.winminheight = 1, 1
-				for name, value in pairs(saved) do
-					vim.o[name] = value
-				end
-				assert(ok, err)
-			end,
-		}
+		cases[#cases + 1] = h.case("test_" .. name, function()
+			local saved = {
+				columns = vim.o.columns,
+				lines = vim.o.lines,
+				winminwidth = vim.o.winminwidth,
+				winminheight = vim.o.winminheight,
+				winwidth = vim.o.winwidth,
+				winheight = vim.o.winheight,
+			}
+			vim.o.columns, vim.o.lines = 180, 42
+			vim.o.winminwidth, vim.o.winminheight = 1, 1
+			vim.wo.signcolumn = "yes:1"
+			vim.wo.number = true
+			vim.wo.relativenumber = true
+			vim.wo.foldcolumn = "2"
+			vim.wo.statuscolumn = "%l"
+			vim.wo.winfixwidth = false
+			vim.wo.winfixheight = false
+			require("lazyvcs").setup({ signs = { enabled = false }, blame = { persist = false }, debounce_ms = 10 })
+			require("lazyvcs.commands").setup()
+			local ok, err = xpcall(fn, debug.traceback)
+			local current = compare.current()
+			if current then
+				compare.close(current)
+			end
+			for _, s in ipairs(require("lazyvcs.state").list()) do
+				actions.close(s)
+			end
+			vim.o.winminwidth, vim.o.winminheight = 1, 1
+			for name, value in pairs(saved) do
+				vim.o[name] = value
+			end
+			assert(ok, err)
+		end)
 	end
 	local function fixture(vcs)
 		local f = vcs == "svn" and h.make_svn_fixture() or h.make_git_fixture()

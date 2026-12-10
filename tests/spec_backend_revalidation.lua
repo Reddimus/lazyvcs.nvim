@@ -88,95 +88,80 @@ return function(ctx)
 		assert(ok, err)
 	end
 	return {
-		{
-			"test_live_diff_ident_unchanged_base_revert_confirmation",
-			function()
-				confirmation(true, false)
-			end,
-		},
-		{
-			"test_sign_ident_unchanged_base_revert_confirmation",
-			function()
-				confirmation(false, false)
-			end,
-		},
-		{
-			"test_core_git_ident_effective_base_identity",
-			function()
-				local f = fixture()
-				local before = loads(f)
-				assert(before.base_bytes:match("^%$Id: %x+ %$"), "fixture ident was not expanded")
-				h.write_file(f.root .. "/.gitattributes", "sample.txt -ident")
-				local after = loads(f)
-				assert(after.base_bytes == "$Id$\nbeta\n")
+		h.case("test_live_diff_ident_unchanged_base_revert_confirmation", function()
+			confirmation(true, false)
+		end),
+		h.case("test_sign_ident_unchanged_base_revert_confirmation", function()
+			confirmation(false, false)
+		end),
+		h.case("test_core_git_ident_effective_base_identity", function()
+			local f = fixture()
+			local before = loads(f)
+			assert(before.base_bytes:match("^%$Id: %x+ %$"), "fixture ident was not expanded")
+			h.write_file(f.root .. "/.gitattributes", "sample.txt -ident")
+			local after = loads(f)
+			assert(after.base_bytes == "$Id$\nbeta\n")
+			assert(
+				not vim.deep_equal(before.base_identity, after.base_identity),
+				"effective bytes changed without changing base identity"
+			)
+			local valid, err = await(function(done)
+				git.validate_editable_base_async(f.file, before.base_identity, done)
+			end)
+			assert(valid == false and err:find("base changed", 1, true))
+			local function digest(payload)
 				assert(
-					not vim.deep_equal(before.base_identity, after.base_identity),
-					"effective bytes changed without changing base identity"
+					payload.base_identity.content == vim.fn.sha256(vim.base64.encode(payload.base_bytes)),
+					"missing binary-safe content digest"
 				)
-				local valid, err = await(function(done)
-					git.validate_editable_base_async(f.file, before.base_identity, done)
-				end)
-				assert(valid == false and err:find("base changed", 1, true))
-				local function digest(payload)
-					assert(
-						payload.base_identity.content == vim.fn.sha256(vim.base64.encode(payload.base_bytes)),
-						"missing binary-safe content digest"
-					)
-					assert(payload.base_identity.base_encoding == payload.base_encoding)
+				assert(payload.base_identity.base_encoding == payload.base_encoding)
+			end
+			digest(after)
+			local file = assert(io.open(f.file, "wb"))
+			file:write("a\0b\n")
+			file:close()
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			local binary = loads(f)
+			assert(binary.base_bytes == "a\0b\n")
+			digest(binary)
+			local oid = binary.base_identity.oid
+			local function conflict(stages)
+				local records = "0 " .. string.rep("0", #oid) .. "\tsample.txt\n"
+				for _, stage in ipairs(stages) do
+					records = records .. "100644 " .. oid .. " " .. stage .. "\tsample.txt\n"
 				end
-				digest(after)
-				local file = assert(io.open(f.file, "wb"))
-				file:write("a\0b\n")
-				file:close()
-				h.exec({ "git", "add", "sample.txt" }, f.root)
-				local binary = loads(f)
-				assert(binary.base_bytes == "a\0b\n")
-				digest(binary)
-				local oid = binary.base_identity.oid
-				local function conflict(stages)
-					local records = "0 " .. string.rep("0", #oid) .. "\tsample.txt\n"
-					for _, stage in ipairs(stages) do
-						records = records .. "100644 " .. oid .. " " .. stage .. "\tsample.txt\n"
-					end
-					assert(
-						vim.system({ "git", "update-index", "--index-info" }, { cwd = f.root, stdin = records })
-							:wait().code == 0
-					)
-					return assert(await(function(done)
-						git.load_diff_target_async({ root = f.root, relpath = "sample.txt", section = "merge" }, done)
-					end))
-				end
-				local merged = conflict({ 1, 2, 3 })
-				digest({
-					base_identity = merged.base_identity,
-					base_bytes = merged.left.bytes,
-					base_encoding = merged.left.base_encoding,
-				})
-				local empty = conflict({ 1, 3 })
-				assert(empty.left.bytes == "")
-				digest({ base_identity = empty.base_identity, base_bytes = "" })
-				local path = f.root .. "/untracked"
-				for _, method in ipairs({ "load", "load_base" }) do
-					digest(assert(git[method](path)))
-				end
-				for _, method in ipairs({ "load_async", "load_base_async" }) do
-					digest(assert(await(function(done)
-						git[method](path, done)
-					end)))
-				end
-			end,
-		},
-		{
-			"test_live_diff_ident_change_during_revert_confirmation",
-			function()
-				confirmation(true)
-			end,
-		},
-		{
-			"test_sign_ident_change_during_revert_confirmation",
-			function()
-				confirmation(false)
-			end,
-		},
+				assert(
+					vim.system({ "git", "update-index", "--index-info" }, { cwd = f.root, stdin = records }):wait().code
+						== 0
+				)
+				return assert(await(function(done)
+					git.load_diff_target_async({ root = f.root, relpath = "sample.txt", section = "merge" }, done)
+				end))
+			end
+			local merged = conflict({ 1, 2, 3 })
+			digest({
+				base_identity = merged.base_identity,
+				base_bytes = merged.left.bytes,
+				base_encoding = merged.left.base_encoding,
+			})
+			local empty = conflict({ 1, 3 })
+			assert(empty.left.bytes == "")
+			digest({ base_identity = empty.base_identity, base_bytes = "" })
+			local path = f.root .. "/untracked"
+			for _, method in ipairs({ "load", "load_base" }) do
+				digest(assert(git[method](path)))
+			end
+			for _, method in ipairs({ "load_async", "load_base_async" }) do
+				digest(assert(await(function(done)
+					git[method](path, done)
+				end)))
+			end
+		end),
+		h.case("test_live_diff_ident_change_during_revert_confirmation", function()
+			confirmation(true)
+		end),
+		h.case("test_sign_ident_change_during_revert_confirmation", function()
+			confirmation(false)
+		end),
 	}
 end

@@ -13,35 +13,32 @@ return function(ctx)
 		return task
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_setup_lifetime_" .. name,
-			function()
-				group = api.nvim_create_augroup("LazyVCSPatchSetupLifetime", { clear = true })
-				handles = {}
-				local notify, errors = vim.notify, {}
-				warnings = {}
-				vim.notify = function(message, level)
-					if level == vim.log.levels.ERROR then
-						errors[#errors + 1] = tostring(message)
-					elseif level == vim.log.levels.WARN then
-						warnings[#warnings + 1] = tostring(message)
-					end
+		cases[#cases + 1] = h.case("test_patch_setup_lifetime_" .. name, function()
+			group = api.nvim_create_augroup("LazyVCSPatchSetupLifetime", { clear = true })
+			handles = {}
+			local notify, errors = vim.notify, {}
+			warnings = {}
+			vim.notify = function(message, level)
+				if level == vim.log.levels.ERROR then
+					errors[#errors + 1] = tostring(message)
+				elseif level == vim.log.levels.WARN then
+					warnings[#warnings + 1] = tostring(message)
 				end
-				local ok, err = xpcall(fn, debug.traceback)
-				api.nvim_del_augroup_by_id(group)
-				for _, task in ipairs(handles) do
-					task:cancel()
+			end
+			local ok, err = xpcall(fn, debug.traceback)
+			api.nvim_del_augroup_by_id(group)
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			for _, buf in ipairs(api.nvim_list_bufs()) do
+				if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				vim.notify = notify
-				assert(ok, err)
-				assert(#errors == 0, table.concat(errors, "; "))
-			end,
-		}
+			end
+			vim.notify = notify
+			assert(ok, err)
+			assert(#errors == 0, table.concat(errors, "; "))
+		end)
 	end
 	local function fixture()
 		local f = h.make_git_fixture()

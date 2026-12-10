@@ -12,7 +12,7 @@ return function(ctx)
 		end
 	end
 	return {
-		{
+		h.case(
 			"test_core_views_a3_native_diff_options_and_empty_base_reset",
 			guard(function()
 				vim.o.diffopt = "internal,filler,closeoff,linematch:40"
@@ -30,9 +30,9 @@ return function(ctx)
 				diff.reset_text_hunk(buf, empty, captured, hunk)
 				assert(vim.bo[buf].endofline and vim.bo[buf].fixendofline, "empty reset changed future write options")
 				api.nvim_buf_delete(buf, { force = true })
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_views_a3_dos_endoffile_roundtrip",
 			guard(function()
 				local profile =
@@ -50,9 +50,9 @@ return function(ctx)
 				local unix =
 					assert(text.decode("one\26", vim.tbl_extend("force", profile, { fileformat = "unix" }), 100000))
 				assert(not unix.eof_marker and unix.lines[1] == "one\26")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_a3_noncurrent_buffer_edits_refresh",
 			signs.guard(function()
 				local f, buf = signs.fixture(false)
@@ -66,9 +66,9 @@ return function(ctx)
 				end, "noncurrent signs stale", 15000)
 				assert(api.nvim_get_current_buf() == other and #signs.marks(buf) > 0)
 				assert(f.file)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_a3_attached_preview_is_whole_buffer_off_hunk",
 			signs.guard(function()
 				local _, buf = signs.fixture(false, { use_gitsigns = true })
@@ -100,9 +100,9 @@ return function(ctx)
 				)
 				api.nvim_win_close(0, true)
 				assert(api.nvim_get_current_buf() == buf)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_conflicting_sessions_get_separate_tabs",
 			guard(function()
 				require("lazyvcs").setup({
@@ -127,9 +127,9 @@ return function(ctx)
 				local second = assert(state.get(buf))
 				assert(first.tabpage ~= second.tabpage, "native diff groups merged")
 				assert(api.nvim_get_current_win() == second.editable_win)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_large_refresh_uses_worker_and_rejects_stale_result",
 			guard(function()
 				require("lazyvcs").setup({
@@ -185,9 +185,9 @@ return function(ctx)
 				end, debug.traceback)
 				worker.start, compat.diff = start, compute
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_views_a3_highlight_mapping_survives_late_tokens",
 			guard(function()
 				vim.cmd("tabnew")
@@ -211,9 +211,9 @@ return function(ctx)
 				highlighting.release(win)
 				assert(vim.wo[win].winhighlight == "NormalNC:Comment", "late token overwrote user mapping")
 				vim.wo[win].winhighlight = old
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_icase_refuses_hidden_ranges_and_confirmation_change",
 			guard(function()
 				require("lazyvcs").setup({
@@ -260,9 +260,9 @@ return function(ctx)
 				confirm.mutation = mutation
 				assert(ok, err)
 				assert(entered and vim.deep_equal(before, api.nvim_buf_get_lines(buf, 0, -1, false)))
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_closed_folds_bound_wrapped_measurements",
 			guard(function()
 				require("lazyvcs").setup({
@@ -305,9 +305,9 @@ return function(ctx)
 				api.nvim_win_text_height = measure
 				assert(ok, err)
 				assert(calls < 200, "closed folds caused " .. calls .. " measurements")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_replaced_base_cannot_route_hunk_commands",
 			guard(function()
 				require("lazyvcs").setup({
@@ -352,9 +352,9 @@ return function(ctx)
 				confirm.mutation = mutation
 				pcall(api.nvim_buf_delete, foreign, { force = true })
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_views_a3_initial_worker_does_not_focus_borrowed_pane",
 			guard(function()
 				require("lazyvcs").setup({
@@ -409,9 +409,9 @@ return function(ctx)
 					pcall(api.nvim_buf_delete, foreign, { force = true })
 				end
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_isolated_copy_does_not_retain_native_diff_on_close",
 			guard(function()
 				require("lazyvcs").setup({
@@ -454,7 +454,7 @@ return function(ctx)
 					end
 				end
 				assert(ok, err)
-			end),
-		},
+			end)
+		),
 	}
 end

@@ -47,7 +47,7 @@ return function(ctx)
 		end
 	end
 	return {
-		{
+		h.case(
 			"test_core_compare_a3_review_survives_edits_save_reload",
 			guard(function()
 				local _, s = fixture()
@@ -77,9 +77,9 @@ return function(ctx)
 				compare.action("files")
 				keys("<CR>")
 				assert(api.nvim_win_get_cursor(s.rightwin)[1] == 80, "review restarted after reread")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_a3_native_edit_navigation_uses_current_tick",
 			guard(function()
 				local _, s = fixture()
@@ -88,9 +88,9 @@ return function(ctx)
 				vim.cmd("normal! zR")
 				keys("dd]v")
 				assert(api.nvim_win_get_cursor(s.rightwin)[1] == 19, "jump used old hunk coordinates")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_a3_capture_rejection_keeps_real_buffer",
 			guard(function()
 				local _, s = fixture()
@@ -108,9 +108,9 @@ return function(ctx)
 				api.nvim_exec_autocmds("TextChanged", { buffer = buf })
 				ready(s)
 				assert(#s.navigation.saved > 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_a3_picker_routes_same_worktree_position",
 			guard(function()
 				local _, s = fixture()
@@ -124,9 +124,9 @@ return function(ctx)
 					assert(vim.deep_equal(api.nvim_win_get_cursor(s.rightwin), { 55, 2 }))
 					assert(api.nvim_win_get_buf(s.leftwin) == s.left and api.nvim_win_get_buf(s.sidewin) == s.sidebar)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_a3_marks_survive_metadata_and_close",
 			guard(function()
 				local _, s = fixture()
@@ -140,9 +140,9 @@ return function(ctx)
 				assert(s.right == buf and api.nvim_buf_get_mark(buf, "a")[1] == 45)
 				compare.close(s)
 				assert(api.nvim_buf_is_valid(buf) and api.nvim_get_mark("A", {})[1] == 45)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_a3_teardown_keeps_other_tab_focus",
 			guard(function()
 				local _, s = fixture()
@@ -153,9 +153,9 @@ return function(ctx)
 					return s.closed
 				end, "teardown pending")
 				assert(api.nvim_get_current_win() == win, "teardown stole focus")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_a3_literal_tilde_api",
 			guard(function()
 				local f, s = fixture()
@@ -172,9 +172,9 @@ return function(ctx)
 					assert(next.root == require("lazyvcs.util").canonical_path(literal), "literal tilde expanded")
 					compare.close(next)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_a3_swap_conflict_falls_back_then_edit_loads_real_file",
 			guard(function()
 				local f, first = fixture()
@@ -221,7 +221,7 @@ return function(ctx)
 				vim.fn.jobwait({ child }, 5000)
 				vim.o.directory, vim.o.updatecount, vim.o.swapfile = directory, updatecount, swapfile
 				assert(ok, err)
-			end),
-		},
+			end)
+		),
 	}
 end

@@ -26,26 +26,23 @@ return function(ctx)
 		return task
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_lifecycle_paths_" .. name,
-			function()
-				local start = util.system_start
-				group = api.nvim_create_augroup("lazyvcs_patch_lifecycle_paths", { clear = true })
-				handles = {}
-				local ok, err = xpcall(fn, debug.traceback)
-				api.nvim_del_augroup_by_id(group)
-				util.system_start = start
-				for _, task in ipairs(handles) do
-					task:cancel()
+		cases[#cases + 1] = h.case("test_patch_lifecycle_paths_" .. name, function()
+			local start = util.system_start
+			group = api.nvim_create_augroup("lazyvcs_patch_lifecycle_paths", { clear = true })
+			handles = {}
+			local ok, err = xpcall(fn, debug.traceback)
+			api.nvim_del_augroup_by_id(group)
+			util.system_start = start
+			for _, task in ipairs(handles) do
+				task:cancel()
+			end
+			for _, buf in ipairs(api.nvim_list_bufs()) do
+				if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
-				assert(ok, err)
-			end,
-		}
+			end
+			assert(ok, err)
+		end)
 	end
 	for _, close in ipairs({ false, true }) do
 		case(close and "filetype_close_constructor" or "filetype_constructor_normal", function()

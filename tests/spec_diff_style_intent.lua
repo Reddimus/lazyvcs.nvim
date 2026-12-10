@@ -94,7 +94,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, mode in ipairs({ "setlocal", "set", "api" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_diff_style_equal_user_fillchars_" .. mode,
 			guarded(function(hooks)
 				local win = api.nvim_get_current_win()
@@ -120,10 +120,10 @@ return function(ctx)
 				assert(raw(clone) == expected, "native clone lost latest user preference")
 				g.release(win)
 				assert(raw(win) == expected and raw(clone) == expected, "close erased explicit user intent")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_core_diff_style_fillchars_global_and_changed_raw_controls",
 		guarded(function()
 			local win = api.nvim_get_current_win()
@@ -145,9 +145,9 @@ return function(ctx)
 			assert(g.user_fillchars(win) == "eob:?,diff:+")
 			g.release(win)
 			assert(raw(win) == "eob:?,diff:+")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_core_diff_style_release_reentry_retains_replacement",
 		guarded(function(hooks)
 			local win = api.nvim_get_current_win()
@@ -173,10 +173,10 @@ return function(ctx)
 			assert(raw(0) == "", "replacement slot no longer cleans native copies")
 			g.release(win)
 			assert(raw(win) == "", "replacement filler leaked after final release")
-		end),
-	}
+		end)
+	)
 	for _, mode in ipairs({ "release", "close", "rebind" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_diff_style_initial_fill_write_" .. mode,
 			guarded(function(hooks)
 				local win = api.nvim_get_current_win()
@@ -211,10 +211,10 @@ return function(ctx)
 					g.release(win)
 					assert(raw(win) == replacement)
 				end
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_core_diff_style_partial_initial_write_remains_releasable",
 		guarded(function()
 			local win = api.nvim_get_current_win()
@@ -233,30 +233,27 @@ return function(ctx)
 			assert(not ok, "post-write failure must reach caller")
 			g.release(win)
 			assert(raw(win) == "" and vim.wo[win].winhighlight == "", "partial filler write leaked")
-		end),
-	}
-	cases[#cases + 1] = {
-		"test_core_diff_style_early_nested_clone_equal_user_intent",
-		function()
-			local source = debug.getinfo(1, "S").source:sub(2)
-			local result = vim.system({
-				vim.v.progpath,
-				"--headless",
-				"-u",
-				"NONE",
-				"-i",
-				"NONE",
-				"-c",
-				"lua dofile(" .. string.format("%q", source) .. ")",
-			}, {
-				text = true,
-				env = { LAZYVCS_FILLER_INTENT_EARLY_CHILD = "1" },
-			}):wait(15000)
-			assert(result.code == 0, (result.stdout or "") .. (result.stderr or ""))
-		end,
-	}
+		end)
+	)
+	cases[#cases + 1] = h.case("test_core_diff_style_early_nested_clone_equal_user_intent", function()
+		local source = debug.getinfo(1, "S").source:sub(2)
+		local result = vim.system({
+			vim.v.progpath,
+			"--headless",
+			"-u",
+			"NONE",
+			"-i",
+			"NONE",
+			"-c",
+			"lua dofile(" .. string.format("%q", source) .. ")",
+		}, {
+			text = true,
+			env = { LAZYVCS_FILLER_INTENT_EARLY_CHILD = "1" },
+		}):wait(15000)
+		assert(result.code == 0, (result.stdout or "") .. (result.stderr or ""))
+	end)
 	for _, mode in ipairs({ "close", "replace", "retarget", "owned" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_core_diff_style_copy_restore_" .. mode,
 			guarded(function(hooks)
 				local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
@@ -328,11 +325,11 @@ return function(ctx)
 					assert(not api.nvim_win_is_valid(later))
 				end
 				assert(raw(first) == "" and raw(origin) == "", "release stopped before remaining owner restored")
-			end),
-		}
+			end)
+		)
 	end
 
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_core_diff_style_equal_intent_live_session_projection_and_hidden_return",
 		guarded(function()
 			require("lazyvcs").setup({
@@ -367,8 +364,8 @@ return function(ctx)
 			api.nvim_win_set_buf(win, api.nvim_create_buf(false, true))
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
 			assert(raw(win) == value, "hidden buffer revived the prior raw preference")
-		end),
-	}
+		end)
+	)
 
 	return cases
 end

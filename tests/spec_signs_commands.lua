@@ -1,8 +1,9 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local cases = {}
 	for _, svn in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			(svn and "test_svn_" or "test_") .. "signs_disabled_preserves_native_commands",
 			s.guard(function()
 				local _, buf = s.fixture(svn, { signs = { enabled = false } })
@@ -33,10 +34,10 @@ return function(ctx)
 					return s.api.nvim_win_get_cursor(0)[1] == 2
 				end, "explicit command did not reload after write", 15000)
 				assert(#s.marks(buf) == 0)
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_cold_cache_dispatches_original_command",
 		s.guard(function()
 			local _, buf = s.fixture(false, { use_gitsigns = true })
@@ -111,9 +112,9 @@ return function(ctx)
 				assert(#calls == 2, "stale command executed after " .. change)
 			end
 			backends.resolve_async = resolve
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_unattached_gitsigns_uses_native_fallback",
 		s.guard(function()
 			local f, buf = s.fixture(false, { use_gitsigns = true })
@@ -167,9 +168,9 @@ return function(ctx)
 				return vim.bo.filetype == "diff"
 			end, "missing gitsigns method suppressed native fallback", 15000)
 			s.api.nvim_win_close(0, true)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_late_gitsigns_attach_cancels_native_load",
 		s.guard(function()
 			local f, buf = s.fixture(false, { use_gitsigns = true })
@@ -200,10 +201,10 @@ return function(ctx)
 			s.signs.refresh(buf, true)
 			vim.wait(30)
 			assert(loads == 1, "delegated buffer started another native load")
-		end),
-	}
+		end)
+	)
 	for _, trigger in ipairs({ "gitsigns_update", "refresh", "reload" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			trigger == "gitsigns_update" and "test_signs_gitsigns_update_invalidates_target_and_releases_waiters"
 				or (
 					trigger == "reload" and "test_signs_reload_preserves_native_command_load"
@@ -271,11 +272,11 @@ return function(ctx)
 					assert(#s.marks(buf) == 0, "gitsigns update left native signs in background buffer")
 					assert(s.signs.current_state(buf).delegated)
 				end
-			end),
-		}
+			end)
+		)
 	end
 	for _, failure in ipairs({ "validation_throw", "callback_throw", "before_false", "before_throw" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_signs_confirmed_revert_" .. failure .. "_releases_native_hold",
 			s.guard(function()
 				local _, buf = s.fixture(false, {
@@ -350,11 +351,11 @@ return function(ctx)
 				end, debug.traceback)
 				backends.validate_editable_base_async, util.buffer_context_is_unchanged = validate, unchanged
 				assert(ok, err)
-			end),
-		}
+			end)
+		)
 	end
 	for _, choice in ipairs({ "confirm", "cancel" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_signs_late_attach_revert_" .. choice .. "_settles_before_delegation",
 			s.guard(function()
 				local f, buf = s.fixture(false, {
@@ -400,10 +401,10 @@ return function(ctx)
 				assert(s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == (choice == "confirm" and "two" or "changed"))
 				assert(state.native_holds == 0, "settled revert retained a native hold")
 				assert(#s.marks(buf) == 0, "settled revert left native signs")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_deferred_refresh_waiters_settle_once_on_load_failure",
 		s.guard(function()
 			local _, buf = s.fixture(false, { use_gitsigns = true })
@@ -445,9 +446,9 @@ return function(ctx)
 				s.signs.current_state(buf) == state and not state.loaded and not state.base_text,
 				"failed load lost eligibility or retained contents"
 			)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_unloaded_gitsigns_is_not_required_by_refresh",
 		s.guard(function()
 			local required = 0
@@ -476,9 +477,9 @@ return function(ctx)
 			end, "debounced native refresh did not finish")
 			assert(required == 0 and package.loaded.gitsigns == nil, "debounced refresh loaded gitsigns")
 			assert(#s.marks(buf) > 0)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_guard_restores_globals_and_config_after_failure",
 		s.guard(function()
 			local config = require("lazyvcs.config")
@@ -498,9 +499,9 @@ return function(ctx)
 			assert(package.loaded.gitsigns == loaded, "guard leaked loaded gitsigns after failure")
 			assert(vim.deep_equal(config.get(), settings), "guard leaked in-place config changes after failure")
 			assert(package.preload.gitsigns == preload, "guard leaked preload gitsigns after failure")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_delegated_edits_do_not_refresh",
 		s.guard(function()
 			local _, buf = s.fixture(false, { use_gitsigns = true })
@@ -533,9 +534,9 @@ return function(ctx)
 			end
 			s.refresh(buf, true)
 			assert(not s.signs.current_state(buf).delegated, "native load retained delegation mark")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_oversized_gitsigns_commands_do_not_load_native_base",
 		s.guard(function()
 			local _, buf = s.fixture(false, { use_gitsigns = true, signs = { enabled = false, max_file_bytes = 1 } })
@@ -596,7 +597,7 @@ return function(ctx)
 				"oversized native fallback allocated a base"
 			)
 			assert(loads == 0, "oversized native fallback loaded a base")
-		end),
-	}
+		end)
+	)
 	return cases
 end

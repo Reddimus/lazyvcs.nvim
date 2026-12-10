@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local function fixture(count)
@@ -15,7 +16,7 @@ return function(ctx)
 		return f, buf, base, changed
 	end
 	return {
-		{
+		h.case(
 			"test_signs_costly_refresh_keeps_main_loop_responsive",
 			s.guard(function()
 				local _, buf, _, changed = fixture(50000)
@@ -94,9 +95,9 @@ return function(ctx)
 				timer:close()
 				vim.uv.new_work = original
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_gitsigns_attach_before_worker_result_releases_compute_waiters",
 			s.guard(function()
 				local _, buf, _, changed = fixture(4000)
@@ -139,9 +140,9 @@ return function(ctx)
 				end)
 				vim.uv.new_work = original
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_thread_results_reject_edits_and_base_changes",
 			s.guard(function()
 				local f, buf, base, changed = fixture(4000)
@@ -186,7 +187,7 @@ return function(ctx)
 				end)
 				vim.uv.new_work = original
 				assert(ok, err)
-			end),
-		},
+			end)
+		),
 	}
 end

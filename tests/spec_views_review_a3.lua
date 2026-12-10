@@ -39,7 +39,7 @@ return function(ctx)
 		return assert(require("lazyvcs.state").get(buf))
 	end
 	return {
-		{
+		h.case(
 			"test_signs_a3_review_icase_keeps_standalone_native_commands",
 			guard(function()
 				local _, buf = signs.fixture(false)
@@ -64,9 +64,9 @@ return function(ctx)
 					return api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "two"
 				end, "icase blocked standalone signs revert", 15000)
 				assert(entered, "confirmation seam was skipped")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_a3_review_icase_keeps_gitsigns_delegation",
 			guard(function()
 				local _, buf = signs.fixture(false, { use_gitsigns = true })
@@ -86,9 +86,9 @@ return function(ctx)
 				ctx.wait_for(function()
 					return delegated == 1
 				end, "icase blocked gitsigns navigation", 1000)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_a3_review_icase_keeps_large_gitsigns_revert",
 			guard(function()
 				local f, buf = signs.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
@@ -123,9 +123,9 @@ return function(ctx)
 					return api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "two"
 				end, "icase blocked large delegated revert", 15000)
 				assert(entered, "large delegated confirmation seam skipped")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_review_base_change_matches_symlink_ancestor",
 			guard(function()
 				local f = h.make_git_fixture()
@@ -147,9 +147,9 @@ return function(ctx)
 				matched = s.base_changing
 				actions.finish_base_change(change)
 				assert(matched, "filename case convention bypassed mutation invalidation")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_live_diff_a3_review_base_change_keeps_final_link_entry",
 			guard(function()
 				local f = h.make_git_fixture()
@@ -166,9 +166,9 @@ return function(ctx)
 				local matched = s.base_changing
 				actions.finish_base_change(change)
 				assert(matched, "target entry mutation was not recognized")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_blame_a3_review_split_attributes_resolved_target",
 			guard(function()
 				require("lazyvcs").setup({
@@ -196,9 +196,9 @@ return function(ctx)
 					v.entries[2].full_revision == revision and not v.entries[2].uncommitted,
 					"split attributed link entry instead of target text"
 				)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_a3_review_capture_failure_preserves_percent_label",
 			guard(function()
 				require("lazyvcs").setup({
@@ -228,7 +228,7 @@ return function(ctx)
 					s.left_label == label and vim.wo[s.leftwin].winbar == winbar,
 					"capture failure double-escaped percent left label"
 				)
-			end),
-		},
+			end)
+		),
 	}
 end

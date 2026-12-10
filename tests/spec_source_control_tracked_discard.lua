@@ -545,20 +545,20 @@ return function(ctx)
 
 	local extra = {}
 	for _, kind in ipairs({ "directory_marker", "file_marker", "index_gitlink", "head_gitlink" }) do
-		extra[#extra + 1] = {
+		extra[#extra + 1] = h.case(
 			"test_source_control_tracked_discard_refuses_ancestor_" .. kind,
 			guarded(function()
 				ancestor_obstruction(kind)
-			end),
-		}
+			end)
+		)
 	end
 	for _, source in ipairs({ false, true }) do
-		extra[#extra + 1] = {
+		extra[#extra + 1] = h.case(
 			"test_source_control_rename_discard_refuses_ancestor_" .. (source and "source" or "destination"),
 			guarded(function()
 				rename_ancestor_obstruction(source)
-			end),
-		}
+			end)
+		)
 	end
 
 	for _, mode in ipairs({
@@ -574,7 +574,7 @@ return function(ctx)
 		"unborn_index_gitlink",
 		"first_gitlink_truncated",
 	}) do
-		extra[#extra + 1] = {
+		extra[#extra + 1] = h.case(
 			"test_source_control_tracked_discard_ancestor_" .. mode,
 			guarded(function()
 				local unborn = mode == "unborn" or mode == "unborn_index_gitlink"
@@ -711,8 +711,8 @@ return function(ctx)
 					assert(vim.fn.readfile(path)[1] == "working version", "refused check changed file")
 					assert(h.exec({ "git", "ls-files", "--stage" }, f.root) == before, "refused check changed index")
 				end
-			end),
-		}
+			end)
+		)
 	end
 
 	local cases = {
@@ -720,44 +720,44 @@ return function(ctx)
 			"test_source_control_staged_discard_preserves_embedded_rename_source",
 			guarded(rename_source_replacement),
 		},
-		{
+		h.case(
 			"test_source_control_staged_discard_preserves_embedded_repo_over_blob",
 			guarded(function()
 				embedded_replacement("blob")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_staged_delete_discard_preserves_nested_repository_file",
 			guarded(function()
 				embedded_replacement("tree")
-			end),
-		},
+			end)
+		),
 		{ "test_source_control_windows_link_paths_use_environment", guarded(windows_links) },
-		{
+		h.case(
 			"test_source_control_windows_link_typographic_quote_uses_environment",
 			guarded(function()
 				windows_links("Dave’s link")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_windows_link_injection_text_uses_environment",
 			guarded(function()
 				windows_links("');Start-Process calc;#")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_tracked_discard_allows_submodules",
 			guarded(function()
 				submodule_discard(false)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_staged_discard_preserves_dirty_submodule",
 			guarded(function()
 				submodule_discard(true)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_tracked_discard_refuses_obstructions",
 			guarded(function()
 				for _, mode in ipairs({
@@ -844,9 +844,9 @@ return function(ctx)
 				end
 				symlinks("git")
 				interrupted()
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_tracked_discard_rechecks_queued_rename_sources",
 			guarded(function()
 				for _, obstruct in ipairs({ "sample.txt", "renamed.txt" }) do
@@ -872,9 +872,9 @@ return function(ctx)
 					assert(vim.uv.fs_stat(path .. "/child"), "queued rename discard deleted " .. obstruct .. " child")
 					assert(session.get_repo_job(f.root), "queued rename obstruction was accepted")
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_svn_file_discard_refuses_obstructions",
 			guarded(function()
 				local f = h.make_svn_fixture()
@@ -931,8 +931,8 @@ return function(ctx)
 				assert(vim.fn.readfile(f.file)[2] == "changed")
 				util.system_start = start
 				symlinks("svn")
-			end),
-		},
+			end)
+		),
 	}
 	return vim.list_extend(cases, extra)
 end

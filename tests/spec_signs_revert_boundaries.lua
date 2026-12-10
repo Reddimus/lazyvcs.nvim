@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local cases = {}
@@ -8,7 +9,7 @@ return function(ctx)
 		vim.fn.maparg("1", "n", false, true).callback()
 	end
 	for _, large in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_signs_revert_applies_only_confirmed_boundaries_" .. (large and "large" or "native"),
 			s.guard(function()
 				local f, buf = s.fixture(false, {
@@ -89,11 +90,11 @@ return function(ctx)
 				)
 				vim.cmd.undo()
 				assert(vim.deep_equal(s.api.nvim_buf_get_lines(buf, 0, -1, false), edited), "undo lost original edits")
-			end),
-		}
+			end)
+		)
 	end
 	for _, base_eol in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_signs_large_revert_restores_" .. (base_eol and "final_newline" or "missing_final_newline"),
 			s.guard(function()
 				local _, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
@@ -199,11 +200,11 @@ return function(ctx)
 					)
 					assert((s.signs.current_state(buf).native_holds or 0) == 0, "stale reported slice retained a hold")
 				end
-			end),
-		}
+			end)
+		)
 	end
 	for _, variant in ipairs({ "crlf", "crlf_no_eol", "lf" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_signs_large_revert_dos_" .. variant,
 			s.guard(function()
 				local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
@@ -254,8 +255,8 @@ return function(ctx)
 				assert(table.concat(vim.fn.readfile(f.file, "b"), "\n") == bytes, "dos revert changed disk")
 				vim.cmd.undo()
 				assert(vim.deep_equal(s.api.nvim_buf_get_lines(buf, 0, -1, false), edited), "dos undo lost edits")
-			end),
-		}
+			end)
+		)
 	end
 	return cases
 end

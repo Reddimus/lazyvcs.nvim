@@ -63,7 +63,7 @@ return function(ctx)
 		return f
 	end
 	local cases = {
-		{
+		h.case(
 			"test_source_control_a3_svn_direct_sync_keeps_confirmation",
 			guarded(function()
 				setup(true)
@@ -87,9 +87,9 @@ return function(ctx)
 				pending()
 				assert(not settled(f.root))
 				assert(spawned)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_a3_same_name_push_ignores_push_default_policy",
 			guarded(function()
 				setup(false)
@@ -115,9 +115,9 @@ return function(ctx)
 						)
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_a3_pull_only_sync_mismatch_does_not_read_push_policy",
 			guarded(function()
 				setup(true)
@@ -148,11 +148,11 @@ return function(ctx)
 						and prompt:find("origin refs/heads/develop", 1, true),
 					"fast-forward confirmation hid actual target"
 				)
-			end),
-		},
+			end)
+		),
 	}
 	vim.list_extend(cases, {
-		{
+		h.case(
 			"test_source_control_a3_sync_ff_confirmation_rechecks_upstream_and_fetched_ref",
 			guarded(function()
 				for _, change in ipairs({ "accept", "cancel", "upstream", "ref", "branch" }) do
@@ -219,9 +219,9 @@ return function(ctx)
 						end
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_a3_push_confirmation_rechecks_destination_and_policy",
 			guarded(function()
 				for _, change in ipairs({ "upstream", "policy", "cancel" }) do
@@ -268,9 +268,9 @@ return function(ctx)
 						assert(job and job.error)
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_a3_noop_sync_skips_confirmation_and_divergence_refuses",
 			guarded(function()
 				setup(true)
@@ -297,8 +297,8 @@ return function(ctx)
 					"post-fetch divergence did not refuse before mutation"
 				)
 				assert(git(f.root, "rev-parse", "HEAD") == before)
-			end),
-		},
+			end)
+		),
 	})
 	return cases
 end

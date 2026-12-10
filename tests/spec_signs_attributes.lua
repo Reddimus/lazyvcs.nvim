@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local function fixture(encoded)
@@ -20,7 +21,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, encoded in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			encoded and "test_signs_ident_encoding_is_decoded_once"
 				or "test_signs_ident_checkout_form_avoids_external_filters",
 			s.guard(function()
@@ -63,8 +64,8 @@ return function(ctx)
 					assert(state.base_lines[1] == "$Id$", "filtered index must retain raw bytes")
 					assert(assert(git.load_base(f.file)).base_bytes:match("^%$Id%$"))
 				end
-			end),
-		}
+			end)
+		)
 	end
 	return cases
 end

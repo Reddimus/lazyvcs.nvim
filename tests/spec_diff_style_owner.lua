@@ -45,7 +45,7 @@ return function(ctx)
 		return value:match("LazyVcsDiffOwner:LazyVcsDiffOwner%d+")
 	end
 	return {
-		{
+		h.case(
 			"test_core_diff_style_deliberate_user_owner_mapping_survives_owned_lifetime",
 			guarded(function()
 				local path = file()
@@ -66,9 +66,9 @@ return function(ctx)
 				api.nvim_win_set_buf(clone, api.nvim_create_buf(false, true))
 				vim.cmd.edit(vim.fn.fnameescape(path))
 				assert(vim.wo.winhighlight == user and raw(0) == "")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_diff_style_same_write_raw_ownership_hidden_and_return",
 			guarded(function()
 				local path = file()
@@ -93,9 +93,9 @@ return function(ctx)
 				api.nvim_exec_autocmds("OptionSet", { pattern = "fillchars" })
 				assert(api.nvim_get_option_value("fillchars", { win = first }) == "eob:!")
 				assert(api.nvim_get_option_value("fillchars", { win = second }) == "eob:~")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_diff_style_same_write_clone_provenance_and_user_mapping",
 			guarded(function()
 				file()
@@ -132,9 +132,9 @@ return function(ctx)
 					assert(vim.wo[clone].winhighlight == user)
 					api.nvim_win_close(clone, true)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_diff_style_owner_window_and_buffer_lifetimes",
 			guarded(function()
 				local first = api.nvim_get_current_win()
@@ -161,9 +161,9 @@ return function(ctx)
 						api.nvim_set_current_win(first)
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_diff_style_owner_reuse_preserves_edits_and_bounds_slots",
 			guarded(function()
 				local path = file()
@@ -196,7 +196,7 @@ return function(ctx)
 				vim.cmd.edit(vim.fn.fnameescape(path))
 				assert(raw(win) == "eob:?,diff:z")
 				assert(vim.wo[win].winhighlight == "Normal:ErrorMsg,DiffDelete:WarningMsg")
-			end),
-		},
+			end)
+		),
 	}
 end

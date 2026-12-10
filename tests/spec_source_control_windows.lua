@@ -29,7 +29,7 @@ return function(ctx)
 		end
 	end
 	return {
-		{
+		h.case(
 			"test_source_control_sidebar_disables_inherited_folds",
 			run(function(f, win)
 				require("lazyvcs.util").set_win_options(
@@ -72,9 +72,9 @@ return function(ctx)
 				survivor = again.winid
 				native.close()
 				assert(vim.wo[survivor].foldenable, "user folding override lost")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_sidebar_initial_width_with_fixed_split",
 			run(function(f, win)
 				vim.o.columns = 220
@@ -93,7 +93,7 @@ return function(ctx)
 				native.render(s)
 				native.open({ path = f.root, focus = false })
 				assert(api.nvim_win_get_width(s.winid) == 42, "manual sidebar width lost")
-			end),
-		},
+			end)
+		),
 	}
 end

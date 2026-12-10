@@ -1,8 +1,9 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local cases = {}
 	for _, svn in ipairs({ false, true }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			(svn and "test_svn_" or "test_") .. "signs_deletion_glyph_matches_position",
 			s.guard(function()
 				local _, buf = s.fixture(svn, { signs = { text = { topdelete = "T", delete = "D" } } })
@@ -21,10 +22,10 @@ return function(ctx)
 				s.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
 				s.refresh(buf, false)
 				assert(#s.marks(buf) == 1 and s.marks(buf)[1][2] == 0)
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_signs_preview_small_editor_has_no_error_or_leak",
 		s.guard(function()
 			local _, buf = s.fixture(false)
@@ -50,9 +51,9 @@ return function(ctx)
 			vim.cmd("LazyVCS preview")
 			assert(s.api.nvim_win_get_config(0).height == 1)
 			s.api.nvim_win_close(0, true)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_signs_preview_open_failure_releases_buffer",
 		s.guard(function()
 			local _, buf = s.fixture(false)
@@ -73,7 +74,7 @@ return function(ctx)
 			assert(ok, "preview opening failure escaped: " .. tostring(err))
 			assert(vim.deep_equal(buffers, s.api.nvim_list_bufs()), "failed preview leaked its scratch buffer")
 			assert(notices == 1, "failed preview must notify once")
-		end),
-	}
+		end)
+	)
 	return cases
 end

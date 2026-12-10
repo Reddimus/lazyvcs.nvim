@@ -82,7 +82,7 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, name in ipairs({ "fileformat", "bomb" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_live_diff_reload_profile_saved_" .. name,
 			guard(function()
 				local f, buf, s = fixture()
@@ -93,10 +93,10 @@ return function(ctx)
 				assert(held.reads == 1 and s.refresh_job, "profile event replaced the pending owner early")
 				held.release()
 				settled(buf, s, held, 2)
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_live_diff_reload_rapid_profiles_coalesce_and_unchanged_profile_reads_once",
 		guard(function()
 			local f, buf, s = fixture()
@@ -116,9 +116,9 @@ return function(ctx)
 			vim.wait(50)
 			held.release()
 			settled(buf, s, held, 2)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_live_diff_reload_latest_read_failure_stops_and_manual_retry_recovers",
 		guard(function()
 			local notices = {}
@@ -139,10 +139,10 @@ return function(ctx)
 			assert(s.reload_error == "current base read failed")
 			actions.refresh_current()
 			settled(buf, s, held, 3)
-		end),
-	}
+		end)
+	)
 	for _, action in ipairs({ "close", "rename" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_live_diff_reload_profile_" .. action .. "_does_not_resurrect_owner",
 			guard(function()
 				local f, buf = fixture()
@@ -160,10 +160,10 @@ return function(ctx)
 				end, "obsolete owner remained open")
 				vim.wait(100)
 				assert(held.reads == 1 and not state.get(buf), "late read restarted obsolete source")
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_live_diff_reload_unsupported_profile_fails_once_then_recovers",
 		guard(function()
 			---@diagnostic disable-next-line: duplicate-set-field
@@ -180,9 +180,9 @@ return function(ctx)
 			assert(held.reads == 2 and s.base_invalid and #s.hunks == 0, "unsupported profile retried indefinitely")
 			option(buf, "binary", false)
 			settled(buf, s, held, 3)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_live_diff_reload_invalid_profile_remains_silent_without_retry_loop",
 		guard(function()
 			local f, buf, s = fixture()
@@ -199,9 +199,9 @@ return function(ctx)
 			assert(held.reads == 1 and not s.refresh_job, "unavailable profile caused a retry loop")
 			text.profile = original
 			assert(state.get(buf) == s)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_live_diff_reload_superseded_generation_ignores_old_profile_result",
 		guard(function()
 			local f, buf, s = fixture()
@@ -212,9 +212,9 @@ return function(ctx)
 			settled(buf, s, held, 2)
 			held.release()
 			settled(buf, s, held, 2)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_live_diff_reload_deferred_profile_retries_once_on_retained_return",
 		guard(function()
 			local f, buf, s = fixture()
@@ -247,7 +247,7 @@ return function(ctx)
 			assert(late)()
 			vim.wait(50)
 			assert(state.get(buf) == s and not state.get(target) and held.reads == 2)
-		end),
-	}
+		end)
+	)
 	return cases
 end

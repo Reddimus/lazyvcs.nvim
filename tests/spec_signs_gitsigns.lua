@@ -1,3 +1,4 @@
+local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local function attach(buf, reset)
@@ -67,7 +68,7 @@ return function(ctx)
 		return pending
 	end
 	return {
-		{
+		h.case(
 			"test_signs_oversized_cleanup_preserves_delegated_freshness",
 			s.guard(function()
 				local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 64 } })
@@ -88,9 +89,9 @@ return function(ctx)
 				end, "large revert bypassed freshness wait")
 				s.api.nvim_buf_delete(buf, { force = true })
 				assert((state.native_holds or 0) == 0 and not state.large_revert_pending)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_detach_during_confirmation_resumes_native_gutter",
 			s.guard(function()
 				for _, choice in ipairs({ "1", "3" }) do
@@ -131,9 +132,9 @@ return function(ctx)
 					end, "detached confirmation suppressed native signs")
 					assert(not s.signs.current_state(buf).delegate_after_command)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_confirmation_dismissals_release_command_ownership",
 			s.guard(function()
 				for _, large in ipairs({ false, true }) do
@@ -170,9 +171,9 @@ return function(ctx)
 						vim.fn.maparg("3", "n", false, true).callback()
 					end
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_old_large_revert_release_preserves_new_command",
 			s.guard(function()
 				local _, buf = s.fixture(false, {
@@ -194,9 +195,9 @@ return function(ctx)
 				assert(state.large_revert_pending == new_release, "old release cleared a newer command")
 				assert(state.native_holds == 1)
 				vim.fn.maparg("3", "n", false, true).callback()
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_second_waiting_revert_is_rejected",
 			s.guard(function()
 				local notices = {}
@@ -218,9 +219,9 @@ return function(ctx)
 					return s.api.nvim_buf_get_lines(pending.buf, 1, 2, false)[1] == "staged"
 				end, "first revert never completed")
 				assert((s.signs.current_state(pending.buf).native_holds or 0) == 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_recent_settlement_waits_for_buffer_update",
 			s.guard(function()
 				for _, large in ipairs({ true, false }) do
@@ -282,9 +283,9 @@ return function(ctx)
 					assert(refreshes == (large and 1 or 0))
 					vim.fn.maparg("3", "n", false, true).callback()
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_refresh_callbacks_contain_errors",
 			s.guard(function()
 				local confirm = require("lazyvcs.source_control.confirm")
@@ -303,9 +304,9 @@ return function(ctx)
 				assert(ok, "error escaped into gitsigns: " .. tostring(err))
 				assert(#notices == 1 and notices[1]:find("confirmation UI failed", 1, true))
 				assert((s.signs.current_state(pending.buf).native_holds or 0) == 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_refresh_timeout_callback_contains_errors",
 			s.guard(function()
 				local new_timer, timeout = vim.uv.new_timer, nil
@@ -345,9 +346,9 @@ return function(ctx)
 				end, "timeout error escaped vim.schedule")
 				assert(notice:find("timeout notification failed", 1, true))
 				assert((s.signs.current_state(pending.buf).native_holds or 0) == 0 and pending.resets == 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_delegated_revert",
 			s.guard(function()
 				local _, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
@@ -362,9 +363,9 @@ return function(ctx)
 				end, "large-file revert did not reach attached gitsigns")
 				assert(resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "two")
 				assert((s.signs.current_state(buf).native_holds or 0) == 0 and #s.marks(buf) == 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_delegated_revert_waits_for_staging",
 			s.guard(function()
 				local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
@@ -443,9 +444,9 @@ return function(ctx)
 				end, debug.traceback)
 				util.system_start = start
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_refresh_timeout_reverts_nothing",
 			s.guard(function()
 				local notices = {}
@@ -493,9 +494,9 @@ return function(ctx)
 				)
 				local state = s.signs.current_state(pending.buf)
 				assert(#notices == 2 and not state.gitsigns_refresh_needed and (state.native_holds or 0) == 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_refresh_ignores_other_buffer_updates",
 			s.guard(function()
 				local pending = wait_for_refresh()
@@ -518,9 +519,9 @@ return function(ctx)
 				assert(s.api.nvim_buf_get_lines(pending.buf, 1, 2, false)[1] == "staged")
 				assert((s.signs.current_state(pending.buf).native_holds or 0) == 0)
 				s.api.nvim_buf_delete(other, { force = true })
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_waits_for_watcher_without_refresh_api",
 			s.guard(function()
 				local pending = wait_for_refresh(true)
@@ -537,9 +538,9 @@ return function(ctx)
 				end, "watcher hunk was not reset")
 				assert(s.api.nvim_buf_get_lines(pending.buf, 1, 2, false)[1] == "staged")
 				assert((s.signs.current_state(pending.buf).native_holds or 0) == 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_refresh_wait_cancels_on_unload_or_base_change",
 			s.guard(function()
 				for _, unload in ipairs({ true, false }) do
@@ -566,9 +567,9 @@ return function(ctx)
 					pending.publish(pending.buf)
 					assert(pending.resets == 0 and type(pending.confirmation()) ~= "function")
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_confirmation_rejects_base_change",
 			s.guard(function()
 				for _, settle in ipairs({ false, true }) do
@@ -596,9 +597,9 @@ return function(ctx)
 					assert((s.signs.current_state(buf).native_holds or 0) == 0)
 					s.signs.finish_base_change(change)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_delegated_revert_reports_no_hunk",
 			s.guard(function()
 				local _, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
@@ -619,9 +620,9 @@ return function(ctx)
 				end, "missing gitsigns hunk was not reported")
 				assert(notice == "No modified gitsigns hunk at the cursor" and resets == 0)
 				assert((s.signs.current_state(buf).native_holds or 0) == 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_large_file_confirmation_checks_gitsigns_hunks",
 			s.guard(function()
 				local _, buf = s.fixture(false, {
@@ -646,9 +647,9 @@ return function(ctx)
 				vim.fn.maparg("1", "n", false, true).callback()
 				assert(resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed")
 				assert((s.signs.current_state(buf).native_holds or 0) == 0)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_delegated_revert_matches_native_hunk_and_eof",
 			s.guard(function()
 				for _, mode in ipairs({ "text", "range", "eof", "missing", "matching" }) do
@@ -685,9 +686,9 @@ return function(ctx)
 					assert(resets == 0, "native revert delegated hunk selection")
 					assert((s.signs.current_state(buf).native_holds or 0) == 0 and #s.marks(buf) == 0)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_native_fallback_resumes_after_gitsigns_detach",
 			s.guard(function()
 				local _, buf = s.fixture(false, { use_gitsigns = true })
@@ -722,9 +723,9 @@ return function(ctx)
 				end, debug.traceback)
 				backend.load_base_async = load
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_delegated_revert_waits_for_base_settlement",
 			s.guard(function()
 				local f, buf = s.fixture(false, { use_gitsigns = true })
@@ -789,9 +790,9 @@ return function(ctx)
 				end, debug.traceback)
 				util.system_start = start
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_signs_delegated_confirmation_rejects_changed_base_generation",
 			s.guard(function()
 				for _, stage in ipairs({ true, false }) do
@@ -847,7 +848,7 @@ return function(ctx)
 					)
 					assert((state.native_holds or 0) == 0)
 				end
-			end),
-		},
+			end)
+		),
 	}
 end

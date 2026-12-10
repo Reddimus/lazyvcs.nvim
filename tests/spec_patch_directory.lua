@@ -33,27 +33,24 @@ return function(ctx)
 	end
 	local cases = {}
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_directory_" .. name,
-			function()
-				local ok, err = xpcall(fn, function(value)
-					return type(value) == "table" and value or debug.traceback(value, 2)
-				end)
-				for index = #links, 1, -1 do
-					local path = links[index]
-					if uv.fs_lstat(path) then
-						if not uv.fs_unlink(path) then
-							assert(uv.fs_rmdir(path))
-						end
+		cases[#cases + 1] = h.case("test_patch_directory_" .. name, function()
+			local ok, err = xpcall(fn, function(value)
+				return type(value) == "table" and value or debug.traceback(value, 2)
+			end)
+			for index = #links, 1, -1 do
+				local path = links[index]
+				if uv.fs_lstat(path) then
+					if not uv.fs_unlink(path) then
+						assert(uv.fs_rmdir(path))
 					end
 				end
-				links = {}
-				h.cleanup()
-				if not ok then
-					error(err, 0)
-				end
-			end,
-		}
+			end
+			links = {}
+			h.cleanup()
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 	for _, vcs in ipairs({ "git", "svn" }) do
 		for _, untracked in ipairs({ false, true }) do

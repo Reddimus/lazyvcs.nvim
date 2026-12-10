@@ -62,7 +62,7 @@ return function(ctx)
 	for _, stage in ipairs({ "before_read", "before_open" }) do
 		for _, kind in ipairs({ "symlink", "fifo", "replacement" }) do
 			if kind ~= "replacement" or stage == "before_open" then
-				cases[#cases + 1] = {
+				cases[#cases + 1] = h.case(
 					"test_patch_read_" .. kind .. "_swapped_" .. stage,
 					protected(function()
 						if kind == "fifo" and vim.fn.has("win32") == 1 then
@@ -160,12 +160,12 @@ return function(ctx)
 						assert(not result.bytes and result.err, "replacement was accepted: " .. tostring(result.bytes))
 						assert(not (result.bytes or ""):find(nonce, 1, true), "foreign bytes leaked")
 						assert(opened == closed, "rejected descriptor leaked or closed twice")
-					end),
-				}
+					end)
+				)
 			end
 		end
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_patch_read_regular_empty_binary_and_boundaries",
 		protected(function()
 			local path = h.tempdir() .. "/leaf"
@@ -185,9 +185,9 @@ return function(ctx)
 				end, "bounded read did not finish")
 				assert(result.bytes == ("123456789"):sub(1, limit) and result.clipped)
 			end
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_patch_read_binary_prefix_stops_without_truncation",
 		protected(function()
 			local path = h.tempdir() .. "/leaf"
@@ -197,9 +197,9 @@ return function(ctx)
 				return result.done
 			end, "binary prefix did not finish")
 			assert(#result.bytes == 65536 and not result.clipped and not result.err)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_patch_read_fallback_identity_rejects_actual_symlink",
 		protected(function()
 			local dir = h.tempdir()
@@ -222,9 +222,9 @@ return function(ctx)
 				return result.done
 			end, "fallback identity did not settle")
 			assert(not result.bytes and result.err, "fallback followed a foreign symlink")
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_patch_read_already_cancelled_never_opens",
 		protected(function()
 			local path = h.tempdir() .. "/leaf"
@@ -245,10 +245,10 @@ return function(ctx)
 			end)
 			vim.wait(30)
 			assert(not opened)
-		end),
-	}
+		end)
+	)
 	for _, seam in ipairs({ "fs_lstat", "fs_open", "fs_fstat", "fs_read", "fs_close" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_patch_read_" .. seam .. "_error_settles_and_closes",
 			protected(function()
 				local path = h.tempdir() .. "/leaf"
@@ -288,11 +288,11 @@ return function(ctx)
 				end, "read error did not finish")
 				assert(injected and not result.bytes and tostring(result.err):find("EIO", 1, true))
 				assert(opened == closed, "error descriptor leaked or closed twice")
-			end),
-		}
+			end)
+		)
 	end
 	for _, seam in ipairs({ "fs_lstat", "fs_open", "fs_fstat", "fs_read" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_patch_read_cancel_held_" .. seam .. "_closes_without_reuse",
 			protected(function()
 				local path = h.tempdir() .. "/leaf"
@@ -346,10 +346,10 @@ return function(ctx)
 				vim.wait(30)
 				assert(not result.done and closes <= 1, "late callback published or closed twice")
 				fs[seam] = original
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_patch_read_missing_identity_fails_closed",
 		protected(function()
 			local path = h.tempdir() .. "/leaf"
@@ -368,7 +368,7 @@ return function(ctx)
 				return result.done
 			end, "identity rejection did not settle")
 			assert(not result.bytes and result.err, "unverifiable identity accepted")
-		end),
-	}
+		end)
+	)
 	return cases
 end

@@ -9,7 +9,7 @@ return function(ctx)
 	end
 	for _, mode in ipairs({ "noop", "close", "wipe" }) do
 		local close, wipe = mode == "close", mode == "wipe"
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_patch_fill_precondition_" .. (wipe and "on_cancel_wipe" or "composed_cancel_" .. mode),
 			function()
 				local handles, errors, notify = {}, {}, vim.notify
@@ -110,8 +110,8 @@ return function(ctx)
 				vim.notify = notify
 				assert(ok, err)
 				assert(#errors == 0, table.concat(errors, "; "))
-			end,
-		}
+			end
+		)
 	end
 	return cases
 end

@@ -171,53 +171,38 @@ os.exit(7)
 	return {
 		{ "test_source_control_windows_helper_completed_background_work", completed_background },
 		{ "test_source_control_windows_helper_startup_cancellation", cancel_startup },
-		{
-			"test_source_control_windows_helper_binary_argument_parity",
-			function()
-				run(false, false)
-			end,
-		},
-		{
-			"test_source_control_windows_helper_streamed_stdin_parity",
-			function()
-				run(true, true)
-			end,
-		},
-		{
-			"test_source_control_windows_helper_missing_executable",
-			function()
-				local args, opts = require("lazyvcs.windows_process").wrap(
-					{ "lazyvcs-command-does-not-exist-987654" },
-					{}
-				)
-				local result = vim.system(args, opts):wait(10000)
-				assert(
-					result.code == 127 and result.stderr:find("Could not start background command", 1, true),
-					vim.inspect(result)
-				)
-			end,
-		},
-		{
-			"test_source_control_windows_helper_clear_env_inherits_without_overrides",
-			function()
-				local name = "LAZYVCS_TRANSPORT_TEST"
-				local previous = vim.uv.os_getenv(name)
-				vim.uv.os_setenv(name, "inherited")
-				local dir = h.tempdir()
-				local script = dir .. "/environment.lua"
-				h.write_file(script, 'io.stdout:write(vim.uv.os_getenv("LAZYVCS_TRANSPORT_TEST") or "missing")')
-				local args, opts = require("lazyvcs.windows_process").wrap(
-					{ vim.v.progpath, lua_flag, script },
-					{ clear_env = true }
-				)
-				if previous then
-					vim.uv.os_setenv(name, previous)
-				else
-					vim.uv.os_unsetenv(name)
-				end
-				local result = vim.system(args, opts):wait(10000)
-				assert(result.code == 0 and result.stdout == "inherited", vim.inspect(result))
-			end,
-		},
+		h.case("test_source_control_windows_helper_binary_argument_parity", function()
+			run(false, false)
+		end),
+		h.case("test_source_control_windows_helper_streamed_stdin_parity", function()
+			run(true, true)
+		end),
+		h.case("test_source_control_windows_helper_missing_executable", function()
+			local args, opts = require("lazyvcs.windows_process").wrap({ "lazyvcs-command-does-not-exist-987654" }, {})
+			local result = vim.system(args, opts):wait(10000)
+			assert(
+				result.code == 127 and result.stderr:find("Could not start background command", 1, true),
+				vim.inspect(result)
+			)
+		end),
+		h.case("test_source_control_windows_helper_clear_env_inherits_without_overrides", function()
+			local name = "LAZYVCS_TRANSPORT_TEST"
+			local previous = vim.uv.os_getenv(name)
+			vim.uv.os_setenv(name, "inherited")
+			local dir = h.tempdir()
+			local script = dir .. "/environment.lua"
+			h.write_file(script, 'io.stdout:write(vim.uv.os_getenv("LAZYVCS_TRANSPORT_TEST") or "missing")')
+			local args, opts = require("lazyvcs.windows_process").wrap(
+				{ vim.v.progpath, lua_flag, script },
+				{ clear_env = true }
+			)
+			if previous then
+				vim.uv.os_setenv(name, previous)
+			else
+				vim.uv.os_unsetenv(name)
+			end
+			local result = vim.system(args, opts):wait(10000)
+			assert(result.code == 0 and result.stdout == "inherited", vim.inspect(result))
+		end),
 	}
 end

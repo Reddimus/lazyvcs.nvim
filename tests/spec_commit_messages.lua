@@ -120,7 +120,7 @@ return function(ctx)
 		assert(ok, err)
 	end
 	return {
-		{
+		h.case(
 			"test_source_control_commit_falls_back_when_cache_is_not_private",
 			guarded(function()
 				local mkdir, chmod, stat, start = vim.fn.mkdir, vim.uv.fs_chmod, vim.uv.fs_stat, util.system_start
@@ -175,9 +175,9 @@ return function(ctx)
 				end, debug.traceback)
 				vim.fn.mkdir, vim.uv.fs_chmod, vim.uv.fs_stat, util.system_start = mkdir, chmod, stat, start
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_setup_prunes_legacy_commit_files_with_one_day_margin_asynchronously",
 			guarded(function()
 				for _, platform in ipairs({ "Linux", "Darwin", "Windows_NT" }) do
@@ -211,16 +211,22 @@ return function(ctx)
 					assert(ok, platform .. ": " .. tostring(err))
 				end
 				-- Fixtures must exist before the first setup starts its asynchronous scan.
-			end, { setup = false }),
-		},
+			end, { setup = false })
+		),
 
-		{ "test_source_control_utf8_git_commit_message_c_locale", guarded(function()
-			utf8_commit("git")
-		end) },
-		{ "test_svn_utf8_commit_message_c_locale", guarded(function()
-			utf8_commit("svn")
-		end) },
-		{
+		h.case(
+			"test_source_control_utf8_git_commit_message_c_locale",
+			guarded(function()
+				utf8_commit("git")
+			end)
+		),
+		h.case(
+			"test_svn_utf8_commit_message_c_locale",
+			guarded(function()
+				utf8_commit("svn")
+			end)
+		),
+		h.case(
 			"test_source_control_commit_message_file_after_reordered_flag",
 			guarded(function()
 				local root, message = h.tempdir(), "Reordered message"
@@ -247,9 +253,9 @@ return function(ctx)
 				finished(root)
 				assert(started and not session.get_repo_job(root), "reordered commit failed")
 				assert(path and not vim.uv.fs_stat(path), "reordered commit message file leaked")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_commit_rejects_missing_message_file_argument",
 			guarded(function()
 				local command = jobs.command
@@ -285,18 +291,27 @@ return function(ctx)
 					assert(state.lazyvcs_commit_drafts[root] == message, "rejected commit lost draft")
 					session.clear_repo_job(root)
 				end
-			end),
-		},
-		{ "test_source_control_long_git_commit_message", guarded(function()
-			long_commit("git", false)
-		end) },
-		{ "test_source_control_long_stage_all_commit_message", guarded(function()
-			long_commit("git", true)
-		end) },
-		{ "test_svn_long_commit_message", guarded(function()
-			long_commit("svn", false)
-		end) },
-		{
+			end)
+		),
+		h.case(
+			"test_source_control_long_git_commit_message",
+			guarded(function()
+				long_commit("git", false)
+			end)
+		),
+		h.case(
+			"test_source_control_long_stage_all_commit_message",
+			guarded(function()
+				long_commit("git", true)
+			end)
+		),
+		h.case(
+			"test_svn_long_commit_message",
+			guarded(function()
+				long_commit("svn", false)
+			end)
+		),
+		h.case(
 			"test_source_control_commit_private_file_lifecycle",
 			guarded(function(notices)
 				for _, mode in ipairs({ "success", "failure", "spawn_exception", "cancel" }) do
@@ -405,7 +420,7 @@ return function(ctx)
 					not started and state.lazyvcs_commit_drafts[root] == "Queued message",
 					"queued cancellation started commit or lost draft"
 				)
-			end),
-		},
+			end)
+		),
 	}
 end

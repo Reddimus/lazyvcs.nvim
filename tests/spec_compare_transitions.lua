@@ -47,7 +47,7 @@ return function(ctx)
 		end
 	end
 	return {
-		{
+		h.case(
 			"test_core_compare_picker_return_resumes_deferred_preview",
 			guarded(function(errors)
 				local f = h.make_git_transfer_fixture()
@@ -88,9 +88,9 @@ return function(ctx)
 				assert(not s.deferred_display and s.shown_item.relpath == "beta.txt", "later preview remained stuck")
 				assert(vim.deep_equal(api.nvim_buf_get_lines(s.right, 0, -1, false), vim.fn.readfile(f.file2)))
 				assert(#errors == 0, table.concat(errors, "\n"))
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_routing_restore_updates_diff",
 			guarded(function(errors)
 				local f = h.make_git_fixture()
@@ -132,9 +132,9 @@ return function(ctx)
 				assert(restored and updates > 0, "routing restore did not update the diff")
 				assert(#errors == 0, table.concat(errors, "\n"))
 				compare.close(s)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_metadata_reload_preserves_text_views_and_review",
 			guarded(function(errors)
 				local f = h.make_git_fixture()
@@ -158,9 +158,9 @@ return function(ctx)
 				s.actions.metadata()
 				assert(vim.deep_equal(api.nvim_win_get_cursor(s.rightwin), { 3, 1 }), "text position was not restored")
 				assert(#errors == 0, table.concat(errors, "\n"))
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_late_reload_cannot_replace_newer_deferred_preview",
 			guarded(function(errors)
 				for _, reload_first in ipairs({ false, true }) do
@@ -216,10 +216,10 @@ return function(ctx)
 					assert(#errors == 0, table.concat(errors, "\n"))
 					compare.close(s)
 				end
-			end),
-		},
+			end)
+		),
 
-		{
+		h.case(
 			"test_core_compare_picker_preview_completion_routes_latest_selection",
 			guarded(function(errors)
 				for _, modified in ipairs({ false, true }) do
@@ -270,9 +270,9 @@ return function(ctx)
 					compare.close(s)
 					vim.o.hidden = true
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_failed_pane_install_keeps_slots_consistent",
 			guarded(function(errors)
 				local f = h.make_git_fixture()
@@ -305,92 +305,86 @@ return function(ctx)
 				)
 				assert((s.swapping or 0) == 0, "transition counter leaked")
 				assert(#errors == 1 and not errors[1]:find("\n", 1, true), "expected one single-line transition error")
-			end),
-		},
-		{
-			"test_core_compare_read_callback_reports_single_line_error",
-			function()
-				local common = require("lazyvcs.backends.comparison")
-				local path = h.tempdir() .. "/callback.txt"
-				h.write_file(path, "contents\n")
-				local schedule, notify = vim.schedule, util.notify
-				local escaped, messages, deliveries = {}, {}, 0
-				---@diagnostic disable-next-line: duplicate-set-field
-				vim.schedule = function(fn)
-					schedule(function()
-						local ok, err = pcall(fn)
-						if not ok then
-							escaped[#escaped + 1] = err
-						end
-					end)
-				end
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.notify = function(text)
-					messages[#messages + 1] = text
-				end
-				local task = common.task(function() end)
-				common.read_file(task, path, function()
-					deliveries = deliveries + 1
-					error("deliberate callback failure\nsecond line")
+			end)
+		),
+		h.case("test_core_compare_read_callback_reports_single_line_error", function()
+			local common = require("lazyvcs.backends.comparison")
+			local path = h.tempdir() .. "/callback.txt"
+			h.write_file(path, "contents\n")
+			local schedule, notify = vim.schedule, util.notify
+			local escaped, messages, deliveries = {}, {}, 0
+			---@diagnostic disable-next-line: duplicate-set-field
+			vim.schedule = function(fn)
+				schedule(function()
+					local ok, err = pcall(fn)
+					if not ok then
+						escaped[#escaped + 1] = err
+					end
 				end)
-				vim.wait(2000, function()
-					return deliveries > 0
-				end, 10)
-				vim.wait(20)
-				vim.schedule, util.notify = schedule, notify
-				assert(#escaped == 0, "filesystem callback escaped its scheduled boundary")
-				assert(deliveries == 1, "callback delivered more than once")
-				assert(#messages == 1 and not messages[1]:find("\n", 1, true), "expected one single-line read error")
-				assert(not task:is_active(), "throwing callback left its task active")
-			end,
-		},
-		{
-			"test_svn_compare_closed_pane_rejects_ready_file_read",
-			function()
-				local f = h.make_svn_fixture()
-				vim.cmd.edit(vim.fn.fnameescape(f.file))
-				local s = assert(compare.open({ editable = false, path = f.root, base = h.file_url(f.repo) .. "@1" }))
-				ready(s)
-				api.nvim_set_current_win(s.sidewin)
-				api.nvim_win_set_cursor(s.sidewin, { s.row_by_path["sample.txt"], 0 })
-				s.actions.preview()
-				ready(s)
-				local common = require("lazyvcs.backends.comparison")
-				local schedule, read = vim.schedule, common.read_file
-				local escaped, closed, invalidated = {}, false, false
-				local epoch = s.pane_epoch or 0
-				---@diagnostic disable-next-line: duplicate-set-field
-				vim.schedule = function(fn)
-					schedule(function()
-						local ok, err = pcall(fn)
-						if not ok then
-							escaped[#escaped + 1] = err
-						end
-					end)
-				end
-				---@diagnostic disable-next-line: duplicate-set-field
-				common.read_file = function(task, path, callback)
-					return read(task, path, function(data, err)
-						if not closed then
-							closed = true
-							api.nvim_win_close(s.rightwin, true)
-							invalidated = (s.pane_epoch or 0) > epoch
-						end
-						callback(data, err)
-					end)
-				end
-				compare.refresh(s)
-				vim.wait(15000, function()
-					return s.closed
-				end, 10)
-				vim.wait(30)
-				vim.schedule, common.read_file = schedule, read
-				pcall(compare.close, s)
-				assert(closed, "real SVN file read did not reach the close race")
-				assert(invalidated, "pane close did not synchronously invalidate preview delivery")
-				assert(s.closed, "closed pane left its session alive")
-				assert(#escaped == 0, "closed-pane completion escaped: " .. vim.inspect(escaped))
-			end,
-		},
+			end
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.notify = function(text)
+				messages[#messages + 1] = text
+			end
+			local task = common.task(function() end)
+			common.read_file(task, path, function()
+				deliveries = deliveries + 1
+				error("deliberate callback failure\nsecond line")
+			end)
+			vim.wait(2000, function()
+				return deliveries > 0
+			end, 10)
+			vim.wait(20)
+			vim.schedule, util.notify = schedule, notify
+			assert(#escaped == 0, "filesystem callback escaped its scheduled boundary")
+			assert(deliveries == 1, "callback delivered more than once")
+			assert(#messages == 1 and not messages[1]:find("\n", 1, true), "expected one single-line read error")
+			assert(not task:is_active(), "throwing callback left its task active")
+		end),
+		h.case("test_svn_compare_closed_pane_rejects_ready_file_read", function()
+			local f = h.make_svn_fixture()
+			vim.cmd.edit(vim.fn.fnameescape(f.file))
+			local s = assert(compare.open({ editable = false, path = f.root, base = h.file_url(f.repo) .. "@1" }))
+			ready(s)
+			api.nvim_set_current_win(s.sidewin)
+			api.nvim_win_set_cursor(s.sidewin, { s.row_by_path["sample.txt"], 0 })
+			s.actions.preview()
+			ready(s)
+			local common = require("lazyvcs.backends.comparison")
+			local schedule, read = vim.schedule, common.read_file
+			local escaped, closed, invalidated = {}, false, false
+			local epoch = s.pane_epoch or 0
+			---@diagnostic disable-next-line: duplicate-set-field
+			vim.schedule = function(fn)
+				schedule(function()
+					local ok, err = pcall(fn)
+					if not ok then
+						escaped[#escaped + 1] = err
+					end
+				end)
+			end
+			---@diagnostic disable-next-line: duplicate-set-field
+			common.read_file = function(task, path, callback)
+				return read(task, path, function(data, err)
+					if not closed then
+						closed = true
+						api.nvim_win_close(s.rightwin, true)
+						invalidated = (s.pane_epoch or 0) > epoch
+					end
+					callback(data, err)
+				end)
+			end
+			compare.refresh(s)
+			vim.wait(15000, function()
+				return s.closed
+			end, 10)
+			vim.wait(30)
+			vim.schedule, common.read_file = schedule, read
+			pcall(compare.close, s)
+			assert(closed, "real SVN file read did not reach the close race")
+			assert(invalidated, "pane close did not synchronously invalidate preview delivery")
+			assert(s.closed, "closed pane left its session alive")
+			assert(#escaped == 0, "closed-pane completion escaped: " .. vim.inspect(escaped))
+		end),
 	}
 end

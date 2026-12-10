@@ -163,20 +163,20 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, change in ipairs({ "newer", "same_bytes", "unchanged", "failure", "cancel", "old_ai" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_source_control_commit_draft_owner_" .. change,
 			guard(function()
 				run_git(change)
-			end),
-		}
+			end)
+		)
 	end
-	cases[#cases + 1] = {
+	cases[#cases + 1] = h.case(
 		"test_source_control_commit_draft_owner_stage_all",
 		guard(function()
 			run_git("newer", true)
-		end),
-	}
-	cases[#cases + 1] = {
+		end)
+	)
+	cases[#cases + 1] = h.case(
 		"test_svn_source_control_commit_draft_owner_no_revision",
 		guard(function()
 			local f, s = fixture(true)
@@ -195,7 +195,7 @@ return function(ctx)
 			completed(f.root)
 			assert(committed and not state.get_repo_job(f.root), "no-revision SVN commit failed")
 			assert(s.lazyvcs_commit_drafts[f.root] == "submitted old subject", "no-revision SVN commit lost draft")
-		end),
-	}
+		end)
+	)
 	return cases
 end

@@ -98,7 +98,7 @@ return function(ctx)
 		held(requests)
 	end
 	local cases = {
-		{
+		h.case(
 			"test_core_compare_worker_profile_change_rejects_stale_public_hunks",
 			guard(function()
 				local _, s = comparison()
@@ -125,9 +125,9 @@ return function(ctx)
 					"worker did not use current diff options"
 				)
 				assert(api.nvim_buf_get_lines(s.right, 1, 2, false)[1] == "   two", "navigation changed editable text")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_worker_profile_rapid_flags_and_latest_edit",
 			guard(function()
 				local _, s = comparison()
@@ -158,9 +158,9 @@ return function(ctx)
 					return false
 				end, 10)
 				assert(#requests == count, "option correction kept launching workers")
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_core_compare_worker_profile_close_drops_old_completion",
 			guard(function()
 				local _, s = comparison()
@@ -180,11 +180,11 @@ return function(ctx)
 					s.closed and #requests == 1 and api.nvim_get_current_win() == foreign,
 					"closed comparison restarted or reclaimed focus"
 				)
-			end),
-		},
+			end)
+		),
 	}
 	for _, change in ipairs({ "save", "latest_save", "profile", "close", "rename" }) do
-		cases[#cases + 1] = {
+		cases[#cases + 1] = h.case(
 			"test_live_diff_worker_identity_" .. change,
 			guard(function()
 				local f, buf, s = live()
@@ -232,8 +232,8 @@ return function(ctx)
 					return false
 				end, 10)
 				assert(#requests == count and count <= 3, "identity correction kept launching workers")
-			end),
-		}
+			end)
+		)
 	end
 	return cases
 end

@@ -96,7 +96,7 @@ return function(ctx)
 	end
 
 	return {
-		{
+		h.case(
 			"test_source_control_ai_cli_providers_start_outside_repository",
 			guarded(function()
 				local problems, started = {}, {}
@@ -154,9 +154,9 @@ return function(ctx)
 						start.provider .. " working directory was not removed: " .. start.cwd
 					)
 				end
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_provider_cwd_never_inside_repository",
 			guarded(function()
 				local cache_home = vim.env.XDG_CACHE_HOME
@@ -211,9 +211,9 @@ return function(ctx)
 				end, debug.traceback)
 				vim.env.XDG_CACHE_HOME = cache_home
 				assert(ok, err)
-			end),
-		},
-		{
+			end)
+		),
+		h.case(
 			"test_source_control_ai_provider_cwd_removed_after_cancel_and_failures",
 			guarded(function()
 				local repo = hostile_repo()
@@ -315,7 +315,7 @@ return function(ctx)
 					"provider process started in " .. observed.cwd .. ", not " .. seen
 				)
 				assert(#observed.entries == 0, "provider process saw files in its working directory")
-			end),
-		},
+			end)
+		),
 	}
 end

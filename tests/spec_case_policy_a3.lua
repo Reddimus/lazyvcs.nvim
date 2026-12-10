@@ -47,7 +47,7 @@ return function(ctx)
 		return task
 	end
 	local cases = {
-		{
+		h.case(
 			"test_core_case_policy_explicit_literal_membership",
 			guard(function()
 				local relative = require("lazyvcs.util").relative_literal_path
@@ -66,8 +66,8 @@ return function(ctx)
 					relative("/UpperRoot", "/upperroot/file") == nil,
 					"omitted policy no longer follows current global"
 				)
-			end),
-		},
+			end)
+		),
 	}
 	for _, mode in ipairs({ "actions", "signs", "pending" }) do
 		for _, scenario in ipairs({ "true_to_false", "false_to_true", "overlapping" }) do

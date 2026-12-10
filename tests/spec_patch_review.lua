@@ -57,21 +57,18 @@ return function(ctx)
 		assert(vim.api.nvim_win_get_cursor(0)[1] == line, "wrong new-side line")
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = {
-			"test_patch_review_" .. name,
-			function()
-				local schedule, set_lines = vim.schedule, vim.api.nvim_buf_set_lines
-				local ok, err = xpcall(fn, debug.traceback)
-				vim.schedule, vim.api.nvim_buf_set_lines = schedule, set_lines
-				patch._test_text = nil
-				for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-					if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(vim.api.nvim_buf_delete, buf, { force = true })
-					end
+		cases[#cases + 1] = h.case("test_patch_review_" .. name, function()
+			local schedule, set_lines = vim.schedule, vim.api.nvim_buf_set_lines
+			local ok, err = xpcall(fn, debug.traceback)
+			vim.schedule, vim.api.nvim_buf_set_lines = schedule, set_lines
+			patch._test_text = nil
+			for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+				if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+					pcall(vim.api.nvim_buf_delete, buf, { force = true })
 				end
-				assert(ok, err)
-			end,
-		}
+			end
+			assert(ok, err)
+		end)
 	end
 	case("svn_empty_addition_applies", function()
 		local f = h.make_svn_fixture()
