@@ -279,6 +279,13 @@ local function prompt(verb, count, range)
 	return string.format("%s %d hunk%s in the selection?", verb, count, count == 1 and "" or "s")
 end
 
+local function refresh_sidebar(root)
+	local sidebar = package.loaded["lazyvcs.source_control.native"]
+	if root and sidebar then
+		util.safe_callback(sidebar.local_repository_changed)(root)
+	end
+end
+
 -- Run a Git index mutation, invalidating matching bases like sidebar mutations.
 local function mutate(root, path, args, stdin, done)
 	local signs = require("lazyvcs.signs")
@@ -290,21 +297,14 @@ local function mutate(root, path, args, stdin, done)
 			util.safe_callback(actions.finish_base_change)(live)
 		end
 		util.safe_callback(signs.finish_base_change)(change)
-		local sidebar = package.loaded["lazyvcs.source_control.native"]
-		if sidebar then
-			util.safe_callback(sidebar.local_repository_changed)(root)
-		end
+		refresh_sidebar(root)
 		done(err)
 	end)
 end
 
-local function refresh_sidebar(path)
-	local _, root = backends.resolve_cached(path)
-	local sidebar = package.loaded["lazyvcs.source_control.native"]
-	if root and sidebar then
-		sidebar.local_repository_changed(root)
-	end
-end
+-- gitsigns.nvim 0.8 and later call back when staging finishes. Earlier
+-- releases never do, so the live diff reloads after this delay instead.
+local GITSIGNS_FALLBACK_MS = 5000
 
 -- gitsigns stages the hunk its own signs show; a range stages those lines.
 local function stage_with_gitsigns(context, range, stage_hunk)
@@ -327,11 +327,35 @@ local function stage_with_gitsigns(context, range, stage_hunk)
 		if not unchanged(true) then
 			return false
 		end
-		stage_hunk(range, nil, function()
-			vim.schedule(function()
-				util.safe_callback(refresh_sidebar)(context.path)
-			end)
+		local _, root = backends.resolve_cached(context.path)
+		local actions = package.loaded["lazyvcs.actions"]
+		local change = root
+			and actions
+			and actions.begin_base_change
+			and actions.begin_base_change(root, { context.path })
+		local timer, settled = vim.uv.new_timer(), false
+		local function settle()
+			if settled then
+				return
+			end
+			settled = true
+			util.close_timer(timer)
+			if change then
+				util.safe_callback(actions.finish_base_change)(change)
+			end
+			refresh_sidebar(root)
+		end
+		if timer then
+			timer:start(GITSIGNS_FALLBACK_MS, 0, vim.schedule_wrap(settle))
+		end
+		local ok, err = pcall(stage_hunk, range, nil, function()
+			vim.schedule(settle)
 		end)
+		if not ok then
+			settle()
+			warn("gitsigns.nvim could not stage the hunk: ", err)
+			return false
+		end
 		return true
 	end)
 end

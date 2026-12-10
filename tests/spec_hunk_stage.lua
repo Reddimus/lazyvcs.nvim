@@ -314,6 +314,44 @@ return function(ctx)
 			assert(api.nvim_get_current_win() == source)
 		end),
 
+		case("test_signs_stage_hunk_gitsigns_brackets_the_live_base", function()
+			local _, buf = s.fixture(false, { use_gitsigns = true })
+			messages()
+			local actions = require("lazyvcs.actions")
+			local events, mode = {}, nil
+			h.stub(actions, "begin_base_change", function(root, paths)
+				events[#events + 1] = { "begin", root, paths[1] }
+				return "change"
+			end)
+			h.stub(actions, "finish_base_change", function(change)
+				events[#events + 1] = { "finish", change }
+			end)
+			gitsigns_stub(function(_, _, callback)
+				events[#events + 1] = { "stage" }
+				if mode == "later" then
+					vim.defer_fn(callback, 50)
+				elseif mode == "error" then
+					error("stage failed")
+				end
+			end)
+			s.signs.refresh(buf, false)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local path = require("lazyvcs.util").buf_path(buf)
+			-- "never" covers gitsigns releases that ignore the completion callback.
+			for _, name in ipairs({ "later", "error", "never" }) do
+				mode, events = name, {}
+				vim.cmd("LazyVCS hunk stage")
+				s.wait(function()
+					return events[#events] and events[#events][1] == "finish"
+				end, name .. ": the live base change never finished: " .. vim.inspect(events), 15000)
+				assert(
+					#events == 3 and events[1][1] == "begin" and events[1][2] and events[1][3] == path,
+					name .. ": " .. vim.inspect(events)
+				)
+				assert(events[2][1] == "stage" and events[3][2] == "change", name .. ": " .. vim.inspect(events))
+			end
+		end),
+
 		case("test_signs_stage_hunk_keys_map_in_live_diff", function()
 			local f = s.fixture(false)
 			local actions = require("lazyvcs.actions")

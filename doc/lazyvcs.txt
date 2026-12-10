@@ -613,7 +613,9 @@ show hunks against another base, so staging is unavailable there.
 When gitsigns.nvim owns the buffer's signs (see `use_gitsigns`), `hunk stage`
 calls its stage_hunk, so it stages the hunk gitsigns shows. gitsigns unstages
 a hunk that is already staged, and stages exactly the selected lines for a
-range. `hunk unstage` always uses LazyVCS.
+range. The live diff and sidebar refresh when gitsigns.nvim 0.8 or later
+reports that staging finished, or after five seconds with older releases.
+`hunk unstage` always uses LazyVCS.
 
 ==============================================================================
 SOURCE CONTROL                                       *lazyvcs-source-control*
