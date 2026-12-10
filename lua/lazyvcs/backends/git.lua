@@ -179,7 +179,7 @@ function M.load_base(path)
 			oid = item.oid,
 			working_tree_encoding = encoding.attribute,
 		},
-	})
+	}, not encoding.checkout)
 end
 
 local function load_payload_async(path, on_done, opts, base_only)

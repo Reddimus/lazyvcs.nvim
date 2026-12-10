@@ -103,22 +103,32 @@ return function(ctx)
 				git.validate_editable_base_async(f.file, before.base_identity, done)
 			end)
 			assert(valid == false and err:find("base changed", 1, true))
-			local function digest(payload)
-				assert(
-					payload.base_identity.content == vim.fn.sha256(vim.base64.encode(payload.base_bytes)),
-					"missing binary-safe content digest"
-				)
-				assert(payload.base_identity.base_encoding == payload.base_encoding)
+			-- Bytes Git filtered on checkout carry a binary-safe digest. Bytes read
+			-- straight from a blob are named by its oid, which the identity holds.
+			local function digest(payload, oid)
+				local identity = payload.base_identity
+				if oid then
+					local blob = vim.system({ "git", "cat-file", "blob", oid }, { cwd = f.root }):wait()
+					assert(blob.code == 0 and blob.stdout == payload.base_bytes, "base is not the named blob")
+					assert(identity.content == nil, "blob base was hashed")
+				else
+					assert(
+						identity.content == vim.fn.sha256(vim.base64.encode(payload.base_bytes)),
+						"missing binary-safe content digest"
+					)
+				end
+				assert(identity.base_encoding == payload.base_encoding)
 			end
-			digest(after)
+			digest(before)
+			digest(after, after.base_identity.oid)
 			local file = assert(io.open(f.file, "wb"))
 			file:write("a\0b\n")
 			file:close()
 			h.exec({ "git", "add", "sample.txt" }, f.root)
 			local binary = loads(f)
 			assert(binary.base_bytes == "a\0b\n")
-			digest(binary)
 			local oid = binary.base_identity.oid
+			digest(binary, oid)
 			local function conflict(stages)
 				local records = "0 " .. string.rep("0", #oid) .. "\tsample.txt\n"
 				for _, stage in ipairs(stages) do
@@ -137,7 +147,7 @@ return function(ctx)
 				base_identity = merged.base_identity,
 				base_bytes = merged.left.bytes,
 				base_encoding = merged.left.base_encoding,
-			})
+			}, oid)
 			local empty = conflict({ 1, 3 })
 			assert(empty.left.bytes == "")
 			digest({ base_identity = empty.base_identity, base_bytes = "" })

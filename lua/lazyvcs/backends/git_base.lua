@@ -105,14 +105,18 @@ function M.attributes_async(task, root, relpath, opts)
 end
 
 ---@param payload table
+---@param blob boolean? base_bytes are exactly the blob whose oid the identity holds
 ---@return table
-function M.finalize_payload(payload)
+function M.finalize_payload(payload, blob)
 	payload.presence = payload.presence
 		or {
 			left = payload.base_identity.untracked and "absent" or "present",
 			right = "present",
 		}
-	payload.base_identity.content = vim.fn.sha256(vim.base64.encode(payload.base_bytes))
+	-- The oid already names a blob's bytes; hash only bytes Git filtered on checkout.
+	if not blob then
+		payload.base_identity.content = vim.fn.sha256(vim.base64.encode(payload.base_bytes))
+	end
 	payload.base_identity.base_encoding = payload.base_encoding
 	return payload
 end
@@ -131,7 +135,7 @@ function M.finish_index_payload(task, root, relpath, payload, opts, oid, attribu
 			payload.base_encoding = encoding.encoding
 			payload.base_identity.working_tree_encoding = encoding.attribute
 			if not encoding.checkout then
-				return task:finish(M.finalize_payload(payload))
+				return task:finish(M.finalize_payload(payload, true))
 			end
 			task:add(process.bytes(M.index_command(relpath, oid or payload.base_identity.oid, encoding), {
 				cwd = root,
