@@ -1514,15 +1514,13 @@ function tests.test_source_control_jobs_generation_isolated_for_equal_tostring_o
 	assert(not results[2].raw.cancelled, "the second owner's lower generation must not be considered stale")
 end
 
-local function with_fake_details_jobs(run)
+-- Stubs the details loader with fake children, which exit when the case ends.
+local function fake_details_jobs()
 	local util = require("lazyvcs.util")
 	local model = require("lazyvcs.source_control.model")
-	local previous_system_start = util.system_start
-	local previous_load_details = model.load_repo_details_async
 	local processes = {}
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _, on_exit)
+	helpers.stub(util, "system_start", function(args, _, on_exit)
 		local root = args[2]
 		local process = { cancel_count = 0, exited = false }
 		function process:cancel(reason)
@@ -1538,33 +1536,27 @@ local function with_fake_details_jobs(run)
 		processes[root] = processes[root] or {}
 		processes[root][#processes[root] + 1] = process
 		return process
-	end
+	end)
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	model.load_repo_details_async = function(repo, _, run_command, on_done)
+	helpers.stub(model, "load_repo_details_async", function(repo, _, run_command, on_done)
 		return run_command({ "details", repo.root }, { kind = "details", timeout_ms = 0 }, function(_, err)
 			if err then
 				return on_done(nil, err)
 			end
 			on_done(vim.tbl_extend("force", repo, { details_loaded = true, loading_details = false, sections = {} }))
 		end)
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		run(processes)
-	end, debug.traceback)
-	for _, children in pairs(processes) do
-		for _, process in ipairs(children) do
-			if not process.exited then
-				pcall(process.exit, process)
+	helpers.defer(function()
+		for _, children in pairs(processes) do
+			for _, process in ipairs(children) do
+				if not process.exited then
+					pcall(process.exit, process)
+				end
 			end
 		end
-	end
-	util.system_start = previous_system_start
-	model.load_repo_details_async = previous_load_details
-	if not ok then
-		error(err, 0)
-	end
+	end)
+	return processes
 end
 
 local function fake_details_state(repo)
@@ -1589,79 +1581,75 @@ end
 function tests.test_source_control_details_cancel_clears_cached_loading_flag_and_requeues()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
-	with_fake_details_jobs(function(processes)
-		local ops = require("lazyvcs.source_control.ops")
-		local repo = {
-			root = vim.fs.joinpath(vim.fn.getcwd(), "details-requeue"),
-			name = "details-requeue",
-			vcs = "git",
-			details_loaded = false,
-		}
-		local state = fake_details_state(repo)
+	local processes = fake_details_jobs()
+	local ops = require("lazyvcs.source_control.ops")
+	local repo = {
+		root = vim.fs.joinpath(vim.fn.getcwd(), "details-requeue"),
+		name = "details-requeue",
+		vcs = "git",
+		details_loaded = false,
+	}
+	local state = fake_details_state(repo)
 
-		ops.open_repo(state)
-		eq(#processes[repo.root], 1)
-		assert(state.lazyvcs_repo_cache[repo.root].loading_details)
-		assert(state.lazyvcs_loading_details[repo.root])
+	ops.open_repo(state)
+	eq(#processes[repo.root], 1)
+	assert(state.lazyvcs_repo_cache[repo.root].loading_details)
+	assert(state.lazyvcs_loading_details[repo.root])
 
-		eq(ops.cancel_repo(state), 1)
-		eq(state.lazyvcs_repo_cache[repo.root].loading_details, false)
-		eq(state.lazyvcs_loading_details[repo.root], nil)
+	eq(ops.cancel_repo(state), 1)
+	eq(state.lazyvcs_repo_cache[repo.root].loading_details, false)
+	eq(state.lazyvcs_loading_details[repo.root], nil)
 
-		ops.open_repo(state)
-		eq(#processes[repo.root], 2, "expanding after cancellation must queue a replacement details load")
-		assert(state.lazyvcs_repo_cache[repo.root].loading_details)
+	ops.open_repo(state)
+	eq(#processes[repo.root], 2, "expanding after cancellation must queue a replacement details load")
+	assert(state.lazyvcs_repo_cache[repo.root].loading_details)
 
-		processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-		assert(
-			state.lazyvcs_repo_cache[repo.root].loading_details,
-			"the cancelled child's late exit must not clear its replacement loading state"
-		)
-		processes[repo.root][2]:exit()
-		assert(state.lazyvcs_repo_cache[repo.root].details_loaded)
-	end)
+	processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+	assert(
+		state.lazyvcs_repo_cache[repo.root].loading_details,
+		"the cancelled child's late exit must not clear its replacement loading state"
+	)
+	processes[repo.root][2]:exit()
+	assert(state.lazyvcs_repo_cache[repo.root].details_loaded)
 end
 
 function tests.test_source_control_details_cancel_isolated_between_sidebar_owners()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
-	with_fake_details_jobs(function(processes)
-		local ops = require("lazyvcs.source_control.ops")
-		local repo = {
-			root = vim.fs.joinpath(vim.fn.getcwd(), "shared-details"),
-			name = "shared-details",
-			vcs = "git",
-			details_loaded = false,
-		}
-		local first = fake_details_state(repo)
-		local second = fake_details_state(repo)
+	local processes = fake_details_jobs()
+	local ops = require("lazyvcs.source_control.ops")
+	local repo = {
+		root = vim.fs.joinpath(vim.fn.getcwd(), "shared-details"),
+		name = "shared-details",
+		vcs = "git",
+		details_loaded = false,
+	}
+	local first = fake_details_state(repo)
+	local second = fake_details_state(repo)
 
-		ops.open_repo(first)
-		ops.open_repo(second)
-		eq(#processes[repo.root], 2)
+	ops.open_repo(first)
+	ops.open_repo(second)
+	eq(#processes[repo.root], 2)
 
-		eq(ops.cancel_repo(first), 1, "cancelling one sidebar must select only its details job")
-		eq(processes[repo.root][1].cancel_count, 1)
-		eq(processes[repo.root][2].cancel_count, 0, "the sibling sidebar's child must not be cancelled")
-		eq(first.lazyvcs_repo_cache[repo.root].loading_details, false)
-		assert(second.lazyvcs_repo_cache[repo.root].loading_details)
+	eq(ops.cancel_repo(first), 1, "cancelling one sidebar must select only its details job")
+	eq(processes[repo.root][1].cancel_count, 1)
+	eq(processes[repo.root][2].cancel_count, 0, "the sibling sidebar's child must not be cancelled")
+	eq(first.lazyvcs_repo_cache[repo.root].loading_details, false)
+	assert(second.lazyvcs_repo_cache[repo.root].loading_details)
 
-		processes[repo.root][2]:exit()
-		assert(second.lazyvcs_repo_cache[repo.root].details_loaded)
-		eq(second.lazyvcs_repo_cache[repo.root].error, nil)
-		processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-	end)
+	processes[repo.root][2]:exit()
+	assert(second.lazyvcs_repo_cache[repo.root].details_loaded)
+	eq(second.lazyvcs_repo_cache[repo.root].error, nil)
+	processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
 end
 
-local function with_fake_summary_hydration(run)
+-- Stubs the summary loader with fake children, which exit when the case ends.
+local function fake_summary_hydration()
 	local util = require("lazyvcs.util")
 	local model = require("lazyvcs.source_control.model")
-	local previous_system_start = util.system_start
-	local previous_load_summary = model.load_repo_summary_async
 	local processes = {}
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	util.system_start = function(args, _, on_exit)
+	helpers.stub(util, "system_start", function(args, _, on_exit)
 		local root = args[2]
 		local process = { root = root, signals = {}, exited = false }
 		function process:kill(signal)
@@ -1676,10 +1664,9 @@ local function with_fake_summary_hydration(run)
 		processes[root] = processes[root] or {}
 		processes[root][#processes[root] + 1] = process
 		return process
-	end
+	end)
 
-	---@diagnostic disable-next-line: duplicate-set-field
-	model.load_repo_summary_async = function(repo, _, run_command, on_done)
+	helpers.stub(model, "load_repo_summary_async", function(repo, _, run_command, on_done)
 		return run_command({ "hydrate", repo.root }, { kind = "summary", timeout_ms = 0 }, function(_, err)
 			if err then
 				return on_done(nil, err)
@@ -1693,23 +1680,18 @@ local function with_fake_summary_hydration(run)
 				nil
 			)
 		end)
-	end
+	end)
 
-	local ok, err = xpcall(function()
-		run(processes)
-	end, debug.traceback)
-	for _, children in pairs(processes) do
-		for _, process in ipairs(children) do
-			if not process.exited then
-				pcall(process.exit, process)
+	helpers.defer(function()
+		for _, children in pairs(processes) do
+			for _, process in ipairs(children) do
+				if not process.exited then
+					pcall(process.exit, process)
+				end
 			end
 		end
-	end
-	util.system_start = previous_system_start
-	model.load_repo_summary_async = previous_load_summary
-	if not ok then
-		error(err, 0)
-	end
+	end)
+	return processes
 end
 
 local function fake_hydration_state(native, repos)
@@ -1733,74 +1715,72 @@ end
 function tests.test_source_control_hydration_cancel_one_of_two_repositories_stays_cancelled_without_stranding()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
-	with_fake_summary_hydration(function(processes)
-		local native = require("lazyvcs.source_control.native")
-		local ops = require("lazyvcs.source_control.ops")
-		local root = vim.fn.getcwd()
-		local repo_a = { root = vim.fs.joinpath(root, "repo-a"), name = "repo-a", vcs = "git" }
-		local repo_b = { root = vim.fs.joinpath(root, "repo-b"), name = "repo-b", vcs = "git" }
-		local state = fake_hydration_state(native, { repo_a, repo_b })
+	local processes = fake_summary_hydration()
+	local native = require("lazyvcs.source_control.native")
+	local ops = require("lazyvcs.source_control.ops")
+	local root = vim.fn.getcwd()
+	local repo_a = { root = vim.fs.joinpath(root, "repo-a"), name = "repo-a", vcs = "git" }
+	local repo_b = { root = vim.fs.joinpath(root, "repo-b"), name = "repo-b", vcs = "git" }
+	local state = fake_hydration_state(native, { repo_a, repo_b })
 
-		native._test_start_summary_hydration(state, false)
-		eq(#processes[repo_a.root], 1)
-		eq(#processes[repo_b.root], 1)
-		assert(state.lazyvcs_repo_cache[repo_a.root].loading_summary)
-		assert(state.lazyvcs_repo_cache[repo_b.root].loading_summary)
+	native._test_start_summary_hydration(state, false)
+	eq(#processes[repo_a.root], 1)
+	eq(#processes[repo_b.root], 1)
+	assert(state.lazyvcs_repo_cache[repo_a.root].loading_summary)
+	assert(state.lazyvcs_repo_cache[repo_b.root].loading_summary)
 
-		state.lazyvcs_get_node = function()
-			return { path = repo_a.root }
-		end
-		ops.cancel_repo(state)
-		eq(#processes[repo_a.root], 1, "the cancelled repository must not restart hydration")
-		eq(#processes[repo_b.root], 1, "the other repository must keep its original hydration")
-		eq(processes[repo_a.root][1].signals, { 15 })
-		eq(processes[repo_b.root][1].signals, {}, "cancelling repo A must not signal repo B")
-		assert(state.lazyvcs_repo_cache[repo_b.root].loading_summary, "repo B must remain in flight")
+	state.lazyvcs_get_node = function()
+		return { path = repo_a.root }
+	end
+	ops.cancel_repo(state)
+	eq(#processes[repo_a.root], 1, "the cancelled repository must not restart hydration")
+	eq(#processes[repo_b.root], 1, "the other repository must keep its original hydration")
+	eq(processes[repo_a.root][1].signals, { 15 })
+	eq(processes[repo_b.root][1].signals, {}, "cancelling repo A must not signal repo B")
+	assert(state.lazyvcs_repo_cache[repo_b.root].loading_summary, "repo B must remain in flight")
 
-		processes[repo_b.root][1]:exit()
-		assert(state.lazyvcs_repo_cache[repo_b.root].summary_loaded, "repo B should finish normally")
-		processes[repo_a.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-		assert(not state.lazyvcs_repo_cache[repo_a.root].loading_summary, "repo A must remain stopped")
-		assert(not state.lazyvcs_repo_cache[repo_a.root].summary_loaded, "repo A's stale exit must not load status")
-		native._test_start_summary_hydration(state, false)
-		eq(#processes[repo_a.root], 1, "navigation must not retry repo A")
-		eq(state.lazyvcs_hydration_pending, 0)
-		eq(state.lazyvcs_hydration_active, false)
-	end)
+	processes[repo_b.root][1]:exit()
+	assert(state.lazyvcs_repo_cache[repo_b.root].summary_loaded, "repo B should finish normally")
+	processes[repo_a.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+	assert(not state.lazyvcs_repo_cache[repo_a.root].loading_summary, "repo A must remain stopped")
+	assert(not state.lazyvcs_repo_cache[repo_a.root].summary_loaded, "repo A's stale exit must not load status")
+	native._test_start_summary_hydration(state, false)
+	eq(#processes[repo_a.root], 1, "navigation must not retry repo A")
+	eq(state.lazyvcs_hydration_pending, 0)
+	eq(state.lazyvcs_hydration_active, false)
 end
 
 function tests.test_source_control_hydration_cancel_isolated_between_sidebar_owners()
 	require("lazyvcs").setup({ source_control = { background = { git_workers = 4 } } })
 
-	with_fake_summary_hydration(function(processes)
-		local native = require("lazyvcs.source_control.native")
-		local ops = require("lazyvcs.source_control.ops")
-		local repo = { root = vim.fs.joinpath(vim.fn.getcwd(), "shared-repo"), name = "shared-repo", vcs = "git" }
-		local first = fake_hydration_state(native, { repo })
-		local second = fake_hydration_state(native, { repo })
-		first.lazyvcs_get_node = function()
-			return { path = repo.root }
-		end
+	local processes = fake_summary_hydration()
+	local native = require("lazyvcs.source_control.native")
+	local ops = require("lazyvcs.source_control.ops")
+	local repo = { root = vim.fs.joinpath(vim.fn.getcwd(), "shared-repo"), name = "shared-repo", vcs = "git" }
+	local first = fake_hydration_state(native, { repo })
+	local second = fake_hydration_state(native, { repo })
+	first.lazyvcs_get_node = function()
+		return { path = repo.root }
+	end
 
-		native._test_start_summary_hydration(first, false)
-		native._test_start_summary_hydration(second, false)
-		eq(#processes[repo.root], 2)
-		ops.cancel_repo(first)
-		eq(#processes[repo.root], 2, "the cancelled owner must not enqueue a replacement")
-		eq(processes[repo.root][1].signals, { 15 })
-		eq(processes[repo.root][2].signals, {}, "the second sidebar owner's child must not be signalled")
-		assert(second.lazyvcs_repo_cache[repo.root].loading_summary)
+	native._test_start_summary_hydration(first, false)
+	native._test_start_summary_hydration(second, false)
+	eq(#processes[repo.root], 2)
+	ops.cancel_repo(first)
+	eq(#processes[repo.root], 2, "the cancelled owner must not enqueue a replacement")
+	eq(processes[repo.root][1].signals, { 15 })
+	eq(processes[repo.root][2].signals, {}, "the second sidebar owner's child must not be signalled")
+	assert(second.lazyvcs_repo_cache[repo.root].loading_summary)
 
-		processes[repo.root][2]:exit()
-		assert(second.lazyvcs_repo_cache[repo.root].summary_loaded)
-		eq(second.lazyvcs_hydration_pending, 0)
-		processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
-		assert(not first.lazyvcs_repo_cache[repo.root].summary_loaded, "stale owner result was accepted")
-		native._test_start_summary_hydration(first, false)
-		eq(#processes[repo.root], 2, "the first owner must stay cancelled")
-		eq(first.lazyvcs_hydration_pending, 0)
-		eq(first.lazyvcs_hydration_active, false)
-	end)
+	processes[repo.root][2]:exit()
+	assert(second.lazyvcs_repo_cache[repo.root].summary_loaded)
+	eq(second.lazyvcs_hydration_pending, 0)
+	processes[repo.root][1]:exit({ code = 143, signal = 15, stdout = "", stderr = "" })
+	assert(not first.lazyvcs_repo_cache[repo.root].summary_loaded, "stale owner result was accepted")
+	native._test_start_summary_hydration(first, false)
+	eq(#processes[repo.root], 2, "the first owner must stay cancelled")
+	eq(first.lazyvcs_hydration_pending, 0)
+	eq(first.lazyvcs_hydration_active, false)
 end
 
 function tests.test_source_control_svn_summary_uses_compact_branch_label()
