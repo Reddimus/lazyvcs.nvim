@@ -21,13 +21,19 @@ function M.spawn_error(args, err)
 	return string.format("%s: %s", command, tostring(err))
 end
 
-local function bounded_text(value, limit)
+---`value` cut to `limit` bytes, ending with a note of how much was dropped.
+function M.bounded_text(value, limit)
 	value = type(value) == "string" and value or ""
 	if #value <= limit then
 		return value
 	end
 	local suffix = string.format("\n... [truncated %d bytes]", #value - limit)
 	return value:sub(1, math.max(0, limit - #suffix)) .. suffix
+end
+
+---Raw result for a command cancelled before it finished.
+function M.cancelled_result(message, reason)
+	return { code = 130, stdout = "", stderr = message, cancelled = true, reason = reason }
 end
 
 local function new_stream_capture(output_limit, text_mode, callbacks)
@@ -60,7 +66,7 @@ local function new_stream_capture(output_limit, text_mode, callbacks)
 		local stream = streams[name]
 		local limit = name == "stdout" and stdout_limit or stderr_limit
 		if #stream.chunks == 0 and stream.omitted == 0 then
-			return bounded_text(text_mode and (fallback or ""):gsub("\r\n", "\n") or fallback, limit)
+			return M.bounded_text(text_mode and (fallback or ""):gsub("\r\n", "\n") or fallback, limit)
 		end
 		local value = table.concat(stream.chunks)
 		if text_mode then
@@ -79,7 +85,7 @@ local function new_stream_capture(output_limit, text_mode, callbacks)
 			until false
 			return value:sub(1, keep) .. marker
 		end
-		return bounded_text(value, limit)
+		return M.bounded_text(value, limit)
 	end
 	local function stream_truncated(name, fallback)
 		local stream = streams[name]
@@ -260,13 +266,7 @@ function M.system_start(args, opts, on_exit)
 		if opts and opts.on_exit_during_shutdown and type(on_exit) == "function" then
 			vim.schedule(function()
 				local err = "Cancelled: editor shutdown"
-				util().safe_callback(on_exit)(nil, err, {
-					code = 130,
-					stdout = "",
-					stderr = err,
-					cancelled = true,
-					reason = "editor shutdown",
-				})
+				util().safe_callback(on_exit)(nil, err, M.cancelled_result(err, "editor shutdown"))
 			end)
 		end
 		return { done = true, cancel = finished, kill = finished, force = finished, shutdown = finished }
@@ -431,28 +431,29 @@ function M.system_start(args, opts, on_exit)
 	opts.stdout = stream_capture.stdout
 	opts.stderr = stream_capture.stderr
 
+	-- SIGKILL the scope, then deliver an exit that was waiting on it.
+	local function kill_now()
+		signal_scope(9)
+		if forced_result then
+			reap_retained_pipes()
+		end
+		if exited_result then
+			complete_exit(exited_result)
+		end
+	end
+
 	local function schedule_kill()
 		if done then
 			return
 		end
 		if kill_grace_ms <= 0 then
-			signal_scope(9)
-			if forced_result then
-				reap_retained_pipes()
-			end
-			return
+			return kill_now()
 		end
 		kill_timer = vim.defer_fn(
 			util().safe_callback(function()
 				kill_timer = nil
 				if not done then
-					signal_scope(9)
-					if forced_result then
-						reap_retained_pipes()
-					end
-					if exited_result then
-						complete_exit(exited_result)
-					end
+					kill_now()
 				end
 			end),
 			kill_grace_ms
@@ -475,28 +476,13 @@ function M.system_start(args, opts, on_exit)
 		local raw
 		if kind == "timeout" then
 			message = string.format("Timed out after %dms: %s", timeout_ms, table.concat(args, " "))
-			raw = {
-				code = 124,
-				stdout = "",
-				stderr = message,
-				stdout_truncated = streams.stdout.omitted > 0,
-				stderr_truncated = false,
-				timed_out = true,
-				reason = "timeout",
-			}
+			raw = { code = 124, stdout = "", stderr = message, timed_out = true, reason = "timeout" }
 		else
 			local cancel_reason = reason ~= nil and tostring(reason) or nil
 			message = cancel_reason and ("Cancelled: " .. cancel_reason) or ("Cancelled: " .. table.concat(args, " "))
-			raw = {
-				code = 130,
-				stdout = "",
-				stderr = message,
-				stdout_truncated = streams.stdout.omitted > 0,
-				stderr_truncated = false,
-				cancelled = true,
-				reason = cancel_reason or "cancelled",
-			}
+			raw = M.cancelled_result(message, cancel_reason or "cancelled")
 		end
+		raw.stdout_truncated, raw.stderr_truncated = streams.stdout.omitted > 0, false
 		if windows and mutation then
 			message = message
 				.. "; Windows forced Git termination may leave index or ref locks. After all Git processes stop, remove stale locks before retrying."
@@ -539,7 +525,7 @@ function M.system_start(args, opts, on_exit)
 			vim.schedule(function()
 				if shutdown_exit and runtime.is_shutting_down() and not forced_result and not preserve_on_shutdown then
 					result, err = nil, "Cancelled: editor shutdown"
-					raw = { code = 130, stdout = "", stderr = err, cancelled = true, reason = "editor shutdown" }
+					raw = M.cancelled_result(err, "editor shutdown")
 				end
 				if shutdown_exit or not runtime.is_shutting_down() then
 					util().safe_callback(on_exit)(result, err, raw)
@@ -571,13 +557,7 @@ function M.system_start(args, opts, on_exit)
 			reap_retained_pipes()
 			return true
 		end
-		signal_scope(9)
-		if forced_result then
-			reap_retained_pipes()
-		end
-		if exited_result then
-			complete_exit(exited_result)
-		end
+		kill_now()
 		return true
 	end
 
@@ -598,15 +578,15 @@ function M.system_start(args, opts, on_exit)
 		end
 	end
 
-	if type(opts.cwd) == "string" and opts.cwd ~= "" and not vim.uv.fs_stat(opts.cwd) then
-		local result = {
-			code = 127,
-			stdout = "",
-			stderr = "Working directory does not exist: " .. opts.cwd,
-		}
-		result = bounded_result(result)
+	-- A command that cannot start still completes, as exit code 127.
+	local function fail(stderr)
+		local result = bounded_result({ code = 127, stdout = "", stderr = stderr })
 		complete(nil, util().system_error(result), result)
 		return wrapper
+	end
+
+	if type(opts.cwd) == "string" and opts.cwd ~= "" and not vim.uv.fs_stat(opts.cwd) then
+		return fail("Working directory does not exist: " .. opts.cwd)
 	end
 
 	complete_exit = function(result)
@@ -663,10 +643,7 @@ function M.system_start(args, opts, on_exit)
 		util().safe_callback(complete_exit)
 	)
 	if not ok then
-		local result = { code = 127, stdout = "", stderr = util().spawn_error(args, proc) }
-		result = bounded_result(result)
-		complete(nil, util().system_error(result), result)
-		return wrapper
+		return fail(util().spawn_error(args, proc))
 	end
 	process = proc
 	wrapper.process = proc
@@ -692,15 +669,20 @@ function M.system_start(args, opts, on_exit)
 	return wrapper
 end
 
+-- Lines of a finished command. Truncated output is refused, not parsed.
+local function output_lines(result)
+	if result.stdout_truncated or result.stderr_truncated then
+		return nil, "Command output was truncated; refusing incomplete contents"
+	end
+	return util().split_lines(result.stdout), nil
+end
+
 function M.system_lines(args, opts)
 	local result, err = util().system(args, opts)
 	if not result then
 		return nil, err
 	end
-	if result.stdout_truncated or result.stderr_truncated then
-		return nil, "Command output was truncated; refusing incomplete contents"
-	end
-	return util().split_lines(result.stdout), nil
+	return output_lines(result)
 end
 
 function M.system_lines_start(args, opts, on_exit)
@@ -708,10 +690,8 @@ function M.system_lines_start(args, opts, on_exit)
 		if err then
 			return on_exit(nil, err, raw)
 		end
-		if result.stdout_truncated or result.stderr_truncated then
-			return on_exit(nil, "Command output was truncated; refusing incomplete contents", raw)
-		end
-		on_exit(util().split_lines(result.stdout), nil, raw)
+		local lines, truncated = output_lines(result)
+		on_exit(lines, truncated, raw)
 	end)
 end
 

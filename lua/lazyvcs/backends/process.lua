@@ -120,25 +120,8 @@ local function truncation_error(args, opts)
 	return "Command output was truncated; refusing incomplete contents"
 end
 
----@param args string[]
----@param opts? table
----@param callback fun(bytes: string?, err: string?, raw: table?): any
----@return table task
-function M.bytes(args, opts, callback)
-	opts = opts or {}
-	return M.start(args, vim.tbl_extend("force", opts, { text = false }), function(result, err, raw)
-		if not result then
-			return callback(nil, err, raw)
-		end
-		if result.stdout_truncated or result.stderr_truncated then
-			return callback(nil, truncation_error(args, opts), raw)
-		end
-		callback(result.stdout or "", nil, raw)
-	end)
-end
-
-function M.lines(args, opts, callback)
-	opts = opts or {}
+-- Run a command and pass its complete stdout through `decode`.
+local function output(args, opts, decode, callback)
 	return M.start(args, opts, function(result, err, raw)
 		if not result then
 			return callback(nil, err, raw)
@@ -146,8 +129,24 @@ function M.lines(args, opts, callback)
 		if result.stdout_truncated or result.stderr_truncated then
 			return callback(nil, truncation_error(args, opts), raw)
 		end
-		callback(util.split_lines(result.stdout), nil, raw)
+		callback(decode(result.stdout), nil, raw)
 	end)
+end
+
+---@param args string[]
+---@param opts? table
+---@param callback fun(bytes: string?, err: string?, raw: table?): any
+---@return table task
+function M.bytes(args, opts, callback)
+	return output(args, vim.tbl_extend("force", opts or {}, { text = false }), function(stdout)
+		return stdout or ""
+	end, callback)
+end
+
+function M.lines(args, opts, callback)
+	return output(args, opts or {}, function(stdout)
+		return util.split_lines(stdout)
+	end, callback)
 end
 
 return M
