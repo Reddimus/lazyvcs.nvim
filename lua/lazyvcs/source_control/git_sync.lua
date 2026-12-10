@@ -326,55 +326,52 @@ local function start_git_integrate(repo, sync, on_done)
 				end
 				return on_done(nil, "Branch " .. branch .. " has no upstream to fast-forward from.")
 			end
-			local function integrate()
-				start_command(
-					repo,
-					"git_fetch",
-					{ "git", "fetch", "--prune", "--quiet", "--", upstream.remote },
-					function(_, fetch_err, fetch_raw)
-						if fetch_err then
-							return on_done(nil, fetch_err, fetch_raw)
-						end
-						start_git_current_branch(repo, function(current, current_err, current_raw)
-							if current_err then
-								return on_done(nil, current_err, current_raw)
-							end
-							if current ~= branch then
-								return on_done(nil, "Branch changed while fetching; retry the action.")
-							end
-							start_git_status(repo, function(branch_state, status_err, status_raw)
-								if status_err then
-									return on_done(nil, status_err, status_raw)
-								end
-								if branch_state.gone then
-									return on_done(
-										nil,
-										"Upstream branch "
-											.. upstream.remote
-											.. "/"
-											.. upstream.branch:gsub("^refs/heads/", "")
-											.. " is gone. Push to publish or unset upstream."
-									)
-								end
-								if branch_state.ahead > 0 and branch_state.behind > 0 then
-									return on_done(
-										nil,
-										"Pull and Sync only fast-forward. This branch has diverged; explicitly merge or rebase, then retry Sync."
-									)
-								end
-								if branch_state.behind > 0 then
-									return start_git_fast_forward(repo, branch, upstream, sync, on_done)
-								end
-								if sync and branch_state.ahead > 0 then
-									return push_with_intent(repo, branch, upstream, on_done)
-								end
-								on_done({ code = 0, stdout = "", stderr = "" }, nil)
-							end)
-						end)
+			return start_command(
+				repo,
+				"git_fetch",
+				{ "git", "fetch", "--prune", "--quiet", "--", upstream.remote },
+				function(_, fetch_err, fetch_raw)
+					if fetch_err then
+						return on_done(nil, fetch_err, fetch_raw)
 					end
-				)
-			end
-			return integrate()
+					start_git_current_branch(repo, function(current, current_err, current_raw)
+						if current_err then
+							return on_done(nil, current_err, current_raw)
+						end
+						if current ~= branch then
+							return on_done(nil, "Branch changed while fetching; retry the action.")
+						end
+						start_git_status(repo, function(branch_state, status_err, status_raw)
+							if status_err then
+								return on_done(nil, status_err, status_raw)
+							end
+							if branch_state.gone then
+								return on_done(
+									nil,
+									"Upstream branch "
+										.. upstream.remote
+										.. "/"
+										.. upstream.branch:gsub("^refs/heads/", "")
+										.. " is gone. Push to publish or unset upstream."
+								)
+							end
+							if branch_state.ahead > 0 and branch_state.behind > 0 then
+								return on_done(
+									nil,
+									"Pull and Sync only fast-forward. This branch has diverged; explicitly merge or rebase, then retry Sync."
+								)
+							end
+							if branch_state.behind > 0 then
+								return start_git_fast_forward(repo, branch, upstream, sync, on_done)
+							end
+							if sync and branch_state.ahead > 0 then
+								return push_with_intent(repo, branch, upstream, on_done)
+							end
+							on_done({ code = 0, stdout = "", stderr = "" }, nil)
+						end)
+					end)
+				end
+			)
 		end)
 	end)
 end
