@@ -82,6 +82,7 @@ printf 'changed from native e2e\n' >"${repo}/changed.txt"
 nvim --headless \
 	"+lua local ok, err = pcall(function() require('lazyvcs').source_control_open({ path = '${workspace}' }); local state = require('lazyvcs.source_control.native')._state(); assert(state and vim.api.nvim_buf_is_valid(state.bufnr)); assert(vim.wait(60000, function() return state.lazyvcs_discovering ~= true and state.lazyvcs_repo_specs ~= nil end, 25), 'discovery did not finish'); local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), '\n'); assert(text:match('demo%-webserver'), text) end); if not ok then print(err); vim.cmd('cquit 1') end" \
 	"+checkhealth lazyvcs" \
+	"+lua assert(vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 20), 'checkhealth did not finish')" \
 	"+if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" \
 	"+quitall" >/artifacts/native-smoke.log 2>&1
 

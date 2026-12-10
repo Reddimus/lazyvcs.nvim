@@ -199,7 +199,7 @@ jobs:
       - name: Help and health
         run: |
           nvim --headless -u NONE -c "helptags doc" -c "if !empty(v:errmsg) | cquit 1 | endif" -c "quitall"
-          nvim --headless -u NONE -c "set rtp+=." -c "runtime plugin/lazyvcs.lua" -c "checkhealth lazyvcs" -c "if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" -c "quitall"
+          nvim --headless -u NONE -c "set rtp+=." -c "runtime plugin/lazyvcs.lua" -c "checkhealth lazyvcs" -c "lua assert(vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 20), 'checkhealth did not finish')" -c "if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" -c "quitall"
 
   windows:
     name: Windows / Neovim ${{ matrix.version }} / ${{ matrix.group }}
@@ -330,7 +330,7 @@ jobs:
         run: |
           nvim --headless -u NONE -c "helptags doc" -c "if !empty(v:errmsg) | cquit 1 | endif" -c "quitall"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          nvim --headless -u NONE -c "set rtp+=." -c "runtime plugin/lazyvcs.lua" -c "checkhealth lazyvcs" -c "if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" -c "quitall"
+          nvim --headless -u NONE -c "set rtp+=." -c "runtime plugin/lazyvcs.lua" -c "checkhealth lazyvcs" -c "lua assert(vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 20), 'checkhealth did not finish')" -c "if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" -c "quitall"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
@@ -375,7 +375,7 @@ jobs:
           tests/minitest.sh
           nvim --headless -u NONE -l tests/run.lua
           nvim --headless -u NONE -c "helptags doc" -c "if !empty(v:errmsg) | cquit 1 | endif" -c "quitall"
-          nvim --headless -u NONE -c "set rtp+=." -c "runtime plugin/lazyvcs.lua" -c "checkhealth lazyvcs" -c "if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" -c "quitall"
+          nvim --headless -u NONE -c "set rtp+=." -c "runtime plugin/lazyvcs.lua" -c "checkhealth lazyvcs" -c "lua assert(vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 20), 'checkhealth did not finish')" -c "if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" -c "quitall"
 
       - name: Native macOS terminal E2E
         run: |

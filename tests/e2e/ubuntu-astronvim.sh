@@ -164,6 +164,7 @@ run_logged plugin-registration timeout 180s nvim --headless "+Lazy! sync" \
 run_logged checkhealth timeout 180s nvim --headless \
 	'+lua assert(require("lazyvcs").is_initialized(), "lazyvcs did not initialize")' \
 	'+checkhealth lazyvcs' \
+	'+lua assert(vim.wait(60000, function() return vim.bo.filetype == "checkhealth" end, 20), "checkhealth did not finish")' \
 	'+lua local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false); print(table.concat(lines, "\n")); if vim.v.errmsg ~= "" or vim.fn.search([[\CERROR]], "nw") > 0 or vim.fn.search([[lazyvcs\.nvim]], "nw") == 0 then io.stderr:write("errmsg=" .. tostring(vim.v.errmsg) .. "\n"); vim.cmd("cquit 1") end' \
 	'+quitall'
 run_logged compare-terminal timeout 180s env LAZYVCS_E2E_NVIM_INIT=/work/lazyvcs.nvim/tests/e2e/integrations_init.lua python3 /work/lazyvcs.nvim/tests/e2e/compare.py /artifacts/compare
