@@ -256,6 +256,8 @@ function M.preview_result(item, left_label, opts)
 end
 
 -- Read the base side within the preview limit and decode it, then call `done`.
+-- `opts` may be a function that returns the decode options once the bytes
+-- arrive, for options that follow the editor's settings at that time.
 function M.read_base(task, command, repo, args, result, opts, done)
 	command(task, repo, args, function(data, err, raw)
 		if raw and raw.stdout_truncated then
@@ -264,7 +266,7 @@ function M.read_base(task, command, repo, args, result, opts, done)
 		if not data then
 			return task:finish(nil, err)
 		end
-		local decoded, decode_err = M.decode_side(result, "left", data, opts)
+		local decoded, decode_err = M.decode_side(result, "left", data, type(opts) == "function" and opts() or opts)
 		if not decoded then
 			return task:finish(nil, decode_err)
 		end
