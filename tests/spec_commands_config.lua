@@ -128,11 +128,7 @@ return function(ctx)
 			assert(ok, err)
 		end),
 		h.case("test_core_directory_completion_preserves_fargs_characters", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { remote_refresh = "manual" },
-			})
+			h.setup({ source_control = { remote_refresh = "manual" } })
 			local native = require("lazyvcs.source_control.native")
 			local ok, err = pcall(function()
 				for _, name in ipairs({

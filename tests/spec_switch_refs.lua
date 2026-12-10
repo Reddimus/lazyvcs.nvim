@@ -157,7 +157,7 @@ return function(ctx)
 			assert(not result and err and err:match("output limit"), "truncated refs accepted as complete")
 		end),
 		case("test_source_control_switch_close_releases_owned_marker", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f = h.make_git_fixture()
 			local ops = require("lazyvcs.source_control.ops")
 			local jobs = require("lazyvcs.source_control.jobs")

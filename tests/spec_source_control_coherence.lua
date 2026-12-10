@@ -382,9 +382,7 @@ return function(ctx)
 	for _, case in ipairs(cases) do
 		local fn = case[2]
 		case[2] = function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
+			h.setup({
 				source_control = {
 					remote_refresh = "manual",
 					auto_expand_width = false,

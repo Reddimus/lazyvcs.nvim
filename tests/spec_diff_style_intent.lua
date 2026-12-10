@@ -310,13 +310,7 @@ return function(ctx)
 	end
 
 	cases[#cases + 1] = case("test_core_diff_style_equal_intent_live_session_projection_and_hidden_return", function()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			blame = { persist = false },
-			diff_style = style,
-			base_window = { collapse_absent = false },
-		})
+		h.setup({ blame = { persist = false }, diff_style = style, base_window = { collapse_absent = false } })
 		local f = h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		vim.bo.bufhidden = "hide"

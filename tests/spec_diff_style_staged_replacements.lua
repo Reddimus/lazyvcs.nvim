@@ -100,11 +100,7 @@ return function(ctx)
 		cases[#cases + 1] = h.case(
 			"test_core_diff_style_staged_replacement_" .. (added and "directory_to_file" or "file_to_directory"),
 			function()
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-					blame = { persist = false },
-				})
+				h.setup({ blame = { persist = false } })
 				local f, full = fixture("literal-[x]", added)
 				load(f, "literal-[x]", added)
 				enter(f, full, added)
@@ -112,7 +108,7 @@ return function(ctx)
 		)
 	end
 	cases[#cases + 1] = h.case("test_core_diff_style_staged_replacement_large_subtree_bounded", function()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local f, full = fixture("large-[x]", false, 100)
 		local result = vim.system(
 			{ "git", "--literal-pathspecs", "ls-files", "--stage", "-z", "--", "large-[x]" },

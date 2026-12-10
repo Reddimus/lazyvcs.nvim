@@ -13,7 +13,7 @@ return function(ctx)
 	end
 	for _, mode in ipairs({ "normal", "binary_recovered", "size_recovered", "binary_unsupported", "size_unsupported" }) do
 		cases[#cases + 1] = h.case("test_core_diff_style_reacquire_" .. mode, function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+			h.setup({ blame = { persist = false } })
 			local f = h.make_git_fixture()
 			h.write_file(f.root .. "/a_added.txt", "original\n")
 			local compare = require("lazyvcs.compare")

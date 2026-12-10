@@ -31,7 +31,7 @@ return function(ctx)
 	end
 	local case = h.case_with(guarded)
 	local function fixture()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		local f = h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		return f

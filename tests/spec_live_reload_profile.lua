@@ -16,12 +16,7 @@ return function(ctx)
 	local case = h.case_with(guard)
 	local function fixture()
 		actions, state = require("lazyvcs.actions"), require("lazyvcs.state")
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			blame = { persist = false },
-			debounce_ms = 5,
-		})
+		h.setup({ blame = { persist = false }, debounce_ms = 5 })
 		vim.o.hidden = true
 		local f = h.make_git_transfer_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file1))

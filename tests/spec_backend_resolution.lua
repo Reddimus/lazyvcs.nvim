@@ -136,7 +136,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_live_diff_refresh_redetects_nested_repository", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f, path, init = nested(true)
 			vim.cmd.edit(vim.fn.fnameescape(path))
 			require("lazyvcs").open()
@@ -295,11 +295,7 @@ return function(ctx)
 				backends.resolve_async(f.root .. "/new/deep", cb)
 			end)
 			assert(backend and backend.name == "svn" and root == f.root)
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { remote_refresh = "manual" },
-			})
+			h.setup({ source_control = { remote_refresh = "manual" } })
 			local native = require("lazyvcs.source_control.native")
 			local ok, failure = pcall(function()
 				require("lazyvcs").source_control_open({ path = f.root .. "/new/deep" })

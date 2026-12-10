@@ -1,7 +1,7 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local function setup()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 	end
 	local function target(f)
 		return {

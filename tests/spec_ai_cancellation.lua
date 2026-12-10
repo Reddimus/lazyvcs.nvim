@@ -4,9 +4,7 @@ return function(ctx)
 	local input, ops = require("lazyvcs.source_control.input"), require("lazyvcs.source_control.ops")
 	local fixture = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":h") .. "/fixtures/ai_transport.lua"
 	local function cancel_reopened_popup(stage, second_tab, use_key)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
+		h.setup({
 			source_control = { remote_refresh = "manual" },
 			ai = { commit_message = { provider = "codex", confirm_privacy = false } },
 		})
@@ -105,11 +103,7 @@ return function(ctx)
 	end
 	return {
 		h.case("test_source_control_concurrent_popups_for_same_repository", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				ai = { commit_message = { provider = "codex", confirm_privacy = false } },
-			})
+			h.setup({ ai = { commit_message = { provider = "codex", confirm_privacy = false } } })
 			ai._test_set_executable_checker(function()
 				return true
 			end)
@@ -268,9 +262,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_source_control_popup_context_survives_sidebar_close", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
+			h.setup({
 				source_control = { remote_refresh = "manual" },
 				ai = { commit_message = { provider = "codex", confirm_privacy = false } },
 			})
@@ -331,11 +323,7 @@ return function(ctx)
 			assert(ok, err)
 		end),
 		h.case("test_source_control_popup_ai_repository_cancel_stops_provider", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				ai = { commit_message = { provider = "codex", confirm_privacy = false } },
-			})
+			h.setup({ ai = { commit_message = { provider = "codex", confirm_privacy = false } } })
 			ai._test_set_executable_checker(function()
 				return true
 			end)

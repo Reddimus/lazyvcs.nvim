@@ -6,9 +6,7 @@ return function(ctx)
 	local session = require("lazyvcs.state")
 	local native = require("lazyvcs.source_control.native")
 	local function setup()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
+		h.setup({
 			source_control = { confirm_mutations = false, remote_refresh = "manual", sync_button_behavior = "direct" },
 		})
 	end
@@ -133,7 +131,7 @@ return function(ctx)
 		h.case("test_core_editor_restore_cancel_terminates_filter_tree", function()
 			local p = require("process_helpers")
 			do
-				require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+				h.setup()
 				local f = h.make_git_fixture()
 				local dir = h.tempdir()
 				local filter, child = dir .. "/filter.lua", dir .. "/child.lua"

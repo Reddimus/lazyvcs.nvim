@@ -440,11 +440,7 @@ return function(ctx)
 	end)
 
 	cases[#cases + 1] = case("test_source_control_a3_generated_subject_is_rendered_immediately", function()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { remote_refresh = "manual", show_clean = true },
-		})
+		h.setup({ source_control = { remote_refresh = "manual", show_clean = true } })
 		local native = require("lazyvcs.source_control.native")
 		local f = h.make_git_fixture()
 		local state = native.open({ path = f.root })

@@ -312,11 +312,7 @@ return function(ctx)
 			assert(ok, err)
 		end),
 		h.case("test_source_control_a3_file_save_refreshes_local_rows", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { remote_refresh = "manual", show_clean = true },
-			})
+			h.setup({ source_control = { remote_refresh = "manual", show_clean = true } })
 			local native = require("lazyvcs.source_control.native")
 			local f = h.make_git_fixture()
 			local state = native.open({ path = f.root })
@@ -338,11 +334,7 @@ return function(ctx)
 	})
 
 	cases[#cases + 1] = h.case("test_source_control_a3_large_status_keeps_complete_counts", function()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { remote_refresh = "manual", show_clean = true },
-		})
+		h.setup({ source_control = { remote_refresh = "manual", show_clean = true } })
 		local f = h.make_git_fixture()
 		for i = 1, 6000 do
 			local fd = assert(vim.uv.fs_open(f.root .. string.format("/file%05d-", i) .. string.rep("x", 90), "w", 384))
@@ -368,11 +360,7 @@ return function(ctx)
 
 	vim.list_extend(cases, {
 		h.case("test_source_control_a3_split_actions_use_invoking_selection", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { confirm_mutations = false, remote_refresh = "manual", show_clean = true },
-			})
+			h.setup({ source_control = { confirm_mutations = false, remote_refresh = "manual", show_clean = true } })
 			local f = h.make_git_fixture()
 			h.write_file(f.root .. "/new.txt", "new bytes\n")
 			local native = require("lazyvcs.source_control.native")
@@ -411,11 +399,7 @@ return function(ctx)
 			native.close()
 		end),
 		h.case("test_source_control_a3_refresh_preserves_file_across_status_change", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { remote_refresh = "manual", show_clean = true },
-			})
+			h.setup({ source_control = { remote_refresh = "manual", show_clean = true } })
 			local f = h.make_git_fixture()
 			for _, name in ipairs({ "a", "b", "c" }) do
 				h.write_file(f.root .. "/" .. name, "base\n")

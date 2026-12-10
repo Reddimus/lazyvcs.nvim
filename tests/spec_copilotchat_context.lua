@@ -59,9 +59,7 @@ return function(ctx)
 	return {
 		h.case("test_source_control_copilotchat_sends_only_literal_bounded_context", function()
 			fixture(function(chat, client)
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
+				h.setup({
 					ai = {
 						commit_message = {
 							provider = "copilotchat",

@@ -58,7 +58,7 @@ return function(ctx)
 		)
 	end
 	cases[#cases + 1] = h.case("test_live_diff_paused_refresh_redetects_a_new_repository_immediately", function()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, session_keymaps = false })
+		h.setup({ session_keymaps = false })
 		local f = h.make_git_fixture()
 		vim.cmd.edit(f.file)
 		actions.open()
@@ -100,7 +100,7 @@ return function(ctx)
 		return assert(state.get(buf))
 	end
 	local function setup()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 	end
 	local function settle()
 		vim.wait(300, function()

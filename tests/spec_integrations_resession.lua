@@ -88,7 +88,7 @@ return function(ctx)
 					end
 				end,
 			}
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local ok, err = xpcall(fn, debug.traceback)
 			if package.loaded["lazyvcs.integrations.resession"] then
 				require("lazyvcs.integrations.resession").teardown()
@@ -126,7 +126,7 @@ return function(ctx)
 			return stub
 		end
 		local ok, err = xpcall(function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			assert(loads == 0, "setup loaded lazy Resession")
 			local s = open(false)
 			assert(loads == 1, "live diff should load Resession once")
@@ -155,7 +155,7 @@ return function(ctx)
 				return stub
 			end
 			local ok, err = xpcall(function()
-				require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+				h.setup()
 				assert(loads == 0 and package.loaded.resession == nil, "setup loaded lazy Resession")
 				package.loaded.resession = stub
 				api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "neo-tree.nvim" })
@@ -511,7 +511,7 @@ return function(ctx)
 			equal(projected, before, "tab save did not project its editor")
 			equal(get(second.editable_win), live, "tab save changed another tab")
 			assert(events.count == 0, "projection dispatched OptionSet")
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			assert(#hooks.pre_save == 1 and #hooks.post_save == 1, "setup duplicated save hooks")
 			util.set_win_option(second.editable_win, "wrap", not live.wrap)
 			dispatch("pre_save")

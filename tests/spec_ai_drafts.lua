@@ -7,11 +7,7 @@ return function(ctx)
 	local native = require("lazyvcs.source_control.native")
 	local function guarded(fn)
 		return function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { confirm_mutations = false },
-			})
+			h.setup({ source_control = { confirm_mutations = false } })
 			local generate, open, notify = ai.generate, input.open, util.notify
 			local calls, notices, states = {}, {}, {}
 			---@diagnostic disable-next-line: duplicate-set-field

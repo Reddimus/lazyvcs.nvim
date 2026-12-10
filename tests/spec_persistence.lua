@@ -153,9 +153,7 @@ vim.cmd("qa!")
 			)
 			local native = require("lazyvcs.source_control.native")
 			local opened, open_err = pcall(function()
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
+				h.setup({
 					blame = { persist = false },
 					source_control = {
 						remote_refresh = "manual",
@@ -222,11 +220,7 @@ vim.cmd("qa!")
 				util.notify = function(msg)
 					warnings[#warnings + 1] = msg
 				end
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-					blame = { persist = true },
-				})
+				h.setup({ blame = { persist = true } })
 				vim.cmd.edit(vim.fn.fnameescape(f.file))
 				local blame = require("lazyvcs.blame")
 				blame.blame_clear()

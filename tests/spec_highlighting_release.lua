@@ -105,7 +105,7 @@ return function(ctx)
 
 	add("test_live_diff_close_after_transfer_restores_window_namespace", function()
 		local state = require("lazyvcs.state")
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, debounce_ms = 10 })
+		h.setup({ debounce_ms = 10 })
 		vim.o.hidden = true
 		local global = theme("lazyvcs-test-release-live")
 		-- The control transfer releases on BufWinLeave while the source is still shown.

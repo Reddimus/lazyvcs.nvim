@@ -32,7 +32,7 @@ return function(ctx)
 	end
 	return {
 		h.case("test_svn_revert_root_dash_path", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f = h.make_svn_fixture()
 			for _, name in ipairs({ "-notes.txt", "-notes@draft.txt" }) do
 				local path = f.root .. "/" .. name
@@ -64,11 +64,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_svn_source_control_remote_addition_collision", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { remote_refresh = "on_open" },
-			})
+			h.setup({ source_control = { remote_refresh = "on_open" } })
 			local f = h.make_svn_update_fixture()
 			for _, name in ipairs({ "collision", "incoming" }) do
 				h.write_file(f.peer .. "/" .. name, "REMOTE ONLY")

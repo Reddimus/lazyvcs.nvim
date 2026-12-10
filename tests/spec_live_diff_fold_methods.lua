@@ -29,7 +29,7 @@ return function(ctx)
 		return function()
 			vim.cmd("silent! only!")
 			vim.cmd("diffoff!")
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local closed, cursor, setter = vim.fn.foldclosed, api.nvim_win_set_cursor, util.set_win_option_noautocmd
 			local ok, err = xpcall(fn, debug.traceback)
 			vim.fn.foldclosed, api.nvim_win_set_cursor, util.set_win_option_noautocmd = closed, cursor, setter

@@ -7,11 +7,7 @@ return function(ctx)
 			local names = { "foldenable", "foldmethod", "foldlevel", "winfixwidth" }
 			local saved = require("lazyvcs.util").capture_win_options(win, names)
 			local ok, err = xpcall(function()
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-					source_control = { width = 30, auto_expand_width = false, remote_refresh = "manual" },
-				})
+				h.setup({ source_control = { width = 30, auto_expand_width = false, remote_refresh = "manual" } })
 				local f = h.make_git_fixture()
 				vim.cmd.edit(vim.fn.fnameescape(f.file))
 				fn(f, win)

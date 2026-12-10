@@ -19,12 +19,7 @@ return function(ctx)
 	end
 	local case = h.case_with(guard)
 	local function setup()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			blame = { persist = false },
-			debounce_ms = 5,
-		})
+		h.setup({ blame = { persist = false }, debounce_ms = 5 })
 		vim.o.diffopt = "internal,filler,closeoff"
 	end
 	local function hold_first()

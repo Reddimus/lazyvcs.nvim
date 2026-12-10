@@ -2,11 +2,7 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local native, ops = require("lazyvcs.source_control.native"), require("lazyvcs.source_control.ops")
 	local function open()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { width = 30, remote_refresh = "manual", auto_expand_width = false },
-		})
+		h.setup({ source_control = { width = 30, remote_refresh = "manual", auto_expand_width = false } })
 		local f = h.make_git_fixture()
 		local name = "long_界_filename_that_needs_a_wider_sidebar.txt"
 		h.write_file(f.root .. "/" .. name, "new\n")

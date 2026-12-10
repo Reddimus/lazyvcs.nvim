@@ -8,7 +8,7 @@ return function(ctx)
 		end, "compare pending", 15000)
 	end
 	local function fixture()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local f = h.make_git_fixture()
 		local base = {}
 		for i = 1, 100 do

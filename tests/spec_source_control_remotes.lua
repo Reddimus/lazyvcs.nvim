@@ -33,11 +33,7 @@ return function(ctx)
 	local cases = {}
 	for _, operation in ipairs({ "push", "publish", "sync" }) do
 		cases[#cases + 1] = h.case("test_source_control_git_remote_operands_are_literal_" .. operation, function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { confirm_mutations = false },
-			})
+			h.setup({ source_control = { confirm_mutations = false } })
 			h.stub(util, "notify", function() end)
 			for _, remote in ipairs({ "origin", "-origin" }) do
 				local f = h.make_git_remote_fixture()

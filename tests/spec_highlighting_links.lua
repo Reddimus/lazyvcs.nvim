@@ -7,7 +7,7 @@ return function(ctx)
 	end
 	local function exercise(global_links)
 		local guard = require("lazyvcs.highlighting")
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		vim.o.termguicolors = true
 		local f = h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))

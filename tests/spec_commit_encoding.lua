@@ -10,11 +10,7 @@ return function(ctx)
 			"test_source_control_git_commit_overrides_legacy_message_encoding_"
 				.. (stage_all and "stage_all" or "staged"),
 			function()
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-					source_control = { confirm_mutations = false },
-				})
+				h.setup({ source_control = { confirm_mutations = false } })
 				local f = h.make_git_fixture()
 				h.exec({ "git", "config", "i18n.commitEncoding", "ISO-8859-1" }, f.root)
 				if not stage_all then

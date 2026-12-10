@@ -7,11 +7,7 @@ return function(ctx)
 	local session = require("lazyvcs.state")
 	local picker = require("lazyvcs.picker")
 	local function setup()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { confirm_mutations = false },
-		})
+		h.setup({ source_control = { confirm_mutations = false } })
 	end
 	local function state_for(root, vcs, message, stage_all)
 		return {

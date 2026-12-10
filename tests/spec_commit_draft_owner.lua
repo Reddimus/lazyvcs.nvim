@@ -52,12 +52,7 @@ return function(ctx)
 		api.nvim_feedkeys(api.nvim_replace_termcodes("<CR>", true, false, true), "xt", false)
 	end
 	local function fixture(svn, stage_all)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			ai = { commit_message = { provider = "off" } },
-			source_control = { confirm_mutations = false },
-		})
+		h.setup({ ai = { commit_message = { provider = "off" } }, source_control = { confirm_mutations = false } })
 		local f = svn and h.make_svn_fixture() or h.make_git_fixture()
 		if not svn and not stage_all then
 			h.exec({ "git", "add", "sample.txt" }, f.root)

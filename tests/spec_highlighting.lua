@@ -227,7 +227,7 @@ return function(ctx)
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 			local win = api.nvim_get_current_win()
 			local original = vim.wo[win].winhighlight
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			require("lazyvcs").open()
 			ctx.wait_for(function()
 				return require("lazyvcs.state").get(api.nvim_get_current_buf())

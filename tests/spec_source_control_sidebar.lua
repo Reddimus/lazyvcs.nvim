@@ -2,9 +2,7 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local native, model = require("lazyvcs.source_control.native"), require("lazyvcs.source_control.model")
 	local function setup()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
+		h.setup({
 			blame = { persist = false },
 			source_control = { remote_refresh = "manual", auto_expand_width = false },
 		})

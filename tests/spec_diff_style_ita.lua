@@ -36,7 +36,7 @@ return function(ctx)
 	end
 	return {
 		h.case("test_live_diff_style_authoritative_ita_and_empty_index_matrix", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, debounce_ms = 5 })
+			h.setup({ debounce_ms = 5 })
 			for _, format in ipairs({ "sha1", "sha256" }) do
 				for _, committed in ipairs({ false, true }) do
 					for _, flags in ipairs({

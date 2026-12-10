@@ -17,9 +17,7 @@ return function(ctx)
 	end
 	local case = h.case_with(guarded)
 	local function setup(context)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
+		h.setup({
 			ai = {
 				commit_message = { provider = "codex", confirm_privacy = false, context = context or "staged_first" },
 			},

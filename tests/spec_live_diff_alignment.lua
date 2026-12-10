@@ -23,11 +23,7 @@ return function(ctx)
 		end
 	end
 	local function open(wrap)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			base_window = { align_wrapped = "auto" },
-		})
+		h.setup({ base_window = { align_wrapped = "auto" } })
 		vim.opt.diffopt:append("followwrap")
 		vim.o.columns, vim.o.lines = 100, 30
 		local f = h.make_git_fixture()

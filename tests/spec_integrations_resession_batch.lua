@@ -40,7 +40,7 @@ return function(ctx)
 					end
 				end,
 			}
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			vim.o.columns, vim.o.lines = 220, 45
 			local ok, err = xpcall(fn, debug.traceback)
 			vim.fn.foldclosed, util.set_win_option_noautocmd, util.notify = foldclosed, setter, notify

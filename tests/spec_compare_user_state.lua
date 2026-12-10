@@ -17,7 +17,7 @@ return function(ctx)
 	end
 	-- a.txt (20 lines) and b.txt are committed, then changed.
 	local function fixture()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local f = h.make_git_fixture()
 		f.a, f.b = f.root .. "/a.txt", f.root .. "/b.txt"
 		h.write_file(f.a, lines(20))
@@ -104,7 +104,7 @@ return function(ctx)
 		expr = { "expr", "indent(v:lnum)/shiftwidth()" },
 	}) do
 		cases[#cases + 1] = h.case("test_core_compare_keeps_shared_buffer_folds_" .. name, function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+			h.setup({ blame = { persist = false } })
 			local f = h.make_git_fixture()
 			h.write_file(f.root .. "/code.lua", table.concat(code, "\n") .. "\n")
 			h.exec({ "git", "add", "code.lua" }, f.root)
@@ -144,7 +144,7 @@ return function(ctx)
 
 	-- Closing Compare touches only its panes.
 	cases[#cases + 1] = h.case("test_core_compare_close_keeps_folds_in_unrelated_windows", function()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local f = h.make_git_fixture()
 		local lines = {}
 		for index = 1, 20 do
@@ -244,7 +244,7 @@ return function(ctx)
 			vim.bo.shiftwidth = 2
 			util.set_win_options(win, { foldmethod = "indent", foldnestmax = depth })
 			local before = levels(win)
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+			h.setup({ blame = { persist = false } })
 			local s = open(f)
 			compare.close(s)
 			api.nvim_set_current_win(win)
@@ -348,7 +348,7 @@ return function(ctx)
 		vim.cmd("diffoff!")
 	end)
 	cases[#cases + 1] = h.case("test_core_compare_edit_keeps_live_diff_in_editor", function()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local actions, state = require("lazyvcs.actions"), require("lazyvcs.state")
 		local f = h.make_git_fixture()
 		vim.cmd("tabnew")

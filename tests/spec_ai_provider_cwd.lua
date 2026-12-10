@@ -22,9 +22,7 @@ return function(ctx)
 	local case = h.case_with(guarded)
 
 	local function setup(provider, overrides)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
+		h.setup({
 			ai = {
 				commit_message = vim.tbl_extend("force", {
 					provider = provider,

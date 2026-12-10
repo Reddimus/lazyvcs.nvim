@@ -2,11 +2,7 @@ return function(ctx)
 	local h, util = ctx.helpers, require("lazyvcs.util")
 	local ops, state_store = require("lazyvcs.source_control.ops"), require("lazyvcs.state")
 	local function setup()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { confirm_mutations = false, sync_button_behavior = "direct" },
-		})
+		h.setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
 	end
 	local function state_for(root, vcs)
 		local repo = { root = root, name = "fixture", vcs = vcs or "git", sync = { status = "outgoing" } }

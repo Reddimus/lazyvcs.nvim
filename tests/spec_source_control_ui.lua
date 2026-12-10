@@ -52,9 +52,7 @@ return function(ctx)
 	end
 	local function guarded(fn)
 		return function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
+			h.setup({
 				blame = { persist = false },
 				source_control = { remote_refresh = "manual", auto_expand_width = false },
 			})
@@ -403,11 +401,7 @@ return function(ctx)
 			assert(selected(s).id == target, "menu refresh lost file selection")
 		end),
 		h.case("test_source_control_single_mode_preserves_saved_hidden_repositories", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { selection_mode = "single", show_clean = true, remote_refresh = "manual" },
-			})
+			h.setup({ source_control = { selection_mode = "single", show_clean = true, remote_refresh = "manual" } })
 			local f = h.make_git_fixture()
 			require("lazyvcs.source_control.persist").save(f.root, {
 				hidden_repos = { f.root },

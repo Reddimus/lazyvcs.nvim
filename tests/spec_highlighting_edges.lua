@@ -15,7 +15,7 @@ return function(ctx)
 
 	return {
 		h.case("test_core_highlighting_remembered_overlay_window", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f = ctx.helpers.make_git_fixture()
 			local other = f.root .. "/other.txt"
 			ctx.helpers.write_file(other, "other\n")
@@ -40,7 +40,7 @@ return function(ctx)
 		end),
 
 		h.case("test_core_highlighting_remembered_overlay_split", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f = ctx.helpers.make_git_fixture()
 			local other = f.root .. "/other.txt"
 			ctx.helpers.write_file(other, "other\n")
@@ -292,7 +292,7 @@ return function(ctx)
 			assert(passed, failure)
 		end),
 		h.case("test_core_highlighting_late_window_mappings_survive_release", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f = ctx.helpers.make_git_fixture()
 			for _, initial in ipairs({ "", "Normal:ErrorMsg" }) do
 				local previous = api.nvim_get_current_win()

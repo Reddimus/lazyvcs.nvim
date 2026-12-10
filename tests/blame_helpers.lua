@@ -23,7 +23,7 @@ function M.new(ctx)
 				p[1][p[2]] = p[3]
 			end
 			t.patches = {}
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+			h.setup({ blame = { persist = false } })
 			vim.cmd("silent! tabonly!")
 			vim.cmd("silent! only!")
 			vim.cmd.cd(vim.fn.fnameescape(cwd))

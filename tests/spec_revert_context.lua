@@ -13,11 +13,7 @@ return function(ctx)
 	end
 	local case = h.case_with(guarded)
 	local function fixture(svn)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { confirm_mutations = false },
-		})
+		h.setup({ source_control = { confirm_mutations = false } })
 		local f = svn and h.make_svn_transfer_fixture() or h.make_git_transfer_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file1))
 		return f, api.nvim_get_current_buf()
@@ -164,7 +160,7 @@ return function(ctx)
 		local actions, state = require("lazyvcs.actions"), require("lazyvcs.state")
 		local backends, util = require("lazyvcs.backends"), require("lazyvcs.util")
 		local function setup()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, debounce_ms = 0 })
+			h.setup({ debounce_ms = 0 })
 			local f = h.make_git_transfer_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file1))
 			local task = actions.open({ silent = true })

@@ -34,11 +34,7 @@ return function(ctx)
 				p.editor(root .. "/tests/fixtures/process_mutation_shutdown.lua", f.root, { root, f.root, "ops" })
 				path = vim.fn.readfile(f.root .. "/message-path")[1]
 			else
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-					source_control = { confirm_mutations = false },
-				})
+				h.setup({ source_control = { confirm_mutations = false } })
 				local start = util.system_start
 				---@diagnostic disable-next-line: duplicate-set-field
 				util.system_start = function(args, ...)

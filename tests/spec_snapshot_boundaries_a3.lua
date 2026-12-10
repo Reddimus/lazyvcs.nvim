@@ -62,7 +62,7 @@ return function(ctx)
 	return {
 		h.case("test_core_staged_utf16_eof_uses_decoded_text_boundaries", function()
 			local text = require("lazyvcs.compare_text")
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			for _, encoding in ipairs({ "utf-16le", "utf-16be" }) do
 				for _, line in ipairs({ "same", "same" .. vim.fn.nr2char(0x010A), "same" .. vim.fn.nr2char(0x0A00) }) do
 					for _, base_eol in ipairs({ false, true }) do
@@ -106,7 +106,7 @@ return function(ctx)
 		end),
 		h.case("test_core_staged_utf8_raw_cr_bom_and_eof_remain_visible", function()
 			local text = require("lazyvcs.compare_text")
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			for _, before in ipairs({ "same\n", "same\r\n", "\239\187\191same\n", "\239\187\191" }) do
 				for _, after in ipairs({ "same", "same\n", "\239\187\191same" }) do
 					local value = staged("utf-8", before, after)
@@ -121,7 +121,7 @@ return function(ctx)
 		end),
 
 		h.case("test_core_staged_wide_bom_only_changes_create_visible_hunks", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local text = require("lazyvcs.compare_text")
 			for _, format in ipairs({
 				{ "utf-16le", "\255\254" },

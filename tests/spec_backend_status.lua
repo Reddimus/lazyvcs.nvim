@@ -20,7 +20,7 @@ return function(ctx)
 		end, "changed files did not complete", 15000)
 		paths(assert(result, err))
 		if selected then
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
 			local select, picked = vim.ui.select, false
 			vim.ui.select = function(items, _, cb)

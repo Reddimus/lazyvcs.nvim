@@ -8,7 +8,7 @@ return function(ctx)
 	end
 	local cases = {
 		h.case("test_revert_checks_file_kind_after_index_read", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f = h.make_git_fixture()
 			local backend = assert(require("lazyvcs.backends").resolve(f.file))
 			local start = util.system_start
@@ -70,7 +70,7 @@ return function(ctx)
 		end),
 		h.case("test_revert_refuses_replacement_directory", function()
 			for _, method in ipairs({ "public", "revert_file", "revert_file_async" }) do
-				require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+				h.setup()
 				local f = h.make_git_fixture()
 				vim.cmd.edit(vim.fn.fnameescape(f.file))
 				local function replace()
@@ -112,7 +112,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_revert_help_explains_index_scope", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f = h.make_git_fixture()
 			h.write_file(f.file, "STAGED content\n")
 			h.exec({ "git", "add", "sample.txt" }, f.root)
@@ -137,7 +137,7 @@ return function(ctx)
 			assert(command:find("BASE", 1, true), "whole-file revert help omits SVN BASE scope")
 		end),
 		h.case("test_revert_relocated_missing_entry_preserves_sibling", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local parent = h.tempdir()
 			local old, moved = parent .. "/old", parent .. "/moved"
 			vim.fn.mkdir(old .. "/sub", "p")
@@ -292,7 +292,7 @@ return function(ctx)
 		end),
 	}
 	local function symlink_case(svn, live)
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		local f = svn and h.make_svn_fixture() or h.make_git_fixture()
 		local target, link = f.root .. "/target.txt", f.root .. "/link.txt"
 		h.write_file(target, "TARGET CONTENT\n")

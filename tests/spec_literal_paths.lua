@@ -116,7 +116,7 @@ return function(ctx)
 		if vcs == "svn" then
 			h.require_svn("svn or svnadmin unavailable")
 		end
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		local previous, unset = vim.env.LAZYVCS_PATH_SEG, vim.env.LAZYVCS_UNSET_PATH
 		vim.env.LAZYVCS_PATH_SEG, vim.env.LAZYVCS_UNSET_PATH = "expanded", nil
 		local ok, err = pcall(function()
@@ -190,11 +190,7 @@ return function(ctx)
 			assert(ok, err)
 		end),
 		h.case("test_core_sidebar_symlink_parent_selects_filesystem_repository", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { remote_refresh = "manual" },
-			})
+			h.setup({ source_control = { remote_refresh = "manual" } })
 			local first, second = h.make_git_fixture(), h.make_git_fixture()
 			local windows = vim.fn.has("win32") == 1
 			vim.fn.mkdir(second.root .. "/child", "p")

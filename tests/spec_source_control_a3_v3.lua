@@ -3,11 +3,7 @@ return function(ctx)
 	local ops, util, store = require("lazyvcs.source_control.ops"), require("lazyvcs.util"), require("lazyvcs.state")
 	local confirm = require("lazyvcs.source_control.confirm")
 	local function setup(ask)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { confirm_mutations = ask, sync_button_behavior = "direct" },
-		})
+		h.setup({ source_control = { confirm_mutations = ask, sync_button_behavior = "direct" } })
 	end
 	local function state_for(f, vcs)
 		return {

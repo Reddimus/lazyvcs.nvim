@@ -20,7 +20,7 @@ return function(ctx)
 		end
 	end
 	local function setup(svn)
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		vim.o.hidden = true
 		local f = svn and h.make_svn_transfer_fixture() or h.make_git_transfer_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file1))

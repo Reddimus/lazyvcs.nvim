@@ -7,9 +7,7 @@ return function(ctx)
 		assert(file:close())
 	end
 	local function setup(collapse)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
+		h.setup({
 			blame = { persist = false },
 			base_window = { collapse_absent = collapse },
 			compare = { collapse_absent = collapse },

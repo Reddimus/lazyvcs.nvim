@@ -675,9 +675,7 @@ return function(ctx)
 			assert(ok, err)
 		end),
 		h.case("test_source_control_sync_fast_forward_guard_cancels_cleanly", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
+			h.setup({
 				blame = { persist = false },
 				source_control = { confirm_mutations = false, sync_button_behavior = "direct" },
 			})

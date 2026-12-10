@@ -10,9 +10,7 @@ return function(ctx)
 	local cache = require("lazyvcs.source_control.remote_refresh")
 	local function guard(fn)
 		return function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
+			h.setup({
 				source_control = {
 					remote_refresh = "manual",
 					width = 64,
@@ -281,9 +279,7 @@ return function(ctx)
 			displayed(state, f.root, "incoming", "Update")
 		end),
 		h.case("test_svn_source_control_incoming_survives_reopen_and_tabs", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
+			h.setup({
 				source_control = {
 					remote_refresh = "on_open",
 					remote_refresh_interval_ms = 60000,

@@ -21,7 +21,7 @@ return function(ctx)
 	end
 	local case = h.case_with(guard)
 	local function fixture()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local f = h.make_git_fixture()
 		vim.cmd.tabnew()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
@@ -210,7 +210,7 @@ return function(ctx)
 		end)
 	end
 	cases[#cases + 1] = case("test_live_diff_a3_base_read_same_tick_rename_finish_keeps_multiple_waiters", function()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local f = h.make_git_transfer_fixture()
 		local renamed, initial = f.root .. "/renamed.txt", f.root .. "/initial.txt"
 		h.write_file(renamed, table.concat(vim.fn.readfile(f.file2), "\n") .. "\n")
@@ -279,11 +279,7 @@ return function(ctx)
 						.. change_kind
 						.. (waiting and "_waiting" or "_reading"),
 					function()
-						require("lazyvcs").setup({
-							use_gitsigns = false,
-							signs = { enabled = false },
-							blame = { persist = false },
-						})
+						h.setup({ blame = { persist = false } })
 						local f = svn and h.make_svn_transfer_fixture() or h.make_git_transfer_fixture()
 						local renamed = f.root .. "/renamed.txt"
 						h.write_file(renamed, table.concat(vim.fn.readfile(f.file2), "\n") .. "\n")

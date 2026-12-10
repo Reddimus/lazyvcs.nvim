@@ -79,13 +79,7 @@ return function(ctx)
 		vim.go.fillchars = ""
 		vim.wo.fillchars = ""
 		vim.o.termguicolors = true
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			blame = { persist = false },
-			source_control = { enabled = false },
-			debounce_ms = 10,
-		})
+		h.setup({ blame = { persist = false }, source_control = { enabled = false }, debounce_ms = 10 })
 		local f = h.make_git_fixture()
 		h.write_file(f.file, "one\nthree\n")
 		vim.cmd.edit(vim.fn.fnameescape(f.file))

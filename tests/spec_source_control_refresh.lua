@@ -5,9 +5,7 @@ return function(ctx)
 		require("lazyvcs.source_control.model"),
 		require("lazyvcs.source_control.ops")
 	local function setup(source)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
+		h.setup({
 			blame = { persist = false },
 			source_control = vim.tbl_extend(
 				"force",

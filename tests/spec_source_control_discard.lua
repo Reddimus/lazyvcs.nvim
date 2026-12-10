@@ -71,11 +71,7 @@ return function(ctx)
 		local unlink, cancel = vim.uv.fs_unlink, vim.uv.cancel
 		local complete
 		local ok, err = xpcall(function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				source_control = { confirm_mutations = false, background = { git_workers = 1 } },
-			})
+			h.setup({ source_control = { confirm_mutations = false, background = { git_workers = 1 } } })
 			local f = fixture()
 			local terminated, queued
 			local request = {}
@@ -164,11 +160,7 @@ return function(ctx)
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.notify = function() end
 			local ok, err = xpcall(function()
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-					source_control = { confirm_mutations = false, background = { git_workers = 1 } },
-				})
+				h.setup({ source_control = { confirm_mutations = false, background = { git_workers = 1 } } })
 				for _, phase in ipairs({ "cached", "modified", "confirmation", "queued", "unlink", "nested" }) do
 					local f = fixture()
 					local release
@@ -366,11 +358,7 @@ return function(ctx)
 				notices[#notices + 1] = message
 			end
 			local ok, err = xpcall(function()
-				require("lazyvcs").setup({
-					use_gitsigns = false,
-					signs = { enabled = false },
-					source_control = { confirm_mutations = false },
-				})
+				h.setup({ source_control = { confirm_mutations = false } })
 				vim.o.columns = 80
 				local f = fixture()
 				replace(f)

@@ -58,7 +58,7 @@ return function(ctx)
 			feed("<CR>")
 			assert(result == "cancel", "mouse-style cursor selection must control Enter")
 
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local f = ctx.helpers.make_git_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
 			vim.cmd("LazyVCS revert")

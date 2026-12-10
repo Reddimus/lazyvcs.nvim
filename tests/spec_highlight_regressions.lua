@@ -133,7 +133,7 @@ return function(ctx)
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		buf = api.nvim_get_current_buf()
 		api.nvim_buf_set_extmark(buf, marks, 0, 0, { end_col = 3, hl_group = "LazyVCSRegressionAlias" })
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		for _, definition in ipairs({
 			{ link = "LazyVCSRegressionTarget" },
 			{ fg = 0x22aa44, bold = true },

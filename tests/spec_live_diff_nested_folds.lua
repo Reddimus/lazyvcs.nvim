@@ -19,7 +19,7 @@ return function(ctx)
 				end,
 				remove_hook = function() end,
 			}
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local ok, err = xpcall(fn, debug.traceback)
 			util.set_win_option_noautocmd, util.notify = setter, notify
 			integration.teardown()

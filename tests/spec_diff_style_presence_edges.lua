@@ -16,7 +16,7 @@ return function(ctx)
 		return assert(value, failure)
 	end
 	local function setup()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 	end
 	local function settle()
 		vim.wait(80, function()

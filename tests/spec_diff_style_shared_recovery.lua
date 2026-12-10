@@ -8,7 +8,7 @@ return function(ctx)
 		end, 5)
 	end
 	local function setup()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 	end
 	local function open(root)
 		local s = assert(compare.open({ path = root, base = "HEAD", editable = true }))

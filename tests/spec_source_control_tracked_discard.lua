@@ -5,11 +5,7 @@ return function(ctx)
 	local jobs, session = require("lazyvcs.source_control.jobs"), require("lazyvcs.state")
 	local completion_timeout_ms
 	local function setup()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { confirm_mutations = false, background = { git_workers = 1 } },
-		})
+		h.setup({ source_control = { confirm_mutations = false, background = { git_workers = 1 } } })
 		-- Positive completion includes preflight and mutation under one configured deadline.
 		completion_timeout_ms = require("lazyvcs.config").get().source_control.background.mutation_timeout_ms + 5000
 	end

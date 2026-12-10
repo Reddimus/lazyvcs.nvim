@@ -69,6 +69,13 @@ function M.stub(object, key, value)
 	return previous
 end
 
+-- Sets lazyvcs up without gitsigns or the sign column, plus `opts`.
+function M.setup(opts)
+	return require("lazyvcs").setup(
+		vim.tbl_deep_extend("force", { use_gitsigns = false, signs = { enabled = false } }, opts or {})
+	)
+end
+
 -- Skips the current case when condition holds.
 function M.skip_if(condition, reason)
 	if condition then

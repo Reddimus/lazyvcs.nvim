@@ -31,11 +31,7 @@ return function(ctx)
 			h.exec({ "git", "add", "." }, f.root)
 			lines[40], lines[44] = "changed forty", "changed forty-four"
 			h.write_file(f.file1, table.concat(lines, "\n") .. "\n")
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				base_window = { cursor_sync = false },
-			})
+			h.setup({ base_window = { cursor_sync = false } })
 			vim.cmd.edit(vim.fn.fnameescape(f.file1))
 			local s = ctx.open_diff()
 			api.nvim_win_set_cursor(s.editable_win, { 40, 0 })

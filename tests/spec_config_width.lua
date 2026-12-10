@@ -27,11 +27,7 @@ return function(ctx)
 				}) do
 					vim.o.columns = 180
 					vim.cmd("vsplit | only")
-					require("lazyvcs").setup({
-						use_gitsigns = false,
-						signs = { enabled = false },
-						base_window = { width = pair[1] },
-					})
+					h.setup({ base_window = { width = pair[1] } })
 					require("lazyvcs").open()
 					local state = require("lazyvcs.state")
 					ctx.wait_for(function()

@@ -88,7 +88,7 @@ return function(ctx)
 		end
 	end
 	local function live()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+		h.setup()
 		local f = h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		local win = api.nvim_get_current_win()
@@ -132,7 +132,7 @@ return function(ctx)
 		end
 	end
 	local function blame(svn)
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { mode = "split" } })
+		h.setup({ blame = { mode = "split" } })
 		local f = svn and h.make_svn_fixture() or h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		local source, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
@@ -490,11 +490,7 @@ return function(ctx)
 			vim.cmd("diffoff!")
 		end),
 		h.case("test_blame_split_does_not_leave_listed_buffers", function()
-			require("lazyvcs").setup({
-				use_gitsigns = false,
-				signs = { enabled = false },
-				blame = { mode = "split", persist = false },
-			})
+			h.setup({ blame = { mode = "split", persist = false } })
 			local f = h.make_git_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
 			local buf = api.nvim_get_current_buf()

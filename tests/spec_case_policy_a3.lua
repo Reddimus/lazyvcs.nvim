@@ -23,7 +23,7 @@ return function(ctx)
 		end
 	end
 	local function fixture()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local source = h.make_git_fixture()
 		local root = h.tempdir() .. "/UPPERREPO"
 		h.exec({ "git", "clone", "--quiet", "--no-hardlinks", source.root, root }, source.root)

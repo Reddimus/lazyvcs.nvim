@@ -135,7 +135,7 @@ return function(ctx)
 			assert(vim.deep_equal(result, { dir .. "/visible/" }), "named home completion was lost")
 		end),
 		h.case("test_core_directory_completion_protects_environment_dollars", function()
-			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+			h.setup()
 			local native = require("lazyvcs.source_control.native")
 			local saved = vim.env.LAZYVCS_PATH_DEST
 			vim.env.LAZYVCS_PATH_DEST = "OTHER"

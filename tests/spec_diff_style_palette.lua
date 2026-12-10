@@ -92,7 +92,7 @@ return function(ctx)
 		end
 	end
 	add("public_live_close_split_and_session_projection", function()
-		require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false }, blame = { persist = false } })
+		h.setup({ blame = { persist = false } })
 		local f = h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
@@ -230,13 +230,7 @@ return function(ctx)
 	end
 
 	add("pooled_in_view_user_mapping_keeps_same_copy_marker", function()
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			blame = { persist = false },
-			diff_highlighting = "editor",
-			diff_style = style,
-		})
+		h.setup({ blame = { persist = false }, diff_highlighting = "editor", diff_style = style })
 		local f = h.make_git_fixture()
 		vim.cmd.edit(vim.fn.fnameescape(f.file))
 		local win = api.nvim_get_current_win()
@@ -337,13 +331,7 @@ return function(ctx)
 			end
 			local ok, err = xpcall(function()
 				if mode == "public" then
-					require("lazyvcs").setup({
-						use_gitsigns = false,
-						signs = { enabled = false },
-						blame = { persist = false },
-						diff_highlighting = "editor",
-						diff_style = style,
-					})
+					h.setup({ blame = { persist = false }, diff_highlighting = "editor", diff_style = style })
 					local f = h.make_git_fixture()
 					vim.cmd.edit(vim.fn.fnameescape(f.file))
 				else

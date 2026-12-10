@@ -10,11 +10,7 @@ return function(ctx)
 		end, "summary not ready", 15000)
 	end
 	local function open(svn)
-		require("lazyvcs").setup({
-			use_gitsigns = false,
-			signs = { enabled = false },
-			source_control = { remote_refresh = "manual", auto_expand_width = false },
-		})
+		h.setup({ source_control = { remote_refresh = "manual", auto_expand_width = false } })
 		local f = svn and h.make_svn_fixture() or h.make_git_fixture()
 		h.write_file(f.root .. "/new.txt", "new\n")
 		local s = native.open({ path = f.root })
