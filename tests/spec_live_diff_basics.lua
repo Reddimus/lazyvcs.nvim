@@ -144,6 +144,13 @@ return function(ctx)
 			util_stub.resumes = util_stub.resumes + 1
 			return resume(win)
 		end
+		-- Close the views, including a transfer's replacement, while the stubbed
+		-- modules are still loaded; the reset above runs after this.
+		h.defer(function()
+			for _, session in ipairs(state.list()) do
+				pcall(require("lazyvcs.actions").close, session)
+			end
+		end)
 		return refetch_calls, util_stub
 	end
 
