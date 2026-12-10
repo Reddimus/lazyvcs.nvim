@@ -4,6 +4,7 @@ local entry = require("lazyvcs.backends.entry")
 local Task = require("lazyvcs.backends.task")
 local svn_xml = require("lazyvcs.backends.xml")
 local executable = require("lazyvcs.backends.executable")
+local wc = require("lazyvcs.backends.svn_wc")
 local diff_side = require("lazyvcs.backends.diff_side")
 
 local M = {
@@ -11,150 +12,8 @@ local M = {
 }
 
 local ASYNC_TIMEOUT_MS = executable.TIMEOUT_MS
-local ROOT_INFO_LIMIT = 2 * 1024 * 1024
-local ROOT_INFO_ARGS = { "svn", "info", "--xml", "--", "." }
 
 local literal_target = util.svn_target
-
-local function resolve_timeout(value)
-	if value == 0 then
-		return nil
-	end
-	return value or ASYNC_TIMEOUT_MS
-end
-
-local function is_unversioned_error(err, raw)
-	if raw and raw.code ~= 1 then
-		return false
-	end
-	err = tostring(err or "")
-	return err:match("not under version control") ~= nil
-		or err:match("was not found") ~= nil
-		or err:match("E200009") ~= nil
-		or err:match("W155010") ~= nil
-end
-
-local function xml_root(bytes)
-	if #bytes > ROOT_INFO_LIMIT then
-		return nil, "SVN root XML exceeded the output limit"
-	end
-	local root, err = svn_xml.wcroot_abspath(bytes)
-	if not root then
-		return nil, err
-	end
-	if root:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and root:match("^%a:/")) then
-		return nil, "SVN returned a non-absolute working-copy root"
-	end
-	return util.canonical_path(root)
-end
-
-local function root_result(cwd)
-	local buffers, lengths, seen, invalid = { {}, {} }, { 0, 0 }, {}, false
-	local function capture(index)
-		return function(err, bytes)
-			invalid = invalid or err ~= nil
-			if bytes then
-				seen[index] = true
-				local room = ROOT_INFO_LIMIT - lengths[index]
-				invalid = invalid or #bytes > room
-				if room > 0 then
-					buffers[index][#buffers[index] + 1] = bytes:sub(1, room)
-					lengths[index] = lengths[index] + math.min(#bytes, room)
-				end
-			end
-		end
-	end
-	local result = util.system_result(ROOT_INFO_ARGS, {
-		cwd = cwd,
-		text = false,
-		stdout = capture(1),
-		stderr = capture(2),
-	})
-	result.stdout = seen[1] and table.concat(buffers[1]) or (result.stdout or "")
-	result.stderr = seen[2] and table.concat(buffers[2]) or (result.stderr or "")
-	if invalid or #result.stdout > ROOT_INFO_LIMIT or #result.stderr > ROOT_INFO_LIMIT then
-		return nil, "SVN root XML was incomplete or exceeded the output limit", result
-	end
-	if result.code ~= 0 or (result.signal or 0) ~= 0 then
-		return nil, util.system_error(result), result
-	end
-	return result
-end
-
-local function get_root(path)
-	if not executable.available("svn") then
-		return nil, "svn executable not found"
-	end
-	local cwd, cwd_err = util.existing_directory(path)
-	if not cwd then
-		return nil, cwd_err
-	end
-	while cwd do
-		local result, err, raw = root_result(cwd)
-		if result then
-			return xml_root(result.stdout)
-		end
-		local parent = vim.fs.dirname(cwd)
-		if not is_unversioned_error(err, raw) or parent == cwd then
-			return nil, err
-		end
-		cwd = parent
-	end
-end
-
-local function discover_root_async(path, opts, callback)
-	local task = Task.new(callback)
-	local timeout_ms = resolve_timeout(opts.timeout_ms)
-	local deadline = timeout_ms and (vim.uv.now() + timeout_ms) or nil
-	local function probe(dir, dir_err)
-		if not task:is_active() then
-			return
-		end
-		if not dir then
-			return task:finish(nil, dir_err)
-		end
-		local remaining = deadline and (deadline - vim.uv.now()) or nil
-		if remaining and remaining <= 0 then
-			return task:finish(nil, "SVN root discovery timed out")
-		end
-		local function completed(root, err, raw)
-			if root then
-				return task:finish(root)
-			end
-			local parent = vim.fs.dirname(dir)
-			if parent and parent ~= dir and is_unversioned_error(err, raw) then
-				return probe(parent)
-			end
-			task:finish(nil, err, raw)
-		end
-		local command_opts = {
-			cwd = dir,
-			timeout = remaining or 0,
-			probe = true,
-			output_limit_bytes = 2 * ROOT_INFO_LIMIT,
-		}
-		if opts.root then
-			command_opts.root = opts.root
-			task:add(process.root(ROOT_INFO_ARGS, command_opts, completed))
-		else
-			task:add(process.bytes(ROOT_INFO_ARGS, command_opts, function(bytes, err, raw)
-				if not bytes then
-					return completed(nil, err, raw)
-				end
-				local root, decode_err = xml_root(bytes)
-				completed(root, decode_err, raw)
-			end))
-		end
-	end
-	if opts.root then
-		vim.schedule(util.safe_callback(function()
-			probe(opts.root)
-		end))
-	else
-		task:add(util.existing_directory_async(path, probe))
-	end
-	return task
-end
 
 local function is_versioned(path, root)
 	if not executable.available("svn") then
@@ -170,14 +29,6 @@ local function is_versioned(path, root)
 	end
 	local _, err = util.system({ "svn", "info", "--", util.svn_wc_target(relpath) }, { cwd = root })
 	return err == nil
-end
-
-local function no_pristine(info)
-	return info and (info.schedule == "replace" or info.schedule == "add") and not info.copy_from_url
-end
-
-local function is_added_base_error(err)
-	return type(err) == "string" and (err:match("no committed revision") or err:match("no pristine version"))
 end
 
 local function uncommitted_blame_lines(path, contents, text)
@@ -211,13 +62,13 @@ local function load_base_bytes(path, root, relpath)
 	if not raw_info then
 		return nil, nil, info_err
 	end
-	if no_pristine(svn_xml.parse_info(raw_info.stdout)) then
+	if wc.no_pristine(svn_xml.parse_info(raw_info.stdout)) then
 		return "", "EMPTY"
 	end
 
 	local props, props_err = util.system({ "svn", "proplist", "--xml", "-r", "BASE", "--", target }, { cwd = root })
 	if not props then
-		if is_added_base_error(props_err) then
+		if wc.is_added_base_error(props_err) then
 			return "", "EMPTY"
 		end
 		return nil, nil, props_err
@@ -227,7 +78,7 @@ local function load_base_bytes(path, root, relpath)
 	end
 	local loaded, load_err = util.system({ "svn", "cat", "-r", "BASE", "--", target }, { cwd = root, text = false })
 	if not loaded then
-		if is_added_base_error(load_err) then
+		if wc.is_added_base_error(load_err) then
 			return "", "EMPTY"
 		end
 		return nil, nil, load_err
@@ -248,7 +99,7 @@ local function status_label(code)
 end
 
 function M.probe(path)
-	local root, err = get_root(path)
+	local root, err = wc.get_root(path)
 	if not root then
 		return nil, err
 	end
@@ -261,7 +112,7 @@ function M.probe_async(path, on_done, opts)
 	if executable.missing(task, "svn") then
 		return task
 	end
-	task:add(discover_root_async(path, opts, function(result, err, extra)
+	task:add(wc.discover_root_async(path, opts, function(result, err, extra)
 		if not result then
 			return task:finish(nil, err, extra)
 		end
@@ -275,7 +126,7 @@ function M.probe_async(path, on_done, opts)
 end
 
 function M.load(path)
-	local root, err = get_root(path)
+	local root, err = wc.get_root(path)
 	if not root then
 		return nil, err or "Not an SVN working copy"
 	end
@@ -311,7 +162,7 @@ function M.load(path)
 end
 
 function M.root(path)
-	return get_root(path)
+	return wc.get_root(path)
 end
 
 function M.is_versioned_async(path, on_done, opts)
@@ -335,7 +186,7 @@ function M.is_versioned_async(path, on_done, opts)
 			if result then
 				return task:finish(true)
 			end
-			if is_unversioned_error(tracked_err, raw) then
+			if wc.is_unversioned_error(tracked_err, raw) then
 				return task:finish(false)
 			end
 			task:finish(false, tracked_err)
@@ -345,7 +196,7 @@ function M.is_versioned_async(path, on_done, opts)
 end
 
 function M.load_base(path)
-	local root, err = get_root(path)
+	local root, err = wc.get_root(path)
 	if not root then
 		return nil, err or "Not an SVN working copy"
 	end
@@ -395,7 +246,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 		return value
 	end
 
-	task:add(discover_root_async(path, opts, function(result, err, extra)
+	task:add(wc.discover_root_async(path, opts, function(result, err, extra)
 		if not task:is_active() then
 			return
 		end
@@ -421,12 +272,12 @@ local function load_payload_async(path, on_done, opts, base_only)
 					return
 				end
 				if tracked_err then
-					if is_unversioned_error(tracked_err, tracked_raw) then
+					if wc.is_unversioned_error(tracked_err, tracked_raw) then
 						return task:finish(nil, "File is not tracked by SVN", { code = "untracked" })
 					end
 					return task:finish(nil, tracked_err)
 				end
-				if no_pristine(svn_xml.parse_info(info.stdout)) then
+				if wc.no_pristine(svn_xml.parse_info(info.stdout)) then
 					return task:finish(
 						payload(root, relpath, true, "EMPTY", "", { left = "absent", right = "present" })
 					)
@@ -438,7 +289,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 						{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
 						function(props, props_err)
 							if not props then
-								if is_added_base_error(props_err) then
+								if wc.is_added_base_error(props_err) then
 									return task:finish(
 										payload(
 											root,
@@ -465,7 +316,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 									{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
 									function(lines, cat_err)
 										if not lines then
-											if is_added_base_error(cat_err) then
+											if wc.is_added_base_error(cat_err) then
 												return task:finish(
 													payload(
 														root,
@@ -536,7 +387,7 @@ function M.validate_editable_base_async(path, identity, callback, opts)
 end
 
 function M.revert_file(path)
-	local root, err = get_root(path)
+	local root, err = wc.get_root(path)
 	if not root then
 		return nil, err
 	end
@@ -569,7 +420,7 @@ function M.revert_file_async(path, on_done, opts)
 				return
 			end
 			if tracked_err then
-				if is_unversioned_error(tracked_err, raw) then
+				if wc.is_unversioned_error(tracked_err, raw) then
 					return task:finish(nil, "File is untracked; nothing to revert")
 				end
 				return task:finish(nil, tracked_err)
@@ -868,7 +719,7 @@ function M.load_diff_target_async(target, on_done, opts)
 				-- Preserve the logical empty snapshot; only ENOENT proves absence.
 				comparison.presence = comparison.presence or { left = "unknown", right = "unknown" }
 				comparison.presence.right = "unknown"
-				local timeout_ms = resolve_timeout(opts.timeout_ms)
+				local timeout_ms = wc.resolve_timeout(opts.timeout_ms)
 				if timeout_ms then
 					task:set_deadline(timeout_ms, "SVN comparison timed out")
 				end
@@ -946,7 +797,7 @@ function M.load_diff_target_async(target, on_done, opts)
 							comparison.kind == "svn_local"
 							and comparison.wc_item == "replaced"
 							and side == comparison.left
-							and is_added_base_error(err)
+							and wc.is_added_base_error(err)
 						then
 							side.label, side.source, side.bytes, side.lines = "EMPTY", { kind = "empty" }, "", {}
 							comparison.title = "EMPTY ↔ " .. comparison.right.label
@@ -955,7 +806,7 @@ function M.load_diff_target_async(target, on_done, opts)
 						if
 							source.allow_missing
 							and type(err) == "string"
-							and (err:match("E160013") or err:match("W160013") or is_added_base_error(err))
+							and (err:match("E160013") or err:match("W160013") or wc.is_added_base_error(err))
 						then
 							snapshot_side(side, "")
 							return complete()
@@ -1076,12 +927,12 @@ function M.load_diff_target_async(target, on_done, opts)
 			}, function(raw, err)
 				local info = raw and svn_xml.parse_info(raw)
 				if not info then
-					if comparison.wc_item == "replaced" and is_added_base_error(err) then
+					if comparison.wc_item == "replaced" and wc.is_added_base_error(err) then
 						return next_side()
 					end
 					return task:finish(nil, err or "Unable to determine SVN entry kind")
 				end
-				if key == "left" and not historical and no_pristine(info) then
+				if key == "left" and not historical and wc.no_pristine(info) then
 					comparison.left = diff_side.empty()
 					comparison.title = "EMPTY ↔ " .. comparison.right.label
 				else
@@ -1097,7 +948,7 @@ function M.load_diff_target_async(target, on_done, opts)
 		classify_sides(nil)
 		return task
 	end
-	local timeout_ms = resolve_timeout(opts.timeout_ms)
+	local timeout_ms = wc.resolve_timeout(opts.timeout_ms)
 	local deadline = timeout_ms and (vim.uv.now() + timeout_ms) or nil
 	local function resolve_url(path, suffix)
 		local remaining = deadline and (deadline - vim.uv.now()) or nil
@@ -1114,7 +965,7 @@ function M.load_diff_target_async(target, on_done, opts)
 					parent
 					and parent ~= path
 					and util.relative_literal_path(comparison.root, parent)
-					and is_unversioned_error(err, raw)
+					and wc.is_unversioned_error(err, raw)
 				then
 					return resolve_url(parent, vim.fs.basename(path) .. (suffix == "" and "" or "/" .. suffix))
 				end
@@ -1227,7 +1078,7 @@ local function validate_working_blame(document, lines)
 end
 
 function M.blame_lines(path)
-	local root, err = get_root(path)
+	local root, err = wc.get_root(path)
 	if not root then
 		return nil, err or "Not an SVN working copy"
 	end
@@ -1244,7 +1095,7 @@ function M.blame_lines(path)
 	if not document then
 		return nil, document_err
 	end
-	if no_pristine(svn_xml.parse_info(info.stdout)) then
+	if wc.no_pristine(svn_xml.parse_info(info.stdout)) then
 		local rows, read_err = uncommitted_blame_lines(path, nil, document)
 		if not rows then
 			return nil, read_err
@@ -1255,7 +1106,7 @@ function M.blame_lines(path)
 		{ "svn", "blame", "--force", "-v", "--", target },
 		{ cwd = root, output_limit_bytes = 32 * 1024 * 1024 }
 	)
-	if not lines and is_added_base_error(blame_err) then
+	if not lines and wc.is_added_base_error(blame_err) then
 		local rows, read_err = uncommitted_blame_lines(path, nil, document)
 		if not rows then
 			return nil, read_err
@@ -1282,7 +1133,7 @@ function M.blame_lines_async(path, on_done, opts)
 		return task
 	end
 	if opts.contents == nil and opts.text == nil then
-		local timeout_ms = resolve_timeout(opts.timeout_ms)
+		local timeout_ms = wc.resolve_timeout(opts.timeout_ms)
 		if timeout_ms then
 			task:set_deadline(timeout_ms, "SVN blame timed out")
 		end
@@ -1303,7 +1154,7 @@ function M.blame_lines_async(path, on_done, opts)
 		)
 		return task
 	end
-	task:add(discover_root_async(path, opts, function(root, err, extra)
+	task:add(wc.discover_root_async(path, opts, function(root, err, extra)
 		if not root then
 			return task:finish(nil, err, extra)
 		end
@@ -1347,7 +1198,7 @@ function M.blame_lines_async(path, on_done, opts)
 								if not info then
 									return task:finish(nil, "SVN returned no BASE metadata for blame")
 								end
-								if no_pristine(info) then
+								if wc.no_pristine(info) then
 									local rows, read_err = uncommitted_blame_lines(path, opts.contents, opts.text)
 									return task:finish(rows, read_err, root)
 								end
@@ -1547,7 +1398,7 @@ function M.line_revision_async(path, line_number, on_done, opts)
 end
 
 function M.revision_log(path, revision)
-	local root, err = get_root(path)
+	local root, err = wc.get_root(path)
 	if not root then
 		return nil, err or "Not an SVN working copy"
 	end
