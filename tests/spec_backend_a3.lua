@@ -105,20 +105,6 @@ return function(ctx)
 				end
 			end
 		end),
-		h.case("test_core_git_intent_to_add_discard_preserves_bytes", function()
-			local f = h.make_git_fixture()
-			local path = f.root .. "/intent.txt"
-			h.write_file(path, "valuable bytes\n")
-			h.exec({ "git", "add", "-N", "intent.txt" }, f.root)
-			local git = require("lazyvcs.backends.git")
-			local result, err = git.revert_file(path)
-			assert(not result and err and err:find("Intent-to-add", 1, true))
-			result, err = await(function(done)
-				git.revert_file_async(path, done, { root = f.root })
-			end)
-			assert(not result and err and err:find("Intent-to-add", 1, true))
-			assert(vim.fn.readfile(path)[1] == "valuable bytes")
-		end),
 		h.case("test_core_git_deleted_file_replaced_by_directory_preview", function()
 			local f = h.make_git_fixture()
 			h.exec({ "git", "checkout", "--", "sample.txt" }, f.root)

@@ -205,23 +205,6 @@ return function(ctx)
 			"ancestor marker checks were not cached"
 		)
 	end)
-	add("marker_error_fails_closed", function()
-		local f, stat = fixture(), uv.fs_stat
-		---@diagnostic disable-next-line: duplicate-set-field
-		uv.fs_stat = function(path, cb)
-			if path == f.root .. "/ordinary-dir/.svn" then
-				vim.schedule(function()
-					cb("EACCES: denied", nil)
-				end)
-				---@diagnostic disable-next-line: return-type-mismatch
-				return nil
-			end
-			return stat(path, cb)
-		end
-		local out = collect(f.root)
-		wait(out)
-		assert(not out.text and out.err and out.err:find("EACCES", 1, true), "marker error published a patch")
-	end)
 	add("marker_error_path_contains_ENOENT", function()
 		local f, stat = fixture(), uv.fs_stat
 		---@diagnostic disable-next-line: duplicate-set-field

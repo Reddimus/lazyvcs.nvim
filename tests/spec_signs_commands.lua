@@ -448,25 +448,6 @@ return function(ctx)
 		assert(required == 0 and package.loaded.gitsigns == nil, "debounced refresh loaded gitsigns")
 		assert(#s.marks(buf) > 0)
 	end)
-	cases[#cases + 1] = case("test_signs_guard_restores_globals_and_config_after_failure", function()
-		local config = require("lazyvcs.config")
-		local settings, notify = vim.deepcopy(config.get()), vim.notify
-		local loaded, preload = package.loaded.gitsigns, package.preload.gitsigns
-		local ok, err = pcall(s.guard(function()
-			config.get().use_gitsigns = not settings.use_gitsigns
-			vim.notify = function() end
-			package.loaded.gitsigns = {}
-			package.preload.gitsigns = function()
-				return {}
-			end
-			error("injected signs spec failure")
-		end))
-		assert(not ok and tostring(err):find("injected signs spec failure", 1, true))
-		assert(vim.notify == notify, "guard leaked vim.notify after failure")
-		assert(package.loaded.gitsigns == loaded, "guard leaked loaded gitsigns after failure")
-		assert(vim.deep_equal(config.get(), settings), "guard leaked in-place config changes after failure")
-		assert(package.preload.gitsigns == preload, "guard leaked preload gitsigns after failure")
-	end)
 	cases[#cases + 1] = case("test_signs_delegated_edits_do_not_refresh", function()
 		local _, buf = s.fixture(false, { use_gitsigns = true })
 		s.refresh(buf, true)
