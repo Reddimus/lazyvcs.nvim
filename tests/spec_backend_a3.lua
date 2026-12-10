@@ -8,18 +8,10 @@ return function(ctx)
 	return {
 		h.case("test_core_runner_rejects_crashed_and_incomplete_groups", function()
 			for _, mode in ipairs({ "signal", "incomplete", "timeout", "cwd", "success", "stderr" }) do
-				local result = vim.system({
-					vim.v.progpath,
-					"--headless",
-					"-u",
-					"NONE",
-					"-i",
-					"NONE",
-					"-l",
-					root .. "/tests/fixtures/runner_a3.lua",
-					root,
-					mode,
-				}, { text = true, cwd = root }):wait(10000)
+				local result = vim.system(
+					h.nvim("-l", root .. "/tests/fixtures/runner_a3.lua", root, mode),
+					{ text = true, cwd = root }
+				):wait(10000)
 				local failure = mode == "signal" or mode == "incomplete"
 				assert(
 					(result.code ~= 0 or (result.signal or 0) ~= 0) == failure,
@@ -627,16 +619,7 @@ return function(ctx)
 				local config = vim.fn.readfile(directory .. "/config", "b")
 				local head = vim.fn.readfile(directory .. "/HEAD", "b")
 				local index = not bare and vim.fn.readfile(directory .. "/index", "b")
-				local result = vim.system({
-					vim.v.progpath,
-					"--headless",
-					"-u",
-					"NONE",
-					"-i",
-					"NONE",
-					"-l",
-					root .. "/tests/minitest.lua",
-				}, {
+				local result = vim.system(h.nvim("-l", root .. "/tests/minitest.lua"), {
 					text = true,
 					cwd = root,
 					env = {

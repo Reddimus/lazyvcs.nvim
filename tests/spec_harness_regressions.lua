@@ -62,10 +62,7 @@ return function(ctx)
 						env.GIT_OBJECT_DIRECTORY = decoy.root .. "/.git/objects"
 						env.GIT_ALTERNATE_OBJECT_DIRECTORIES = decoy.root .. "/.git/objects"
 					end
-					local result = vim.system(
-						{ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-l", script },
-						{ text = true, env = env, clear_env = true }
-					):wait()
+					local result = vim.system(h.nvim("-l", script), { text = true, env = env, clear_env = true }):wait()
 					assert(
 						h.exec({ "git", "rev-parse", "HEAD" }, decoy.root) == head,
 						"fixture committed developer work"

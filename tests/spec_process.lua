@@ -328,23 +328,15 @@ return function(ctx)
 			local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 			local dir = h.tempdir()
 			local code
-			local job = vim.fn.jobstart({
-				vim.v.progpath,
-				"--headless",
-				"-u",
-				"NONE",
-				"-i",
-				"NONE",
-				"-l",
-				root .. "/tests/fixtures/process_prompt.lua",
-				root,
-				dir .. "/result.json",
-			}, {
-				pty = true,
-				on_exit = function(_, status)
-					code = status
-				end,
-			})
+			local job = vim.fn.jobstart(
+				h.nvim("-l", root .. "/tests/fixtures/process_prompt.lua", root, dir .. "/result.json"),
+				{
+					pty = true,
+					on_exit = function(_, status)
+						code = status
+					end,
+				}
+			)
 			assert(job > 0, "PTY editor did not start")
 			local exited = vim.wait(7000, function()
 				return code ~= nil
@@ -393,24 +385,18 @@ vim.cmd("qa!")
 			end
 			local ok, err = pcall(p.guarded, dir, function()
 				local repo = { root = dir, vcs = "svn" }
-				local id = jobs.command(repo, "buffer", {
-					vim.v.progpath,
-					"--headless",
-					"-u",
-					"NONE",
-					"-i",
-					"NONE",
-					"-l",
-					dir .. "/leader.lua",
-					dir .. "/helper.lua",
-					dir .. "/helper.pid",
-				}, {
-					kill_grace_ms = 20,
-					start = function(args, opts, done)
-						handle = util.system_start(args, opts, done)
-						return handle
-					end,
-				})
+				local id = jobs.command(
+					repo,
+					"buffer",
+					h.nvim("-l", dir .. "/leader.lua", dir .. "/helper.lua", dir .. "/helper.pid"),
+					{
+						kill_grace_ms = 20,
+						start = function(args, opts, done)
+							handle = util.system_start(args, opts, done)
+							return handle
+						end,
+					}
+				)
 				ctx.wait_for(function()
 					return p.pid(dir .. "/helper.pid") and handle.process:is_closing()
 				end, "leader did not exit with inherited pipes open")

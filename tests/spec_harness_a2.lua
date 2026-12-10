@@ -2,19 +2,7 @@ return function(ctx)
 	local h = ctx.helpers
 	local root = vim.fs.normalize(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h"))
 	local function fixture(name, scratch, ...)
-		return vim.system({
-			vim.v.progpath,
-			"--headless",
-			"-u",
-			"NONE",
-			"-i",
-			"NONE",
-			"-l",
-			root .. "/tests/fixtures/" .. name .. ".lua",
-			root,
-			scratch,
-			...,
-		}, {
+		return vim.system(h.nvim("-l", root .. "/tests/fixtures/" .. name .. ".lua", root, scratch, ...), {
 			text = true,
 			env = {
 				NVIM_LOG_FILE = scratch .. "/nvim.log",

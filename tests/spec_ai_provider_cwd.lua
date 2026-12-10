@@ -241,7 +241,7 @@ return function(ctx)
 				end
 				-- Run a real child with the provider's options to observe the
 				-- directory the process itself starts in.
-				local child = { vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-l", script }
+				local child = h.nvim("-l", script)
 				child[#child + 1] = dir .. "/" .. mode .. ".json"
 				child[#child + 1] = mode
 				return real_start(child, opts, done)

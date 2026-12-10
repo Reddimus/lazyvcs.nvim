@@ -4,18 +4,7 @@ return function(ctx)
 	local ops, util = require("lazyvcs.source_control.ops"), require("lazyvcs.util")
 	local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 	local function prune(cache, cwd)
-		h.exec({
-			vim.v.progpath,
-			"--headless",
-			"-u",
-			"NONE",
-			"-i",
-			"NONE",
-			"-l",
-			root .. "/tests/fixtures/commit_prune.lua",
-			root,
-			cache,
-		}, cwd)
+		h.exec(h.nvim("-l", root .. "/tests/fixtures/commit_prune.lua", root, cache), cwd)
 	end
 	local function active(preserved)
 		local f = h.make_git_fixture()

@@ -110,10 +110,7 @@ io.stdout:write("NATIVE_PATCH_SHUTDOWN_OK\n")
 						path
 					)
 				)
-				local result = vim.system(
-					{ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-l", script },
-					{ text = true }
-				):wait(15000)
+				local result = vim.system(h.nvim("-l", script), { text = true }):wait(15000)
 				assert(result.code == 0 and (result.signal or 0) == 0, result.stderr)
 				assert(result.stdout:find("NATIVE_PATCH_SHUTDOWN_OK", 1, true), result.stdout)
 				return

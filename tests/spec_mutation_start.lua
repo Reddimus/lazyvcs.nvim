@@ -10,11 +10,7 @@ return function(ctx)
 		util.system_start = function(args, opts, cb)
 			calls = calls + 1
 			assert(args[2] == "symbolic-ref", "mutation started after interrupted preflight")
-			return start(
-				{ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-c", "sleep 10", "-c", "qa!" },
-				opts,
-				cb
-			)
+			return start(h.nvim("-c", "sleep 10", "-c", "qa!"), opts, cb)
 		end
 		local ok, err = xpcall(function()
 			local handle = starter.start({ root = f.root, vcs = "git" }, { "git", "merge", "--ff-only", "HEAD" }, {

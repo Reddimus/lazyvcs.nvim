@@ -144,20 +144,10 @@ return function(ctx)
 			vim.fn.fnamemodify(assert(vim.api.nvim_get_runtime_file("lua/lazyvcs/compat.lua", false)[1]), ":p:h:h:h")
 		)
 		local output = vim.fs.normalize(vim.fn.tempname())
-		local result = vim.system({
-			vim.v.progpath,
-			"--headless",
-			"-u",
-			"NONE",
-			"-i",
-			"NONE",
-			"-l",
-			repo .. "/tests/fixtures/compare_winbar_plugin.lua",
-			repo,
-			output,
-			from,
-			scenario,
-		}, { text = true }):wait(60000)
+		local result = vim.system(
+			h.nvim("-l", repo .. "/tests/fixtures/compare_winbar_plugin.lua", repo, output, from, scenario),
+			{ text = true }
+		):wait(60000)
 		assert(result.code == 0, "nested editor failed: " .. tostring(result.stderr))
 		local values = vim.json.decode(table.concat(vim.fn.readfile(output), "\n"))
 		vim.fn.delete(output)
@@ -277,20 +267,10 @@ return function(ctx)
 			vim.fn.fnamemodify(assert(vim.api.nvim_get_runtime_file("lua/lazyvcs/compat.lua", false)[1]), ":p:h:h:h")
 		)
 		local output = vim.fs.normalize(vim.fn.tempname())
-		local result = vim.system({
-			vim.v.progpath,
-			"--headless",
-			"-u",
-			"NONE",
-			"-i",
-			"NONE",
-			"-l",
-			repo .. "/tests/fixtures/compare_user_autocmds.lua",
-			repo,
-			output,
-			scenario,
-			step,
-		}, { text = true }):wait(60000)
+		local result = vim.system(
+			h.nvim("-l", repo .. "/tests/fixtures/compare_user_autocmds.lua", repo, output, scenario, step),
+			{ text = true }
+		):wait(60000)
 		assert(result.code == 0, "nested editor failed: " .. tostring(result.stderr))
 		local values = vim.json.decode(table.concat(vim.fn.readfile(output), "\n"))
 		vim.fn.delete(output)

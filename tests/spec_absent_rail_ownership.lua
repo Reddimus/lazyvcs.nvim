@@ -190,7 +190,7 @@ return function(ctx)
 			local command = "lua vim.schedule(function() local ok, err = pcall(dofile, "
 				.. string.format("%q", script)
 				.. "); if not ok then io.stderr:write(tostring(err) .. '\\n'); vim.cmd('cquit 1') end end)"
-			local result = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-c", command }, {
+			local result = vim.system(h.nvim("-c", command), {
 				text = true,
 				env = { LAZYVCS_RAIL_EARLY_CHILD = "1" },
 			}):wait(30000)

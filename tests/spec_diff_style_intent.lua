@@ -223,16 +223,10 @@ return function(ctx)
 	end)
 	cases[#cases + 1] = h.case("test_core_diff_style_early_nested_clone_equal_user_intent", function()
 		local source = debug.getinfo(1, "S").source:sub(2)
-		local result = vim.system({
-			vim.v.progpath,
-			"--headless",
-			"-u",
-			"NONE",
-			"-i",
-			"NONE",
-			"-c",
-			"lua dofile(" .. string.format("%q", source) .. ")",
-		}, { text = true, env = { LAZYVCS_FILLER_INTENT_EARLY_CHILD = "1" } }):wait(15000)
+		local result = vim.system(
+			h.nvim("-c", "lua dofile(" .. string.format("%q", source) .. ")"),
+			{ text = true, env = { LAZYVCS_FILLER_INTENT_EARLY_CHILD = "1" } }
+		):wait(15000)
 		assert(result.code == 0, (result.stdout or "") .. (result.stderr or ""))
 	end)
 	for _, mode in ipairs({ "close", "replace", "retarget", "owned" }) do

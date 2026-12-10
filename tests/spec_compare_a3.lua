@@ -159,22 +159,18 @@ return function(ctx)
 			vim.o.updatecount = 200
 			vim.o.swapfile = true
 			vim.o.directory = f.root
-			local child = vim.fn.jobstart({
-				vim.v.progpath,
-				"--headless",
-				"-u",
-				"NONE",
-				"-i",
-				"NONE",
-				"--cmd",
-				"set swapfile directory=" .. vim.fn.fnameescape(f.root),
-				"-c",
-				"edit " .. vim.fn.fnameescape(path),
-				"-c",
-				"preserve",
-				"-c",
-				"lua vim.fn.writefile({'ready'}," .. vim.inspect(marker) .. ")",
-			})
+			local child = vim.fn.jobstart(
+				h.nvim(
+					"--cmd",
+					"set swapfile directory=" .. vim.fn.fnameescape(f.root),
+					"-c",
+					"edit " .. vim.fn.fnameescape(path),
+					"-c",
+					"preserve",
+					"-c",
+					"lua vim.fn.writefile({'ready'}," .. vim.inspect(marker) .. ")"
+				)
+			)
 			assert(child > 0)
 			h.defer(function()
 				vim.fn.jobstop(child)

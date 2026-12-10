@@ -241,6 +241,11 @@ function M.failed_system_spawn(start, args, opts, done)
 	return result
 end
 
+-- Argv for a clean headless Neovim child, followed by `...`.
+function M.nvim(...)
+	return { vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", ... }
+end
+
 function M.exec(args, cwd)
 	local result = vim.system(args, { cwd = cwd, text = true }):wait()
 	assert(result.code == 0, table.concat(args, " ") .. "\n" .. (result.stderr or ""))
