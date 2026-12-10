@@ -322,6 +322,16 @@ function M.system_start(args, opts, on_exit)
 		return alive
 	end
 
+	-- Signal only the direct process, unless it has finished or is closing.
+	local function signal_process(proc, signal)
+		local ok, closing = pcall(function()
+			return proc:is_closing()
+		end)
+		if not done and not (ok and closing) then
+			pcall(proc.kill, proc, signal)
+		end
+	end
+
 	local function signal_scope(signal)
 		if not process then
 			return
@@ -342,12 +352,7 @@ function M.system_start(args, opts, on_exit)
 		elseif owned_windows_tree then
 			-- Before the helper establishes its restrictive job it has no
 			-- children; afterward killing it closes the job and its entire tree.
-			local ok, closing = pcall(function()
-				return process:is_closing()
-			end)
-			if not done and not (ok and closing) then
-				pcall(process.kill, process, signal)
-			end
+			signal_process(process, signal)
 		else
 			-- Keep the parent alive while taskkill enumerates its descendants.
 			if
@@ -364,12 +369,7 @@ function M.system_start(args, opts, on_exit)
 					timeout = 2000,
 				}, function()
 					taskkill_running = false
-					local ok, closing = pcall(function()
-						return process:is_closing()
-					end)
-					if not done and not (ok and closing) then
-						pcall(process.kill, process, force_sent and 9 or signal)
-					end
+					signal_process(process, force_sent and 9 or signal)
 				end)
 				if not ok then
 					taskkill_running = false
@@ -378,12 +378,7 @@ function M.system_start(args, opts, on_exit)
 			-- Shutdown has a shorter global deadline than taskkill. Otherwise its
 			-- own deadline bounds the wait without cutting off the tree walk.
 			if not taskkill_running or (signal == 9 and runtime.is_shutting_down()) then
-				local ok, closing = pcall(function()
-					return process:is_closing()
-				end)
-				if not done and not (ok and closing) then
-					pcall(process.kill, process, signal)
-				end
+				signal_process(process, signal)
 			end
 		end
 		if signal == 9 then
@@ -391,16 +386,7 @@ function M.system_start(args, opts, on_exit)
 		end
 	end
 
-	local function close_timer(timer)
-		if not timer then
-			return
-		end
-		local ok, closing = pcall(timer.is_closing, timer)
-		if ok and not closing then
-			pcall(timer.stop, timer)
-			pcall(timer.close, timer)
-		end
-	end
+	local close_timer = util().close_timer
 
 	-- vim.system waits for pipe EOF after the process handle closes. Windows
 	-- cannot find descendants of an exited parent with taskkill, so an inherited
@@ -534,17 +520,20 @@ function M.system_start(args, opts, on_exit)
 		return true
 	end
 
+	local function close_timers()
+		close_timer(timeout_timer)
+		close_timer(kill_timer)
+		close_timer(reap_timer)
+		timeout_timer, kill_timer, reap_timer = nil, nil, nil
+	end
+	wrapper.close_timers = close_timers
+
 	local function complete(result, err, raw)
 		if done then
 			return false
 		end
 		done = true
-		close_timer(timeout_timer)
-		close_timer(kill_timer)
-		close_timer(reap_timer)
-		timeout_timer = nil
-		kill_timer = nil
-		reap_timer = nil
+		close_timers()
 		if type(on_exit) == "function" then
 			runtime.track(wrapper)
 			vim.schedule(function()
@@ -607,13 +596,6 @@ function M.system_start(args, opts, on_exit)
 		if not begin_termination("cancelled", 15, "editor shutdown") and not done and not force_sent then
 			signal_scope(15)
 		end
-	end
-
-	function wrapper:close_timers()
-		close_timer(timeout_timer)
-		close_timer(kill_timer)
-		close_timer(reap_timer)
-		timeout_timer, kill_timer, reap_timer = nil, nil, nil
 	end
 
 	if type(opts.cwd) == "string" and opts.cwd ~= "" and not vim.uv.fs_stat(opts.cwd) then
