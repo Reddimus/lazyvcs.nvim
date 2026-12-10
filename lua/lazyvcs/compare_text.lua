@@ -332,7 +332,7 @@ end
 
 ---@param bufnr integer
 ---@param limit_bytes integer
----@return LazyVcsText? text, string? err
+---@return LazyVcsText? text, string? err, string? bytes M.serialize(text), already built to validate it
 function M.capture(bufnr, limit_bytes)
 	local profile, err = M.profile(bufnr)
 	if not profile then
@@ -369,7 +369,7 @@ function M.capture(bufnr, limit_bytes)
 	if #bytes > limit_bytes or bytes:find("\0", 1, true) or not M.valid_utf8(bytes) then
 		return nil, "Buffer is oversized or contains unsupported text"
 	end
-	return result
+	return result, nil, bytes
 end
 
 ---@param bufnr integer

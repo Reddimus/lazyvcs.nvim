@@ -303,7 +303,7 @@ render = function(bufnr, on_ready)
 	if state.computing then
 		return false
 	end
-	local current, err = compare_text.capture(bufnr, opts().max_file_bytes)
+	local current, err, current_bytes = compare_text.capture(bufnr, opts().max_file_bytes)
 	if not current then
 		state.hunks = {}
 		render_signs(bufnr, state)
@@ -320,7 +320,7 @@ render = function(bufnr, on_ready)
 		render_signs(bufnr, state)
 		complete(state)
 	end
-	local base_bytes, current_bytes = compare_text.serialize(base), compare_text.serialize(current)
+	local base_bytes = compare_text.serialize(base)
 	if threaded_diff ~= false and #base_bytes + #current_bytes > 32768 and base_bytes ~= current_bytes then
 		local work, start_err
 		work, start_err = start_diff_work(base_bytes, current_bytes, "indices", function(supported, packed, diff_err)
