@@ -267,68 +267,39 @@ end
 -- Cases defined in this file, keyed by name; `cases` below sets their run order.
 local tests = {}
 
-function tests.test_diff_reset()
-	local diff = require("lazyvcs.diff")
-	local current = { "one", "changed", "three" }
-	local base = { "one", "two", "three" }
-	local hunks = diff.compute_hunks(base, current)
-
-	eq(#hunks, 1, "expected one hunk")
-
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
-	local base_doc = { lines = base, eol = true, empty = #base == 0 }
-	local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
-	diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
-	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore base lines")
-end
-
-function tests.test_diff_reset_for_insertion()
-	local diff = require("lazyvcs.diff")
-	local current = { "one", "inserted", "two", "three" }
-	local base = { "one", "two", "three" }
-	local hunks = diff.compute_hunks(base, current)
-
-	eq(#hunks, 1, "expected one insertion hunk")
-
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
-	local base_doc = { lines = base, eol = true, empty = #base == 0 }
-	local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
-	diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
-	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should remove inserted lines")
-end
-
-function tests.test_diff_reset_for_deletion()
-	local diff = require("lazyvcs.diff")
-	local current = { "one", "three" }
-	local base = { "one", "two", "three" }
-	local hunks = diff.compute_hunks(base, current)
-
-	eq(#hunks, 1, "expected one deletion hunk")
-
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
-	local base_doc = { lines = base, eol = true, empty = #base == 0 }
-	local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
-	diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
-	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore deleted lines")
-end
-
-function tests.test_diff_reset_for_top_deletion()
-	local diff = require("lazyvcs.diff")
-	local current = { "one", "two" }
-	local base = { "zero", "one", "two" }
-	local hunks = diff.compute_hunks(base, current)
-
-	eq(#hunks, 1, "expected one top deletion hunk")
-
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
-	local base_doc = { lines = base, eol = true, empty = #base == 0 }
-	local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
-	diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
-	eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should restore top-of-file deletions")
+-- Resetting the only hunk between base and current restores base.
+for name, row in pairs({
+	test_diff_reset = { { "one", "two", "three" }, { "one", "changed", "three" }, "hunk", "restore base lines" },
+	test_diff_reset_for_insertion = {
+		{ "one", "two", "three" },
+		{ "one", "inserted", "two", "three" },
+		"insertion hunk",
+		"remove inserted lines",
+	},
+	test_diff_reset_for_deletion = {
+		{ "one", "two", "three" },
+		{ "one", "three" },
+		"deletion hunk",
+		"restore deleted lines",
+	},
+	test_diff_reset_for_top_deletion = {
+		{ "zero", "one", "two" },
+		{ "one", "two" },
+		"top deletion hunk",
+		"restore top-of-file deletions",
+	},
+}) do
+	local base, current, kind, restored = unpack(row)
+	tests[name] = function()
+		local diff = require("lazyvcs.diff")
+		eq(#diff.compute_hunks(base, current), 1, "expected one " .. kind)
+		local buf = vim.api.nvim_create_buf(false, true)
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, current)
+		local base_doc = { lines = base, eol = true, empty = #base == 0 }
+		local current_doc = assert(require("lazyvcs.compare_text").capture(buf, 1024 * 1024))
+		diff.reset_text_hunk(buf, base_doc, current_doc, diff.compute_text_hunks(base_doc, current_doc)[1])
+		eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), base, "reset_hunk should " .. restored)
+	end
 end
 
 function tests.test_config_normalization()
@@ -2664,63 +2635,28 @@ function tests.test_aerial_integration_suspends_window_and_restores_buffer_state
 	cleanup()
 end
 
-function tests.test_compute_target_view_centered_hunk()
-	local diff = require("lazyvcs.diff")
-	local view = diff.compute_target_view({
-		current_start = 100,
-		current_count = 3,
-		base_start = 100,
-		base_count = 3,
-	}, 22, 200)
-
-	eq(view.lnum, 100)
-	eq(view.topline, 91)
-end
-
-function tests.test_compute_target_view_large_hunk()
-	local diff = require("lazyvcs.diff")
-	local view = diff.compute_target_view({
-		current_start = 100,
-		current_count = 40,
-		base_start = 100,
-		base_count = 40,
-	}, 22, 200)
-
-	eq(view.lnum, 100)
-	eq(view.topline, 100)
-end
-
-function tests.test_compute_target_view_start_and_end_clamping()
-	local diff = require("lazyvcs.diff")
-
-	local start_view = diff.compute_target_view({
-		current_start = 3,
-		current_count = 2,
-		base_start = 3,
-		base_count = 2,
-	}, 22, 200)
-	eq(start_view.topline, 1)
-
-	local end_view = diff.compute_target_view({
-		current_start = 198,
-		current_count = 2,
-		base_start = 198,
-		base_count = 2,
-	}, 22, 200)
-	eq(end_view.topline, 179)
-end
-
-function tests.test_compute_target_view_for_deletion_hunk()
-	local diff = require("lazyvcs.diff")
-	local view = diff.compute_target_view({
-		current_start = 50,
-		current_count = 0,
-		base_start = 51,
-		base_count = 1,
-	}, 22, 200)
-
-	eq(view.lnum, 50)
-	eq(view.topline, 40)
+-- Each row is { current_start, current_count, base_start, base_count, lnum?, topline } in a
+-- 22-row window over 200 lines.
+for name, rows in pairs({
+	test_compute_target_view_centered_hunk = { { 100, 3, 100, 3, 100, 91 } },
+	test_compute_target_view_large_hunk = { { 100, 40, 100, 40, 100, 100 } },
+	test_compute_target_view_start_and_end_clamping = { { 3, 2, 3, 2, nil, 1 }, { 198, 2, 198, 2, nil, 179 } },
+	test_compute_target_view_for_deletion_hunk = { { 50, 0, 51, 1, 50, 40 } },
+}) do
+	tests[name] = function()
+		for _, row in ipairs(rows) do
+			local view = require("lazyvcs.diff").compute_target_view({
+				current_start = row[1],
+				current_count = row[2],
+				base_start = row[3],
+				base_count = row[4],
+			}, 22, 200)
+			if row[5] then
+				eq(view.lnum, row[5])
+			end
+			eq(view.topline, row[6])
+		end
+	end
 end
 
 function tests.test_git_backend()
