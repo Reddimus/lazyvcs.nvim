@@ -287,19 +287,32 @@ local function refresh_sidebar(root)
 end
 
 -- Run a Git index mutation, invalidating matching bases like sidebar mutations.
-local function mutate(root, path, args, stdin, done)
+-- Mutation scope lets an index write finish when the editor exits.
+local function mutate(root, path, kind, args, stdin, done)
 	local signs = require("lazyvcs.signs")
 	local change = signs.begin_base_change(root, { path })
 	local actions = package.loaded["lazyvcs.actions"]
 	local live = actions and actions.begin_base_change and actions.begin_base_change(root, { path }) or nil
-	git(root, args, { stdin = stdin, text = true }, function(_, err)
-		if live then
-			util.safe_callback(actions.finish_base_change)(live)
-		end
-		util.safe_callback(signs.finish_base_change)(change)
-		refresh_sidebar(root)
-		done(err)
-	end)
+	require("lazyvcs.source_control.jobs").command(
+		{ root = root, vcs = "git" },
+		kind,
+		args,
+		{
+			scope = "mutation",
+			timeout_ms = config.get().source_control.background.mutation_timeout_ms,
+			start = function(argv, scheduled, on_exit)
+				return util.system_start(argv, vim.tbl_extend("force", scheduled, { stdin = stdin }), on_exit)
+			end,
+		},
+		util.safe_callback(function(_, err)
+			if live then
+				util.safe_callback(actions.finish_base_change)(live)
+			end
+			util.safe_callback(signs.finish_base_change)(change)
+			refresh_sidebar(root)
+			done(err)
+		end)
+	)
 end
 
 -- gitsigns.nvim 0.8 and later call back when staging finishes. Earlier
@@ -511,9 +524,16 @@ function M.run(context, operation, range, deps)
 			end, job.finish)
 		end
 		function job.apply(stdin, args)
-			mutate(job.snapshot.base_identity.root, state.path, args, stdin, function(err)
-				job.finish(err, "Could not " .. operation .. ": ")
-			end)
+			mutate(
+				job.snapshot.base_identity.root,
+				state.path,
+				"git_" .. operation .. "_hunk",
+				args,
+				stdin,
+				function(err)
+					job.finish(err, "Could not " .. operation .. ": ")
+				end
+			)
 		end
 		job.snapshot = {
 			base_text = state.base_text,

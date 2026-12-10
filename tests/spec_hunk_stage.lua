@@ -296,6 +296,21 @@ return function(ctx)
 			assert(seconds < 5, string.format("staging beside a 128 KiB line took %.1f s", seconds))
 		end),
 
+		case("test_signs_stage_hunk_writes_the_index_as_a_mutation", function()
+			local jobs = require("lazyvcs.source_control.jobs")
+			local f = s.fixture(false)
+			jobs.clear_history()
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_staged(f.root, { "-two", "+changed" })
+			local scopes = {}
+			for _, item in ipairs(jobs.history()) do
+				scopes[item.args[2]] = item.scope
+			end
+			-- Shutdown keeps mutation-scope jobs running and cancels the rest.
+			assert(scopes.apply == "mutation" and scopes["cat-file"] ~= "mutation", vim.inspect(scopes))
+		end),
+
 		case("test_signs_stage_hunk_gitsigns_confirms_from_the_popup", function()
 			local _, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
 			local calls = 0
