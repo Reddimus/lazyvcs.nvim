@@ -1,58 +1,26 @@
 -- Regressions for the independent patch review. Exercise delivered bytes and UI actions.
 return function(ctx)
-	local h, patch = ctx.helpers, require("lazyvcs.patch")
+	local h, p, patch = ctx.helpers, require("patch_helpers"), require("lazyvcs.patch")
 	local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 	local cases = {}
-	local write = h.write_bytes
-	local read = h.read_bytes
+	local write, read, keys, get = h.write_bytes, h.read_bytes, h.feed, p.text
 	local function wait(fn)
-		ctx.wait_for(fn, "patch review regression timed out", 20000)
-	end
-	local function get(path, opts)
-		local done, text, err
-		patch.open(vim.tbl_extend("force", opts or {}, {
-			path = path,
-			on_done = function(t, e)
-				text, err, done = t, e, true
-			end,
-		}))
-		wait(function()
-			return done
-		end)
-		assert(not err, err)
-		return text
+		p.wait(fn, "patch review regression timed out")
 	end
 	local function ui(path)
-		local task = patch.open({ path = path })
-		wait(function()
-			return task.done
-		end)
-		return vim.api.nvim_get_current_buf()
+		return (p.view(path))
 	end
-	local keys = h.feed
 	local function jump(path, change, line)
-		local buf = ui(path)
-		local found
-		for row, text in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
-			if text == change then
-				vim.api.nvim_win_set_cursor(0, { row, 0 })
-				found = true
-				break
-			end
-		end
-		assert(found, "missing change " .. change)
+		p.go_to(select(2, p.view(path)), change)
 		keys("gf")
 		assert(vim.api.nvim_buf_get_name(0) == path .. "/sample.txt", vim.api.nvim_buf_get_name(0))
 		assert(vim.api.nvim_win_get_cursor(0)[1] == line, "wrong new-side line")
 	end
 	local function case(name, fn)
 		cases[#cases + 1] = h.case("test_patch_review_" .. name, function()
-			local schedule, set_lines = vim.schedule, vim.api.nvim_buf_set_lines
-			local ok, err = xpcall(fn, debug.traceback)
-			vim.schedule, vim.api.nvim_buf_set_lines = schedule, set_lines
-			patch._test_text = nil
-			h.wipe_patch_buffers()
-			assert(ok, err)
+			h.defer(h.wipe_patch_buffers)
+			h.keep(patch, "_test_text")
+			fn()
 		end)
 	end
 	case("svn_empty_addition_applies", function()
@@ -137,7 +105,7 @@ return function(ctx)
 		local schedule, set_lines = vim.schedule, vim.api.nvim_buf_set_lines
 		local longest, non_fill_longest, fill_ms, fills, index_ticks = 0, 0, 0, 0, 0
 		local fill_started = false
-		vim.schedule = function(fn)
+		h.stub(vim, "schedule", function(fn)
 			return schedule(function()
 				local start, before_fill = vim.uv.hrtime(), fill_ms
 				fn()
@@ -146,9 +114,8 @@ return function(ctx)
 				longest = math.max(longest, elapsed)
 				non_fill_longest = math.max(non_fill_longest, math.max(0, elapsed - callback_fill))
 			end)
-		end
-		---@diagnostic disable-next-line: duplicate-set-field
-		vim.api.nvim_buf_set_lines = function(buf, first, last, strict, rows)
+		end)
+		h.stub(vim.api, "nvim_buf_set_lines", function(buf, first, last, strict, rows)
 			if #rows > 1 then
 				fill_started = true
 				fills = fills + 1
@@ -158,7 +125,7 @@ return function(ctx)
 				return
 			end
 			return set_lines(buf, first, last, strict, rows)
-		end
+		end)
 		local timer = assert(vim.uv.new_timer())
 		local last, gap = vim.uv.hrtime(), 0
 		timer:start(1, 1, function()
@@ -168,12 +135,15 @@ return function(ctx)
 			end
 			gap, last = math.max(gap, (now - last) / 1e6), now
 		end)
-		local ok, buf = pcall(ui, root)
+		h.defer(function()
+			if not timer:is_closing() then
+				timer:close()
+			end
+		end)
+		local buf = ui(root)
 		gap = math.max(gap, (vim.uv.hrtime() - last) / 1e6)
 		timer:stop()
 		timer:close()
-		vim.schedule, vim.api.nvim_buf_set_lines = schedule, set_lines
-		assert(ok, buf)
 		assert(vim.api.nvim_buf_line_count(buf) == 1000004, "injected patch was not filled")
 		assert(fills == 1, "patch must be filled in one API call")
 		assert(vim.wo.winbar:find("+1000000 -0", 1, true), "incorrect whole-patch counts")
