@@ -31,11 +31,7 @@ return function(ctx)
 			for _, task in ipairs(handles) do
 				task:cancel()
 			end
-			for _, buf in ipairs(api.nvim_list_bufs()) do
-				if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-					pcall(api.nvim_buf_delete, buf, { force = true })
-				end
-			end
+			h.wipe_patch_buffers()
 			h.cleanup()
 			if not ok then
 				error(err, 0)

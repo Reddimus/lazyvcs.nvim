@@ -456,11 +456,7 @@ return function(ctx)
 
 			h.defer(function()
 				if package.loaded["lazyvcs.patch"] then
-					for _, buf in ipairs(api.nvim_list_bufs()) do
-						if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-							pcall(api.nvim_buf_delete, buf, { force = true })
-						end
-					end
+					h.wipe_patch_buffers()
 				end
 			end)
 			local rows = api.nvim_buf_get_lines(patch_buf, 0, -1, false)
@@ -562,11 +558,7 @@ return function(ctx)
 			end
 
 			h.defer(function()
-				for _, buf in ipairs(api.nvim_list_bufs()) do
-					if api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-						pcall(api.nvim_buf_delete, buf, { force = true })
-					end
-				end
+				h.wipe_patch_buffers()
 				config.setup(saved_config)
 			end)
 			require("lazyvcs").setup({ keymaps = { next_hunk = false, prev_hunk = false } })

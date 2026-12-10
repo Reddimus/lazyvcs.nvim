@@ -200,6 +200,15 @@ function M.finish_case()
 	end
 end
 
+-- Deletes every patch view buffer, whatever its state.
+function M.wipe_patch_buffers()
+	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+		if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
+			pcall(vim.api.nvim_buf_delete, buf, { force = true })
+		end
+	end
+end
+
 function M.write_file(path, text)
 	local lines = vim.split((text or ""):gsub("\n$", ""), "\n", { plain = true })
 	vim.fn.writefile(lines, path)

@@ -51,11 +51,7 @@ return function(ctx)
 			vim.api.nvim_del_augroup_by_id(group)
 			process.start, require("lazyvcs.backends").patch_repository_async = start, facade
 			patch._test_output_limit = nil
-			for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-				if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-					pcall(vim.api.nvim_buf_delete, buf, { force = true })
-				end
-			end
+			h.wipe_patch_buffers()
 			if package.loaded["lazyvcs.compare"] then
 				pcall(require("lazyvcs.compare").close)
 			end

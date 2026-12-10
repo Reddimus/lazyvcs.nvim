@@ -51,11 +51,7 @@ return function(ctx)
 			local ok, err = xpcall(fn, debug.traceback)
 			vim.schedule, vim.api.nvim_buf_set_lines = schedule, set_lines
 			patch._test_text = nil
-			for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-				if vim.api.nvim_buf_get_name(buf):match("^lazyvcs://patch/") then
-					pcall(vim.api.nvim_buf_delete, buf, { force = true })
-				end
-			end
+			h.wipe_patch_buffers()
 			assert(ok, err)
 		end)
 	end
