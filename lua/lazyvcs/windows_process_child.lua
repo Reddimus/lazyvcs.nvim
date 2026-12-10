@@ -3,7 +3,7 @@ local uv = vim.uv
 local prefix = assert(arg[1], "missing command prefix")
 -- Older luv getenv uses a fixed buffer on Windows. Enumeration preserves full
 -- values without that limit, including long and Unicode command arguments.
-local environment = uv.os_environ()
+local environment = uv.os_environ() or {}
 local count = assert(tonumber(environment[prefix .. 0]), "missing command arguments")
 uv.os_unsetenv(prefix .. 0)
 local command = {}

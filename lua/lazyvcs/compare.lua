@@ -200,7 +200,7 @@ resize = rail.guard(function(s, manual_event)
 			preview_options(s, s.leftwin)
 			preview_options(s, s.rightwin)
 		end
-		vim.api.nvim_win_set_width(s.sidewin, width)
+		compat.win_set_width(s.sidewin, width)
 		local absent
 		if
 			s.mode == "text"
@@ -233,7 +233,7 @@ resize = rail.guard(function(s, manual_event)
 		local left_size, _, collapsed =
 			view.pane_sizes(total, stacked, absent, stacked and vim.o.winminheight or vim.o.winminwidth)
 		rail.apply(s, collapsed and candidate, stacked)
-		local setter = stacked and vim.api.nvim_win_set_height or vim.api.nvim_win_set_width
+		local setter = stacked and compat.win_set_height or compat.win_set_width
 		local sized_win = collapsed and candidate or s.leftwin
 		local size = collapsed == "right" and total - left_size or left_size
 		if (stacked and vim.fn.getwininfo(sized_win)[1].height or vim.api.nvim_win_get_width(sized_win)) ~= size then
@@ -1776,7 +1776,7 @@ local function construct_session(s)
 	vim.cmd("rightbelow vsplit")
 	s.leftwin = vim.api.nvim_get_current_win()
 	util.show_win_buffer(s.leftwin, s.left)
-	vim.api.nvim_win_set_width(s.sidewin, width)
+	compat.win_set_width(s.sidewin, width)
 	vim.cmd(stacked and "rightbelow split" or "rightbelow vsplit")
 	s.rightwin, s.stacked = vim.api.nvim_get_current_win(), stacked
 	util.show_win_buffer(s.rightwin, s.right)

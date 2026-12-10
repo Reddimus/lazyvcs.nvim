@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 
 UBUNTU_IMAGE="${UBUNTU_IMAGE:-ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90}"
-NVIM_VERSION="${NVIM_VERSION:-v0.12.6}"
+NVIM_VERSION="${NVIM_VERSION:-v0.13.0}"
 NVIM_SHA256="${NVIM_SHA256-auto}"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -82,6 +82,7 @@ printf 'changed from native e2e\n' >"${repo}/changed.txt"
 nvim --headless \
 	"+lua local ok, err = pcall(function() require('lazyvcs').source_control_open({ path = '${workspace}' }); local state = require('lazyvcs.source_control.native')._state(); assert(state and vim.api.nvim_buf_is_valid(state.bufnr)); assert(vim.wait(60000, function() return state.lazyvcs_discovering ~= true and state.lazyvcs_repo_specs ~= nil end, 25), 'discovery did not finish'); local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), '\n'); assert(text:match('demo%-webserver'), text) end); if not ok then print(err); vim.cmd('cquit 1') end" \
 	"+checkhealth lazyvcs" \
+	"+lua assert(vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 20), 'checkhealth did not finish')" \
 	"+if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" \
 	"+quitall" >/artifacts/native-smoke.log 2>&1
 

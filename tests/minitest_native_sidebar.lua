@@ -121,7 +121,7 @@ T["native sidebar"]["e toggles auto width and preserves cursor"] = function()
 	wait_for_discovery()
 	child.lua([[
 local state = require("lazyvcs.source_control.native")._state()
-vim.api.nvim_win_set_width(state.winid, 24)
+require("lazyvcs.compat").win_set_width(state.winid, 24)
 vim.api.nvim_set_current_win(state.winid)
 vim.api.nvim_win_set_cursor(state.winid, { 1, 0 })
 ]])
@@ -217,7 +217,7 @@ state.lazyvcs_repo_cache[spec.root] = {
   loading_details = false,
   loading_summary = false,
 }
-vim.api.nvim_win_set_width(state.winid, 80)
+require("lazyvcs.compat").win_set_width(state.winid, 80)
 native.render(state)
 local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), "\n")
 local line = text:match("[^\n]*spacing%-check[^\n]*")

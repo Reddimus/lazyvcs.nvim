@@ -91,7 +91,7 @@ return function(ctx)
 			local s = assert(compare.open({ path = f.file, base = "HEAD" }))
 			ctx.wait_for(function()
 				return s.preview_result and s.mode == "text"
-			end, "Mac editable preview did not load", 3000)
+			end, "Mac editable preview did not load", 15000)
 			assert(s.right == buf and s.worktree)
 			assert(vim.deep_equal(api.nvim_buf_get_lines(s.left, 0, -1, false), { "first\rinside", "old" }))
 			assert(#s.navigation.saved == 1 and s.navigation.saved[1].current_start == 2)

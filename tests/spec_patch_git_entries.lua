@@ -1,3 +1,5 @@
+-- These tests stub vim.uv file functions, whose Neovim 0.13 types are overloaded.
+---@diagnostic disable: return-type-mismatch, need-check-nil
 return function(ctx)
 	local fs, identity = require("lazyvcs.file_io"), require("lazyvcs.backends.patch_path")
 	local function metadata(path)

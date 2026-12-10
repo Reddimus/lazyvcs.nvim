@@ -641,7 +641,7 @@ return function(ctx)
 		vim.o.columns = 220
 		local _, s = fixture({ base_window = { width = 0.45 } })
 		vim.cmd("topleft vnew")
-		vim.api.nvim_win_set_width(0, 40)
+		require("lazyvcs.compat").win_set_width(0, 40)
 		width(s, 0.45)
 		vim.o.columns = columns
 	end)
@@ -978,7 +978,7 @@ return function(ctx)
 				vim.cmd.edit(vim.fn.fnameescape(f.file2))
 				local req = request(rs, 1)
 				vim.cmd("topleft vnew")
-				vim.api.nvim_win_set_width(0, 30)
+				require("lazyvcs.compat").win_set_width(0, 30)
 				vim.api.nvim_exec_autocmds("WinResized", {})
 				vim.wait(80)
 				if outcome == "commit" then

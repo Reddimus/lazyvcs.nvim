@@ -72,6 +72,21 @@ function M.cleanup()
 		end
 	end
 
+	-- A failed test can leave Compare open, and later tests would then run inside it.
+	local compare = package.loaded["lazyvcs.compare"]
+	if compare then
+		local current = vim.api.nvim_get_current_tabpage()
+		for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+			if vim.api.nvim_tabpage_is_valid(tab) then
+				vim.api.nvim_set_current_tabpage(tab)
+				pcall(compare.close, compare.current())
+			end
+		end
+		if vim.api.nvim_tabpage_is_valid(current) then
+			vim.api.nvim_set_current_tabpage(current)
+		end
+	end
+
 	local jobs = package.loaded["lazyvcs.source_control.jobs"]
 	if jobs and type(jobs.cancel) == "function" then
 		jobs.cancel(function(job)

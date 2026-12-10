@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 
 UBUNTU_IMAGE="${UBUNTU_IMAGE:-ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90}"
-NVIM_VERSION="${NVIM_VERSION:-v0.12.6}"
+NVIM_VERSION="${NVIM_VERSION:-v0.13.0}"
 NVIM_SHA256="${NVIM_SHA256-auto}"
 ASTRONVIM_TEMPLATE_REF="${ASTRONVIM_TEMPLATE_REF:-49a7161b776f8bc6c23508819ea1ad4e7b359bee}"
 ASTRONVIM_VERSION="${ASTRONVIM_VERSION:-6.1.1}"
@@ -164,6 +164,7 @@ run_logged plugin-registration timeout 180s nvim --headless "+Lazy! sync" \
 run_logged checkhealth timeout 180s nvim --headless \
 	'+lua assert(require("lazyvcs").is_initialized(), "lazyvcs did not initialize")' \
 	'+checkhealth lazyvcs' \
+	'+lua assert(vim.wait(60000, function() return vim.bo.filetype == "checkhealth" end, 20), "checkhealth did not finish")' \
 	'+lua local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false); print(table.concat(lines, "\n")); if vim.v.errmsg ~= "" or vim.fn.search([[\CERROR]], "nw") > 0 or vim.fn.search([[lazyvcs\.nvim]], "nw") == 0 then io.stderr:write("errmsg=" .. tostring(vim.v.errmsg) .. "\n"); vim.cmd("cquit 1") end' \
 	'+quitall'
 run_logged compare-terminal timeout 180s env LAZYVCS_E2E_NVIM_INIT=/work/lazyvcs.nvim/tests/e2e/integrations_init.lua python3 /work/lazyvcs.nvim/tests/e2e/compare.py /artifacts/compare

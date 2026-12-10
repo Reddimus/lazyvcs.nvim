@@ -1,3 +1,5 @@
+-- These tests stub vim.uv file functions, whose Neovim 0.13 types are overloaded.
+---@diagnostic disable: return-type-mismatch, need-check-nil
 -- Intentional Patch-provider fault injection is restored after each case.
 ---@diagnostic disable: duplicate-set-field
 return function(ctx)

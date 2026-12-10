@@ -33,6 +33,7 @@ M.buf_modified_set = vim.fn.exists("##BufModifiedSet") == 1
 ---@return integer
 function M.on_modified(opts)
 	if M.buf_modified_set then
+		---@diagnostic disable-next-line: param-type-mismatch
 		return vim.api.nvim_create_autocmd("BufModifiedSet", {
 			group = opts.group,
 			buffer = opts.buffer,
@@ -55,6 +56,7 @@ end
 ---Fire the 'modified' change event for `buf`, as Neovim does after an edit.
 function M.exec_modified_autocmds(buf)
 	if M.buf_modified_set then
+		---@diagnostic disable-next-line: param-type-mismatch
 		return vim.api.nvim_exec_autocmds("BufModifiedSet", { buffer = buf })
 	end
 	vim.api.nvim_buf_call(buf, function()
@@ -71,5 +73,17 @@ function M.keymap_del(mode, lhs, opts)
 	end
 	return vim.keymap.del(mode, lhs, opts)
 end
+
+-- Neovim 0.13 deprecates these setters for nvim_win_resize(), which anchors
+-- resizes differently. Keep the old behavior in one place until 0.13 is the minimum.
+---@diagnostic disable: deprecated
+function M.win_set_width(win, width)
+	return vim.api.nvim_win_set_width(win, width)
+end
+
+function M.win_set_height(win, height)
+	return vim.api.nvim_win_set_height(win, height)
+end
+---@diagnostic enable: deprecated
 
 return M

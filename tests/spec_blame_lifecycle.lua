@@ -197,7 +197,7 @@ return function(ctx)
 					vim.fn.winrestview({ lnum = 60, topline = 55 })
 				end)
 				vim.wo[other][0].scrollbind = true
-				api.nvim_win_set_height(win, 5)
+				require("lazyvcs.compat").win_set_height(win, 5)
 				local appended = {}
 				for i = 1, 20 do
 					appended[i] = "appended " .. i

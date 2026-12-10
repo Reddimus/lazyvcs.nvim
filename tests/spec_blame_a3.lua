@@ -95,7 +95,7 @@ return function(ctx)
 				local v = open(buf)
 				local generation = v.generation
 				for _, width in ipairs({ 22, 40, 26 }) do
-					api.nvim_win_set_width(v.winid, width)
+					require("lazyvcs.compat").win_set_width(v.winid, width)
 					api.nvim_exec_autocmds("WinResized", { pattern = tostring(v.winid) })
 					local row = api.nvim_buf_get_lines(v.bufnr, 0, 1, false)[1]
 					assert(vim.fn.strdisplaywidth(row) <= api.nvim_win_get_width(v.winid), row)
