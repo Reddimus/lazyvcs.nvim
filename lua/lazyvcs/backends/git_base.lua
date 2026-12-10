@@ -66,15 +66,42 @@ function M.index_command(relpath, oid, encoding)
 	return { "git", "show", oid }
 end
 
+local function attribute_args(relpath)
+	return { "git", "check-attr", "-z", "working-tree-encoding", "ident", "filter", "--", relpath }
+end
+
 function M.encoding_sync(root, relpath)
-	local result, err = util.system(
-		{ "git", "check-attr", "-z", "working-tree-encoding", "ident", "filter", "--", relpath },
-		{ cwd = root, text = false }
-	)
+	local result, err = util.system(attribute_args(relpath), { cwd = root, text = false })
 	if not result then
 		return nil, err
 	end
 	return index_encoding(result.stdout)
+end
+
+-- check-attr needs only the path, so it can run beside the index read. The
+-- returned function hands the encoding, or nil and an error, to the callback
+-- that waits for it.
+function M.attributes_async(task, root, relpath, opts)
+	local result, waiting
+	task:add(
+		process.bytes(
+			attribute_args(relpath),
+			{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
+			function(records, err)
+				-- Parse now, usually while the index read still streams.
+				result = { encoding = records and index_encoding(records), err = err }
+				if waiting then
+					waiting(result.encoding, result.err)
+				end
+			end
+		)
+	)
+	return function(callback)
+		if result then
+			return callback(result.encoding, result.err)
+		end
+		waiting = callback
+	end
 end
 
 ---@param payload table
@@ -90,51 +117,49 @@ function M.finalize_payload(payload)
 	return payload
 end
 
-function M.finish_index_payload(task, root, relpath, payload, opts, oid, presence_checked)
-	-- Status can hide ITA entries. Inspect the index without trusting worktree flags.
-	if not presence_checked and payload.base_bytes == "" then
-		task:add(
-			require("lazyvcs.backends.git_index").intent_to_add_async(root, relpath, process.start, function(intent)
-				if not task:is_active() then
-					return
-				end
-				payload.presence = {
-					left = intent == nil and "unknown" or intent and "absent" or "present",
-					right = "present",
-					intent_to_add = intent == true or nil,
-				}
-				M.finish_index_payload(task, root, relpath, payload, opts, oid, true)
-			end, opts)
-		)
-		return
-	end
-	task:add(
-		process.bytes(
-			{ "git", "check-attr", "-z", "working-tree-encoding", "ident", "filter", "--", relpath },
-			{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-			function(records, err)
-				if not records then
-					return task:finish(nil, err)
-				end
-				local encoding = index_encoding(records)
-				payload.base_encoding = encoding.encoding
-				payload.base_identity.working_tree_encoding = encoding.attribute
-				if not encoding.checkout then
-					return task:finish(M.finalize_payload(payload))
-				end
-				task:add(process.bytes(M.index_command(relpath, oid or payload.base_identity.oid, encoding), {
-					cwd = root,
-					timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-				}, function(bytes, filter_err)
-					if bytes == nil then
-						return task:finish(nil, filter_err)
-					end
-					payload.base_bytes = bytes
-					task:finish(M.finalize_payload(payload))
-				end))
+-- `attributes` comes from M.attributes_async when the caller started it early.
+function M.finish_index_payload(task, root, relpath, payload, opts, oid, attributes)
+	attributes = attributes or M.attributes_async(task, root, relpath, opts)
+	local function finish()
+		attributes(function(encoding, err)
+			if not task:is_active() then
+				return
 			end
-		)
-	)
+			if not encoding then
+				return task:finish(nil, err)
+			end
+			payload.base_encoding = encoding.encoding
+			payload.base_identity.working_tree_encoding = encoding.attribute
+			if not encoding.checkout then
+				return task:finish(M.finalize_payload(payload))
+			end
+			task:add(process.bytes(M.index_command(relpath, oid or payload.base_identity.oid, encoding), {
+				cwd = root,
+				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
+			}, function(bytes, filter_err)
+				if bytes == nil then
+					return task:finish(nil, filter_err)
+				end
+				payload.base_bytes = bytes
+				task:finish(M.finalize_payload(payload))
+			end))
+		end)
+	end
+	if payload.base_bytes ~= "" then
+		return finish()
+	end
+	-- Status can hide ITA entries. Inspect the index without trusting worktree flags.
+	task:add(require("lazyvcs.backends.git_index").intent_to_add_async(root, relpath, process.start, function(intent)
+		if not task:is_active() then
+			return
+		end
+		payload.presence = {
+			left = intent == nil and "unknown" or intent and "absent" or "present",
+			right = "present",
+			intent_to_add = intent == true or nil,
+		}
+		finish()
+	end, opts))
 end
 
 function M.conflict_base_async(path, root, relpath, callback, opts)
@@ -179,6 +204,7 @@ function M.conflict_base_async(path, root, relpath, callback, opts)
 							presence = { left = "absent", right = "present" },
 						}))
 					end
+					local attributes
 					task:add(
 						process.bytes(
 							{ "git", "show", ours },
@@ -193,11 +219,13 @@ function M.conflict_base_async(path, root, relpath, callback, opts)
 									relpath,
 									{ base_bytes = bytes, base_identity = identity },
 									opts,
-									ours
+									ours,
+									attributes
 								)
 							end
 						)
 					)
+					attributes = M.attributes_async(task, root, relpath, opts)
 				end
 			)
 		)

@@ -258,6 +258,8 @@ local function load_payload_async(path, on_done, opts, base_only)
 							return task:finish(nil, parse_err or "Missing exact index entry")
 						end
 
+						-- Start the larger read first; check-attr finishes while it streams.
+						local attributes
 						task:add(process.bytes({ "git", "show", item.oid }, {
 							cwd = root,
 							timeout = timeout,
@@ -274,8 +276,9 @@ local function load_payload_async(path, on_done, opts, base_only)
 								base_bytes = bytes,
 								base_identity = { root = root, relpath = relpath, mode = item.mode, oid = item.oid },
 							}
-							base.finish_index_payload(task, root, relpath, payload, opts)
+							base.finish_index_payload(task, root, relpath, payload, opts, nil, attributes)
 						end))
+						attributes = base.attributes_async(task, root, relpath, opts)
 					end)
 				)
 			)
