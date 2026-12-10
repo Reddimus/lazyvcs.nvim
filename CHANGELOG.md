@@ -22,6 +22,8 @@ and this project adheres to
   machines no longer time out.
 - The test suite is about 10% shorter: cases share setup and teardown helpers,
   and stubs are restored even when a case fails.
+- Files outside any SVN working copy no longer run `svn info` when svn is
+  installed, which makes the first signs on a Git file about 8 ms faster.
 - About 1,000 lines of runtime code are simpler: Git and SVN share root lookup,
   and blame windows, sidebar actions, and commands share their plumbing.
 
