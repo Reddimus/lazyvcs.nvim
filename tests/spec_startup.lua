@@ -68,6 +68,15 @@ return function(ctx)
 			end,
 		},
 		{
+			"test_core_startup_defaults_are_already_valid",
+			function()
+				-- setup({}) skips validation, so the defaults must pass it unchanged.
+				local config = assert(loadfile(root .. "/lua/lazyvcs/config.lua"))()
+				local checked = require("lazyvcs.config_validate").resolve(config.setup({}), {})
+				assert(vim.deep_equal(checked, config.setup({})), "validation changed the defaults")
+			end,
+		},
+		{
 			"test_core_startup_git_only_machine_skips_subversion_backend",
 			function()
 				local report = run("without-svn")
