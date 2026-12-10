@@ -4201,6 +4201,24 @@ function tests.test_source_control_comparison_bufread_error_closes_plugin_create
 	eq(vim.api.nvim_get_current_buf(), sidebar_buf)
 end
 
+-- Shows `path` in the editable window and returns the live session that follows it,
+-- checking its backend when one is given.
+local function transfer_to(path, backend, msg)
+	local state = require("lazyvcs.state")
+	vim.cmd.badd(vim.fn.fnameescape(path))
+	vim.cmd.buffer(vim.fn.fnameescape(path))
+	wait_for(function()
+		local live = state.current()
+		return live ~= nil and live.source_path == path
+	end, msg, ASYNC_TIMEOUT_MS)
+	local live = assert(state.current())
+	if backend then
+		eq(live.backend, backend)
+	end
+	eq(live.source_path, path)
+	return live
+end
+
 function tests.test_git_buffer_transfer_reopens_session()
 	with_diffopt_flag("followwrap", true, function()
 		require("lazyvcs").setup({ debounce_ms = 10 })
@@ -4226,17 +4244,9 @@ function tests.test_git_buffer_transfer_reopens_session()
 			session = first_session
 			assert_live_diff_window_options(first_session, true)
 
-			vim.cmd.badd(vim.fn.fnameescape(fixture.file2))
-			vim.cmd.buffer(vim.fn.fnameescape(fixture.file2))
-			wait_for(function()
-				local live = state.current()
-				return live ~= nil and live.source_path == fixture.file2
-			end, "live diff should transfer to the second Git buffer", ASYNC_TIMEOUT_MS)
-
-			local second_session = assert(state.current())
+			local second_session =
+				transfer_to(fixture.file2, "git", "live diff should transfer to the second Git buffer")
 			session = second_session
-			eq(second_session.backend, "git")
-			eq(second_session.source_path, fixture.file2)
 			assert(second_session.editable_bufnr ~= first_session.editable_bufnr, "should reopen on the new buffer")
 			assert_transfer_session_matches(second_session, {
 				base_lines = fixture.base2,
@@ -4245,16 +4255,9 @@ function tests.test_git_buffer_transfer_reopens_session()
 			})
 			assert_live_diff_window_options(second_session, true)
 
-			vim.cmd.buffer(vim.fn.fnameescape(fixture.file1))
-			wait_for(function()
-				local live = state.current()
-				return live ~= nil and live.source_path == fixture.file1
-			end, "live diff should transfer back to the first Git buffer", ASYNC_TIMEOUT_MS)
-
-			local third_session = assert(state.current())
+			local third_session =
+				transfer_to(fixture.file1, "git", "live diff should transfer back to the first Git buffer")
 			session = third_session
-			eq(third_session.backend, "git")
-			eq(third_session.source_path, fixture.file1)
 			assert_transfer_session_matches(third_session, {
 				base_lines = fixture.base1,
 				changed_line = 2,
@@ -4413,31 +4416,15 @@ function tests.test_markdown_transfer_sets_editor_guards_and_reopens_cleanly()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file1))
 
 	local actions = require("lazyvcs.actions")
-	local state = require("lazyvcs.state")
 	local first_session = open_diff()
 	eq(first_session.source_path, fixture.file1)
 
-	vim.cmd.badd(vim.fn.fnameescape(fixture.file2))
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file2))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file2
-	end)
-
-	local markdown_session = assert(state.current())
-	eq(markdown_session.source_path, fixture.file2)
+	local markdown_session = transfer_to(fixture.file2, nil, "live diff should transfer to the Markdown buffer")
 	eq(vim.b[markdown_session.editable_bufnr].snacks_scope, false)
 	eq(vim.b[markdown_session.editable_bufnr].snacks_indent, false)
 	assert(diff_window_count() == 2, "markdown transfer should keep a two-window diff layout")
 
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file1))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file1
-	end)
-
-	local lua_session = assert(state.current())
-	eq(lua_session.source_path, fixture.file1)
+	transfer_to(fixture.file1, nil, "live diff should transfer back to the Lua buffer")
 	assert(diff_window_count() == 2, "switching back from markdown should keep the diff layout stable")
 
 	actions.close()
@@ -5249,19 +5236,9 @@ function tests.test_svn_buffer_transfer_reopens_session()
 	vim.cmd.edit(vim.fn.fnameescape(fixture.file1))
 
 	local actions = require("lazyvcs.actions")
-	local state = require("lazyvcs.state")
 	local first_session = open_diff()
 
-	vim.cmd.badd(vim.fn.fnameescape(fixture.file2))
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file2))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file2
-	end)
-
-	local second_session = assert(state.current())
-	eq(second_session.backend, "svn")
-	eq(second_session.source_path, fixture.file2)
+	local second_session = transfer_to(fixture.file2, "svn", "live diff should transfer to the second SVN buffer")
 	assert(second_session.editable_bufnr ~= first_session.editable_bufnr, "should reopen on the new buffer")
 	assert_transfer_session_matches(second_session, {
 		base_lines = fixture.base2,
@@ -5269,15 +5246,7 @@ function tests.test_svn_buffer_transfer_reopens_session()
 		unchanged_line = 2,
 	})
 
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file1))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file1
-	end)
-
-	local third_session = assert(state.current())
-	eq(third_session.backend, "svn")
-	eq(third_session.source_path, fixture.file1)
+	local third_session = transfer_to(fixture.file1, "svn", "live diff should transfer back to the first SVN buffer")
 	assert_transfer_session_matches(third_session, { base_lines = fixture.base1, changed_line = 2, unchanged_line = 4 })
 
 	actions.close()
@@ -5292,30 +5261,12 @@ function tests.test_svn_buffer_transfer_handles_added_and_untracked_files()
 	local state = require("lazyvcs.state")
 	local first_session = open_diff()
 
-	vim.cmd.badd(vim.fn.fnameescape(fixture.added))
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.added))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.added
-	end)
-
-	local added_session = assert(state.current())
-	eq(added_session.backend, "svn")
-	eq(added_session.source_path, fixture.added)
+	local added_session = transfer_to(fixture.added, "svn", "live diff should transfer to the added SVN file")
 	eq(added_session.base_label, "EMPTY")
 	eq(added_session.base_lines, {})
 	eq(diff_window_count(), 2, "SVN added file transfer should keep the live diff layout")
 
-	vim.cmd.badd(vim.fn.fnameescape(fixture.file2))
-	vim.cmd.buffer(vim.fn.fnameescape(fixture.file2))
-	vim.wait(ASYNC_TIMEOUT_MS, function()
-		local live = state.current()
-		return live ~= nil and live.source_path == fixture.file2
-	end)
-
-	local tracked_session = assert(state.current())
-	eq(tracked_session.backend, "svn")
-	eq(tracked_session.source_path, fixture.file2)
+	local tracked_session = transfer_to(fixture.file2, "svn", "live diff should transfer to the tracked SVN file")
 	assert_transfer_session_matches(tracked_session, {
 		base_lines = fixture.base2,
 		changed_line = 4,
