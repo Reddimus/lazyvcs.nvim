@@ -140,6 +140,35 @@ function M.snapshots()
 	})
 end
 
+-- Resession can load after setup(), for example through lazy.nvim's LazyLoad
+-- event. This watch keeps the integration unloaded until then.
+local resession_watch
+
+function M.watch_resession()
+	if resession_watch then
+		return
+	end
+	resession_watch = vim.api.nvim_create_augroup("LazyVCSResession", { clear = true })
+	vim.api.nvim_create_autocmd("User", {
+		group = resession_watch,
+		pattern = "LazyLoad",
+		callback = function()
+			-- Check first so another plugin's LazyLoad doesn't load util.
+			if package.loaded.resession then
+				local setup = require("lazyvcs.integrations.resession").setup
+				require("lazyvcs.util").safe_callback(setup)()
+			end
+		end,
+	})
+end
+
+function M.unwatch_resession()
+	if resession_watch then
+		pcall(vim.api.nvim_del_augroup_by_id, resession_watch)
+		resession_watch = nil
+	end
+end
+
 function M.setup()
 	M.highlights()
 	M.text()

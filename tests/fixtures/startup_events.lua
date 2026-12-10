@@ -4,6 +4,14 @@ vim.opt.runtimepath:prepend(root)
 local ns = vim.api.nvim_create_namespace("lazyvcs_signs")
 local report = {}
 
+local hooks = 0
+local resession = {
+	add_hook = function()
+		hooks = hooks + 1
+	end,
+	remove_hook = function() end,
+}
+
 local function signs(bufnr)
 	return vim.wait(10000, function()
 		return #vim.api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, {}) > 0
@@ -27,6 +35,9 @@ if scenario == "earlier_callback" then
 		end,
 	})
 end
+if scenario == "resession_loaded" then
+	package.loaded.resession = resession
+end
 vim.cmd.runtime("plugin/lazyvcs.lua")
 require("lazyvcs").setup({})
 
@@ -48,8 +59,14 @@ elseif scenario == "snapshot_order" then
 	require("lazyvcs.compare_buffers").setup()
 	report.ok = #before == 1 and vim.deep_equal(before, ids())
 elseif scenario == "lazy_load" then
+	-- Another plugin's LazyLoad loads nothing; Resession's attaches the save hooks.
 	vim.api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "other.nvim" })
-	report.ok = package.loaded["lazyvcs.util"] == nil
+	local idle = package.loaded["lazyvcs.util"] == nil and package.loaded["lazyvcs.integrations.resession"] == nil
+	package.loaded.resession = resession
+	vim.api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "resession.nvim" })
+	report.ok = idle and hooks == 2
+elseif scenario == "resession_loaded" then
+	report.ok = hooks == 2
 end
 io.stdout:write(vim.json.encode(report))
 vim.cmd("qa!")
