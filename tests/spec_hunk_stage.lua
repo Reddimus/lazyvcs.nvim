@@ -213,6 +213,21 @@ return function(ctx)
 			assert(api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed")
 		end),
 
+		case("test_signs_stage_hunk_refuses_in_compare", function()
+			local f = s.fixture(false)
+			local seen = messages()
+			local win = api.nvim_get_current_win()
+			h.stub(package.loaded, "lazyvcs.compare", {
+				current = function()
+					return { rightwin = win }
+				end,
+			})
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_message(seen, "Hunk staging is unavailable in Compare")
+			assert(#staged(f.root) == 0, "Compare staged a hunk")
+		end),
+
 		case("test_signs_stage_hunk_delegates_to_gitsigns", function()
 			local f, buf = s.fixture(false, { use_gitsigns = true })
 			local calls = {}
