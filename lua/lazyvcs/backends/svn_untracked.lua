@@ -63,9 +63,6 @@ function M.expand(task, repo, entries, callback, opts)
 		end
 		(opts.lstat or vim.uv.fs_lstat)(path, function(stat_err, stat)
 			schedule(task, function()
-				if not task:is_active() then
-					return
-				end
 				if stat_err then
 					if not opts.missing_is_error and tostring(stat_err):match("^ENOENT[: ]") then
 						visit()
