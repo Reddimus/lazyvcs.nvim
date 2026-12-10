@@ -350,31 +350,21 @@ return function(ctx)
 	end)
 	add("close_from_editable_does_not_prepare_transfer", function()
 		local _, s = fixture()
-		local util, aerial = require("lazyvcs.util"), require("lazyvcs.integrations.aerial")
-		local notify, suspend = util.notify, aerial.suspend_win
 		local messages, suspends = {}, 0
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.notify = function(msg)
+		h.stub(require("lazyvcs.util"), "notify", function(msg)
 			messages[#messages + 1] = msg
-		end
-		---@diagnostic disable-next-line: duplicate-set-field
-		aerial.suspend_win = function()
+		end)
+		h.stub(require("lazyvcs.integrations.aerial"), "suspend_win", function()
 			suspends = suspends + 1
-		end
-		local ok, err = xpcall(function()
-			vim.api.nvim_set_current_win(s.editable_win)
-			vim.cmd.close()
-			wait(function()
-				return not state.get(s.editable_bufnr)
-			end)
-			assert(#messages == 0, "closing EW notified: " .. table.concat(messages, "; "))
-			assert(suspends == 0, "closing EW suspended Aerial for a transfer")
-			assert(s.phase == "closed" and not state.peek_pending_transfer(s.editable_win))
-		end, debug.traceback)
-		util.notify, aerial.suspend_win = notify, suspend
-		if not ok then
-			error(err, 0)
-		end
+		end)
+		vim.api.nvim_set_current_win(s.editable_win)
+		vim.cmd.close()
+		wait(function()
+			return not state.get(s.editable_bufnr)
+		end)
+		assert(#messages == 0, "closing EW notified: " .. table.concat(messages, "; "))
+		assert(suspends == 0, "closing EW suspended Aerial for a transfer")
+		assert(s.phase == "closed" and not state.peek_pending_transfer(s.editable_win))
 	end)
 	add("pending_record_from_other_session_is_disposed", function()
 		local _, s = fixture()
@@ -425,27 +415,21 @@ return function(ctx)
 			vim.api.nvim_set_current_tabpage(tab)
 		end)
 	end)
+	-- Runs fn(requests) while backend loads wait in `requests` for their callers.
 	local function delayed(fn)
-		local backend = require("lazyvcs.backends")
-		local previous = backend.load_async
-		local requests = {}
-		---@diagnostic disable-next-line: duplicate-set-field
-		backend.load_async = function(path, done)
-			local r = { path = path, done = done, killed = false }
-			requests[#requests + 1] = r
-			return {
-				kill = function()
-					r.killed = true
-				end,
-			}
-		end
-		local ok, err = xpcall(function()
+		h.scoped(function()
+			local requests = {}
+			h.stub(require("lazyvcs.backends"), "load_async", function(path, done)
+				local r = { path = path, done = done, killed = false }
+				requests[#requests + 1] = r
+				return {
+					kill = function()
+						r.killed = true
+					end,
+				}
+			end)
 			fn(requests)
-		end, debug.traceback)
-		backend.load_async = previous
-		if not ok then
-			error(err, 0)
-		end
+		end)()
 	end
 	local function result(f, path)
 		return {
@@ -570,25 +554,19 @@ return function(ctx)
 			else
 				object, key = layout, name == "bind" and "bind_pair" or "rebind"
 			end
-			local original, notify = object[key], require("lazyvcs.util").notify
 			local messages = {}
-			---@diagnostic disable-next-line: duplicate-set-field
-			require("lazyvcs.util").notify = function(msg)
-				messages[#messages + 1] = msg
-			end
-			object[key] = function()
-				error("injected\nfailure")
-			end
-			local ok, err = xpcall(function()
+			h.scoped(function()
+				h.stub(require("lazyvcs.util"), "notify", function(msg)
+					messages[#messages + 1] = msg
+				end)
+				h.stub(object, key, function()
+					error("injected\nfailure")
+				end)
 				vim.api.nvim_win_set_buf(s.editable_win, b)
 				wait(function()
 					return #messages > 0
 				end, "error was not reported: " .. name)
-			end, debug.traceback)
-			object[key], require("lazyvcs.util").notify = original, notify
-			if not ok then
-				error(err, 0)
-			end
+			end)()
 			assert(#messages == 1 and not messages[1]:find("\n"), "error must be one single-line notification")
 			assert(not state.get(s.editable_bufnr) and not state.get(b), "failed transfer retained session")
 		end
@@ -815,34 +793,31 @@ return function(ctx)
 				end,
 			})
 			local detecting = vim.fn.exists("#filetypedetect") == 1
+			h.defer(function()
+				vim.api.nvim_del_augroup_by_id(group)
+				if not detecting then
+					vim.cmd("filetype off")
+				end
+			end)
 			vim.cmd("filetype on")
-			local ok, err = xpcall(function()
-				delayed(function(rs)
-					vim.cmd.edit(vim.fn.fnameescape(path))
-					local req = request(rs, 1)
-					if mode == "cancelled" then
-						actions.close(s.editable_bufnr)
-					else
-						req.done(nil, mode == "unsupported" and "not tracked" or "read failed")
-					end
-					assert(not state.get(s.editable_bufnr))
-					assert(
-						vim.wo[s.editable_win].wrap and vim.wo[s.editable_win].linebreak,
-						"lost incoming Markdown options"
-					)
-					assert(
-						vim.wo[s.editable_win].number and vim.wo[s.editable_win].winbar == "outside",
-						"restored outgoing options"
-					)
-				end)
-			end, debug.traceback)
-			vim.api.nvim_del_augroup_by_id(group)
-			if not detecting then
-				vim.cmd("filetype off")
-			end
-			if not ok then
-				error(err, 0)
-			end
+			delayed(function(rs)
+				vim.cmd.edit(vim.fn.fnameescape(path))
+				local req = request(rs, 1)
+				if mode == "cancelled" then
+					actions.close(s.editable_bufnr)
+				else
+					req.done(nil, mode == "unsupported" and "not tracked" or "read failed")
+				end
+				assert(not state.get(s.editable_bufnr))
+				assert(
+					vim.wo[s.editable_win].wrap and vim.wo[s.editable_win].linebreak,
+					"lost incoming Markdown options"
+				)
+				assert(
+					vim.wo[s.editable_win].number and vim.wo[s.editable_win].winbar == "outside",
+					"restored outgoing options"
+				)
+			end)
 		end)
 	end
 	local function scratch_count()
@@ -906,42 +881,34 @@ return function(ctx)
 		local aerial = require("lazyvcs.integrations.aerial")
 		local bind, refetch = layout.bind_pair, aerial.refetch_buffer
 		local binds, fetches = 0, 0
-		---@diagnostic disable-next-line: duplicate-set-field
-		layout.bind_pair = function(...)
+		h.stub(layout, "bind_pair", function(...)
 			binds = binds + 1
 			return bind(...)
-		end
-		---@diagnostic disable-next-line: duplicate-set-field
-		aerial.refetch_buffer = function(...)
+		end)
+		h.stub(aerial, "refetch_buffer", function(...)
 			fetches = fetches + 1
 			return refetch(...)
+		end)
+		local b = vim.fn.bufadd(f.file2)
+		-- :edit fires BufReadPre in the reading window. Neovim 0.13 runs
+		-- nvim_exec_autocmds({ buf }) in an autocmd window instead.
+		local match = vim.fn.fnamemodify(f.file2, ":p")
+		for _, au in ipairs(vim.api.nvim_get_autocmds({ group = "lazyvcs_global", event = "BufReadPre" })) do
+			au.callback({
+				id = au.id,
+				event = "BufReadPre",
+				group = au.group,
+				buf = b,
+				file = f.file2,
+				match = match,
+			})
 		end
-		local ok, err = xpcall(function()
-			local b = vim.fn.bufadd(f.file2)
-			-- :edit fires BufReadPre in the reading window. Neovim 0.13 runs
-			-- nvim_exec_autocmds({ buf }) in an autocmd window instead.
-			local match = vim.fn.fnamemodify(f.file2, ":p")
-			for _, au in ipairs(vim.api.nvim_get_autocmds({ group = "lazyvcs_global", event = "BufReadPre" })) do
-				au.callback({
-					id = au.id,
-					event = "BufReadPre",
-					group = au.group,
-					buf = b,
-					file = f.file2,
-					match = match,
-				})
-			end
-			assert(state.peek_pending_transfer(s.editable_win), "guard did not record read")
-			wait(function()
-				return not state.peek_pending_transfer(s.editable_win)
-			end)
-			assert(binds == 0 and fetches == 0, "guard-only read rebound/refetched")
-			bound(s)
-		end, debug.traceback)
-		layout.bind_pair, aerial.refetch_buffer = bind, refetch
-		if not ok then
-			error(err, 0)
-		end
+		assert(state.peek_pending_transfer(s.editable_win), "guard did not record read")
+		wait(function()
+			return not state.peek_pending_transfer(s.editable_win)
+		end)
+		assert(binds == 0 and fetches == 0, "guard-only read rebound/refetched")
+		bound(s)
 	end)
 	add("base_transfers_do_not_retain_undo_documents", function()
 		local f, s = fixture()
@@ -1011,11 +978,7 @@ return function(ctx)
 		end)
 	end)
 	add("outgoing_aerial_backend_is_reattached_in_buffer_context", function()
-		local names = { "aerial", "aerial.backends", "aerial.util" }
-		local saved = {}
-		for _, name in ipairs(names) do
-			saved[name] = package.loaded[name]
-		end
+		h.keep(package.loaded, "aerial", "aerial.backends", "aerial.util")
 		local attached, watches, contexts = {}, {}, {}
 		package.loaded["aerial.util"] = {
 			is_ignored_win = function()
@@ -1039,28 +1002,20 @@ return function(ctx)
 				attached[b], watches[b], contexts[b] = "markdown", true, vim.api.nvim_get_current_buf()
 			end,
 		}
-		local ok, err = xpcall(function()
-			local f, s = fixture()
-			local a = s.editable_bufnr
-			wait(function()
-				return watches[a]
-			end)
-			vim.cmd.split()
-			local other = vim.api.nvim_get_current_win()
-			vim.api.nvim_set_current_win(s.editable_win)
-			vim.cmd.edit(vim.fn.fnameescape(f.file2))
-			transferred(s, f.file2)
-			vim.wait(80)
-			assert(vim.api.nvim_win_get_buf(other) == a)
-			assert(watches[a] and attached[a] == "markdown", "outgoing backend lost watchers")
-			assert(contexts[a] == a, "refetched outgoing backend in incoming context")
-		end, debug.traceback)
-		for _, name in ipairs(names) do
-			package.loaded[name] = saved[name]
-		end
-		if not ok then
-			error(err, 0)
-		end
+		local f, s = fixture()
+		local a = s.editable_bufnr
+		wait(function()
+			return watches[a]
+		end)
+		vim.cmd.split()
+		local other = vim.api.nvim_get_current_win()
+		vim.api.nvim_set_current_win(s.editable_win)
+		vim.cmd.edit(vim.fn.fnameescape(f.file2))
+		transferred(s, f.file2)
+		vim.wait(80)
+		assert(vim.api.nvim_win_get_buf(other) == a)
+		assert(watches[a] and attached[a] == "markdown", "outgoing backend lost watchers")
+		assert(contexts[a] == a, "refetched outgoing backend in incoming context")
 	end)
 	add("revert_confirmation_rechecks_loading_phase", function()
 		local f, s = fixture()
