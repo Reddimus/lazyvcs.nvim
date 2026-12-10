@@ -96,8 +96,10 @@ only inside LazyVCS windows.
 | `q`                         | close                   | close       | close (file list)            | close      |
 
 In the commit message input, `gm` (normal mode) or `<C-g>` (insert mode)
-generates a message. The hunk, file, revert, close, and Compare pane keys can be
-changed or disabled in `keymaps` and `compare.keymaps`; the rest are fixed.
+generates a message; change them with `ai.commit_message.generate_key` and
+`insert_generate_key`. The hunk, file, revert, close, and Compare pane keys can
+be changed or disabled in `keymaps` and `compare.keymaps`. The sidebar keys,
+including `gm`, are fixed.
 
 ## Sidebar
 

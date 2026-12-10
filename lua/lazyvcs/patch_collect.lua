@@ -1,5 +1,6 @@
--- Collects patch output from every repository under a path, keeping at most
--- 16 MiB and marking where it was cut.
+-- Collects patch output for a path: from the working copy that owns it, or else
+-- from repositories found under it (up to source_control.scan_depth). Keeps at
+-- most 16 MiB and marks where it was cut.
 local util = require("lazyvcs.util")
 local backends = require("lazyvcs.backends")
 local Task = require("lazyvcs.backends.task")

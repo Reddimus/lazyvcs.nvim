@@ -12,8 +12,8 @@ local function backend_module(name)
 	return require("lazyvcs.backends." .. name)
 end
 
--- Without an svn executable the SVN probe can only fail, so a machine without
--- one never loads the SVN backend. Once loaded, the backend checks PATH itself.
+-- Without an svn executable the SVN probe can only fail, so repository lookups
+-- skip loading the SVN backend. An explicit SVN diff target still loads it.
 local function probe_backend(name)
 	if
 		name == "svn"

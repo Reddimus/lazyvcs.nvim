@@ -53,9 +53,12 @@ return function()
 				local text = table.concat(vim.fn.readfile(path), "\n")
 				local class =
 					assert(text:match("\n%-%-%-@class lazyvcs%.Backend\n(.-)\n\n"), "lazyvcs.Backend not found")
+				-- Every field but `name` is a function, however its type is written.
 				local declared = {}
-				for name in class:gmatch("%-%-%-@field ([%w_]+) fun%(") do
-					declared[#declared + 1] = name
+				for name in class:gmatch("%-%-%-@field ([%w_]+)") do
+					if name ~= "name" then
+						declared[#declared + 1] = name
+					end
 				end
 				assert(vim.deep_equal(declared, CONTRACT), "types.lua declares " .. table.concat(declared, ", "))
 			end,

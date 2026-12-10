@@ -11,8 +11,9 @@
 ---@field kill fun(self: lazyvcs.BackendTask, signal?: integer): boolean
 ---@field is_active fun(self: lazyvcs.BackendTask): boolean
 
----Options every asynchronous reader accepts. `root` skips root discovery when
----the caller already resolved the working copy.
+---Options every asynchronous reader accepts. Readers that discover the working
+---copy skip that step when `root` is set. Diff targets carry their own
+---`root` or `repo_root` instead.
 ---@class lazyvcs.BackendOptions
 ---@field root? string
 ---@field timeout_ms? integer
@@ -34,7 +35,7 @@
 ---@field status string Single-letter code.
 ---@field label string
 ---@field path string Path relative to the root.
----@field absolute_path string
+---@field absolute_path string `path` joined to the root; just `path` when parse_status() gets no root.
 
 ---Attribution for one line of blame output.
 ---@class lazyvcs.BlameEntry
@@ -82,8 +83,8 @@
 ---@field parse_blame_metadata fun(lines: string[]?, uncommitted_text?: string): string[] Format a short label for each blame line.
 ---@field line_revision fun(path: string, line_number: integer): revision: string?, err: string? Revision that last changed a line, blocking.
 ---@field line_revision_async fun(path: string, line_number: integer, on_done: (fun(revision: string?, err: string?, extra: any): any), opts?: table): lazyvcs.BackendTask Revision that last changed a line.
----@field revision_log fun(path: string, revision: string|integer): lines: string[]?, err: string? Log message and changed paths of a revision, blocking.
----@field revision_log_async fun(path: string, revision: string|integer, on_done: lazyvcs.LinesDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Log message and changed paths of a revision.
+---@field revision_log fun(path: string, revision: string|integer): lines: string[]?, err: string? Log output of a revision (Git adds `--stat`), blocking.
+---@field revision_log_async fun(path: string, revision: string|integer, on_done: lazyvcs.LinesDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Log output of a revision (Git adds `--stat`).
 
 ---SVN status parsing cannot fail, so its result is never nil.
 ---@class lazyvcs.SvnBackend : lazyvcs.Backend
