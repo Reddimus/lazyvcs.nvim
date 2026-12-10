@@ -83,6 +83,11 @@ return function()
 			local handles = setmetatable({ [started[1]] = true }, { __mode = "k" })
 			assert(vim.wait(5000, started[2], 10), "diff worker did not finish")
 			started[1], started[2] = nil, nil
+			-- LuaJIT can compile the polled predicate, and the compiled code keeps
+			-- the closure it saw. Drop compiled code so only real references count.
+			if jit then
+				jit.flush()
+			end
 			collectgarbage()
 			collectgarbage()
 			assert(next(handles) == nil, "a finished diff kept its work handle and callback alive")
