@@ -39,6 +39,16 @@ end
 
 M.tempdir = tempdir
 
+local function git_identity(dir)
+	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, dir)
+	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, dir)
+end
+
+local function git_init(dir)
+	M.exec({ "git", "init" }, dir)
+	git_identity(dir)
+end
+
 -- One runner entry. Writing cases as calls keeps each body one level shallower
 -- than a `{ name, function() ... end }` table.
 function M.case(name, fn)
@@ -281,9 +291,7 @@ end
 function M.make_git_fixture()
 	local root = tempdir()
 
-	M.exec({ "git", "init" }, root)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+	git_init(root)
 
 	local file = join(root, "sample.txt")
 	M.write_file(file, "one\ntwo\nthree\n")
@@ -297,9 +305,7 @@ end
 function M.make_git_transfer_fixture()
 	local root = tempdir()
 
-	M.exec({ "git", "init" }, root)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+	git_init(root)
 
 	local file1 = join(root, "alpha.txt")
 	local file2 = join(root, "beta.txt")
@@ -320,9 +326,7 @@ function M.make_git_markdown_transfer_fixture()
 	local lua_root = join(root, "lua", "lazyvcs")
 	vim.fn.mkdir(lua_root, "p")
 
-	M.exec({ "git", "init" }, root)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
+	git_init(root)
 
 	local lua_file = join(lua_root, "actions.lua")
 	local readme = join(root, "README.md")
@@ -475,9 +479,7 @@ function M.make_git_remote_fixture()
 	vim.fn.mkdir(root, "p")
 	vim.fn.mkdir(seed, "p")
 	M.exec({ "git", "init", "--bare", origin }, root)
-	M.exec({ "git", "init" }, seed)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, seed)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, seed)
+	git_init(seed)
 
 	local seed_file = join(seed, "sample.txt")
 	M.write_file(seed_file, "one\ntwo\n")
@@ -489,8 +491,7 @@ function M.make_git_remote_fixture()
 	M.exec({ "git", "--git-dir", origin, "symbolic-ref", "HEAD", "refs/heads/main" }, root)
 
 	M.exec({ "git", "clone", origin, clone }, root)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, clone)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, clone)
+	git_identity(clone)
 
 	local clone_file = join(clone, "sample.txt")
 	M.write_file(clone_file, "one\ntwo\nthree\n")
@@ -508,9 +509,7 @@ function M.make_git_switch_fixture()
 	vim.fn.mkdir(root, "p")
 	vim.fn.mkdir(seed, "p")
 	M.exec({ "git", "init", "--bare", origin }, root)
-	M.exec({ "git", "init" }, seed)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, seed)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, seed)
+	git_init(seed)
 
 	M.write_file(join(seed, "sample.txt"), "one\ntwo\n")
 	M.exec({ "git", "add", "sample.txt" }, seed)
@@ -528,8 +527,7 @@ function M.make_git_switch_fixture()
 	M.exec({ "git", "checkout", "main" }, seed)
 
 	M.exec({ "git", "clone", origin, clone }, root)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, clone)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, clone)
+	git_identity(clone)
 
 	M.exec({ "git", "checkout", "-b", "feature/local" }, clone)
 	M.write_file(join(clone, "local.txt"), "local branch\n")
@@ -644,9 +642,7 @@ function M.make_git_source_control_fixture()
 
 	local git_dirty = join(root, "apps", "git-dirty")
 	vim.fn.mkdir(git_dirty, "p")
-	M.exec({ "git", "init" }, git_dirty)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, git_dirty)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, git_dirty)
+	git_init(git_dirty)
 	M.write_file(join(git_dirty, "sample.txt"), "one\ntwo\nthree\n")
 	M.exec({ "git", "add", "sample.txt" }, git_dirty)
 	M.exec({ "git", "commit", "-m", "init" }, git_dirty)
@@ -654,9 +650,7 @@ function M.make_git_source_control_fixture()
 
 	local git_clean = join(root, "libs", "git-clean")
 	vim.fn.mkdir(git_clean, "p")
-	M.exec({ "git", "init" }, git_clean)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, git_clean)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, git_clean)
+	git_init(git_clean)
 	M.write_file(join(git_clean, "clean.txt"), "alpha\nbeta\n")
 	M.exec({ "git", "add", "clean.txt" }, git_clean)
 	M.exec({ "git", "commit", "-m", "init" }, git_clean)
@@ -664,29 +658,11 @@ function M.make_git_source_control_fixture()
 	return { root = root, git_dirty = git_dirty, git_clean = git_clean }
 end
 
+-- The Git fixture plus a modified SVN working copy under platform/projects.
 function M.make_mixed_source_control_fixture()
 	M.require_svn()
-
-	local root = tempdir()
-
-	local git_dirty = join(root, "apps", "git-dirty")
-	vim.fn.mkdir(git_dirty, "p")
-	M.exec({ "git", "init" }, git_dirty)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, git_dirty)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, git_dirty)
-	M.write_file(join(git_dirty, "sample.txt"), "one\ntwo\nthree\n")
-	M.exec({ "git", "add", "sample.txt" }, git_dirty)
-	M.exec({ "git", "commit", "-m", "init" }, git_dirty)
-	M.write_file(join(git_dirty, "sample.txt"), "one\nchanged\nthree\n")
-
-	local git_clean = join(root, "libs", "git-clean")
-	vim.fn.mkdir(git_clean, "p")
-	M.exec({ "git", "init" }, git_clean)
-	M.exec({ "git", "config", "user.name", "lazyvcs-test" }, git_clean)
-	M.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, git_clean)
-	M.write_file(join(git_clean, "clean.txt"), "alpha\nbeta\n")
-	M.exec({ "git", "add", "clean.txt" }, git_clean)
-	M.exec({ "git", "commit", "-m", "init" }, git_clean)
+	local fixture = M.make_git_source_control_fixture()
+	local root = fixture.root
 
 	local svn_root = join(root, "platform")
 	local svn_repo = join(root, "svn-repo")
@@ -700,7 +676,8 @@ function M.make_mixed_source_control_fixture()
 	M.exec({ "svn", "checkout", M.file_url(svn_repo), svn_wc }, root)
 	M.write_file(join(svn_wc, "app.txt"), "red\nteal\ngreen\n")
 
-	return { root = root, git_dirty = git_dirty, git_clean = git_clean, svn_wc = svn_wc }
+	fixture.svn_wc = svn_wc
+	return fixture
 end
 
 -- Inline-blame cases must restore stubs even when fixture setup skips or fails.
