@@ -117,10 +117,7 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	local task = Task.new(on_done)
 	if not comparison then
-		vim.schedule(util.safe_callback(function()
-			task:finish(nil, resolve_err)
-		end))
-		return task
+		return task:finish_later(nil, resolve_err)
 	end
 
 	if comparison.kind == "git_staged" and not comparison._staged_entries then
@@ -191,10 +188,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			"--",
 			relpath,
 		}
-		local function attributes_loaded(raw, err)
-			if not task:is_active() then
-				return
-			end
+		local attributes_loaded = task:guard(function(raw, err)
 			if not raw then
 				return done(nil, "Git snapshot attributes: " .. tostring(err))
 			end
@@ -204,7 +198,7 @@ function M.load_diff_target_async(target, on_done, opts)
 				return done(nil, parse_err or "Git returned no exact snapshot attribute record")
 			end
 			done(attributes.encoding(parsed) and { hint = false, encoding = "utf-8" } or {})
-		end
+		end)
 		local function changed_attributes()
 			local text = require("lazyvcs.compare_text")
 			local prefix = bytes:sub(1, 4)
@@ -250,10 +244,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			end
 			local cursor = 1
 			local batch
-			batch = function()
-				if not task:is_active() then
-					return
-				end
+			batch = task:guard(function()
 				if cursor > #paths then
 					local cached = vim.deepcopy(args)
 					cached[4] = "--cached"
@@ -280,10 +271,7 @@ function M.load_diff_target_async(target, on_done, opts)
 					process.bytes(
 						argv,
 						vim.tbl_extend("force", command_opts, { output_limit_bytes = 2 * (length + 1024) }),
-						function(changed, err)
-							if not task:is_active() then
-								return
-							end
+						task:guard(function(changed, err)
 							if not changed then
 								return done(nil, "Git snapshot attributes: " .. tostring(err))
 							end
@@ -291,10 +279,10 @@ function M.load_diff_target_async(target, on_done, opts)
 								return changed_attributes()
 							end
 							batch()
-						end
+						end)
 					)
 				)
-			end
+			end)
 			batch()
 		end
 		task:add(process.bytes(args, command_opts, function(raw, err)

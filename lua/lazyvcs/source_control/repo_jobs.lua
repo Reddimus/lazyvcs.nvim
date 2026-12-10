@@ -16,10 +16,7 @@ local remote_snapshots = require("lazyvcs.source_control.remote_refresh")
 local M = {}
 local mutation_generations = {}
 
-local draft_record = commit_drafts.draft_record
-local set_commit_draft = commit_drafts.set_commit_draft
 local navigate_if_visible = sidebar_state.navigate_if_visible
-local invalidate_repo = sidebar_state.invalidate_repo
 
 local function confirm_mutation(_, message, on_confirm)
 	return confirm.mutation({
@@ -62,7 +59,7 @@ local function repository_changed(state, root, remote_refresh, cancelled)
 	if state.lazyvcs_repository_changed then
 		return state.lazyvcs_repository_changed(state, root, remote_refresh, cancelled)
 	end
-	invalidate_repo(state, root, remote_refresh)
+	sidebar_state.invalidate_repo(state, root, remote_refresh)
 	navigate_if_visible(state)
 end
 
@@ -103,10 +100,10 @@ local function finish_repo_job(state, repo, spec, result, err, raw)
 	end
 	if
 		spec.clear_draft
-		and draft_record(state, repo.root).revision == spec.draft_revision
+		and commit_drafts.draft_record(state, repo.root).revision == spec.draft_revision
 		and (repo.vcs ~= "svn" or spec.action ~= "commit" or (result and (result.stdout or ""):find("%S")))
 	then
-		set_commit_draft(state, repo.root, "")
+		commit_drafts.set_commit_draft(state, repo.root, "")
 	end
 	if spec.checktime then
 		vim.cmd("silent! checktime")
@@ -295,14 +292,19 @@ local function start_command(repo, kind, args, on_done, opts)
 	end)
 end
 
+-- Report a command callback to a job's `resolve` or `reject`.
+local function settle(resolve, reject)
+	return function(result, err, raw)
+		if err then
+			return reject(err, raw)
+		end
+		resolve(result, raw)
+	end
+end
+
 local function start_simple_repo_job(state, repo, spec, kind, args, opts)
 	spec.start = function(resolve, reject)
-		start_command(repo, kind, args, function(result, err, raw)
-			if err then
-				return reject(err, raw)
-			end
-			resolve(result, raw)
-		end, opts)
+		start_command(repo, kind, args, settle(resolve, reject), opts)
 	end
 	return start_repo_job(state, repo, spec)
 end
@@ -317,5 +319,6 @@ M.set_repo_job = set_repo_job
 M.start_repo_job = start_repo_job
 M.start_command = start_command
 M.start_simple_repo_job = start_simple_repo_job
+M.settle = settle
 
 return M

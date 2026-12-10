@@ -56,33 +56,42 @@ local function repo_generation(state, repo_root)
 	return state.lazyvcs_repo_generations[repo_root] or 0
 end
 
+-- The repositories a hydration reset covers: `repo_root`, or every known one.
+local function hydration_roots(state, repo_root)
+	if repo_root then
+		return { [repo_root] = true }
+	end
+	local roots = {}
+	for _, repo in ipairs(state.lazyvcs_repo_specs or {}) do
+		roots[repo.root] = true
+	end
+	for root in pairs(state.lazyvcs_repo_cache or {}) do
+		roots[root] = true
+	end
+	return roots
+end
+
+-- Retire a repository's pending detail loads and its summary loading marks.
+local function retire_repo_loads(state, root)
+	state.lazyvcs_repo_generations = state.lazyvcs_repo_generations or {}
+	state.lazyvcs_repo_generations[root] = (state.lazyvcs_repo_generations[root] or 0) + 1
+	local cached = state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[root] or nil
+	if cached then
+		cached.loading_summary = false
+		cached.refreshing_summary = false
+	end
+end
+
 local function invalidate_hydration(state, repo_root, reason)
 	if type(state.lazyvcs_invalidate_hydration) == "function" then
 		return state.lazyvcs_invalidate_hydration(state, repo_root, reason)
 	end
 
 	state.lazyvcs_hydration_generation = (state.lazyvcs_hydration_generation or 0) + 1
-	state.lazyvcs_repo_generations = state.lazyvcs_repo_generations or {}
 	state.lazyvcs_summary_generations = state.lazyvcs_summary_generations or {}
-	local roots = {}
-	if repo_root then
-		roots[repo_root] = true
-	else
-		for _, repo in ipairs(state.lazyvcs_repo_specs or {}) do
-			roots[repo.root] = true
-		end
-		for root in pairs(state.lazyvcs_repo_cache or {}) do
-			roots[root] = true
-		end
-	end
-	for root in pairs(roots) do
-		state.lazyvcs_repo_generations[root] = (state.lazyvcs_repo_generations[root] or 0) + 1
+	for root in pairs(hydration_roots(state, repo_root)) do
 		state.lazyvcs_summary_generations[root] = (state.lazyvcs_summary_generations[root] or 0) + 1
-		local cached = state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[root] or nil
-		if cached then
-			cached.loading_summary = false
-			cached.refreshing_summary = false
-		end
+		retire_repo_loads(state, root)
 	end
 	return jobs.cancel(function(job)
 		return job.owner == state
@@ -160,6 +169,8 @@ M.window_exists = window_exists
 M.current_repo = current_repo
 M.repo_generation = repo_generation
 M.invalidate_hydration = invalidate_hydration
+M.hydration_roots = hydration_roots
+M.retire_repo_loads = retire_repo_loads
 M.repo_changes_expanded = repo_changes_expanded
 M.set_repo_changes_expanded = set_repo_changes_expanded
 M.restart_source = restart_source

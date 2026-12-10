@@ -13,33 +13,40 @@ local notify, protect, supported_blame_buffer, stop_timer, history_changing
 
 local blame_views = {}
 local line_log_views = {}
-local apply_win_options = util.set_win_options
 
-local function close_blame(source_bufnr, expected, deferred)
-	local view = blame_views[source_bufnr]
-	if not view or (expected and view ~= expected) then
-		return false
-	end
-	blame_views[source_bufnr] = nil
-	view.closed = true
-	if view.augroup then
-		pcall(vim.api.nvim_del_augroup_by_id, view.augroup)
-	end
-	if view.timer then
-		stop_timer(view.timer)
-		view.timer = nil
-	end
+local function view_shown(view)
+	return util.win_is_valid(view.winid) and vim.api.nvim_win_get_buf(view.winid) == view.bufnr
+end
+
+-- Stop the pending reload and the running backend command.
+local function stop_work(view)
+	stop_timer(view.timer)
+	view.timer = nil
 	if view.handle then
 		local handle = view.handle
 		view.handle = nil
 		pcall(handle.kill, handle, 15)
 	end
+end
+
+local function close_view(views, source_bufnr, expected, deferred)
+	local view = views[source_bufnr]
+	if not view or (expected and view ~= expected) then
+		return false
+	end
+	views[source_bufnr] = nil
+	view.closed = true
+	if view.augroup then
+		pcall(vim.api.nvim_del_augroup_by_id, view.augroup)
+	end
+	stop_work(view)
 	source_options.release(view.source_lease)
 	local function dispose()
-		if util.win_is_valid(view.winid) and vim.api.nvim_win_get_buf(view.winid) == view.bufnr then
+		if view_shown(view) then
 			pcall(vim.api.nvim_win_close, view.winid, true)
 		end
-		if util.buf_is_valid(view.bufnr) then
+		-- A line-log buffer that another window shows now belongs to that window.
+		if util.buf_is_valid(view.bufnr) and (views == blame_views or #vim.fn.win_findbuf(view.bufnr) == 0) then
 			pcall(vim.api.nvim_buf_delete, view.bufnr, { force = true })
 		end
 	end
@@ -51,35 +58,34 @@ local function close_blame(source_bufnr, expected, deferred)
 	return true
 end
 
+local function close_blame(source_bufnr, expected, deferred)
+	return close_view(blame_views, source_bufnr, expected, deferred)
+end
+
 local function close_line_log(source_bufnr, expected, deferred)
-	local view = line_log_views[source_bufnr]
-	if not view or (expected and view ~= expected) then
-		return false
+	return close_view(line_log_views, source_bufnr, expected, deferred)
+end
+
+-- Closing the window or wiping its buffer closes the view, as do q and <Esc>.
+local function bind_close(view, safe, close, desc)
+	local closed = safe(function()
+		close(true)
+	end)
+	vim.api.nvim_create_autocmd(
+		"WinClosed",
+		{ group = view.augroup, pattern = tostring(view.winid), callback = closed }
+	)
+	vim.api.nvim_create_autocmd("BufWipeout", { group = view.augroup, buffer = view.bufnr, callback = closed })
+	for _, key in ipairs({ "q", "<Esc>" }) do
+		compat.keymap_set(
+			"n",
+			key,
+			safe(function()
+				close()
+			end),
+			{ buffer = view.bufnr, silent = true, nowait = true, desc = desc }
+		)
 	end
-	line_log_views[source_bufnr] = nil
-	view.closing = true
-	if view.augroup then
-		pcall(vim.api.nvim_del_augroup_by_id, view.augroup)
-	end
-	if view.handle then
-		local handle = view.handle
-		view.handle = nil
-		pcall(handle.kill, handle, 15)
-	end
-	local function dispose()
-		if util.win_is_valid(view.winid) and vim.api.nvim_win_get_buf(view.winid) == view.bufnr then
-			pcall(vim.api.nvim_win_close, view.winid, true)
-		end
-		if util.buf_is_valid(view.bufnr) and #vim.fn.win_findbuf(view.bufnr) == 0 then
-			pcall(vim.api.nvim_buf_delete, view.bufnr, { force = true })
-		end
-	end
-	if deferred then
-		vim.schedule(protect(dispose))
-	else
-		dispose()
-	end
-	return true
 end
 
 -- Reuse one namespace across blame splits. Extmarks are buffer-local; namespaces cannot
@@ -174,7 +180,7 @@ local function align_split_view(view)
 	match_winbar(view)
 	pad_split(view, virtual_rows(vim.api.nvim_win_get_buf(source), source))
 	source_options.apply(view.source_lease, { scrollbind = false, cursorbind = false })
-	apply_win_options(blame, { scrollbind = false, cursorbind = false })
+	util.set_win_options(blame, { scrollbind = false, cursorbind = false })
 	local saved = vim.api.nvim_win_call(source, vim.fn.winsaveview)
 	local count = vim.api.nvim_buf_line_count(view.bufnr)
 	vim.api.nvim_win_call(blame, function()
@@ -188,7 +194,14 @@ local function align_split_view(view)
 		})
 	end)
 	source_options.apply(view.source_lease, { scrollbind = true, cursorbind = true })
-	apply_win_options(blame, { scrollbind = true, cursorbind = true })
+	util.set_win_options(blame, { scrollbind = true, cursorbind = true })
+end
+
+-- The split and its source are both shown, in the current tab page.
+local function split_visible(source_bufnr, view)
+	return source_present(source_bufnr, view.source_winid)
+		and vim.api.nvim_win_get_tabpage(view.source_winid) == vim.api.nvim_get_current_tabpage()
+		and view_shown(view)
 end
 
 local function schedule_split_alignment(source_bufnr, view)
@@ -198,13 +211,7 @@ local function schedule_split_alignment(source_bufnr, view)
 	view.padding_pending = true
 	vim.schedule(protect(function()
 		view.padding_pending = nil
-		if
-			blame_views[source_bufnr] == view
-			and source_present(source_bufnr, view.source_winid)
-			and vim.api.nvim_win_get_tabpage(view.source_winid) == vim.api.nvim_get_current_tabpage()
-			and util.win_is_valid(view.winid)
-			and vim.api.nvim_win_get_buf(view.winid) == view.bufnr
-		then
+		if blame_views[source_bufnr] == view and split_visible(source_bufnr, view) then
 			align_split_view(view)
 		end
 	end, function()
@@ -289,15 +296,7 @@ function M.blame_split()
 			return
 		end
 		view.generation = view.generation + 1
-		if view.handle then
-			local handle = view.handle
-			view.handle = nil
-			pcall(handle.kill, handle, 15)
-		end
-		if view.timer then
-			stop_timer(view.timer)
-			view.timer = nil
-		end
+		stop_work(view)
 		if history_changing(path) then
 			return
 		end
@@ -310,15 +309,12 @@ function M.blame_split()
 		)
 	end
 	observe_source(view, source_bufnr, close, debounce)
+	local function live()
+		return blame_views[source_bufnr] == view and source_present(source_bufnr, source_win) and view_shown(view)
+	end
 	local syncing = false
 	local sync_cursor = safe(function(from, to)
-		if
-			syncing
-			or blame_views[source_bufnr] ~= view
-			or not source_present(source_bufnr, source_win)
-			or not util.win_is_valid(view.winid)
-			or vim.api.nvim_win_get_buf(view.winid) ~= view.bufnr
-		then
+		if syncing or not live() then
 			return
 		end
 		syncing = true
@@ -349,36 +345,29 @@ function M.blame_split()
 				local revision, date =
 					entry.backend == "svn" and string.format("%6s", entry.revision) or entry.revision, entry.date
 				local budget = width - vim.fn.strdisplaywidth(revision .. "  " .. date)
-				local row_spans = {}
+				local author, padding = "", 0
 				if budget >= 0 then
-					local author = util.truncate_display(entry.author, budget)
-					local padding = math.max(0, math.min(15, budget) - vim.fn.strdisplaywidth(author))
+					author = util.truncate_display(entry.author, budget)
+					padding = math.max(0, math.min(15, budget) - vim.fn.strdisplaywidth(author))
 					lines[i] = revision .. " " .. string.rep(" ", padding) .. author .. " " .. date
-					local rev_first, rev_last = revision:find("%S+")
-					if rev_first then
-						row_spans[#row_spans + 1] = { rev_first - 1, rev_last, "LazyVcsBlameRevision" }
-					end
-					if author ~= "" then
-						local author_start = #revision + 1 + padding
-						row_spans[#row_spans + 1] = { author_start, author_start + #author, "LazyVcsBlameAuthor" }
-					end
 				else
 					revision = util.truncate_display(revision, width - vim.fn.strdisplaywidth(" " .. date))
 					lines[i] = (revision ~= "" and revision .. " " or "") .. util.truncate_display(date, width)
-					local rev_first, rev_last = revision:find("%S+")
-					if rev_first then
-						row_spans[#row_spans + 1] = { rev_first - 1, rev_last, "LazyVcsBlameRevision" }
-					end
+				end
+				local row_spans = {}
+				local rev_first, rev_last = revision:find("%S+")
+				if rev_first then
+					row_spans[#row_spans + 1] = { rev_first - 1, rev_last, "LazyVcsBlameRevision" }
+				end
+				if author ~= "" then
+					local author_start = #revision + 1 + padding
+					row_spans[#row_spans + 1] = { author_start, author_start + #author, "LazyVcsBlameAuthor" }
 				end
 				spans[i] = row_spans
 			end
 		end
 		if view.winid then
-			if
-				not util.win_is_valid(view.winid)
-				or not util.buf_is_valid(view.bufnr)
-				or vim.api.nvim_win_get_buf(view.winid) ~= view.bufnr
-			then
+			if not view_shown(view) then
 				return close()
 			end
 			vim.bo[view.bufnr].modifiable = true
@@ -406,27 +395,23 @@ function M.blame_split()
 		util.show_win_buffer(view.winid, view.bufnr)
 		match_winbar(view)
 		util.unbind_window(view.winid)
-		util.set_win_option(view.winid, "number", false)
-		util.set_win_option(view.winid, "relativenumber", false)
-		util.set_win_option(view.winid, "signcolumn", "no")
-		util.set_win_option(view.winid, "foldcolumn", "0")
-		util.set_win_option(view.winid, "foldenable", false)
-		util.set_win_option(view.winid, "wrap", false)
-		util.set_win_option(view.winid, "linebreak", false)
-		util.set_win_option(view.winid, "list", false)
-		util.set_win_option(view.winid, "spell", false)
-		util.set_win_option(view.winid, "cursorline", false)
-		apply_win_options(view.winid, {
+		util.set_win_options(view.winid, {
+			number = false,
+			relativenumber = false,
+			signcolumn = "no",
+			foldcolumn = "0",
+			foldenable = false,
+			wrap = false,
+			linebreak = false,
+			list = false,
+			spell = false,
+			cursorline = false,
 			statuscolumn = "",
 			scrollbind = true,
 			cursorbind = true,
+			winfixwidth = true,
+			winhighlight = "Normal:LazyVcsBlame,NormalNC:LazyVcsBlame,EndOfBuffer:LazyVcsBlame",
 		})
-		util.set_win_option(view.winid, "winfixwidth", true)
-		util.set_win_option(
-			view.winid,
-			"winhighlight",
-			"Normal:LazyVcsBlame,NormalNC:LazyVcsBlame,EndOfBuffer:LazyVcsBlame"
-		)
 		pcall(compat.win_set_width, view.winid, width)
 		view.source_lease = source_options.acquire(source_bufnr, source_win)
 		source_options.apply(view.source_lease, {
@@ -440,27 +425,17 @@ function M.blame_split()
 		if util.win_is_valid(callback_win) then
 			vim.api.nvim_set_current_win(callback_win)
 		end
-		vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
-			group = view.augroup,
-			buffer = source_bufnr,
-			callback = safe(function()
-				sync_cursor(source_win, view.winid)
-			end),
-		})
-		vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
-			group = view.augroup,
-			buffer = view.bufnr,
-			callback = safe(function()
-				sync_cursor(view.winid, source_win)
-			end),
-		})
+		for _, pair in ipairs({ { source_bufnr, source_win, view.winid }, { view.bufnr, view.winid, source_win } }) do
+			vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+				group = view.augroup,
+				buffer = pair[1],
+				callback = safe(function()
+					sync_cursor(pair[2], pair[3])
+				end),
+			})
+		end
 		local on_geometry_change = safe(function()
-			if
-				blame_views[source_bufnr] ~= view
-				or not source_present(source_bufnr, source_win)
-				or not util.win_is_valid(view.winid)
-				or vim.api.nvim_win_get_buf(view.winid) ~= view.bufnr
-			then
+			if not live() then
 				return
 			end
 			if view.formatted_width ~= vim.api.nvim_win_get_width(view.winid) then
@@ -496,30 +471,7 @@ function M.blame_split()
 				schedule_split_alignment(source_bufnr, view)
 			end),
 		})
-		vim.api.nvim_create_autocmd("WinClosed", {
-			group = view.augroup,
-			pattern = tostring(view.winid),
-			callback = safe(function()
-				close(true)
-			end),
-		})
-		vim.api.nvim_create_autocmd("BufWipeout", {
-			group = view.augroup,
-			buffer = view.bufnr,
-			callback = safe(function()
-				close(true)
-			end),
-		})
-		for _, key in ipairs({ "q", "<Esc>" }) do
-			compat.keymap_set(
-				"n",
-				key,
-				safe(function()
-					close()
-				end),
-				{ buffer = view.bufnr, silent = true, nowait = true, desc = "Close VCS blame" }
-			)
-		end
+		bind_close(view, safe, close, "Close VCS blame")
 		if vim.api.nvim_win_get_width(view.winid) ~= width then
 			return render(lines, entries)
 		end
@@ -529,15 +481,7 @@ function M.blame_split()
 		if blame_views[source_bufnr] ~= view or history_changing(path) then
 			return
 		end
-		if view.timer then
-			stop_timer(view.timer)
-			view.timer = nil
-		end
-		if view.handle then
-			local handle = view.handle
-			view.handle = nil
-			pcall(handle.kill, handle, 15)
-		end
+		stop_work(view)
 		local captured = context.capture(source_bufnr, source_win)
 		if not captured or not util.is_real_file_buffer(source_bufnr) or captured.name == "" then
 			return close()
@@ -560,17 +504,7 @@ function M.blame_split()
 			if blame_views[source_bufnr] ~= view or generation ~= view.generation then
 				return false
 			end
-			if
-				not source_present(source_bufnr, source_win)
-				or (
-					view.winid
-					and (
-						not util.win_is_valid(view.winid)
-						or not util.buf_is_valid(view.bufnr)
-						or vim.api.nvim_win_get_buf(view.winid) ~= view.bufnr
-					)
-				)
-			then
+			if not source_present(source_bufnr, source_win) or (view.winid and not view_shown(view)) then
 				close()
 				return false
 			end
@@ -732,31 +666,7 @@ function M.line_log()
 		util.set_win_option(win, "foldenable", false)
 		view.loading = false
 		view.handle = nil
-
-		vim.api.nvim_create_autocmd("WinClosed", {
-			group = view.augroup,
-			pattern = tostring(win),
-			callback = safe(function()
-				close(true)
-			end),
-		})
-		vim.api.nvim_create_autocmd("BufWipeout", {
-			group = view.augroup,
-			buffer = buf,
-			callback = safe(function()
-				close(true)
-			end),
-		})
-		for _, key in ipairs({ "q", "<Esc>" }) do
-			compat.keymap_set(
-				"n",
-				key,
-				safe(function()
-					close()
-				end),
-				{ buffer = buf, silent = true, nowait = true, desc = "Close VCS log" }
-			)
-		end
+		bind_close(view, safe, close, "Close VCS log")
 	end
 	local resolved = safe(function(backend, root, resolve_err)
 		if not valid() then
@@ -807,7 +717,7 @@ function M.line_log()
 end
 
 M.blame_views, M.line_log_views = blame_views, line_log_views
-M.close_blame, M.close_line_log = close_blame, close_line_log
+M.close_blame, M.close_line_log, M.stop_work = close_blame, close_line_log, stop_work
 
 -- lazyvcs.blame calls this once while loading.
 function M.bind(blame)
@@ -819,17 +729,13 @@ function M.bind(blame)
 		on_start = protect(function()
 			for source_bufnr, view in pairs(blame_views) do
 				if
-					source_present(source_bufnr, view.source_winid)
-					and vim.api.nvim_win_get_tabpage(view.source_winid) == vim.api.nvim_get_current_tabpage()
-					and util.win_is_valid(view.winid)
-					and vim.api.nvim_win_get_buf(view.winid) == view.bufnr
-				then
-					if
+					split_visible(source_bufnr, view)
+					and (
 						winbar_rows(view.source_winid) ~= winbar_rows(view.winid)
 						or not vim.deep_equal(view.virtual_rows, virtual_rows(source_bufnr, view.source_winid))
-					then
-						schedule_split_alignment(source_bufnr, view)
-					end
+					)
+				then
+					schedule_split_alignment(source_bufnr, view)
 				end
 			end
 		end),

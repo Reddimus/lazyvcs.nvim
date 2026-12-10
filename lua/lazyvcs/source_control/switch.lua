@@ -292,6 +292,23 @@ local function perform(repo, choice, opts, args)
 	})
 end
 
+-- A trimmed name for a new local branch, or nil when the picker went stale, the
+-- name is empty, or the branch already exists.
+local function new_branch_name(name, context, opts)
+	if opts.is_stale and opts.is_stale() then
+		return nil
+	end
+	name = util.trim(name or "")
+	if name == "" then
+		return nil
+	end
+	if context.locals_by_name[name] then
+		opts.notify("Local branch already exists: " .. name, vim.log.levels.WARN)
+		return nil
+	end
+	return name
+end
+
 local function git_checkout(repo, item, context, opts)
 	if item.ref_kind == "local_branch" then
 		if context.head.current_branch == item.branch_name then
@@ -311,18 +328,10 @@ local function git_checkout(repo, item, context, opts)
 
 		local tail = item.refname:match("^refs/remotes/[^/]+/(.+)$")
 		local function finish(name)
-			if opts.is_stale and opts.is_stale() then
-				return
+			name = new_branch_name(name, context, opts)
+			if name then
+				perform(repo, item, opts, { "git", "switch", "--track", "-c", name, "--", item.refname })
 			end
-			name = util.trim(name or "")
-			if name == "" then
-				return
-			end
-			if context.locals_by_name[name] then
-				opts.notify("Local branch already exists: " .. name, vim.log.levels.WARN)
-				return
-			end
-			perform(repo, item, opts, { "git", "switch", "--track", "-c", name, "--", item.refname })
 		end
 
 		if context.locals_by_name[tail] then
@@ -346,18 +355,10 @@ local function git_create_branch(repo, base_ref, context, opts)
 			and string.format(" New Branch From %s: %s ", display.label(base_ref.short or ""), repo_label)
 		or string.format(" New Branch: %s ", repo_label)
 	return prompt_text(opts, title, " ", "", function(name)
-		if opts.is_stale and opts.is_stale() then
+		name = new_branch_name(name, context, opts)
+		if not name then
 			return
 		end
-		name = util.trim(name or "")
-		if name == "" then
-			return
-		end
-		if context.locals_by_name[name] then
-			opts.notify("Local branch already exists: " .. name, vim.log.levels.WARN)
-			return
-		end
-
 		local args = { "git", "switch", "--no-track", "-c", name }
 		if base_ref and base_ref.refname then
 			args[#args + 1] = "--"
@@ -386,34 +387,26 @@ local function execute_git(repo, context, choice, opts)
 		if choice.action == "git_create_branch" then
 			return git_create_branch(repo, nil, context, opts)
 		end
-		if choice.action == "git_create_branch_from" then
+		-- Pick a branch or tag, then continue while the picker is still current.
+		local function pick_ref(prompt, use)
 			return pick_git_refs(context, opts, {
 				include_commands = false,
-				allowed = {
-					local_branch = true,
-					remote_branch = true,
-					tag = true,
-				},
-				prompt = "Create new branch from " .. repo.name,
+				allowed = { local_branch = true, remote_branch = true, tag = true },
+				prompt = prompt,
 			}, function(ref)
 				if ref and not (opts.is_stale and opts.is_stale()) then
-					git_create_branch(repo, ref, context, opts)
+					use(ref)
 				end
 			end)
 		end
+		if choice.action == "git_create_branch_from" then
+			return pick_ref("Create new branch from " .. repo.name, function(ref)
+				git_create_branch(repo, ref, context, opts)
+			end)
+		end
 		if choice.action == "git_checkout_detached" then
-			return pick_git_refs(context, opts, {
-				include_commands = false,
-				allowed = {
-					local_branch = true,
-					remote_branch = true,
-					tag = true,
-				},
-				prompt = "Checkout detached in " .. repo.name,
-			}, function(ref)
-				if ref and not (opts.is_stale and opts.is_stale()) then
-					perform(repo, ref, opts, { "git", "switch", "--detach", "--", ref.refname })
-				end
+			return pick_ref("Checkout detached in " .. repo.name, function(ref)
+				perform(repo, ref, opts, { "git", "switch", "--detach", "--", ref.refname })
 			end)
 		end
 		return

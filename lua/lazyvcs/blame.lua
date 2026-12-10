@@ -61,16 +61,7 @@ local function supported_blame_buffer(bufnr)
 	return path, backend
 end
 
-local function stop_timer(timer)
-	if not timer then
-		return
-	end
-	local ok, closing = pcall(timer.is_closing, timer)
-	if ok and not closing then
-		pcall(timer.stop, timer)
-		pcall(timer.close, timer)
-	end
-end
+local stop_timer = util.close_timer
 
 local function belongs_to_root(path, root)
 	local _, cached_root = backends.resolve_cached(path)
@@ -97,18 +88,21 @@ local blame_views, line_log_views = views.blame_views, views.line_log_views
 local close_blame, close_line_log = views.close_blame, views.close_line_log
 M.blame_split, M.line_log = views.blame_split, views.line_log
 
+-- Cancel a view's pending timers and running blame command.
+local function stop_inline_work(view)
+	stop_timer(view.timer)
+	stop_timer(view.loading_timer)
+	view.timer, view.loading_timer = nil, nil
+	if view.handle then
+		pcall(view.handle.kill, view.handle, 15)
+		view.handle = nil
+	end
+end
+
 local function clear_inline(bufnr)
 	local view = inline_views[bufnr]
-	if view and view.timer then
-		stop_timer(view.timer)
-		view.timer = nil
-	end
-	if view and view.loading_timer then
-		stop_timer(view.loading_timer)
-		view.loading_timer = nil
-	end
-	if view and view.handle then
-		pcall(view.handle.kill, view.handle, 15)
+	if view then
+		stop_inline_work(view)
 	end
 	if util.buf_is_valid(bufnr) then
 		pcall(vim.api.nvim_buf_clear_namespace, bufnr, ns_id, 0, -1)
@@ -223,10 +217,8 @@ local function load_inline(bufnr, path, backend)
 		if inline_views[bufnr] ~= view then
 			return
 		end
-		if view.loading_timer then
-			stop_timer(view.loading_timer)
-			view.loading_timer = nil
-		end
+		stop_timer(view.loading_timer)
+		view.loading_timer = nil
 		if view.handle then
 			pcall(view.handle.kill, view.handle, 15)
 			view.handle = nil
@@ -259,10 +251,8 @@ local function load_inline(bufnr, path, backend)
 					clear_inline(bufnr)
 					return
 				end
-				if live.loading_timer then
-					stop_timer(live.loading_timer)
-					live.loading_timer = nil
-				end
+				stop_timer(live.loading_timer)
+				live.loading_timer = nil
 				live.loading = false
 				live.loading_visible = false
 				live.handle = nil
@@ -337,6 +327,9 @@ local function update_inline(bufnr)
 	if view.error then
 		return
 	end
+	local function clear()
+		clear_inline(bufnr)
+	end
 	if not backend then
 		if view.resolving then
 			return
@@ -363,13 +356,9 @@ local function update_inline(bufnr)
 						return
 					end
 					load_inline(bufnr, path, resolved)
-				end, function()
-					clear_inline(bufnr)
-				end)
+				end, clear)
 			)
-		end, function()
-			clear_inline(bufnr)
-		end)()
+		end, clear)()
 		return
 	end
 
@@ -385,10 +374,7 @@ local function update_inline(bufnr)
 		return
 	end
 
-	if view.timer then
-		stop_timer(view.timer)
-		view.timer = nil
-	end
+	stop_timer(view.timer)
 	view.timer = vim.defer_fn(
 		protect(function()
 			view.timer = nil
@@ -411,9 +397,7 @@ local function update_inline(bufnr)
 			if not live.entries and not live.loading then
 				load_inline(bufnr, current_path, current_backend)
 			end
-		end, function()
-			clear_inline(bufnr)
-		end),
+		end, clear),
 		config.get().blame.delay_ms
 	)
 end
@@ -424,18 +408,7 @@ function invalidate_inline(bufnr)
 		update_inline(bufnr)
 		return
 	end
-	if view.handle then
-		pcall(view.handle.kill, view.handle, 15)
-		view.handle = nil
-	end
-	if view.loading_timer then
-		stop_timer(view.loading_timer)
-		view.loading_timer = nil
-	end
-	if view.timer then
-		stop_timer(view.timer)
-		view.timer = nil
-	end
+	stop_inline_work(view)
 	view.entries = nil
 	view.identity = nil
 	view.last_line = nil
@@ -512,9 +485,8 @@ function M.refresh(bufnr)
 	end
 end
 
-function M.begin_history_change(root)
-	root = util.normalize_literal_path(root)
-	history_changes[root] = (history_changes[root] or 0) + 1
+-- Refresh inline blame under `root` and hand each split under it to `split`.
+local function each_view_under(root, split)
 	for buf, view in pairs(inline_views) do
 		if belongs_to_root(view.path, root) then
 			invalidate_inline(buf)
@@ -523,17 +495,18 @@ function M.begin_history_change(root)
 	for buf, view in pairs(blame_views) do
 		local path = context.path(util.buf_path(buf))
 		if path and belongs_to_root(path, root) then
-			view.generation = view.generation + 1
-			if view.handle then
-				pcall(view.handle.kill, view.handle, 15)
-				view.handle = nil
-			end
-			if view.timer then
-				stop_timer(view.timer)
-				view.timer = nil
-			end
+			split(view)
 		end
 	end
+end
+
+function M.begin_history_change(root)
+	root = util.normalize_literal_path(root)
+	history_changes[root] = (history_changes[root] or 0) + 1
+	each_view_under(root, function(view)
+		view.generation = view.generation + 1
+		views.stop_work(view)
+	end)
 	return { root = root }
 end
 
@@ -547,17 +520,9 @@ function M.finish_history_change(change)
 	if history_changes[root] then
 		return
 	end
-	for buf, view in pairs(inline_views) do
-		if belongs_to_root(view.path, root) then
-			invalidate_inline(buf)
-		end
-	end
-	for buf, view in pairs(blame_views) do
-		local path = context.path(util.buf_path(buf))
-		if path and belongs_to_root(path, root) then
-			view.reload()
-		end
-	end
+	each_view_under(root, function(view)
+		view.reload()
+	end)
 end
 
 function M.setup()
@@ -566,9 +531,7 @@ function M.setup()
 		pcall(vim.api.nvim_del_augroup_by_id, augroup)
 		augroup = nil
 	end
-	for bufnr in pairs(inline_views) do
-		clear_inline(bufnr)
-	end
+	clear_all_inline()
 	for bufnr in pairs(blame_views) do
 		close_blame(bufnr)
 	end

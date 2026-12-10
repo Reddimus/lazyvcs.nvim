@@ -24,7 +24,9 @@ local pending_opens = {}
 local pending_open_windows = setmetatable({}, { __mode = "k" })
 local transfer
 local base_changes = {}
-local base_reads = require("lazyvcs.live_build_reads").new(base_changes)
+local build_reads = require("lazyvcs.live_build_reads")
+local base_reads = build_reads.new(base_changes)
+local path_identity = build_reads.path_identity
 
 -- Collapse an error (often a multi-line Lua traceback) into a single short line.
 -- Multi-line messages overflow the command area and make interactive Neovim wait
@@ -384,11 +386,6 @@ events = require("lazyvcs.live_events").new({
 clear_session_maps, set_session_maps = events.clear_session_maps, events.set_session_maps
 attach_session, ensure_global_autocmds = events.attach_session, events.ensure_global_autocmds
 
-local function path_identity(path, entry, ignorecase)
-	local canonical = entry and util.canonical_entry_path(path) or util.canonical_path(path)
-	return ignorecase and canonical:lower() or canonical
-end
-
 local function change_matches(change, session)
 	return not session.readonly_comparison
 		and path_identity(session.root, false, change.ignorecase) == change.root
@@ -396,14 +393,7 @@ local function change_matches(change, session)
 end
 
 function M.begin_base_change(root, paths)
-	local change = { ignorecase = vim.o.fileignorecase }
-	change.root = path_identity(root, false, change.ignorecase)
-	if paths then
-		change.paths = {}
-		for _, path in ipairs(paths) do
-			change.paths[path_identity(path, true, change.ignorecase)] = true
-		end
-	end
+	local change = build_reads.change(root, paths)
 	base_changes[change] = true
 	base_reads.begin(change)
 	for _, session in ipairs(state.list()) do

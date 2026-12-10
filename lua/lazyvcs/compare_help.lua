@@ -6,7 +6,6 @@ local config = require("lazyvcs.config")
 local view = require("lazyvcs.compare_view")
 local catalog = require("lazyvcs.compare_actions")
 local panes = require("lazyvcs.compare_panes")
-local write = view.write
 local M = {}
 local valid, schedule, autocmd = panes.valid, panes.schedule, panes.autocmd
 
@@ -72,7 +71,7 @@ function M.toggle(s)
 	end
 	local buf = vim.api.nvim_create_buf(false, true)
 	vim.bo[buf].bufhidden = "wipe"
-	write(buf, lines)
+	view.write(buf, lines)
 	s.helpwin = vim.api.nvim_open_win(buf, true, {
 		relative = "editor",
 		style = "minimal",

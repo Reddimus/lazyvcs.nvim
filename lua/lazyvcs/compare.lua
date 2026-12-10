@@ -534,6 +534,21 @@ local function construct_session(s)
 	M.refresh(s)
 	return s
 end
+-- A repeated open refreshes the session it reaches with the new options.
+local function reuse_session(existing, opts)
+	if opts.base then
+		existing.base, existing.explicit_base = opts.base, true
+	end
+	if opts.include_untracked ~= nil then
+		existing.include_untracked = opts.include_untracked
+	end
+	if opts.editable ~= nil then
+		existing.editable = opts.editable
+	end
+	existing.choose_base_requested = opts.choose_base or nil
+	M.refresh(existing)
+	return existing
+end
 local function open_session(opts, origin)
 	local current_buf = vim.api.nvim_get_current_buf()
 	local path = opts.path or (util.is_real_file_buffer(current_buf) and util.buf_path(current_buf)) or vim.fn.getcwd()
@@ -546,18 +561,7 @@ local function open_session(opts, origin)
 		then
 			vim.api.nvim_set_current_tabpage(existing.tab)
 			vim.api.nvim_set_current_win(existing.sidewin)
-			if opts.base then
-				existing.base, existing.explicit_base = opts.base, true
-			end
-			if opts.include_untracked ~= nil then
-				existing.include_untracked = opts.include_untracked
-			end
-			if opts.editable ~= nil then
-				existing.editable = opts.editable
-			end
-			existing.choose_base_requested = opts.choose_base or nil
-			M.refresh(existing)
-			return existing
+			return reuse_session(existing, opts)
 		end
 	end
 	local s = vim.tbl_extend("force", origin, {
@@ -618,10 +622,7 @@ end
 function M.action(name)
 	local found = false
 	for _, action in ipairs(catalog) do
-		if action.name == name and action.public then
-			found = true
-			break
-		end
+		found = found or (action.name == name and action.public)
 	end
 	if not found then
 		error("lazyvcs unknown comparison action: " .. tostring(name))
@@ -641,18 +642,7 @@ function M.open(opts)
 	end
 	local existing = sessions[vim.api.nvim_get_current_tabpage()]
 	if existing and (not opts.path or opts.path == existing.root or opts.path == existing.path) then
-		if opts.base then
-			existing.base, existing.explicit_base = opts.base, true
-		end
-		if opts.include_untracked ~= nil then
-			existing.include_untracked = opts.include_untracked
-		end
-		if opts.editable ~= nil then
-			existing.editable = opts.editable
-		end
-		existing.choose_base_requested = opts.choose_base or nil
-		M.refresh(existing)
-		return existing
+		return reuse_session(existing, opts)
 	end
 	local native = package.loaded["lazyvcs.source_control.native"]
 	local context = native and native.comparison_context()

@@ -8,13 +8,11 @@ local util = require("lazyvcs.util")
 local M = {}
 
 local current_node = sidebar_state.current_node
-local window_exists = sidebar_state.window_exists
 local current_repo = sidebar_state.current_repo
 local navigate_if_visible = sidebar_state.navigate_if_visible
 local confirm_mutation = repo_jobs.confirm_mutation
 local repo_is_busy = repo_jobs.repo_is_busy
 local notify_repo_busy = repo_jobs.notify_repo_busy
-local start_command = repo_jobs.start_command
 local start_simple_repo_job = repo_jobs.start_simple_repo_job
 
 function M.cancel_diff_target(state, _reason)
@@ -344,7 +342,7 @@ function M.revert_file(state, node)
 		return discard(action == "delete_untracked" and paths or nil)
 	end
 	local origin_path = state.path
-	start_command(
+	repo_jobs.start_command(
 		repo,
 		"svn_discard_info",
 		{ "svn", "info", "--xml", "--depth", "empty", "--", util.svn_wc_target(relpath) },
@@ -352,7 +350,7 @@ function M.revert_file(state, node)
 			if
 				(raw and raw.cancelled)
 				or state.lazyvcs_tearing_down
-				or not window_exists(state)
+				or not sidebar_state.window_exists(state)
 				or state.path ~= origin_path
 			then
 				return

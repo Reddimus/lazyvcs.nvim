@@ -1,6 +1,5 @@
 -- Git and SVN executables: a PATH-keyed availability cache and the default
 -- deadline for the backends' asynchronous commands.
-local util = require("lazyvcs.util")
 local M = {}
 
 M.TIMEOUT_MS = 30000
@@ -30,9 +29,7 @@ function M.missing(task, name)
 	if M.available(name) then
 		return false
 	end
-	vim.schedule(util.safe_callback(function()
-		task:finish(nil, name .. " executable not found")
-	end))
+	task:finish_later(nil, name .. " executable not found")
 	return true
 end
 

@@ -7,16 +7,14 @@ local ops = require("lazyvcs.source_control.ops")
 local persist = require("lazyvcs.source_control.persist")
 local remote_admission = require("lazyvcs.source_control.remote_refresh")
 local render = require("lazyvcs.source_control.render")
+local sidebar_state = require("lazyvcs.source_control.sidebar_state")
 local window = require("lazyvcs.source_control.window")
 
 local M = {}
 
 local states = window.states
-local tabid = window.tabid
-local valid_buf = window.valid_buf
 local owns_window = window.owns_window
 local safely = window.safely
-local capture_view = render.capture_view
 
 local invalidate_hydration
 local reload_local_repo_for_state
@@ -201,7 +199,7 @@ invalidate_hydration = function(state, repo_root, reason, defer_cancel)
 		or reason == "repository refreshed"
 		or reason == "repository changed"
 	then
-		local current = capture_view(state)
+		local current = render.capture_view(state)
 		local pending = state.lazyvcs_refresh_view
 		local saved = pending and vim.deep_equal(current, pending.expected) and pending.saved or current
 		state.lazyvcs_refresh_view = { saved = saved, expected = current }
@@ -217,19 +215,8 @@ invalidate_hydration = function(state, repo_root, reason, defer_cancel)
 		state.lazyvcs_refresh_view = nil
 	end
 	state.lazyvcs_hydration_generation = (state.lazyvcs_hydration_generation or 0) + 1
-	local roots = {}
-	if repo_root then
-		roots[repo_root] = true
-	else
-		for _, repo in ipairs(state.lazyvcs_repo_specs or {}) do
-			roots[repo.root] = true
-		end
-		for root in pairs(state.lazyvcs_repo_cache or {}) do
-			roots[root] = true
-		end
-	end
 	state.lazyvcs_cancelled_summaries = state.lazyvcs_cancelled_summaries or {}
-	for root in pairs(roots) do
+	for root in pairs(sidebar_state.hydration_roots(state, repo_root)) do
 		if state.lazyvcs_remote_refresh_roots and reason == "user" then
 			state.lazyvcs_remote_refresh_roots[root] = nil
 		end
@@ -245,13 +232,7 @@ invalidate_hydration = function(state, repo_root, reason, defer_cancel)
 		end
 		bump_summary_generation(state, root)
 		-- Detail requests survive summary refreshes, but not repository invalidation.
-		state.lazyvcs_repo_generations = state.lazyvcs_repo_generations or {}
-		state.lazyvcs_repo_generations[root] = (state.lazyvcs_repo_generations[root] or 0) + 1
-		local cached = state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[root] or nil
-		if cached then
-			cached.loading_summary = false
-			cached.refreshing_summary = false
-		end
+		sidebar_state.retire_repo_loads(state, root)
 	end
 	update_hydration_counts(state)
 	if defer_cancel then
@@ -415,8 +396,8 @@ local function start_summary_hydration(state, remote_refresh, remote_refresh_roo
 end
 
 function M.navigate(state)
-	state = state or states[tabid()]
-	if not state or not valid_buf(state.bufnr) then
+	state = state or states[window.tabid()]
+	if not state or not window.valid_buf(state.bufnr) then
 		return
 	end
 	render.render(state)

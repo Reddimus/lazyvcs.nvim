@@ -21,27 +21,12 @@ local M = {
 
 local ASYNC_TIMEOUT_MS = executable.TIMEOUT_MS
 
-local function is_versioned(path, root)
-	if not executable.available("svn") then
-		return false
-	end
-	root = root or util.existing_directory(path)
-	if not root then
-		return false
-	end
-	local relpath = util.relpath(root, path)
-	if not relpath then
-		return false
-	end
+local function is_versioned(root, relpath)
 	local _, err = util.system({ "svn", "info", "--", util.svn_wc_target(relpath) }, { cwd = root })
 	return err == nil
 end
 
 local function load_base_bytes(path, root, relpath)
-	relpath = relpath or util.relpath(root, path)
-	if not relpath then
-		return nil, nil, "Cannot place path in repository"
-	end
 	local valid, eligibility_err = entry.editable(entry.classify(path))
 	if not valid then
 		return nil, nil, eligibility_err
@@ -115,39 +100,13 @@ function M.probe_async(path, on_done, opts)
 end
 
 function M.load(path)
-	local root, err = wc.get_root(path)
-	if not root then
-		return nil, err or "Not an SVN working copy"
+	local payload, err = M.load_base(path)
+	if not payload then
+		return nil, err
 	end
-
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
-	end
-
-	local tracked = is_versioned(path, root)
-	if not tracked then
-		return nil, "File is not tracked by SVN"
-	end
-	local base_bytes = ""
-	local base_label = "EMPTY"
-
-	local loaded_lines, loaded_label, load_err = load_base_bytes(path, root, relpath)
-	if not loaded_lines then
-		return nil, load_err or err
-	end
-	base_bytes = loaded_lines
-	base_label = loaded_label or "EMPTY"
-
-	return {
-		name = M.name,
-		root = root,
-		relpath = relpath,
-		tracked = tracked,
-		base_label = base_label,
-		base_bytes = base_bytes,
-		base_identity = { root = root, relpath = relpath, content = vim.fn.sha256(vim.base64.encode(base_bytes)) },
-	}
+	payload.name = M.name
+	payload.tracked = true
+	return payload
 end
 
 function M.root(path)
@@ -155,47 +114,32 @@ function M.root(path)
 end
 
 function M.is_versioned_async(path, on_done, opts)
-	opts = opts or {}
-	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err, extra)
-		if not task:is_active() then
-			return
-		end
-		if not info then
-			return task:finish(false, err, extra)
-		end
-		local relpath, path_err = util.relpath(info.root, path)
-		if not relpath then
-			return task:finish(false, path_err)
-		end
-		task:add(process.start({ "svn", "info", "--", util.svn_wc_target(relpath) }, {
-			cwd = info.root,
-			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-		}, function(result, tracked_err, raw)
-			if result then
-				return task:finish(true)
-			end
-			if wc.is_unversioned_error(tracked_err, raw) then
-				return task:finish(false)
-			end
-			task:finish(false, tracked_err)
-		end))
-	end, opts))
-	return task
+	return process.locate_async(M, path, on_done, opts, nil, function(task, root, relpath, timeout)
+		task:add(
+			process.start(
+				{ "svn", "info", "--", util.svn_wc_target(relpath) },
+				{ cwd = root, timeout = timeout },
+				function(result, tracked_err, raw)
+					if result then
+						return task:finish(true)
+					end
+					if wc.is_unversioned_error(tracked_err, raw) then
+						return task:finish(false)
+					end
+					task:finish(false, tracked_err)
+				end
+			)
+		)
+	end, false)
 end
 
 function M.load_base(path)
-	local root, err = wc.get_root(path)
+	local root, relpath = process.locate(wc.get_root, path, "Not an SVN working copy")
 	if not root then
-		return nil, err or "Not an SVN working copy"
+		return nil, relpath
 	end
 
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
-	end
-
-	if not is_versioned(path, root) then
+	if not is_versioned(root, relpath) then
 		return nil, "File is not tracked by SVN"
 	end
 
@@ -219,20 +163,19 @@ local function load_payload_async(path, on_done, opts, base_only)
 		return task
 	end
 
-	local function payload(root, relpath, tracked, base_label, base_bytes, presence)
-		local value = {
+	local timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS
+	local function payload(root, relpath, base_label, base_bytes, presence)
+		return {
+			-- Only full session payloads name their backend.
+			name = not base_only and M.name or nil,
 			root = root,
 			relpath = relpath,
-			tracked = tracked,
+			tracked = true,
 			base_label = base_label,
 			presence = presence,
 			base_bytes = base_bytes,
 			base_identity = { root = root, relpath = relpath, content = vim.fn.sha256(vim.base64.encode(base_bytes)) },
 		}
-		if not base_only then
-			value.name = M.name
-		end
-		return value
 	end
 
 	task:add(wc.discover_root_async(path, opts, function(result, err, extra)
@@ -248,6 +191,10 @@ local function load_payload_async(path, on_done, opts, base_only)
 			return task:finish(nil, path_err)
 		end
 		local target = util.svn_wc_target(relpath)
+		-- Entries scheduled for addition have no BASE text yet.
+		local function finish_added()
+			task:finish(payload(root, relpath, "EMPTY", "", { left = "absent", right = "present" }))
+		end
 		task:add(entry.classify_async(path, function(kind, kind_err)
 			local valid, eligibility_err, rejection = entry.editable(kind, kind_err)
 			if not valid then
@@ -255,7 +202,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 			end
 			task:add(process.start({ "svn", "info", "--xml", "--", target }, {
 				cwd = root,
-				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
+				timeout = timeout,
 			}, function(info, tracked_err, tracked_raw)
 				if not task:is_active() then
 					return
@@ -267,28 +214,17 @@ local function load_payload_async(path, on_done, opts, base_only)
 					return task:finish(nil, tracked_err)
 				end
 				if wc.no_pristine(svn_xml.parse_info(info.stdout)) then
-					return task:finish(
-						payload(root, relpath, true, "EMPTY", "", { left = "absent", right = "present" })
-					)
+					return finish_added()
 				end
 
 				task:add(
 					process.start(
 						{ "svn", "proplist", "--xml", "-r", "BASE", "--", target },
-						{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
+						{ cwd = root, timeout = timeout },
 						function(props, props_err)
 							if not props then
 								if wc.is_added_base_error(props_err) then
-									return task:finish(
-										payload(
-											root,
-											relpath,
-											true,
-											"EMPTY",
-											"",
-											{ left = "absent", right = "present" }
-										)
-									)
+									return finish_added()
 								end
 								return task:finish(nil, props_err)
 							end
@@ -302,20 +238,11 @@ local function load_payload_async(path, on_done, opts, base_only)
 							task:add(
 								process.bytes(
 									{ "svn", "cat", "-r", "BASE", "--", target },
-									{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
+									{ cwd = root, timeout = timeout },
 									function(lines, cat_err)
 										if not lines then
 											if wc.is_added_base_error(cat_err) then
-												return task:finish(
-													payload(
-														root,
-														relpath,
-														true,
-														"EMPTY",
-														"",
-														{ left = "absent", right = "present" }
-													)
-												)
+												return finish_added()
 											end
 											return task:finish(nil, cat_err)
 										end
@@ -323,7 +250,6 @@ local function load_payload_async(path, on_done, opts, base_only)
 											payload(
 												root,
 												relpath,
-												true,
 												"BASE",
 												lines,
 												{ left = "present", right = "present" }
@@ -376,63 +302,51 @@ function M.validate_editable_base_async(path, identity, callback, opts)
 end
 
 function M.revert_file(path)
-	local root, err = wc.get_root(path)
+	local root, relpath = process.locate(wc.get_root, path)
 	if not root then
-		return nil, err
-	end
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
+		return nil, relpath
 	end
 	return util.system({ "svn", "revert", "--", util.svn_wc_target(relpath) }, { cwd = root })
 end
 
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
-	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err)
-		if not task:is_active() then
-			return
-		end
-		if not info then
-			return task:finish(nil, err or "Not an SVN working copy")
-		end
-		local relpath, path_err = util.relpath(info.root, path)
-		if not relpath then
-			return task:finish(nil, path_err)
-		end
-		task:add(process.start({ "svn", "info", "--", util.svn_wc_target(relpath) }, {
-			cwd = info.root,
-			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-		}, function(_, tracked_err, raw)
-			if not task:is_active() then
-				return
-			end
-			if tracked_err then
-				if wc.is_unversioned_error(tracked_err, raw) then
-					return task:finish(nil, "File is untracked; nothing to revert")
+	return process.locate_async(
+		M,
+		path,
+		on_done,
+		opts,
+		"Not an SVN working copy",
+		function(task, root, relpath, timeout)
+			task:add(process.start({ "svn", "info", "--", util.svn_wc_target(relpath) }, {
+				cwd = root,
+				timeout = timeout,
+			}, function(_, tracked_err, raw)
+				if not task:is_active() then
+					return
 				end
-				return task:finish(nil, tracked_err)
-			end
-			local current, current_err = util.relpath(info.root, path)
-			if current ~= relpath or util.canonical_path(info.root) ~= info.root then
-				return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
-			end
-			local start = opts.start or util.system_start
-			task:add(start({ "svn", "revert", "--", util.svn_wc_target(relpath) }, {
-				cwd = info.root,
-				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-				preserve_on_shutdown = true,
-				scope = "mutation",
-			}, function(result, revert_err)
-				if not result then
-					return task:finish(nil, revert_err)
+				if tracked_err then
+					if wc.is_unversioned_error(tracked_err, raw) then
+						return task:finish(nil, "File is untracked; nothing to revert")
+					end
+					return task:finish(nil, tracked_err)
 				end
-				task:finish(result)
+				local current, current_err = util.relpath(root, path)
+				if current ~= relpath or util.canonical_path(root) ~= root then
+					return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
+				end
+				local start = opts.start or util.system_start
+				task:add(start({ "svn", "revert", "--", util.svn_wc_target(relpath) }, {
+					cwd = root,
+					timeout = timeout,
+					preserve_on_shutdown = true,
+					scope = "mutation",
+				}, function(result, revert_err)
+					task:finish(result, revert_err)
+				end))
 			end))
-		end))
-	end, opts))
-	return task
+		end
+	)
 end
 
 function M.parse_status(raw, root)
@@ -537,49 +451,35 @@ M.line_revision = blame.line_revision
 M.line_revision_async = blame.line_revision_async
 
 function M.revision_log(path, revision)
-	local root, err = wc.get_root(path)
+	local root, relpath = process.locate(wc.get_root, path, "Not an SVN working copy")
 	if not root then
-		return nil, err or "Not an SVN working copy"
+		return nil, relpath
 	end
-	local relpath, path_err = util.relpath(root, path)
-	if not relpath then
-		return nil, path_err
-	end
-	local lines, log_err = util.system_lines(
+	return util.system_lines(
 		{ "svn", "log", "-r", tostring(revision), "--", util.svn_wc_target(relpath) },
 		{ cwd = root }
 	)
-	if not lines then
-		return nil, log_err
-	end
-	return lines
 end
 
 function M.revision_log_async(path, revision, on_done, opts)
-	opts = opts or {}
-	local task = Task.new(on_done)
-	task:add(M.probe_async(path, function(info, err, extra)
-		if not task:is_active() then
-			return
+	return process.locate_async(
+		M,
+		path,
+		on_done,
+		opts,
+		"Not an SVN working copy",
+		function(task, root, relpath, timeout)
+			task:add(
+				process.lines(
+					{ "svn", "log", "-r", tostring(revision), "--", util.svn_wc_target(relpath) },
+					{ cwd = root, timeout = timeout },
+					function(lines, log_err)
+						task:finish(lines, log_err)
+					end
+				)
+			)
 		end
-		if not info then
-			return task:finish(nil, err or "Not an SVN working copy", extra)
-		end
-		local relpath, path_err = util.relpath(info.root, path)
-		if not relpath then
-			return task:finish(nil, path_err)
-		end
-		task:add(process.lines({ "svn", "log", "-r", tostring(revision), "--", util.svn_wc_target(relpath) }, {
-			cwd = info.root,
-			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-		}, function(lines, log_err)
-			if not lines then
-				return task:finish(nil, log_err)
-			end
-			task:finish(lines)
-		end))
-	end, opts))
-	return task
+	)
 end
 
 return M

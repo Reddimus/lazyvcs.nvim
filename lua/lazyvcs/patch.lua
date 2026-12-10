@@ -23,10 +23,7 @@ local function patch_hunk_keys()
 	local keymaps = require("lazyvcs.config").get().keymaps or {}
 	local function resolve(value, fallback)
 		local key = value == nil and fallback or value
-		if type(key) ~= "string" or vim.trim(key) == "" then
-			return nil
-		end
-		if reserved[mapping_identity(key)] then
+		if type(key) ~= "string" or vim.trim(key) == "" or reserved[mapping_identity(key)] then
 			return nil
 		end
 		return key

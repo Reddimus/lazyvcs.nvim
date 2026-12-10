@@ -10,10 +10,7 @@ function M.start(prompt, settings, on_done)
 	local active, settled, timer = true, false, nil
 	local scope
 	local function stop_timer()
-		if timer and not timer:is_closing() then
-			timer:stop()
-			timer:close()
-		end
+		util.close_timer(timer)
 		timer = nil
 	end
 	local handle = {}

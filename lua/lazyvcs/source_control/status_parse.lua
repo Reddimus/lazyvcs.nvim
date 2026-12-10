@@ -7,15 +7,13 @@ local repo_status = require("lazyvcs.source_control.repo_status")
 
 local M = {}
 
-local uv = vim.uv
 -- Normalize changed paths without resolving symlinks. The versioned entry is the link
 -- itself; per-file realpath calls also slow status parsing.
 local normalize = util.normalize_literal_path
 local build_git_sync = repo_status.build_git_sync
-local build_svn_sync = repo_status.build_svn_sync
 
 local function file_exists(path)
-	return uv.fs_stat(path) ~= nil
+	return vim.uv.fs_stat(path) ~= nil
 end
 
 local parse_svn_status_xml = svn_xml.parse_status
@@ -609,7 +607,7 @@ build_svn_detail = function(repo, opts, status_stdout, info_stdout)
 		branch = svn_branch_from_info(info_stdout),
 		sections = ordered,
 		counts = counts,
-		sync = build_svn_sync(counts),
+		sync = repo_status.build_svn_sync(counts),
 		error = nil,
 		summary_loaded = true,
 		details_loaded = true,

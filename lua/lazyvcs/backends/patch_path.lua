@@ -1,5 +1,4 @@
 -- Metadata checks shared by native Git additions and SVN's descriptor reader.
-local uv = vim.uv
 local util = require("lazyvcs.util")
 local fs = require("lazyvcs.file_io")
 local M = {}
@@ -17,7 +16,7 @@ function M.parent(task, parent, guard, done)
 	if not task:is_active() then
 		return
 	end
-	uv.fs_realpath(parent, function(err, physical)
+	vim.uv.fs_realpath(parent, function(err, physical)
 		vim.schedule(guard(function()
 			if not physical then
 				return task:finish(nil, err)
@@ -57,10 +56,7 @@ function M.parent(task, parent, guard, done)
 			-- A native spelling alias is valid only when every differing prefix
 			-- names the same directory without traversing a link or junction.
 			local next_component
-			next_component = function()
-				if not task:is_active() then
-					return
-				end
+			next_component = task:guard(function()
 				if component == 0 then
 					return done()
 				end
@@ -80,7 +76,7 @@ function M.parent(task, parent, guard, done)
 						end)
 					end))
 				end)
-			end
+			end)
 			next_component()
 		end))
 	end)
@@ -94,10 +90,7 @@ function M.check(task, file, expected, guard, done)
 	fs.fs_lstat(
 		file,
 		util.safe_callback(function(err, entry)
-			local ok, call_err = pcall(function()
-				if not task:is_active() then
-					return
-				end
+			local ok, call_err = pcall(task:guard(function()
 				if not M.identified(entry, true) or expected and not M.same(entry, expected) then
 					return vim.schedule(guard(function()
 						task:finish(nil, err or "Patch file changed; retry or narrow the patch path")
@@ -112,7 +105,7 @@ function M.check(task, file, expected, guard, done)
 						directory_reparse = entry.directory_reparse,
 					})
 				end)
-			end)
+			end))
 			if not ok then
 				vim.schedule(guard(function()
 					task:finish(nil, tostring(call_err))
