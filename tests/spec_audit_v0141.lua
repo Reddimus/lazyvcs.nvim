@@ -122,7 +122,7 @@ return function(ctx)
 				---@diagnostic disable-next-line: duplicate-set-field
 				api.nvim_buf_attach = function(bufnr, send_buffer, opts)
 					if type(opts) == "table" and type(opts.on_lines) == "function" then
-						local orig_on_lines = opts.on_lines
+						local orig_on_lines = opts.on_lines --[[@as function]]
 						opts.on_lines = function(...)
 							on_lines_calls = on_lines_calls + 1
 							return orig_on_lines(...)
