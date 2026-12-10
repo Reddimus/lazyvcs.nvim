@@ -54,13 +54,21 @@ local function quote_path(name)
 		.. '"'
 end
 
--- Lines with their terminators, as Git and xdiff split them.
+-- Lines with their terminators, as Git and xdiff split them. Plain finds keep
+-- this linear: an unanchored pattern for the last line is quadratic in its length.
 local function split_raw(bytes)
-	local lines = {}
-	for line in bytes:gmatch("[^\n]*\n") do
-		lines[#lines + 1] = line
+	local lines, start = {}, 1
+	while true do
+		local stop = bytes:find("\n", start, true)
+		if not stop then
+			break
+		end
+		lines[#lines + 1] = bytes:sub(start, stop)
+		start = stop + 1
 	end
-	lines[#lines + 1] = bytes:match("[^\n]+$")
+	if start <= #bytes then
+		lines[#lines + 1] = bytes:sub(start)
+	end
 	return lines
 end
 
@@ -117,7 +125,7 @@ local function read_index(path, identity, callback)
 	)
 end
 
--- HEAD's blob for relpath, or nil and why there is nothing to restore.
+-- HEAD's blob for relpath and its oid, or nil and why there is nothing to restore.
 local function read_head(root, relpath, callback)
 	git(root, { "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, nil, function(result, err, raw)
 		local revision = result and util.trim(result.stdout)
@@ -147,7 +155,7 @@ local function read_head(root, relpath, callback)
 					if blob.stdout:find("\0", 1, true) then
 						return callback(nil, "Git stores this file as binary; unstage it from the sidebar")
 					end
-					callback(blob.stdout)
+					callback(blob.stdout, nil, oid)
 				end
 			)
 		end)
@@ -271,37 +279,53 @@ local function prompt(verb, count, range)
 	return string.format("%s %d hunk%s in the selection?", verb, count, count == 1 and "" or "s")
 end
 
+local function refresh_sidebar(root)
+	local sidebar = package.loaded["lazyvcs.source_control.native"]
+	if root and sidebar then
+		util.safe_callback(sidebar.local_repository_changed)(root)
+	end
+end
+
 -- Run a Git index mutation, invalidating matching bases like sidebar mutations.
-local function mutate(root, path, args, stdin, done)
+-- Mutation scope lets an index write finish when the editor exits.
+local function mutate(root, path, kind, args, stdin, done)
 	local signs = require("lazyvcs.signs")
 	local change = signs.begin_base_change(root, { path })
 	local actions = package.loaded["lazyvcs.actions"]
 	local live = actions and actions.begin_base_change and actions.begin_base_change(root, { path }) or nil
-	git(root, args, { stdin = stdin, text = true }, function(_, err)
-		if live then
-			util.safe_callback(actions.finish_base_change)(live)
-		end
-		util.safe_callback(signs.finish_base_change)(change)
-		local sidebar = package.loaded["lazyvcs.source_control.native"]
-		if sidebar then
-			util.safe_callback(sidebar.local_repository_changed)(root)
-		end
-		done(err)
-	end)
+	require("lazyvcs.source_control.jobs").command(
+		{ root = root, vcs = "git" },
+		kind,
+		args,
+		{
+			scope = "mutation",
+			timeout_ms = config.get().source_control.background.mutation_timeout_ms,
+			start = function(argv, scheduled, on_exit)
+				return util.system_start(argv, vim.tbl_extend("force", scheduled, { stdin = stdin }), on_exit)
+			end,
+		},
+		util.safe_callback(function(_, err)
+			if live then
+				util.safe_callback(actions.finish_base_change)(live)
+			end
+			util.safe_callback(signs.finish_base_change)(change)
+			refresh_sidebar(root)
+			done(err)
+		end)
+	)
 end
 
-local function refresh_sidebar(path)
-	local _, root = backends.resolve_cached(path)
-	local sidebar = package.loaded["lazyvcs.source_control.native"]
-	if root and sidebar then
-		sidebar.local_repository_changed(root)
-	end
-end
+-- gitsigns.nvim 0.8 and later call back when staging finishes. Earlier
+-- releases never do, so the live diff reloads after this delay instead.
+local GITSIGNS_FALLBACK_MS = 5000
 
 -- gitsigns stages the hunk its own signs show; a range stages those lines.
 local function stage_with_gitsigns(context, range, stage_hunk)
-	local function unchanged()
-		local valid = util.buffer_context_is_unchanged(context) and vim.api.nvim_get_current_win() == context.winid
+	-- Confirm validates while its popup has focus; the source window is
+	-- current again by the time the action runs.
+	local function unchanged(focused)
+		local valid = util.buffer_context_is_unchanged(context)
+			and (not focused or vim.api.nvim_get_current_win() == context.winid)
 		if not valid then
 			util.notify("Hunk context changed while confirmation was open; nothing was staged", vim.log.levels.WARN)
 		end
@@ -309,16 +333,42 @@ local function stage_with_gitsigns(context, range, stage_hunk)
 	end
 	return confirm.mutation({
 		prompt = range and "Stage the selected lines?" or "Stage hunk under cursor?",
-		before_confirm = unchanged,
+		before_confirm = function()
+			return unchanged(false)
+		end,
 	}, function()
-		if not unchanged() then
+		if not unchanged(true) then
 			return false
 		end
-		stage_hunk(range, nil, function()
-			vim.schedule(function()
-				util.safe_callback(refresh_sidebar)(context.path)
-			end)
+		local _, root = backends.resolve_cached(context.path)
+		local actions = package.loaded["lazyvcs.actions"]
+		local change = root
+			and actions
+			and actions.begin_base_change
+			and actions.begin_base_change(root, { context.path })
+		local timer, settled = vim.uv.new_timer(), false
+		local function settle()
+			if settled then
+				return
+			end
+			settled = true
+			util.close_timer(timer)
+			if change then
+				util.safe_callback(actions.finish_base_change)(change)
+			end
+			refresh_sidebar(root)
+		end
+		if timer then
+			timer:start(GITSIGNS_FALLBACK_MS, 0, vim.schedule_wrap(settle))
+		end
+		local ok, err = pcall(stage_hunk, range, nil, function()
+			vim.schedule(settle)
 		end)
+		if not ok then
+			settle()
+			warn("gitsigns.nvim could not stage the hunk: ", err)
+			return false
+		end
 		return true
 	end)
 end
@@ -339,7 +389,16 @@ local function stage(job, state, first, last)
 			return job.finish("Write the buffer first: a file with no staged lines is staged whole")
 		end
 		return job.ask("Stage all of " .. snapshot.base_identity.relpath .. "?", function()
-			job.apply(nil, { "git", "add", "--", snapshot.base_identity.relpath })
+			backends.validate_editable_base_async(
+				state.path,
+				snapshot.base_identity,
+				job.guard(function(valid, err)
+					if not valid then
+						return job.finish(err, "Nothing was staged: ")
+					end
+					job.apply(nil, { "git", "add", "--", snapshot.base_identity.relpath })
+				end)
+			)
 		end)
 	end
 	job.ask(prompt("Stage", #selected, job.range), function()
@@ -368,8 +427,11 @@ local function unstage(job, state, first, last)
 	if identity.untracked then
 		return job.finish("Git does not track this file, so nothing is staged")
 	end
-	local index_first = index_rows(state.hunks or {}, first)
-	local _, index_last = index_rows(state.hunks or {}, last)
+	-- Map rows with the staged-hunk diff's line model. The signs' hunks follow
+	-- 'diffopt', whose iblank and iwhite filters would shift the rows.
+	local rows = diff.compute_text_hunks(snapshot.base_text, snapshot.current_text, { result_type = "indices" })
+	local index_first = index_rows(rows, first)
+	local _, index_last = index_rows(rows, last)
 	read_index(
 		state.path,
 		identity,
@@ -384,7 +446,7 @@ local function unstage(job, state, first, last)
 			read_head(
 				identity.root,
 				identity.relpath,
-				job.guard(function(head, head_err)
+				job.guard(function(head, head_err, head_oid)
 					if not head then
 						return job.finish(head_err, "Nothing was unstaged: ")
 					end
@@ -406,7 +468,29 @@ local function unstage(job, state, first, last)
 					end
 					local patch = assert(patch_text(identity.relpath, bytes, unstaged_text(bytes, head, selected)))
 					job.ask(prompt("Unstage", #selected, job.range), function()
-						job.apply(patch, APPLY)
+						-- A commit during the prompt would turn this patch into a staged revert.
+						read_index(
+							state.path,
+							identity,
+							job.guard(function(again, index_err)
+								if not again then
+									return job.finish(index_err, "Nothing was unstaged: ")
+								end
+								read_head(
+									identity.root,
+									identity.relpath,
+									job.guard(function(_, recheck_err, oid)
+										if oid ~= head_oid then
+											return job.finish(
+												recheck_err or "HEAD changed while confirmation was open",
+												"Nothing was unstaged: "
+											)
+										end
+										job.apply(patch, APPLY)
+									end)
+								)
+							end)
+						)
 					end)
 				end)
 			)
@@ -474,9 +558,16 @@ function M.run(context, operation, range, deps)
 			end, job.finish)
 		end
 		function job.apply(stdin, args)
-			mutate(job.snapshot.base_identity.root, state.path, args, stdin, function(err)
-				job.finish(err, "Could not " .. operation .. ": ")
-			end)
+			mutate(
+				job.snapshot.base_identity.root,
+				state.path,
+				"git_" .. operation .. "_hunk",
+				args,
+				stdin,
+				function(err)
+					job.finish(err, "Could not " .. operation .. ": ")
+				end
+			)
 		end
 		job.snapshot = {
 			base_text = state.base_text,
