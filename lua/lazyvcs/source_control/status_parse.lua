@@ -159,19 +159,20 @@ local function git_kind_from_char(char, fallback)
 	return map[char] or fallback or "modified"
 end
 
+local SORT_WEIGHT = {
+	conflict = 1,
+	deleted = 2,
+	modified = 3,
+	renamed = 4,
+	replaced = 4,
+	added = 5,
+	untracked = 6,
+	ignored = 8,
+	remote = 7,
+}
+
 local function git_sort_weight(item)
-	local map = {
-		conflict = 1,
-		deleted = 2,
-		modified = 3,
-		renamed = 4,
-		replaced = 4,
-		added = 5,
-		untracked = 6,
-		ignored = 8,
-		remote = 7,
-	}
-	return map[item.extra.change_kind] or 99
+	return SORT_WEIGHT[item.extra.change_kind] or 99
 end
 
 local function sort_items(items, sort_key)
