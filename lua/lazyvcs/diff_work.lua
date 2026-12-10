@@ -16,7 +16,12 @@ local function worker(left, right, result_type, packed_options)
 	if not ok then
 		return true, "", tostring(raw)
 	end
-	return true, result_type == "indices" and vim.mpack.encode(raw) or raw
+	local result = result_type == "indices" and vim.mpack.encode(raw) or raw
+	-- Each pool thread keeps its own Lua state, which would otherwise hold copies
+	-- of both texts until its next collection, once per thread.
+	left, right, raw = nil, nil, nil
+	collectgarbage()
+	return true, result
 end
 
 M._worker = worker
@@ -24,9 +29,21 @@ M._worker = worker
 function M.start(left, right, result_type, done, options)
 	options = options
 		or (result_type == "indices" and require("lazyvcs.diff").native_options() or { algorithm = "histogram" })
+	-- luv holds the after-work callback until the work handle is collected, and a
+	-- callback that keeps the handle (to spot superseded work) would keep both,
+	-- with every text it captured, forever. Drop it once it has run.
+	---@type function?
+	local callback = require("lazyvcs.util").safe_callback(done)
+	local function finished(...)
+		local run = callback
+		callback = nil
+		if run then
+			return run(...)
+		end
+	end
 	local work
 	local ok, err = pcall(function()
-		work = assert(vim.uv.new_work(worker, vim.schedule_wrap(require("lazyvcs.util").safe_callback(done))))
+		work = assert(vim.uv.new_work(worker, vim.schedule_wrap(finished)))
 		assert(work:queue(left, right, result_type, vim.mpack.encode(options)))
 	end)
 	return ok and work or nil, not ok and tostring(err) or nil
