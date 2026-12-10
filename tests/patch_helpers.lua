@@ -65,8 +65,10 @@ function M.tracked()
 		end
 	end)
 	return function(opts)
-		handles[#handles + 1] = require("lazyvcs").patch(opts)
-		return handles[#handles]
+		-- Append after patch() returns: a cancel callback can open a request first.
+		local task = require("lazyvcs").patch(opts)
+		handles[#handles + 1] = task
+		return task
 	end,
 		handles
 end
