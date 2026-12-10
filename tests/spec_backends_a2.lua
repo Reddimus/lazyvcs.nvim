@@ -15,11 +15,7 @@ return function(ctx)
 		end, "backend request did not finish", 15000)
 		return assert(value, failure)
 	end
-	local function bytes(path, value)
-		local file = assert(io.open(path, "wb"))
-		file:write(value)
-		file:close()
-	end
+	local bytes = h.write_bytes
 	local function setup(opts)
 		require("lazyvcs").setup(vim.tbl_deep_extend("force", {
 			use_gitsigns = false,

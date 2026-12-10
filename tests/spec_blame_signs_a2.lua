@@ -4,11 +4,7 @@ return function(ctx)
 	local case = h.case_with(t.guard)
 	local s = require("signs_helpers")(ctx)
 	local api, blame = vim.api, require("lazyvcs.blame")
-	local function write_bytes(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		file:write(bytes)
-		file:close()
-	end
+	local write_bytes = h.write_bytes
 	local function split(buf)
 		assert(blame.blame_split())
 		t.wait(function()

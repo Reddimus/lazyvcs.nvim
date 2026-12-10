@@ -1,17 +1,8 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local compare, common = require("lazyvcs.compare"), require("lazyvcs.backends.comparison")
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		file:write(bytes)
-		file:close()
-	end
-	local function bytes(path)
-		local file = assert(io.open(path, "rb"))
-		local value = file:read("*a")
-		file:close()
-		return value
-	end
+	local write = h.write_bytes
+	local bytes = h.read_bytes
 	local function await(start)
 		local done, value, failure
 		start(function(result, err)
@@ -22,9 +13,7 @@ return function(ctx)
 		end, "decoded preview", 15000)
 		return value, failure
 	end
-	local function keys(value)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(value, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function preview(vcs, snapshot, path)
 		return await(function(done)
 			require("lazyvcs.backends.compare_" .. vcs).preview(snapshot, { relpath = path, status = "M" }, done)

@@ -1,16 +1,7 @@
 return function(ctx)
 	local h = ctx.helpers
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local bytes = fd:read("*a")
-		assert(fd:close())
-		return bytes
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function fixture(contents, intent, flags)
 		local f = h.make_git_fixture()
 		f.relpath = "node-[x]"

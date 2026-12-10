@@ -4,11 +4,7 @@ return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local case = h.case_with(s.guard)
 	local api, text = vim.api, require("lazyvcs.compare_text")
-	local function write_bytes(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		file:write(bytes)
-		file:close()
-	end
+	local write_bytes = h.write_bytes
 	local function captured(buf)
 		return assert(text.capture_file(buf, 1024 * 1024))
 	end

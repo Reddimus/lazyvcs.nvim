@@ -19,11 +19,7 @@ return function(ctx)
 		end
 	end
 	local case = h.case_with(guard)
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
+	local write = h.write_bytes
 	local function link(target, path, directory)
 		local ok, err =
 			uv.fs_symlink(target, path, vim.fn.has("win32") == 1 and directory and { junction = true } or nil)

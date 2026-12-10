@@ -1,10 +1,6 @@
 return function(ctx)
 	local h = ctx.helpers
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
+	local write = h.write_bytes
 	local function fixture(format, committed, intent, flags)
 		local root = h.tempdir()
 		h.exec({ "git", "init", "--object-format=" .. format }, root)

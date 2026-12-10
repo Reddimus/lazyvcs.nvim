@@ -11,11 +11,7 @@ return function(ctx)
 			key = "test",
 		}
 	end
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		file:write(bytes)
-		file:close()
-	end
+	local write = h.write_bytes
 	local formats = {
 		{ "latin1", "caf\233\nsecond\nlast\n", "++enc=latin1" },
 		{ "bom", "\239\187\191café\nsecond\nlast\n", "++enc=utf-8" },

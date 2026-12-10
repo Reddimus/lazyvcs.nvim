@@ -26,11 +26,7 @@ return function(ctx)
 		end
 	end
 	local case = h.case_with(protected)
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
+	local write = h.write_bytes
 	local function wait(fn, message)
 		ctx.wait_for(fn, message, 5000)
 	end

@@ -9,9 +9,7 @@ return function(ctx)
 		)
 	end
 
-	local function keys(seq)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(seq, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 
 	return {
 		h.case("test_core_window_controls_angle_bracket_mapleader", function()

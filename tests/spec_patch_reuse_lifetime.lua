@@ -4,20 +4,9 @@ return function(ctx)
 	local function wait(fn)
 		ctx.wait_for(fn, "patch reuse lifetime did not settle", 15000)
 	end
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local bytes = fd:read("*a")
-		assert(fd:close())
-		return bytes
-	end
-	local function text(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
+	local text = h.buf_text
 	local function open(opts)
 		local task = require("lazyvcs").patch(opts)
 		handles[#handles + 1] = task

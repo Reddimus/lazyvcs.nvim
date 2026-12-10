@@ -30,9 +30,7 @@ return function(ctx)
 		assert(s.shown_item.relpath == "a.txt" and s.worktree)
 		return f, s
 	end
-	local function keys(value)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(value, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function guard(fn)
 		return function()
 			local cwd = vim.fn.getcwd()

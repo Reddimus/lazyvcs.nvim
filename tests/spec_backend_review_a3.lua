@@ -1,10 +1,6 @@
 return function(ctx)
 	local h = ctx.helpers
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(bytes))
-		assert(file:close())
-	end
+	local write = h.write_bytes
 	local function await(start)
 		local result, err, finished
 		start(function(value, failure)

@@ -3,11 +3,7 @@
 local h = require("helpers")
 return function(ctx)
 	local uv, fs, Task = vim.uv, require("lazyvcs.fs"), require("lazyvcs.backends.task")
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(bytes))
-		file:close()
-	end
+	local write = h.write_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "file read did not settle", 15000)
 	end

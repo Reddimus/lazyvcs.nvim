@@ -5,9 +5,7 @@ return function(ctx)
 	local layout = require("lazyvcs.layout")
 	local util = require("lazyvcs.util")
 	local cases = {}
-	local function keys(value)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(value, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function settle()
 		vim.wait(80, function()
 			return false

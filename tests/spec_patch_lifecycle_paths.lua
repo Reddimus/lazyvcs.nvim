@@ -2,23 +2,12 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local util = require("lazyvcs.util")
 	local cases = {}
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		assert(fd:close())
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local text = fd:read("*a")
-		assert(fd:close())
-		return text
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "patch lifecycle/path regression did not settle", 15000)
 	end
-	local function keys(text)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(text, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local group, handles
 	local function open(opts)
 		local task = require("lazyvcs").patch(opts)

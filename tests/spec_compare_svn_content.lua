@@ -7,14 +7,8 @@ return function(ctx)
 		end, "SVN preview", 15000)
 		assert(s.preview_result, s.message)
 	end
-	local function keys(text)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(text, true, false, true), "xt", false)
-	end
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		file:write(bytes)
-		file:close()
-	end
+	local keys = h.feed
+	local write = h.write_bytes
 	local function await(start)
 		local done, value, failure
 		start(function(result, err)

@@ -3,11 +3,7 @@ return function(ctx)
 	local common = require("lazyvcs.backends.comparison")
 	local compare = require("lazyvcs.compare")
 	local git = require("lazyvcs.backends.compare_git")
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		file:write(bytes)
-		file:close()
-	end
+	local write = h.write_bytes
 	local function await(start)
 		local done, value, failure
 		start(function(result, err)
@@ -18,9 +14,7 @@ return function(ctx)
 		end, "review regression request", 15000)
 		return value, failure
 	end
-	local function keys(value)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(value, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function guarded(fn)
 		return function()
 			local encodings, formats, command = vim.o.fileencodings, vim.o.fileformats, common.command

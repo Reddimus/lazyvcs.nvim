@@ -196,6 +196,29 @@ function M.write_file(path, text)
 	vim.fn.writefile(lines, path)
 end
 
+-- Writes bytes exactly, without writefile()'s line handling.
+function M.write_bytes(path, bytes)
+	local fd = assert(io.open(path, "wb"))
+	assert(fd:write(bytes))
+	assert(fd:close())
+end
+
+function M.read_bytes(path)
+	local fd = assert(io.open(path, "rb"))
+	local bytes = fd:read("*a")
+	assert(fd:close())
+	return bytes
+end
+
+-- Types keys as a user would and runs what they trigger before returning.
+function M.feed(keys)
+	vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "xt", false)
+end
+
+function M.buf_text(bufnr)
+	return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
+end
+
 -- Inject a physical spawn failure after the logical command has been selected.
 -- Windows may launch a helper, so tests must not match VCS argv at vim.system.
 function M.failed_system_spawn(start, args, opts, done)

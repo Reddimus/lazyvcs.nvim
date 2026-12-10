@@ -1,9 +1,7 @@
 return function(ctx)
 	local api, h = vim.api, ctx.helpers
 	local cases = {}
-	local function text(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local text = h.buf_text
 	local function wait(fn)
 		ctx.wait_for(fn, "patch fill precondition did not settle", 15000)
 	end

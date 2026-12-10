@@ -3,17 +3,8 @@ return function(ctx)
 	local h, patch = ctx.helpers, require("lazyvcs.patch")
 	local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 	local cases = {}
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		fd:close()
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local text = fd:read("*a")
-		fd:close()
-		return text
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "patch review regression timed out", 20000)
 	end
@@ -38,9 +29,7 @@ return function(ctx)
 		end)
 		return vim.api.nvim_get_current_buf()
 	end
-	local function keys(text)
-		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(text, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function jump(path, change, line)
 		local buf = ui(path)
 		local found

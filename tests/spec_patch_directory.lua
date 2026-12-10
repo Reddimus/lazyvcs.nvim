@@ -2,11 +2,7 @@ return function(ctx)
 	local h, uv = ctx.helpers, vim.uv
 	local util = require("lazyvcs.util")
 	local links = {}
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		assert(fd:close())
-	end
+	local write = h.write_bytes
 	local function link(target, path, directory)
 		local ok, err =
 			uv.fs_symlink(target, path, vim.fn.has("win32") == 1 and directory and { junction = true } or nil)

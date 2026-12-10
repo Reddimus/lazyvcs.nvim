@@ -4,12 +4,7 @@ return function(ctx)
 	local jobs = require("lazyvcs.source_control.jobs")
 	local state = require("lazyvcs.state")
 	local util = require("lazyvcs.util")
-	local function bytes(path)
-		local file = assert(io.open(path, "rb"))
-		local value = file:read("*a")
-		file:close()
-		return value
-	end
+	local bytes = h.read_bytes
 	local function guard(fn)
 		return function()
 			local options = vim.deepcopy(require("lazyvcs.config").get())

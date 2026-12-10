@@ -1,8 +1,6 @@
 return function(ctx)
 	local h, compare = ctx.helpers, require("lazyvcs.compare")
-	local function keys(value)
-		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(value, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function ready(s, path)
 		ctx.wait_for(function()
 			return not s.job and not s.preview_job and s.preview_result and (not path or s.shown_item.relpath == path)

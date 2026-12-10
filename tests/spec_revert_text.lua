@@ -1,17 +1,8 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local signs, actions = require("lazyvcs.signs"), require("lazyvcs.actions")
-	local function bytes(path)
-		local f = assert(io.open(path, "rb"))
-		local value = f:read("*a")
-		f:close()
-		return value
-	end
-	local function write(path, value)
-		local f = assert(io.open(path, "wb"))
-		f:write(value)
-		f:close()
-	end
+	local bytes = h.read_bytes
+	local write = h.write_bytes
 	local function options(buf)
 		local result = {}
 		for _, name in ipairs({ "fileencoding", "fileformat", "bomb", "binary", "endofline", "fixendofline" }) do
@@ -313,11 +304,7 @@ return function(ctx)
 	do
 		local h, api = ctx.helpers, vim.api
 		local text, diff = require("lazyvcs.compare_text"), require("lazyvcs.diff")
-		local function write(path, bytes)
-			local f = assert(io.open(path, "wb"))
-			f:write(bytes)
-			f:close()
-		end
+		local write = h.write_bytes
 		cases[#cases + 1] = h.case("test_capture_fixendofline_matches_written_bytes", function()
 			h.setup()
 			local f = h.make_git_fixture()

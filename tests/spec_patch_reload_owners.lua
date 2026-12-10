@@ -1,14 +1,8 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local cases = {}
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		assert(fd:close())
-	end
-	local function keys(k)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(k, true, false, true), "xt", false)
-	end
+	local write = h.write_bytes
+	local keys = h.feed
 	local function wait(fn)
 		ctx.wait_for(fn, "patch reload owner did not settle", 15000)
 	end
@@ -18,9 +12,7 @@ return function(ctx)
 				and not api.nvim_get_option_value("winbar", { win = win }):find("LOADING", 1, true)
 		end)
 	end
-	local function text(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local text = h.buf_text
 	local handles, hooks
 	local function open(opts)
 		local task = require("lazyvcs").patch(opts)

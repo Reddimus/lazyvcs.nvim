@@ -1,11 +1,7 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local cases = {}
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(bytes))
-		assert(file:close())
-	end
+	local write = h.write_bytes
 	local function setup(collapse)
 		h.setup({
 			blame = { persist = false },

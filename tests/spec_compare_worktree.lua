@@ -524,11 +524,7 @@ return function(ctx)
 		assert(f.root)
 	end)
 	cases[#cases + 1] = h.case("test_core_compare_save_clears_removed_binary_unknown_count", function()
-		local function write(path, bytes)
-			local file = assert(io.open(path, "wb"))
-			assert(file:write(bytes))
-			file:close()
-		end
+		local write = h.write_bytes
 		local f = h.make_git_fixture()
 		write(f.root .. "/z.bin", "old\0binary\n")
 		h.exec({ "git", "add", "z.bin" }, f.root)

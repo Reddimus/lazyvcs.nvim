@@ -6,17 +6,11 @@ return function(ctx)
 	local fs = require("lazyvcs.file_io")
 	local h, uv, api = ctx.helpers, vim.uv, vim.api
 	local patch, reader, util = require("lazyvcs.patch"), require("lazyvcs.backends.patch_svn"), require("lazyvcs.util")
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
+	local write = h.write_bytes
 	local function wait(fn, msg)
 		ctx.wait_for(fn, msg or "patch bundle timed out", 15000)
 	end
-	local function keys(k)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(k, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function get(path)
 		local r = {}
 		patch.open({

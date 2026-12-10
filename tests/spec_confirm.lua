@@ -1,9 +1,7 @@
 local h = require("helpers")
 return function(ctx)
 	local api = vim.api
-	local function feed(keys)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(keys, true, false, true), "xt", false)
-	end
+	local feed = h.feed
 	return {
 		h.case("test_core_confirm_displays_complete_long_prompt", function()
 			local confirm = require("lazyvcs.source_control.confirm")

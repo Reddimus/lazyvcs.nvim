@@ -3,11 +3,7 @@ return function(ctx)
 	local actions, signs = require("lazyvcs.actions"), require("lazyvcs.signs")
 	local text = require("lazyvcs.compare_text")
 	local cases = {}
-	local function write(path, value)
-		local f = assert(io.open(path, "wb"))
-		f:write(value)
-		f:close()
-	end
+	local write = h.write_bytes
 	local function fixture(svn, value)
 		require("lazyvcs").setup({ use_gitsigns = false, debounce_ms = 0, signs = { enabled = false, debounce_ms = 0 } })
 		local f = svn and h.make_svn_fixture() or h.make_git_fixture()

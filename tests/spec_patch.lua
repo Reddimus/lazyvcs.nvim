@@ -1,17 +1,8 @@
 return function(ctx)
 	local h = ctx.helpers
 	local patch = require("lazyvcs.patch")
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		fd:close()
-	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local bytes = fd:read("*a")
-		fd:close()
-		return bytes
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "patch did not finish", 15000)
 	end
@@ -37,9 +28,7 @@ return function(ctx)
 		end)
 		return buf, vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 	end
-	local function keys(text)
-		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(text, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function contains(text, part)
 		assert(text:find(part, 1, true), "missing " .. vim.inspect(part) .. " in " .. text)
 	end

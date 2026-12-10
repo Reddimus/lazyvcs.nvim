@@ -1,16 +1,7 @@
 return function(ctx)
 	local h = ctx.helpers
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(bytes))
-		file:close()
-	end
-	local function read(path)
-		local file = assert(io.open(path, "rb"))
-		local bytes = file:read("*a")
-		file:close()
-		return bytes
-	end
+	local write = h.write_bytes
+	local read = h.read_bytes
 	local function command(args, cwd)
 		return vim.system(args, { cwd = cwd, text = false }):wait(15000)
 	end

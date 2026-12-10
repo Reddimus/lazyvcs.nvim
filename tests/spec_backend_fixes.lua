@@ -11,11 +11,7 @@ return function(ctx)
 		end, "backend regression request", 15000)
 		return assert(value, failure)
 	end
-	local function bytes(path, value)
-		local file = assert(io.open(path, "wb"))
-		file:write(value)
-		file:close()
-	end
+	local bytes = h.write_bytes
 	local function list(f, root)
 		return await(function(done)
 			require("lazyvcs.backends.compare_svn").list({

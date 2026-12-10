@@ -1,10 +1,6 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
-	local function write(path, bytes)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(bytes))
-		assert(fd:close())
-	end
+	local write = h.write_bytes
 	local function await(start)
 		local value, failure, done
 		start(function(result, err)

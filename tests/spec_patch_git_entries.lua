@@ -16,11 +16,7 @@ return function(ctx)
 	local h, uv, util = ctx.helpers, vim.uv, require("lazyvcs.util")
 	local patch = require("lazyvcs.patch")
 	local cases = {}
-	local function write(path, bytes)
-		local f = assert(io.open(path, "wb"))
-		assert(f:write(bytes))
-		assert(f:close())
-	end
+	local write = h.write_bytes
 	local function wait(fn, message)
 		ctx.wait_for(fn, message or "Git patch entry did not settle", 10000)
 	end

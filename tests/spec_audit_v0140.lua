@@ -4,9 +4,7 @@ return function(ctx)
 	local api, h = vim.api, ctx.helpers
 	local uv = vim.uv
 
-	local function keys(seq)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(seq, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 
 	return {
 		h.case("test_svn_require_svn_diagnostics_and_windows_quoted_path", function()

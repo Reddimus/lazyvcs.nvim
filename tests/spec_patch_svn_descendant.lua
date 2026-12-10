@@ -11,12 +11,7 @@ return function(ctx)
 		assert(fd:write(text))
 		assert(fd:close())
 	end
-	local function read(path)
-		local fd = assert(io.open(path, "rb"))
-		local text = fd:read("*a")
-		assert(fd:close())
-		return text
-	end
+	local read = h.read_bytes
 	local function wait(fn)
 		ctx.wait_for(fn, "SVN descendant patch did not settle", 15000)
 	end

@@ -1,10 +1,6 @@
 return function(ctx)
 	local h = ctx.helpers
-	local function write(path, bytes)
-		local file = assert(io.open(path, "wb"))
-		assert(file:write(bytes))
-		assert(file:close())
-	end
+	local write = h.write_bytes
 	local function await(start)
 		local result, failure, finished
 		start(function(value, err)
@@ -15,12 +11,7 @@ return function(ctx)
 		end, "discard did not finish", 15000)
 		return result, failure
 	end
-	local function bytes(path)
-		local file = assert(io.open(path, "rb"))
-		local value = file:read("*a")
-		file:close()
-		return value
-	end
+	local bytes = h.read_bytes
 	return {
 		h.case("test_core_git_discard_refuses_hidden_intent_to_add", function()
 			local git = require("lazyvcs.backends.git")

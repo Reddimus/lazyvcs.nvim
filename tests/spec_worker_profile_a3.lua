@@ -48,9 +48,7 @@ return function(ctx)
 			return requests[1] and requests[1].release
 		end, "real worker completion not held", 15000)
 	end
-	local function keys(value)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(value, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	local function options(value)
 		vim.o.diffopt = value
 		api.nvim_exec_autocmds("OptionSet", { pattern = "diffopt" })

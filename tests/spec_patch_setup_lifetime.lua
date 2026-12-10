@@ -1,9 +1,7 @@
 return function(ctx)
 	local api, h = vim.api, ctx.helpers
 	local cases, handles, group, warnings = {}, {}, nil, {}
-	local function read(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local read = h.buf_text
 	local function wait(fn)
 		ctx.wait_for(fn, "patch setup lifetime did not settle", 15000)
 	end

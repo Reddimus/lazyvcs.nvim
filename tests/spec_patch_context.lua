@@ -4,14 +4,8 @@ return function(ctx)
 	local function wait(fn)
 		ctx.wait_for(fn, "patch repository context timed out", 15000)
 	end
-	local function write(path, text)
-		local fd = assert(io.open(path, "wb"))
-		assert(fd:write(text))
-		assert(fd:close())
-	end
-	local function keys(text)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(text, true, false, true), "xt", false)
-	end
+	local write = h.write_bytes
+	local keys = h.feed
 	local function collect(path)
 		local result = {}
 		require("lazyvcs").patch({

@@ -1,9 +1,7 @@
 return function(ctx)
 	local api, h = vim.api, ctx.helpers
 	local cases, group, handles = {}, nil, {}
-	local function text(buf)
-		return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-	end
+	local text = h.buf_text
 	local function wait(fn)
 		ctx.wait_for(fn, "cancelled patch ownership did not settle", 15000)
 	end
@@ -12,9 +10,7 @@ return function(ctx)
 		handles[#handles + 1] = task
 		return task
 	end
-	local function keys(value)
-		api.nvim_feedkeys(api.nvim_replace_termcodes(value, true, false, true), "xt", false)
-	end
+	local keys = h.feed
 	for _, scenario in ipairs({
 		{ "owned", "modifiable" },
 		{ "user_modified", "modifiable" },
