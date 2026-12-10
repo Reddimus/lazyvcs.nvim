@@ -695,5 +695,13 @@ return function(ctx)
 			"session kept hidden pane state: " .. vim.inspect(values)
 		)
 	end)
+	-- Window options set through vim.wo also change the global values later windows inherit.
+	for _, case in ipairs(cases) do
+		local body = case[2]
+		case[2] = function()
+			h.keep(vim.go, "foldmethod", "foldexpr", "foldnestmax", "foldminlines", "foldlevel", "wrap")
+			body()
+		end
+	end
 	return cases
 end

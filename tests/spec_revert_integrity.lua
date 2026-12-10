@@ -306,12 +306,9 @@ return function(ctx)
 			return bytes(args, opts, cb)
 		end)
 		for _, method in ipairs({ "load_async", "load_base_async" }) do
-			local done, result, failure
-			require("lazyvcs.backends.git")[method](f.file, function(v, e)
-				result, failure, done = v, e, true
-			end, { timeout_ms = 1234 })
-			ctx.wait_for(function()
-				return done
+			local result, failure
+			result, failure = h.await(function(cb)
+				require("lazyvcs.backends.git")[method](f.file, cb, { timeout_ms = 1234 })
 			end, "timeout load")
 			assert(result, failure)
 		end

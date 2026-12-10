@@ -4,11 +4,8 @@ return function(ctx)
 	local text, diff = require("lazyvcs.compare_text"), require("lazyvcs.diff")
 	local function guard(fn)
 		return function()
-			local options = vim.o.diffopt
-			local ok, err = xpcall(fn, debug.traceback)
-			vim.o.diffopt = options
-			h.cleanup()
-			assert(ok, err)
+			h.keep(vim.o, "diffopt")
+			fn()
 		end
 	end
 	local case = h.case_with(guard)

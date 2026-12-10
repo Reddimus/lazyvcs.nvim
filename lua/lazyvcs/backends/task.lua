@@ -27,13 +27,19 @@ function M.new(on_done, opts)
 	end
 
 	local deadline_timer
-	local function stop_deadline()
-		local timer = deadline_timer
+	-- Stop the deadline and every child. A cancellation or timeout also runs the
+	-- cancel callbacks; a normal finish drops them.
+	local function stop(self, signal, notify)
+		util.close_timer(deadline_timer)
 		deadline_timer = nil
-		if timer then
-			timer:stop()
-			if not timer:is_closing() then
-				timer:close()
+		local handles, callbacks = self.handles, self.cancel_callbacks
+		self.handles, self.cancel_callbacks = {}, {}
+		for handle in pairs(handles) do
+			stop_handle(handle, signal)
+		end
+		if notify then
+			for _, callback in ipairs(callbacks) do
+				pcall(callback, self)
 			end
 		end
 	end
@@ -61,21 +67,12 @@ function M.new(on_done, opts)
 			0,
 			vim.schedule_wrap(util.safe_callback(function()
 				if not self:is_active() then
-					stop_deadline()
+					util.close_timer(deadline_timer)
+					deadline_timer = nil
 					return
 				end
 				self.done = true
-				stop_deadline()
-				local handles = self.handles
-				self.handles = {}
-				for handle in pairs(handles) do
-					stop_handle(handle, 15)
-				end
-				local callbacks = self.cancel_callbacks
-				self.cancel_callbacks = {}
-				for _, callback in ipairs(callbacks) do
-					pcall(callback, self)
-				end
+				stop(self, 15, true)
 				if type(on_done) == "function" then
 					on_done(nil, message or "Comparison timed out")
 				end
@@ -133,13 +130,7 @@ function M.new(on_done, opts)
 			return false
 		end
 		self.done = true
-		stop_deadline()
-		local handles = self.handles
-		self.handles = {}
-		for handle in pairs(handles) do
-			stop_handle(handle, 15)
-		end
-		self.cancel_callbacks = {}
+		stop(self, 15)
 		if type(on_done) == "function" then
 			on_done(...)
 		end
@@ -160,18 +151,7 @@ function M.new(on_done, opts)
 			return false
 		end
 		self.cancelled = true
-		stop_deadline()
-		local handles = self.handles
-		self.handles = {}
-		for handle in pairs(handles) do
-			stop_handle(handle, signal)
-		end
-		local callbacks = self.cancel_callbacks
-		self.cancel_callbacks = {}
-		for _, callback in ipairs(callbacks) do
-			pcall(callback, self)
-		end
-
+		stop(self, signal, true)
 		return true
 	end
 

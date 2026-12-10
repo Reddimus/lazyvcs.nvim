@@ -66,7 +66,7 @@ return function(ctx)
 				vim.bo[buf].fixendofline, vim.bo[buf].endofline = false, not base_eol
 				vim.cmd("silent write")
 				for _, mode in ipairs({ "decoded", "contents", "disk", "preview" }) do
-					local c, done, rows, err = captured(buf)
+					local c, rows, err = captured(buf)
 					local opts = { root = f.root }
 					if mode ~= "disk" then
 						opts.contents = c.bytes
@@ -77,11 +77,8 @@ return function(ctx)
 					if mode == "preview" then
 						opts.text, opts.preview = c.text, true
 					end
-					backend.blame_lines_async(f.file, function(value, why)
-						rows, err, done = value, why, true
-					end, opts)
-					t.wait(function()
-						return done
+					rows, err = h.await(function(cb)
+						backend.blame_lines_async(f.file, cb, opts)
 					end, "EOF blame absent", 15000)
 					local entries = rows and backend.parse_blame_entries(rows)
 					assert(
@@ -93,12 +90,13 @@ return function(ctx)
 				if not base_eol then
 					api.nvim_buf_set_lines(buf, 1, -1, false, {})
 					vim.bo[buf].endofline = true
-					local c, done, rows = captured(buf)
-					backend.blame_lines_async(f.file, function(value)
-						rows, done = value, true
-					end, { root = f.root, contents = c.bytes, text = c.text, profile = c.profile })
-					t.wait(function()
-						return done
+					local c, rows = captured(buf)
+					rows = h.await(function(cb)
+						backend.blame_lines_async(
+							f.file,
+							cb,
+							{ root = f.root, contents = c.bytes, text = c.text, profile = c.profile }
+						)
 					end, "deletion blame absent", 15000)
 					assert(
 						rows and not backend.parse_blame_entries(rows)[1].uncommitted,

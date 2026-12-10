@@ -1,16 +1,24 @@
 return function(ctx)
 	local h, p = ctx.helpers, require("process_helpers")
 	local util = require("lazyvcs.util")
+	-- Reports win32 and routes vim.system to `system` until the case ends.
+	local function as_windows(system)
+		local has = vim.fn.has
+		h.stub(vim.fn, "has", function(name)
+			return name == "win32" and 1 or has(name)
+		end)
+		h.stub(vim, "system", system)
+	end
 	local function windows_cancel_commands(commands)
 		local jobs = require("lazyvcs.source_control.jobs")
-		local original, has = vim.system, vim.fn.has
 		local taskkills, exit, handle, wrapped = 0, nil, nil, false
 		local failures = {}
-		---@diagnostic disable-next-line: duplicate-set-field
-		vim.fn.has = function(name)
-			return name == "win32" and 1 or has(name)
-		end
-		vim.system = function(args, _, cb)
+		h.defer(function()
+			if exit then
+				exit({ code = 1, stdout = "", stderr = "" })
+			end
+		end)
+		as_windows(function(args, _, cb)
 			if args[1] == "taskkill" then
 				taskkills = taskkills + 1
 				assert(vim.deep_equal(args, { "taskkill", "/T", "/F", "/PID", "12345" }))
@@ -36,57 +44,44 @@ return function(ctx)
 					end
 				end,
 			}
-		end
-		local ok, err = xpcall(function()
-			for _, command in ipairs(commands) do
-				taskkills, exit, handle, wrapped = 0, nil, nil, false
-				local completed = false
-				local function done()
-					completed = true
-				end
-				local passed, failure = xpcall(function()
-					if command.kind then
-						local id = jobs.command(
-							{ root = h.tempdir(), vcs = command.args[1] },
-							command.kind,
-							command.args,
-							{
-								start = function(args, opts, cb)
-									handle = util.system_start(args, opts, cb)
-									return handle
-								end,
-							},
-							done
-						)
-						ctx.wait_for(function()
-							return handle ~= nil
-						end, "job did not start")
-						jobs.cancel(function(job)
-							return job.id == id
-						end)
-					else
-						handle = assert(util.system_start(command.args, { scope = command.scope }, done))
-						handle:cancel("test")
-					end
-					ctx.wait_for(function()
-						return completed
-					end, "cancelled process did not finish")
-					assert(wrapped == (command.tree == true), command.label .. ": command-tree ownership changed")
-					assert(taskkills == 0, command.label .. ": owned or direct cancellation spawned taskkill")
-				end, debug.traceback)
-				if exit then
-					exit({ code = 1, stdout = "", stderr = "" })
-				end
-				if not passed then
-					failures[#failures + 1] = command.label .. ": " .. failure
-				end
+		end)
+		for _, command in ipairs(commands) do
+			taskkills, exit, handle, wrapped = 0, nil, nil, false
+			local completed = false
+			local function done()
+				completed = true
 			end
-		end, debug.traceback)
-		vim.system, vim.fn.has = original, has
-		if exit then
-			exit({ code = 1, stdout = "", stderr = "" })
+			local passed, failure = xpcall(function()
+				if command.kind then
+					local id = jobs.command({ root = h.tempdir(), vcs = command.args[1] }, command.kind, command.args, {
+						start = function(args, opts, cb)
+							handle = util.system_start(args, opts, cb)
+							return handle
+						end,
+					}, done)
+					ctx.wait_for(function()
+						return handle ~= nil
+					end, "job did not start")
+					jobs.cancel(function(job)
+						return job.id == id
+					end)
+				else
+					handle = assert(util.system_start(command.args, { scope = command.scope }, done))
+					handle:cancel("test")
+				end
+				ctx.wait_for(function()
+					return completed
+				end, "cancelled process did not finish")
+				assert(wrapped == (command.tree == true), command.label .. ": command-tree ownership changed")
+				assert(taskkills == 0, command.label .. ": owned or direct cancellation spawned taskkill")
+			end, debug.traceback)
+			if exit then
+				exit({ code = 1, stdout = "", stderr = "" })
+			end
+			if not passed then
+				failures[#failures + 1] = command.label .. ": " .. failure
+			end
 		end
-		assert(ok, err)
 		assert(#failures == 0, table.concat(failures, "\n"))
 	end
 	local function posix()
@@ -98,6 +93,9 @@ return function(ctx)
 		local jobs = require("lazyvcs.source_control.jobs")
 		local config = require("lazyvcs.config")
 		local old = vim.deepcopy(config.get())
+		h.defer(function()
+			config.setup(old)
+		end)
 		config.setup({ source_control = { background = { git_workers = 1 } } })
 		local argv = p.tree(f.root)
 		h.exec({ "git", "config", "core.hooksPath", f.root .. "/.git/hooks" }, f.root)
@@ -119,7 +117,7 @@ return function(ctx)
 			end
 			return require("lazyvcs.source_control.mutation_start").start(repo, args, opts, { branch_ref = ref }, cb)
 		end
-		local ok, err = pcall(p.guarded, f.root, function()
+		p.guarded(f.root, function()
 			local id = jobs.command(repo, "mutation", { "git", "commit", "-m", "tree" }, {
 				timeout_ms = cancel and 10000 or 800,
 				kill_grace_ms = 100,
@@ -157,8 +155,6 @@ return function(ctx)
 			end
 			assert(count == 1, "job recorded more than once")
 		end)
-		config.setup(old)
-		assert(ok, err)
 	end
 	local function job_control_shell()
 		for _, shell in ipairs({ "sh", "bash", "ksh", "zsh" }) do
@@ -179,7 +175,13 @@ return function(ctx)
 		local kill = vim.uv.kill
 		local signals = {}
 		local handle
-		local ok, err = pcall(p.guarded, dir, function()
+		h.keep(vim.uv, "kill")
+		h.defer(function()
+			if handle then
+				handle:close_timers()
+			end
+		end)
+		p.guarded(dir, function()
 			local calls, timed_out = 0, false
 			handle = util.system_start({
 				shell,
@@ -251,40 +253,22 @@ return function(ctx)
 			vim.wait(80)
 			assert(#signals == count, "shutdown, force or timer signalled a retired group id")
 		end)
-		vim.uv.kill = kill
-		if handle then
-			handle:close_timers()
-		end
-		assert(ok, err)
-	end
-	-- Reports win32 and routes vim.system to `system` until the case ends.
-	local function as_windows(system)
-		local has = vim.fn.has
-		h.stub(vim.fn, "has", function(name)
-			return name == "win32" and 1 or has(name)
-		end)
-		h.stub(vim, "system", system)
 	end
 	return {
 		h.case("test_core_process_guarded_kills_only_live_recorded_pids", function()
-			local pids, alive, kill = p.pids, p.alive, vim.uv.kill
 			local killed = {}
-			---@diagnostic disable-next-line: duplicate-set-field
-			p.pids = function()
+			h.stub(p, "pids", function()
 				return { 101, 102 }
-			end
-			---@diagnostic disable-next-line: duplicate-set-field
-			p.alive = function(pid)
+			end)
+			h.stub(p, "alive", function(pid)
 				return pid == 102
-			end
-			vim.uv.kill = function(pid, signal)
+			end)
+			h.stub(vim.uv, "kill", function(pid, signal)
 				assert(signal == 9)
 				killed[#killed + 1] = pid
 				return true
-			end
-			local ok, err = pcall(p.guarded, "/unused", function() end)
-			p.pids, p.alive, vim.uv.kill = pids, alive, kill
-			assert(ok, err)
+			end)
+			p.guarded("/unused", function() end)
 			assert(vim.deep_equal(killed, { 102 }), "cleanup signalled a dead recorded pid")
 		end),
 		h.case("test_core_process_force_never_retargets_group_with_escaped_pipes", function()

@@ -15,13 +15,12 @@ return function(ctx)
 	end
 	local function guarded(fn)
 		return function()
-			local fencs, ffs = vim.o.fileencodings, vim.o.fileformats
-			local start = require("lazyvcs.util").system_start
-			local ok, err = xpcall(fn, debug.traceback)
-			pcall(compare.close)
-			vim.o.fileencodings, vim.o.fileformats = fencs, ffs
-			require("lazyvcs.util").system_start = start
-			assert(ok, err)
+			h.keep(require("lazyvcs.util"), "system_start")
+			h.keep(vim.o, "fileencodings", "fileformats")
+			h.defer(function()
+				pcall(compare.close)
+			end)
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

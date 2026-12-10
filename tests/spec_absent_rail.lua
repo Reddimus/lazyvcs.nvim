@@ -21,6 +21,9 @@ return function(ctx)
 				winwidth = vim.o.winwidth,
 				winheight = vim.o.winheight,
 			}
+			-- vim.wo sets the global values too, which later windows inherit.
+			h.keep(vim.go, "signcolumn", "number", "relativenumber", "foldcolumn", "statuscolumn")
+			h.keep(vim.go, "winfixwidth", "winfixheight")
 			vim.o.columns, vim.o.lines = 180, 42
 			vim.o.winminwidth, vim.o.winminheight = 1, 1
 			vim.wo.signcolumn = "yes:1"

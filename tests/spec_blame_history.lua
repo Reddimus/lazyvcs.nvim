@@ -66,12 +66,9 @@ return function(ctx)
 			vim.cmd("edit!")
 			local opts = { contents = table.concat(rows, "\n") .. "\n", root = f.root }
 			local original = vim.deepcopy(opts)
-			local done, revision, err = false, nil, nil
-			backend.line_revision_async(f.file, 8000, function(r, e)
-				done, revision, err = true, r, e
-			end, opts)
-			t.wait(function()
-				return done
+			local revision, err
+			revision, err = h.await(function(cb)
+				backend.line_revision_async(f.file, 8000, cb, opts)
 			end, "bounded blame did not finish", 15000)
 			assert(revision == expected, "one-line history failed: " .. tostring(err))
 			assert(vim.deep_equal(opts, original), "line history mutated caller options")
@@ -87,12 +84,8 @@ return function(ctx)
 				return lines(args, options, callback)
 			end)
 			rows[8000] = "uncommitted selected row"
-			done = false
-			backend.line_revision_async(f.file, 8000, function(r, e)
-				done, revision, err = true, r, e
-			end, { contents = rows, line_start = 1, line_end = 2 })
-			t.wait(function()
-				return done
+			revision, err = h.await(function(cb)
+				backend.line_revision_async(f.file, 8000, cb, { contents = rows, line_start = 1, line_end = 2 })
 			end, "uncommitted line lookup did not finish", 15000)
 			assert(
 				seen and not revision and type(err) == "string" and err:find("No committed", 1, true),
@@ -102,12 +95,12 @@ return function(ctx)
 			t.h.write_file(added, "first\nsecond\nthird\n")
 			t.h.exec({ "git", "add", "added.txt" }, f.root)
 			local raw
-			done = false
-			backend.blame_lines_async(added, function(r, e)
-				done, raw, err = true, r, e
-			end, { contents = { "first", "second", "third" }, line_start = 2, line_end = 2 })
-			t.wait(function()
-				return done
+			raw, err = h.await(function(cb)
+				backend.blame_lines_async(
+					added,
+					cb,
+					{ contents = { "first", "second", "third" }, line_start = 2, line_end = 2 }
+				)
 			end, "added range did not finish", 15000)
 			assert(
 				raw and #backend.parse_blame_entries(raw) == 1 and raw[1]:find(" 2 2 1", 1, true),
@@ -118,23 +111,15 @@ return function(ctx)
 			t.h.exec({ "git", "init" }, unborn)
 			t.h.write_file(unborn .. "/added.txt", "first\nsecond\nthird\n")
 			t.h.exec({ "git", "add", "added.txt" }, unborn)
-			done = false
-			backend.blame_lines_async(unborn .. "/added.txt", function(r, e)
-				done, raw, err = true, r, e
-			end, { line_start = 2, line_end = 2 })
-			t.wait(function()
-				return done
+			raw, err = h.await(function(cb)
+				backend.blame_lines_async(unborn .. "/added.txt", cb, { line_start = 2, line_end = 2 })
 			end, "unborn range did not finish", 15000)
 			assert(
 				raw and #backend.parse_blame_entries(raw) == 1 and raw[1]:find(" 2 2 1", 1, true),
 				"unborn fallback ignored requested range: " .. tostring(err)
 			)
-			done = false
-			backend.blame_lines_async(unborn .. "/added.txt", function(r, e)
-				done, raw, err = true, r, e
-			end, { line_start = 2 })
-			t.wait(function()
-				return done
+			raw, err = h.await(function(cb)
+				backend.blame_lines_async(unborn .. "/added.txt", cb, { line_start = 2 })
 			end, "partial range did not finish", 15000)
 			assert(
 				raw and #backend.parse_blame_entries(raw) == 3,

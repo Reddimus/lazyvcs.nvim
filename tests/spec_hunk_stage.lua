@@ -1,0 +1,442 @@
+-- :LazyVCS hunk stage and unstage: Git index patches, SVN refusal, gitsigns.
+local h = require("helpers")
+return function(ctx)
+	local s = require("signs_helpers")(ctx)
+	local case = h.case_with(s.guard)
+	local api = s.api
+	local original = table.concat({ "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "" }, "\n")
+
+	-- The +/- lines of a diff, without file headers.
+	local function changes(text)
+		local out = {}
+		for line in vim.gsplit(text, "\n", { plain = true }) do
+			if line:match("^[-+]") and not line:match("^%-%-%- ") and not line:match("^%+%+%+ ") then
+				out[#out + 1] = line
+			end
+		end
+		return out
+	end
+	local function staged(root)
+		return changes(h.exec({ "git", "diff", "--cached", "--no-color", "--no-ext-diff" }, root))
+	end
+	local function unstaged(root)
+		return changes(h.exec({ "git", "diff", "--no-color", "--no-ext-diff" }, root))
+	end
+	-- Wait for a hunk command to release the current buffer's signs.
+	local function settle()
+		local buf = api.nvim_get_current_buf()
+		s.wait(function()
+			local state = s.signs.current_state(buf)
+			return state and state.loaded and (state.native_holds or 0) == 0
+		end, "hunk command did not settle", 15000)
+	end
+	local function wait_staged(root, expected, msg)
+		local reached = vim.wait(15000, function()
+			return vim.deep_equal(staged(root), expected)
+		end, 50)
+		assert(reached, (msg or "index did not reach the expected patch") .. ": " .. vim.inspect(staged(root)))
+		settle()
+	end
+	local function messages()
+		local seen = {}
+		h.stub(vim, "notify", function(msg)
+			seen[#seen + 1] = tostring(msg)
+		end)
+		return seen
+	end
+	local function wait_message(seen, text)
+		s.wait(function()
+			for _, msg in ipairs(seen) do
+				if msg:find(text, 1, true) then
+					return true
+				end
+			end
+		end, "missing message '" .. text .. "' in " .. vim.inspect(seen), 15000)
+	end
+	-- Wait for the confirmation popup and return its Confirm action.
+	local function wait_confirm()
+		s.wait(function()
+			return vim.fn.maparg("1", "n", false, true).callback ~= nil
+		end, "confirmation did not open", 15000)
+		return vim.fn.maparg("1", "n", false, true).callback
+	end
+	local function gitsigns_stub(stage_hunk)
+		package.loaded.gitsigns = {
+			get_hunks = function()
+				return {
+					{
+						removed = { start = 2, count = 1, lines = { "two" } },
+						added = { start = 2, count = 1, lines = { "changed" } },
+					},
+				}
+			end,
+			stage_hunk = stage_hunk,
+		}
+	end
+	-- A committed ten-line file whose buffer changes lines 2 and 9, unsaved.
+	local function two_hunks(options)
+		local f, buf = s.fixture(false, options)
+		h.write_file(f.file, original)
+		h.exec({ "git", "commit", "-qam", "ten lines" }, f.root)
+		vim.cmd("edit!")
+		s.edit(buf, { "1", "two", "3", "4", "5", "6", "7", "8", "nine", "10" })
+		s.refresh(buf, true)
+		return f, buf
+	end
+
+	return {
+		case("test_signs_stage_hunk_under_cursor", function()
+			local f, buf = s.fixture(false)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_staged(f.root, { "-two", "+changed" })
+			assert(#unstaged(f.root) == 0, "staging left the hunk unstaged")
+			s.wait(function()
+				local state = s.signs.current_state(buf)
+				return state and state.loaded and #state.hunks == 0
+			end, "signs kept the staged hunk", 15000)
+		end),
+
+		case("test_signs_stage_hunk_keeps_other_hunks_and_the_worktree", function()
+			local f, buf = two_hunks()
+			api.nvim_win_set_cursor(0, { 9, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_staged(f.root, { "-9", "+nine" })
+			assert(h.read_bytes(f.file) == original, "staging wrote the worktree file")
+			s.wait(function()
+				local state = s.signs.current_state(buf)
+				return state and state.loaded and #state.hunks == 1 and state.hunks[1].current_start == 2
+			end, "signs did not drop only the staged hunk", 15000)
+			vim.cmd.write()
+			assert(vim.deep_equal(unstaged(f.root), { "-2", "+two" }), vim.inspect(unstaged(f.root)))
+		end),
+
+		case("test_signs_stage_hunk_range_stages_touched_hunks", function()
+			local f = two_hunks()
+			vim.cmd("2,9LazyVCS hunk stage")
+			wait_staged(f.root, { "-2", "+two", "-9", "+nine" })
+		end),
+
+		case("test_signs_stage_hunk_keeps_index_line_endings", function()
+			for _, crlf_index in ipairs({ true, false }) do
+				local f, buf = s.fixture(false)
+				if not crlf_index then
+					h.exec({ "git", "config", "core.autocrlf", "true" }, f.root)
+				end
+				h.write_bytes(f.file, "one\r\ntwo\r\nthree\r\nlast")
+				h.exec({ "git", "add", "sample.txt" }, f.root)
+				h.exec({ "git", "commit", "-qm", "crlf" }, f.root)
+				vim.cmd("edit!")
+				assert(vim.bo[buf].fileformat == "dos")
+				s.edit(buf, { "one", "TWO", "three", "LAST" })
+				vim.bo[buf].endofline = false
+				vim.bo[buf].fixendofline = false
+				s.refresh(buf, true)
+				vim.cmd("1,4LazyVCS hunk stage")
+				local function blob()
+					return vim.system({ "git", "cat-file", "blob", ":sample.txt" }, { cwd = f.root }):wait().stdout
+				end
+				local expected = crlf_index and "one\r\nTWO\r\nthree\r\nLAST" or "one\nTWO\nthree\nLAST"
+				s.wait(function()
+					return blob() == expected
+				end, "index line endings changed: " .. vim.inspect(blob()), 15000)
+				settle()
+				vim.cmd("bwipeout!")
+			end
+		end),
+
+		case("test_signs_stage_hunk_keeps_encoding_bom_and_quoted_paths", function()
+			local f = s.fixture(false)
+			local function blob(name)
+				return vim.system({ "git", "cat-file", "blob", ":" .. name }, { cwd = f.root }):wait().stdout
+			end
+			local cases = {
+				{ name = "sp ace \195\169.txt", bytes = "a\nb\n", lines = { "a", "B" }, blob = "a\nB\n" },
+				{
+					name = "latin.txt",
+					enc = "latin1",
+					bytes = "caf\233\nx\n",
+					lines = { "caf\195\169", "\195\169t\195\169" },
+				},
+				{ name = "bom.txt", bytes = "\239\187\191a\nb\n", lines = { "top", "a", "b" } },
+			}
+			cases[2].blob = "caf\233\n\233t\233\n"
+			cases[3].blob = "\239\187\191top\na\nb\n"
+			for _, item in ipairs(cases) do
+				local path = f.root .. "/" .. item.name
+				h.write_bytes(path, item.bytes)
+				h.exec({ "git", "add", "--", item.name }, f.root)
+				h.exec({ "git", "commit", "-qm", item.name }, f.root)
+				-- An Ex string: Neovim 0.11 takes `++enc` inside vim.cmd.edit() as part of the name.
+				vim.cmd("edit " .. (item.enc and "++enc=" .. item.enc .. " " or "") .. vim.fn.fnameescape(path))
+				local buf = api.nvim_get_current_buf()
+				s.edit(buf, item.lines)
+				s.refresh(buf, true)
+				vim.cmd("%LazyVCS hunk stage")
+				s.wait(function()
+					return blob(item.name) == item.blob
+				end, item.name .. " staged " .. vim.inspect(blob(item.name)), 15000)
+				settle()
+				assert(h.read_bytes(path) == item.bytes, item.name .. " worktree changed")
+			end
+		end),
+
+		case("test_signs_stage_hunk_new_file_stages_the_saved_file", function()
+			local f = s.fixture(false)
+			local seen = messages()
+			local path = f.root .. "/new.txt"
+			h.write_file(path, "fresh\n")
+			vim.cmd.edit(vim.fn.fnameescape(path))
+			local buf = api.nvim_get_current_buf()
+			s.edit(buf, { "fresh", "unsaved" })
+			s.refresh(buf, false)
+			vim.cmd("LazyVCS hunk stage")
+			wait_message(seen, "Write the buffer first")
+			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, f.root) == "")
+			vim.cmd.write()
+			s.refresh(buf, false)
+			vim.cmd("LazyVCS hunk stage")
+			s.wait(function()
+				return h.exec({ "git", "diff", "--cached", "--name-status" }, f.root) == "A\tnew.txt\n"
+			end, "new file was not staged", 15000)
+			settle()
+			assert(h.exec({ "git", "show", ":new.txt" }, f.root) == "fresh\nunsaved\n")
+		end),
+
+		case("test_signs_unstage_hunk_under_cursor", function()
+			local f, buf = two_hunks()
+			local seen = messages()
+			api.nvim_win_set_cursor(0, { 9, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			wait_message(seen, "No staged hunk at the cursor")
+			vim.cmd.write()
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 9, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			wait_staged(f.root, { "-2", "+two" }, "unstage did not restore only the cursor hunk")
+			assert(vim.deep_equal(unstaged(f.root), { "-9", "+nine" }), vim.inspect(unstaged(f.root)))
+			s.wait(function()
+				local state = s.signs.current_state(buf)
+				return state and state.loaded and #state.hunks == 1 and state.hunks[1].current_start == 9
+			end, "signs did not show the unstaged hunk", 15000)
+		end),
+
+		case("test_svn_stage_hunk_refuses_without_changes", function()
+			local f, buf = s.fixture(true)
+			local seen = messages()
+			local before = h.exec({ "svn", "status" }, f.root)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_message(seen, "SVN has no staging area; nothing was staged")
+			vim.cmd("LazyVCS hunk unstage")
+			wait_message(seen, "nothing was unstaged")
+			assert(h.exec({ "svn", "status" }, f.root) == before, "SVN status changed")
+			assert(api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed")
+		end),
+
+		case("test_signs_stage_hunk_refuses_in_compare", function()
+			local f = s.fixture(false)
+			local seen = messages()
+			local win = api.nvim_get_current_win()
+			h.stub(package.loaded, "lazyvcs.compare", {
+				current = function()
+					return { rightwin = win }
+				end,
+			})
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_message(seen, "Hunk staging is unavailable in Compare")
+			assert(#staged(f.root) == 0, "Compare staged a hunk")
+		end),
+
+		case("test_signs_stage_hunk_delegates_to_gitsigns", function()
+			local f, buf = s.fixture(false, { use_gitsigns = true })
+			local calls = {}
+			package.loaded.gitsigns = {
+				get_hunks = function()
+					return {
+						{
+							removed = { start = 2, count = 1, lines = { "two" } },
+							added = { start = 2, count = 1, lines = { "changed" } },
+						},
+					}
+				end,
+				stage_hunk = function(range, _, callback)
+					calls[#calls + 1] = range or "cursor"
+					callback()
+				end,
+			}
+			s.signs.refresh(buf, false)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			s.wait(function()
+				return #calls == 1
+			end, "gitsigns stage_hunk was not called")
+			vim.cmd("2,3LazyVCS hunk stage")
+			s.wait(function()
+				return #calls == 2
+			end, "gitsigns stage_hunk did not get the range")
+			assert(vim.deep_equal(calls, { "cursor", { 2, 3 } }), vim.inspect(calls))
+			assert(#staged(f.root) == 0, "delegated staging also patched the index")
+		end),
+
+		case("test_signs_stage_hunk_handles_long_lines", function()
+			local f, buf = s.fixture(false)
+			local long = string.rep("a", 128 * 1024)
+			h.write_file(f.file, long .. "\nshort\n")
+			h.exec({ "git", "commit", "-qam", "long line" }, f.root)
+			vim.cmd("edit!")
+			s.edit(buf, { long, "SHORT" })
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local started = vim.uv.hrtime()
+			vim.cmd("LazyVCS hunk stage")
+			wait_staged(f.root, { "-short", "+SHORT" })
+			local seconds = (vim.uv.hrtime() - started) / 1e9
+			assert(seconds < 5, string.format("staging beside a 128 KiB line took %.1f s", seconds))
+		end),
+
+		case("test_signs_stage_hunk_writes_the_index_as_a_mutation", function()
+			local jobs = require("lazyvcs.source_control.jobs")
+			local f = s.fixture(false)
+			jobs.clear_history()
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_staged(f.root, { "-two", "+changed" })
+			local scopes = {}
+			for _, item in ipairs(jobs.history()) do
+				scopes[item.args[2]] = item.scope
+			end
+			-- Shutdown keeps mutation-scope jobs running and cancels the rest.
+			assert(scopes.apply == "mutation" and scopes["cat-file"] ~= "mutation", vim.inspect(scopes))
+		end),
+
+		case("test_signs_stage_hunk_new_file_rechecks_the_index", function()
+			local f = s.fixture(false, { source_control = { confirm_mutations = true } })
+			local seen = messages()
+			local path = f.root .. "/new.txt"
+			h.write_file(path, "fresh\n")
+			vim.cmd.edit(vim.fn.fnameescape(path))
+			s.refresh(api.nvim_get_current_buf(), true)
+			vim.cmd("LazyVCS hunk stage")
+			local confirm = wait_confirm()
+			-- Another client stages different content while the prompt is open.
+			local oid = assert(
+				vim.system({ "git", "hash-object", "-w", "--stdin" }, { cwd = f.root, stdin = "other\n" }):wait().stdout
+			)
+			h.exec({ "git", "update-index", "--add", "--cacheinfo", "100644," .. vim.trim(oid) .. ",new.txt" }, f.root)
+			confirm()
+			wait_message(seen, "Nothing was staged")
+			settle()
+			assert(h.exec({ "git", "show", ":new.txt" }, f.root) == "other\n", "git add replaced staged content")
+		end),
+
+		case("test_signs_unstage_hunk_maps_rows_without_diffopt_filters", function()
+			local f, buf = s.fixture(false)
+			h.write_file(f.file, original)
+			h.exec({ "git", "commit", "-qam", "ten lines" }, f.root)
+			h.write_file(f.file, "1\ntwo\n3\n4\nfive\n6\n7\n8\n9\n10\n")
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			vim.cmd("edit!")
+			-- iblank hides the three added blank lines from the signs' hunks.
+			h.stub(vim.o, "diffopt", vim.o.diffopt .. ",iblank")
+			s.edit(buf, { "", "", "", "1", "two", "3", "4", "five", "6", "7", "8", "9", "10" })
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 5, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			wait_staged(f.root, { "-5", "+five" }, "unstage picked a hunk other than the one at the cursor")
+		end),
+
+		case("test_signs_unstage_hunk_rechecks_head_after_confirmation", function()
+			local f, buf = two_hunks({ source_control = { confirm_mutations = true } })
+			local seen = messages()
+			vim.cmd.write()
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 9, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			local confirm = wait_confirm()
+			h.exec({ "git", "commit", "-qm", "commit during the prompt" }, f.root)
+			confirm()
+			wait_message(seen, "Nothing was unstaged")
+			settle()
+			assert(#staged(f.root) == 0, "unstage staged a revert: " .. vim.inspect(staged(f.root)))
+		end),
+
+		case("test_signs_stage_hunk_gitsigns_confirms_from_the_popup", function()
+			local _, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
+			local calls = 0
+			gitsigns_stub(function(_, _, callback)
+				calls = calls + 1
+				callback()
+			end)
+			s.signs.refresh(buf, false)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local source = api.nvim_get_current_win()
+			vim.cmd("LazyVCS hunk stage")
+			wait_confirm()()
+			s.wait(function()
+				return calls == 1
+			end, "Confirm cancelled the gitsigns stage")
+			assert(api.nvim_get_current_win() == source)
+		end),
+
+		case("test_signs_stage_hunk_gitsigns_brackets_the_live_base", function()
+			local _, buf = s.fixture(false, { use_gitsigns = true })
+			messages()
+			local actions = require("lazyvcs.actions")
+			local events, mode = {}, nil
+			h.stub(actions, "begin_base_change", function(root, paths)
+				events[#events + 1] = { "begin", root, paths[1] }
+				return "change"
+			end)
+			h.stub(actions, "finish_base_change", function(change)
+				events[#events + 1] = { "finish", change }
+			end)
+			gitsigns_stub(function(_, _, callback)
+				events[#events + 1] = { "stage" }
+				if mode == "later" then
+					vim.defer_fn(callback, 50)
+				elseif mode == "error" then
+					error("stage failed")
+				end
+			end)
+			s.signs.refresh(buf, false)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local path = require("lazyvcs.util").buf_path(buf)
+			-- "never" covers gitsigns releases that ignore the completion callback.
+			for _, name in ipairs({ "later", "error", "never" }) do
+				mode, events = name, {}
+				vim.cmd("LazyVCS hunk stage")
+				s.wait(function()
+					return events[#events] and events[#events][1] == "finish"
+				end, name .. ": the live base change never finished: " .. vim.inspect(events), 15000)
+				assert(
+					#events == 3 and events[1][1] == "begin" and events[1][2] and events[1][3] == path,
+					name .. ": " .. vim.inspect(events)
+				)
+				assert(events[2][1] == "stage" and events[3][2] == "change", name .. ": " .. vim.inspect(events))
+			end
+		end),
+
+		case("test_signs_stage_hunk_keys_map_in_live_diff", function()
+			local f = s.fixture(false)
+			local actions = require("lazyvcs.actions")
+			actions.open()
+			local session
+			s.wait(function()
+				session = require("lazyvcs.state").get(api.nvim_get_current_buf())
+				return session and session.phase == "active"
+			end, "live diff did not open", 15000)
+			api.nvim_set_current_win(session.editable_win)
+			local map = vim.fn.maparg("<leader>va", "n", false, true)
+			assert(map.desc == "lazyvcs stage current hunk", vim.inspect(map))
+			assert(vim.fn.maparg("<leader>vu", "n", false, true).desc == "lazyvcs unstage current hunk")
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			map.callback()
+			wait_staged(f.root, { "-two", "+changed" })
+			actions.close(session)
+		end),
+	}
+end

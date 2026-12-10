@@ -2,12 +2,9 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local compare, provider = require("lazyvcs.compare"), require("lazyvcs.backends.compare_svn")
 	local function await(start)
-		local done, value, failure = false, nil, nil
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
+		local value, failure
+		value, failure = h.await(function(cb)
+			start(cb)
 		end, "SVN metadata did not load", 15000)
 		return value, failure
 	end

@@ -35,6 +35,8 @@ local function defaults()
 			next_file = "]b",
 			prev_file = "[b",
 			revert_hunk = "<leader>vr",
+			stage_hunk = "<leader>va",
+			unstage_hunk = "<leader>vu",
 		},
 		signs = {
 			enabled = true,

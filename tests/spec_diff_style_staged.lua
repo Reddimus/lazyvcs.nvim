@@ -146,12 +146,9 @@ return function(ctx)
 		local input = "100644 " .. object .. " 1\tsample.txt\n100644 " .. object .. " 2\tsample.txt\n"
 		local result = vim.system({ "git", "update-index", "--index-info" }, { cwd = f.root, stdin = input }):wait()
 		assert(result.code == 0, result.stderr)
-		local value, failure, done
-		require("lazyvcs.backends").load_diff_target_async(target(f, "sample.txt", "deleted", "D "), function(v, err)
-			value, failure, done = v, err, true
-		end)
-		ctx.wait_for(function()
-			return done
+		local value, failure
+		value, failure = h.await(function(cb)
+			require("lazyvcs.backends").load_diff_target_async(target(f, "sample.txt", "deleted", "D "), cb)
 		end, "conflict stages did not settle")
 		assert(not value and failure:find("index entry", 1, true), "conflict-only index falsely became absent")
 	end)
@@ -237,7 +234,7 @@ return function(ctx)
 		cases[#cases + 1] = h.case("test_core_diff_style_staged_metadata_" .. failure, function()
 			local f = h.make_git_fixture()
 			local util, start = require("lazyvcs.util"), require("lazyvcs.util").system_start
-			local done, value, why
+			local value, why
 			h.defer(function()
 				util.system_start = start
 			end)
@@ -258,11 +255,8 @@ return function(ctx)
 				end
 				return start(args, opts, callback)
 			end
-			require("lazyvcs.backends").load_diff_target_async(target(f, "sample.txt", "deleted", "D "), function(v, e)
-				value, why, done = v, e, true
-			end)
-			ctx.wait_for(function()
-				return done
+			value, why = h.await(function(cb)
+				require("lazyvcs.backends").load_diff_target_async(target(f, "sample.txt", "deleted", "D "), cb)
 			end, "metadata error did not settle")
 			assert(not value and why, "unverifiable metadata invented absent snapshot")
 		end)

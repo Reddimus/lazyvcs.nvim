@@ -125,9 +125,12 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       Defaults to the current window's working directory.
                       See |lazyvcs-patch|.
 
-:LazyVCS hunk {next, prev, revert}
-                      Move between hunks or revert the hunk under the cursor.
-                      Defaults to `next`.
+:LazyVCS hunk {next, prev, revert, stage, unstage}
+                      Move between hunks, revert the hunk under the cursor, or
+                      stage or unstage it in the Git index. With a range, such
+                      as :'<,'>LazyVCS hunk stage, stage and unstage act on
+                      every hunk the lines touch. Defaults to `next`. See
+                      |lazyvcs-hunk-stage|.
 
 :LazyVCS blame {toggle, split, clear, log, selection}
                       `toggle` switches global inline blame using `blame.mode`,
@@ -310,7 +313,7 @@ Moving the list cursor and background refreshes preserve focus. Unavailable
 text previews stay in the list. Text panes preserve normal Vim motions,
 search, macros, marks, and jump history. The base remains read-only. Deleted,
 symlink, sparse-index, property-only, binary, oversized, and unsupported text
-paths retain snapshot behavior. Compare does not offer hunk revert.
+paths retain snapshot behavior. Compare does not offer hunk revert or staging.
 Private working buffers in pane jump history stay loaded until their entries
 expire or Compare closes. Native jumps can list their destination buffer.
 Set compare.editable = false for an entirely read-only review. A single Lua open
@@ -386,11 +389,13 @@ Live diff buffer-local mappings (hunk keys apply in the editable pane):
     q            close the live diff session (keymaps.close)
     <leader>q    close from the left/base diff window
     <leader>vr   revert current hunk
+    <leader>va   stage current hunk (Git)
+    <leader>vu   unstage current hunk (Git)
     ]v           next hunk
     [v           previous hunk
 
 From the base pane, use :LazyVCS hunk next, :LazyVCS hunk prev, or
-:LazyVCS hunk revert.
+:LazyVCS hunk revert. Stage and unstage from the editable pane.
 
 The left/base pane always maps <leader>q as a close alias, in addition to
 keymaps.close, because that pane is read-only. It is not configurable;
@@ -466,8 +471,8 @@ filter driver, `git cat-file --filters` supplies checkout-form content. Backgrou
 base loads never invoke external smudge drivers. Files with a filter driver keep
 raw index content. Historical object comparisons also keep raw content.
 
-When `use_gitsigns` is true (the default), lazyvcs delegates Git signs and
-hunk navigation when gitsigns.nvim can report this buffer's hunks. Previews
+When `use_gitsigns` is true (the default), lazyvcs delegates Git signs, hunk
+navigation, and hunk staging when gitsigns.nvim can report this buffer's hunks. Previews
 within signs.max_file_bytes compare the whole buffer natively; larger files
 can preview a validated gitsigns hunk. Unattached buffers use native fallback.
 lazyvcs always renders SVN signs. If gitsigns detaches,
@@ -576,6 +581,42 @@ Hunk commands work in normal Git and SVN buffers too:
     :LazyVCS hunk revert
     :LazyVCS hunk next
     :LazyVCS hunk prev
+    :LazyVCS hunk stage      Git only
+    :LazyVCS hunk unstage    Git only
+
+Hunk staging                                            *lazyvcs-hunk-stage*
+
+`:LazyVCS hunk stage` adds the hunk under the cursor to the Git index. Its sign
+disappears, the other hunks stay unstaged, and the sidebar and live diff
+refresh. LazyVCS patches the index entry the signs were computed from with
+`git apply --cached`, so it stages the text the buffer shows, saved or not,
+and never writes the file. A range stages every hunk the lines touch, such as
+:'<,'>LazyVCS hunk stage or :%LazyVCS hunk stage for the whole buffer. Both
+commands ask first when `source_control.confirm_mutations` is true.
+
+`:LazyVCS hunk unstage` restores HEAD's lines for the staged hunk at the cursor,
+or for every staged hunk a range touches. Staged hunks have no signs: place the
+cursor on the lines you staged.
+
+The staged lines keep the index's encoding and line endings: a CRLF index
+stays CRLF, and an index that Git normalizes to LF stays LF. A file with no
+lines in the index, such as an untracked file, is staged whole with
+`git add`, so write the buffer first. Unstage files that are new in the index
+with gu in the sidebar. Files that Git stores as binary, files with Mac line
+endings or an end-of-file marker, and files whose `ident` keyword Git expands
+are staged from the sidebar instead. If the index changed since the signs
+loaded, nothing is staged; retry after the signs update. Unstage also stops
+when a commit changes HEAD's copy of the file while its prompt is open.
+
+SVN has no index: both commands report that and change nothing. Compare panes
+show hunks against another base, so staging is unavailable there.
+
+When gitsigns.nvim owns the buffer's signs (see `use_gitsigns`), `hunk stage`
+calls its stage_hunk, so it stages the hunk gitsigns shows. gitsigns unstages
+a hunk that is already staged, and stages exactly the selected lines for a
+range. The live diff and sidebar refresh when gitsigns.nvim 0.8 or later
+reports that staging finished, or after five seconds with older releases.
+`hunk unstage` always uses LazyVCS.
 
 ==============================================================================
 SOURCE CONTROL                                       *lazyvcs-source-control*
@@ -1029,6 +1070,8 @@ block with lua/lazyvcs/config.lua.
         next_file = "]b",
         prev_file = "[b",
         revert_hunk = "<leader>vr",
+        stage_hunk = "<leader>va",
+        unstage_hunk = "<leader>vu",
       },
       signs = {
         enabled = true,
@@ -1107,7 +1150,8 @@ Main options:
     debounce_ms        Delay before live diff refresh.
     diff_highlighting  "syntax" (default) hides LSP semantic overlays in all
                        diff panes. "editor" keeps the editor's colors.
-    use_gitsigns       Delegate Git signs, navigation, and large-file previews.
+    use_gitsigns       Delegate Git signs, navigation, hunk staging, and
+                       large-file previews.
                        Live hunk resets use native buffer replacement.
     set_winbar         Set simple winbar labels during live diff.
     diff_style         Diff presentation; see |lazyvcs-diff-style|.
@@ -1140,6 +1184,19 @@ Live diff keymaps:
     keymaps.prev_hunk  Jump to the previous hunk. Default "[v".
     keymaps.revert_hunk
                        Revert the hunk under the cursor. Default "<leader>vr".
+    keymaps.stage_hunk Stage the hunk under the cursor in the Git index.
+                       Default "<leader>va", like `ga` in the sidebar.
+    keymaps.unstage_hunk
+                       Unstage the hunk under the cursor. Default "<leader>vu",
+                       like `gu` in the sidebar.
+
+These keys exist only in the live diff. To stage hunks in any buffer, map the
+commands yourself, for example:
+>lua
+    vim.keymap.set("n", "<leader>hs", "<cmd>LazyVCS hunk stage<cr>")
+    vim.keymap.set("x", "<leader>hs", ":LazyVCS hunk stage<cr>")
+    vim.keymap.set("n", "<leader>hu", "<cmd>LazyVCS hunk unstage<cr>")
+<
 
 Compare-only file keymaps:
 

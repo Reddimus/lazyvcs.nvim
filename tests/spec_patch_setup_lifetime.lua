@@ -1,37 +1,20 @@
 return function(ctx)
-	local api, h = vim.api, ctx.helpers
-	local cases, handles, group, warnings = {}, {}, nil, {}
+	local api, h, p = vim.api, ctx.helpers, require("patch_helpers")
+	local cases, track, group, warnings = {}, nil, nil, {}
 	local read = h.buf_text
 	local function wait(fn)
 		ctx.wait_for(fn, "patch setup lifetime did not settle", 15000)
 	end
 	local function open(opts)
-		local task = require("lazyvcs").patch(opts)
-		handles[#handles + 1] = task
-		return task
+		return assert(track)(opts)
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = h.case("test_patch_setup_lifetime_" .. name, function()
-			group = api.nvim_create_augroup("LazyVCSPatchSetupLifetime", { clear = true })
-			handles = {}
-			local notify, errors = vim.notify, {}
-			warnings = {}
-			vim.notify = function(message, level)
-				if level == vim.log.levels.ERROR then
-					errors[#errors + 1] = tostring(message)
-				elseif level == vim.log.levels.WARN then
-					warnings[#warnings + 1] = tostring(message)
-				end
-			end
-			local ok, err = xpcall(fn, debug.traceback)
-			api.nvim_del_augroup_by_id(group)
-			for _, task in ipairs(handles) do
-				task:cancel()
-			end
-			h.wipe_patch_buffers()
-			vim.notify = notify
-			assert(ok, err)
-			assert(#errors == 0, table.concat(errors, "; "))
+		cases[#cases + 1] = p.case("test_patch_setup_lifetime_" .. name, function()
+			warnings = select(2, p.notices())
+			h.defer(h.wipe_patch_buffers)
+			track = p.tracked()
+			group = p.augroup("LazyVCSPatchSetupLifetime")
+			fn()
 		end)
 	end
 	local function fixture()

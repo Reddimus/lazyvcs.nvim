@@ -1,4 +1,4 @@
--- Hunk commands for signs: revert, jump and preview. Buffers gitsigns.nvim
+-- Hunk commands for signs: revert, stage, jump and preview. Buffers gitsigns.nvim
 -- owns go through its API; the rest use the signs engine in lazyvcs.signs.
 local backends = require("lazyvcs.backends")
 local compare_text = require("lazyvcs.compare_text")
@@ -723,7 +723,7 @@ local function preview_diff(context)
 	end, true)
 end
 
-local function dispatch_command(operation)
+local function dispatch_command(operation, range)
 	local context = util.capture_buffer_context()
 	if
 		not context
@@ -764,6 +764,15 @@ local function dispatch_command(operation)
 		end
 		if operation == "revert" then
 			return revert_hunk(context)
+		elseif operation == "stage" or operation == "unstage" then
+			if backend.name ~= "git" then
+				return util.notify("SVN has no staging area; nothing was " .. operation .. "d", vim.log.levels.WARN)
+			end
+			return require("lazyvcs.signs_stage").run(context, operation, range, {
+				buffers = buffers,
+				with_current_state = with_current_state,
+				gitsigns_stage = gitsigns_method("stage_hunk"),
+			})
 		elseif operation == "preview" then
 			return preview_diff(context)
 		end
@@ -782,6 +791,27 @@ end
 
 function M.revert_hunk()
 	return dispatch_command("revert")
+end
+
+-- Compare panes show hunks against another base, so staging from them would
+-- act on hunks the review does not show.
+local function stage_command(operation, range)
+	local compare = package.loaded["lazyvcs.compare"]
+	if compare and require("lazyvcs.compare_navigation").owns(compare.current()) then
+		util.notify("Hunk staging is unavailable in Compare", vim.log.levels.WARN)
+		return false
+	end
+	return dispatch_command(operation, range)
+end
+
+---@param range? integer[] first and last buffer line; defaults to the cursor
+function M.stage_hunk(range)
+	return stage_command("stage", range)
+end
+
+---@param range? integer[] first and last buffer line; defaults to the cursor
+function M.unstage_hunk(range)
+	return stage_command("unstage", range)
 end
 
 function M.jump_to_hunk(direction)

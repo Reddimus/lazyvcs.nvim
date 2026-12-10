@@ -8,14 +8,13 @@ return function(ctx)
 	local function guard(fn)
 		return function()
 			local options = vim.deepcopy(require("lazyvcs.config").get())
-			local notify, start = util.notify, util.system_start
+			h.defer(function()
+				require("lazyvcs.config").setup(options)
+			end)
 			require("lazyvcs.config").setup({ source_control = { confirm_mutations = false } })
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.notify = function() end
-			local ok, err = xpcall(fn, debug.traceback)
-			util.notify, util.system_start = notify, start
-			require("lazyvcs.config").setup(options)
-			assert(ok, err)
+			h.keep(util, "system_start")
+			h.stub(util, "notify", function() end)
+			fn()
 		end
 	end
 	local case = h.case_with(guard)

@@ -1,30 +1,8 @@
 -- Regression specs for source-control mutation and process-output safety.
-
----@class LazyVcsSafetySpecContext
----@field helpers table
----@field wait_for fun(predicate: function, msg: string?, timeout: number?)
----@field async_timeout_ms number
----@field open_diff fun(): table
-
----@param ctx LazyVcsSafetySpecContext
----@return table[] cases
 return function(ctx)
-	local helpers = ctx.helpers
-	local wait_for = ctx.wait_for
+	local helpers, wait_for, open_diff = ctx.helpers, ctx.wait_for, ctx.open_diff
 	local ASYNC_TIMEOUT_MS = ctx.async_timeout_ms
-	local open_diff = ctx.open_diff
-
-	local function find_first_node(root, node_type)
-		if root.type == node_type then
-			return root
-		end
-		for _, child in ipairs(root.children or {}) do
-			local found = find_first_node(child, node_type)
-			if found then
-				return found
-			end
-		end
-	end
+	local backends, confirm = require("lazyvcs.backends"), require("lazyvcs.source_control.confirm")
 
 	-- A sidebar state caching the Git fixture with repository `fields`, plus its
 	-- repo_changes node. Unless opts.clean, the sample file is open with unsaved edits.
@@ -111,6 +89,60 @@ return function(ctx)
 		return confirm_choice, fake
 	end
 
+	-- Edits the Git fixture with a file Discard's prompt and backend stubbed: `choose(n)`
+	-- answers the nth prompt, and `revert` replaces the backend revert. The versioned
+	-- check answers at once when `immediate`. Returns a prompt counter.
+	local function stub_discard(confirm_mutations, choose, revert, immediate)
+		require("lazyvcs").setup({ source_control = { confirm_mutations = confirm_mutations } })
+		vim.cmd.edit(vim.fn.fnameescape(helpers.make_git_fixture().file))
+		local prompts = 0
+		helpers.stub(confirm, "open", function(_, on_choice)
+			prompts = prompts + 1
+			on_choice(choose(prompts))
+			return {}
+		end)
+		helpers.stub(backends, "is_versioned_async", function(_, on_done)
+			if immediate then
+				on_done(true)
+			else
+				vim.schedule(function()
+					on_done(true)
+				end)
+			end
+			return {}
+		end)
+		helpers.stub(backends, "revert_file_async", revert)
+		return function()
+			return prompts
+		end
+	end
+
+	-- Opens a live diff of the Git fixture on its changed line and starts a hunk revert
+	-- whose confirmation stays open. Returns the session and the confirmation callback.
+	local function pending_live_revert()
+		require("lazyvcs").setup({
+			debounce_ms = 0,
+			use_gitsigns = false,
+			source_control = { confirm_mutations = true },
+		})
+		vim.cmd.edit(vim.fn.fnameescape(helpers.make_git_fixture().file))
+		local actions = require("lazyvcs.actions")
+		local session = open_diff()
+		vim.api.nvim_set_current_win(session.editable_win)
+		vim.api.nvim_win_set_cursor(session.editable_win, { 2, 0 })
+		helpers.defer(function()
+			actions.close(session.editable_bufnr)
+		end)
+		local confirm_choice
+		helpers.stub(confirm, "open", function(_, on_choice)
+			confirm_choice = on_choice
+			return {}
+		end)
+		actions.revert_hunk()
+		assert(type(confirm_choice) == "function", "live-diff hunk revert should wait for confirmation")
+		return session, confirm_choice
+	end
+
 	-- Opens the Git fixture's sample file with native signs loaded for direct hunk actions.
 	local function edited_with_signs(confirm_mutations)
 		require("lazyvcs").setup({
@@ -139,47 +171,20 @@ return function(ctx)
 			})
 
 			local fixture = helpers.make_git_fixture()
-			local model = require("lazyvcs.source_control.model")
-			local ops = require("lazyvcs.source_control.ops")
-			local session_state = require("lazyvcs.state")
-			local specs = helpers.discover(fixture.root, 1)
-			local state = {
-				path = fixture.root,
-				lazyvcs_commit_drafts = {},
-				lazyvcs_repo_specs = specs,
-				lazyvcs_repo_cache = {},
-				lazyvcs_changes_sort = "path",
-				lazyvcs_force_expand = { [model.repo_changes_id(fixture.root)] = true },
-				lazyvcs_render = function() end,
-			}
-
-			local completed = false
-			model.load_repo_details_async(specs[1], { changes_sort = "path" }, function(args, opts, on_done)
-				return require("lazyvcs.util").system_start(args, {
-					cwd = opts.cwd or fixture.root,
-					timeout = opts.timeout_ms,
-				}, on_done)
-			end, function(repo, err)
-				assert(repo, err)
-				state.lazyvcs_repo_cache[fixture.root] = repo
-				completed = true
-			end)
-			wait_for(function()
-				return completed
-			end, "repository details should load", ASYNC_TIMEOUT_MS)
-
-			local tree = model.collect(state, { root = fixture.root, scan_depth = 1 })
-			local file_node = assert(find_first_node(tree, "file"), "missing changed-file node")
+			local sidebar = require("sidebar_helpers")
+			local state, tree = sidebar.expanded(fixture.root)
+			state.lazyvcs_render = function() end
+			local file_node = assert(sidebar.find(tree, "file"), "missing changed-file node")
 			local disk_before = vim.fn.readfile(fixture.file)
 
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved editor text" })
 			assert(vim.bo.modified, "test buffer should be modified")
 
-			ops.revert_file(state, file_node)
-			vim.wait(250, function()
-				return session_state.get_repo_job(fixture.root) == nil
-			end, 10)
+			require("lazyvcs.source_control.ops").revert_file(state, file_node)
+			wait_for(function()
+				return require("lazyvcs.state").get_repo_job(fixture.root) == nil
+			end, "refused discard left a repository job", 250)
 
 			assert(vim.bo.modified, "discard refusal should preserve the modified buffer")
 			assert(
@@ -197,6 +202,7 @@ return function(ctx)
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved editor text" })
 
 			buffer_ops.revert_buffer()
+			-- Give a wrongly started discard time to rewrite the file.
 			vim.wait(250, function()
 				return false
 			end, 10)
@@ -208,27 +214,10 @@ return function(ctx)
 			)
 		end),
 		helpers.case("test_buffer_discard_prompts_after_session_suppression", function()
-			require("lazyvcs").setup({ source_control = { confirm_mutations = true } })
-
-			local fixture = helpers.make_git_fixture()
-			local backends = require("lazyvcs.backends")
-			local buffer_ops = require("lazyvcs.buffer_ops")
-			local confirm = require("lazyvcs.source_control.confirm")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-
-			local prompt_count, revert_count = 0, 0
-			helpers.stub(confirm, "open", function(_, on_choice)
-				prompt_count = prompt_count + 1
-				on_choice(prompt_count == 1 and "confirm_session" or "cancel")
-				return {}
-			end)
-			helpers.stub(backends, "is_versioned_async", function(_, on_done)
-				vim.schedule(function()
-					on_done(true)
-				end)
-				return {}
-			end)
-			helpers.stub(backends, "revert_file_async", function(_, on_done)
+			local revert_count = 0
+			local prompts = stub_discard(true, function(count)
+				return count == 1 and "confirm_session" or "cancel"
+			end, function(_, on_done)
 				revert_count = revert_count + 1
 				vim.schedule(function()
 					on_done({ code = 0, stdout = "", stderr = "" })
@@ -241,78 +230,48 @@ return function(ctx)
 				mutation_count = mutation_count + 1
 			end)
 			assert(mutation_count == 1, "the setup mutation should run")
-			assert(prompt_count == 1, "the setup mutation should suppress later lightweight prompts")
+			assert(prompts() == 1, "the setup mutation should suppress later lightweight prompts")
 
-			local owner = assert(buffer_ops.revert_buffer(), "discard request should return its owner")
+			local owner =
+				assert(require("lazyvcs.buffer_ops").revert_buffer(), "discard request should return its owner")
 			wait_for(function()
 				return owner.active == false
 			end, "file discard should resolve", ASYNC_TIMEOUT_MS)
 			assert(
-				prompt_count == 2 and revert_count == 0,
+				prompts() == 2 and revert_count == 0,
 				string.format(
 					"file discard ran %d time(s) after %d prompt(s); it must show and honor its own prompt",
 					revert_count,
-					prompt_count
+					prompts()
 				)
 			)
 		end),
 		helpers.case("test_buffer_discard_prompts_when_mutation_confirmations_are_disabled", function()
-			require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-			local fixture = helpers.make_git_fixture()
-			local backends = require("lazyvcs.backends")
-			local buffer_ops = require("lazyvcs.buffer_ops")
-			local confirm = require("lazyvcs.source_control.confirm")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-
-			local prompt_count, revert_count = 0, 0
-			helpers.stub(confirm, "open", function(_, on_choice)
-				prompt_count = prompt_count + 1
-				on_choice("cancel")
-				return {}
-			end)
-			helpers.stub(backends, "is_versioned_async", function(_, on_done)
-				vim.schedule(function()
-					on_done(true)
-				end)
-				return {}
-			end)
-			helpers.stub(backends, "revert_file_async", function()
+			local revert_count = 0
+			local prompts = stub_discard(false, function()
+				return "cancel"
+			end, function()
 				revert_count = revert_count + 1
 				return {}
 			end)
-
-			local owner = assert(buffer_ops.revert_buffer(), "discard request should return its owner")
+			local owner =
+				assert(require("lazyvcs.buffer_ops").revert_buffer(), "discard request should return its owner")
 			wait_for(function()
 				return owner.active == false
 			end, "file discard should resolve", ASYNC_TIMEOUT_MS)
-			assert(prompt_count == 1, "disabling mutation prompts must not disable the file-discard prompt")
+			assert(prompts() == 1, "disabling mutation prompts must not disable the file-discard prompt")
 			assert(revert_count == 0, "canceling the file-discard prompt must not reach the backend")
 		end),
 		helpers.case("test_buffer_discard_cancel_releases_request_owner", function()
-			require("lazyvcs").setup({ source_control = { confirm_mutations = true } })
-
-			local fixture = helpers.make_git_fixture()
-			local backends = require("lazyvcs.backends")
-			local buffer_ops = require("lazyvcs.buffer_ops")
-			local confirm = require("lazyvcs.source_control.confirm")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-
 			local revert_count = 0
-			helpers.stub(confirm, "open", function(_, on_choice)
-				on_choice("cancel")
-				return {}
-			end)
-			helpers.stub(backends, "is_versioned_async", function(_, on_done)
-				on_done(true)
-				return {}
-			end)
-			helpers.stub(backends, "revert_file_async", function()
+			stub_discard(true, function()
+				return "cancel"
+			end, function()
 				revert_count = revert_count + 1
 				return {}
-			end)
-
-			local owner = assert(buffer_ops.revert_buffer(), "discard request should return its owner")
+			end, true)
+			local owner =
+				assert(require("lazyvcs.buffer_ops").revert_buffer(), "discard request should return its owner")
 			assert(owner.active == false, "canceling the confirmation should release the discard request owner")
 			assert(revert_count == 0, "canceling the confirmation must not reach the backend")
 		end),
@@ -320,7 +279,6 @@ return function(ctx)
 			require("lazyvcs").setup({ source_control = { confirm_mutations = true } })
 
 			local root = helpers.tempdir()
-			local confirm = require("lazyvcs.source_control.confirm")
 			local model = require("lazyvcs.source_control.model")
 			local native = require("lazyvcs.source_control.native")
 			local ops = require("lazyvcs.source_control.ops")
@@ -373,7 +331,6 @@ return function(ctx)
 		end),
 		helpers.case("test_direct_hunk_revert_uses_session_confirmation", function()
 			local bufnr, signs = edited_with_signs(true)
-			local confirm = require("lazyvcs.source_control.confirm")
 
 			local prompt_count = 0
 			helpers.stub(confirm, "open", function(_, on_choice)
@@ -416,8 +373,6 @@ return function(ctx)
 		end),
 		helpers.case("test_direct_hunk_revert_requires_explicit_confirmation", function()
 			local bufnr, signs = edited_with_signs(true)
-			local confirm = require("lazyvcs.source_control.confirm")
-
 			helpers.stub(confirm, "open", function(_, on_choice)
 				on_choice(nil)
 				return {}
@@ -433,7 +388,6 @@ return function(ctx)
 		end),
 		helpers.case("test_direct_hunk_revert_refuses_stale_buffer_state", function()
 			local bufnr, signs = edited_with_signs(true)
-			local confirm = require("lazyvcs.source_control.confirm")
 
 			local confirm_choice
 			helpers.stub(confirm, "open", function(_, on_choice)
@@ -501,31 +455,7 @@ return function(ctx)
 			)
 		end),
 		helpers.case("test_live_diff_hunk_revert_refuses_stale_buffer_state", function()
-			require("lazyvcs").setup({
-				debounce_ms = 0,
-				use_gitsigns = false,
-				source_control = { confirm_mutations = true },
-			})
-
-			local fixture = helpers.make_git_fixture()
-			local actions = require("lazyvcs.actions")
-			local confirm = require("lazyvcs.source_control.confirm")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			local session = open_diff()
-			vim.api.nvim_set_current_win(session.editable_win)
-			vim.api.nvim_win_set_cursor(session.editable_win, { 2, 0 })
-
-			helpers.defer(function()
-				actions.close(session.editable_bufnr)
-			end)
-			local confirm_choice
-			helpers.stub(confirm, "open", function(_, on_choice)
-				confirm_choice = on_choice
-				return {}
-			end)
-
-			actions.revert_hunk()
-			assert(type(confirm_choice) == "function", "live-diff hunk revert should wait for confirmation")
+			local session, confirm_choice = pending_live_revert()
 			vim.api.nvim_buf_set_lines(session.editable_bufnr, 1, 2, false, { "edited while confirmation was open" })
 			confirm_choice("confirm")
 			assert(
@@ -535,32 +465,8 @@ return function(ctx)
 			)
 		end),
 		helpers.case("test_live_diff_hunk_revert_refuses_changed_base_state", function()
-			require("lazyvcs").setup({
-				debounce_ms = 0,
-				use_gitsigns = false,
-				source_control = { confirm_mutations = true },
-			})
-
-			local fixture = helpers.make_git_fixture()
-			local actions = require("lazyvcs.actions")
-			local confirm = require("lazyvcs.source_control.confirm")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			local session = open_diff()
-			vim.api.nvim_set_current_win(session.editable_win)
-			vim.api.nvim_win_set_cursor(session.editable_win, { 2, 0 })
+			local session, confirm_choice = pending_live_revert()
 			local changed_line = vim.api.nvim_buf_get_lines(session.editable_bufnr, 1, 2, false)[1]
-
-			helpers.defer(function()
-				actions.close(session.editable_bufnr)
-			end)
-			local confirm_choice
-			helpers.stub(confirm, "open", function(_, on_choice)
-				confirm_choice = on_choice
-				return {}
-			end)
-
-			actions.revert_hunk()
-			assert(type(confirm_choice) == "function", "live-diff hunk revert should wait for confirmation")
 			session.base_lines[2] = "base changed while confirmation was open"
 			confirm_choice("confirm")
 			assert(
@@ -569,7 +475,6 @@ return function(ctx)
 			)
 		end),
 		helpers.case("test_confirmation_validates_before_restoring_cursor", function()
-			local confirm = require("lazyvcs.source_control.confirm")
 			local original_win = vim.api.nvim_get_current_win()
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, { "one", "two", "three" })
 			vim.api.nvim_win_set_cursor(original_win, { 2, 0 })
@@ -591,7 +496,6 @@ return function(ctx)
 			assert(chosen == "cancel", "failed pre-confirm validation must cancel the mutation")
 		end),
 		helpers.case("test_confirmation_fails_closed_when_validation_is_unknown", function()
-			local confirm = require("lazyvcs.source_control.confirm")
 			local chosen
 			local popup = confirm.open({
 				prompt = "Confirm test?",
@@ -692,15 +596,10 @@ return function(ctx)
 				return {}
 			end)
 
-			local message, generate_err
-			ai.generate({ vcs = "git", root = helpers.tempdir() }, function(generated, callback_err)
-				message = generated
-				generate_err = callback_err
-			end)
-			wait_for(function()
-				return message ~= nil or generate_err ~= nil
-			end, "Copilot CLI generation should finish", ASYNC_TIMEOUT_MS)
-			assert(not generate_err, generate_err)
+			local message, generate_err = helpers.await(function(done)
+				ai.generate({ vcs = "git", root = helpers.tempdir() }, done)
+			end, "Copilot CLI generation should finish")
+			assert(message and not generate_err, generate_err)
 			assert(write_calls >= 2, "a partial attachment write should continue with the remaining bytes")
 			assert(
 				attachment_content:match("complete attachment"),
@@ -709,21 +608,10 @@ return function(ctx)
 			assert(not vim.uv.fs_stat(attachment_path), "the private attachment should be deleted after generation")
 		end),
 		helpers.case("test_buffer_guard_preserves_a_tracked_symlink_path", function()
-			local root = vim.fn.tempname()
-			local outside = vim.fn.tempname()
-			vim.fn.mkdir(root, "p")
+			local root, outside = helpers.tempdir(), helpers.tempdir() .. "/outside"
 			vim.fn.writefile({ "outside" }, outside)
 			local link = root .. "/tracked-link"
 			assert(vim.uv.fs_symlink(outside, link), "test symlink should be created")
-
-			helpers.defer(function()
-				pcall(function()
-					vim.cmd("bdelete!")
-				end)
-				pcall(vim.fn.delete, link)
-				pcall(vim.fn.delete, root, "rf")
-				pcall(vim.fn.delete, outside)
-			end)
 			vim.cmd.edit(vim.fn.fnameescape(link))
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved through symlink" })
 			local modified = require("lazyvcs.source_control.buffer_guard").modified(root, { link })
@@ -736,15 +624,8 @@ return function(ctx)
 		end),
 		helpers.case("test_buffer_guard_matches_an_external_alias_to_a_tracked_file", function()
 			local fixture = helpers.make_git_fixture()
-			local alias = vim.fn.tempname()
+			local alias = helpers.tempdir() .. "/alias"
 			assert(vim.uv.fs_symlink(fixture.file, alias), "test symlink should be created")
-
-			helpers.defer(function()
-				pcall(function()
-					vim.cmd("bdelete!")
-				end)
-				pcall(vim.fn.delete, alias)
-			end)
 			vim.cmd.edit(vim.fn.fnameescape(alias))
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved through external alias" })
 			local modified = require("lazyvcs.source_control.buffer_guard").modified(fixture.root, { fixture.file })
@@ -752,28 +633,13 @@ return function(ctx)
 			assert(#modified == 1, "a modified regular file opened through an alias must block repository mutation")
 		end),
 		helpers.case("test_buffer_discard_rechecks_before_restore", function()
-			require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
-
-			local fixture = helpers.make_git_fixture()
-			local backends = require("lazyvcs.backends")
-			local confirm = require("lazyvcs.source_control.confirm")
 			local util = require("lazyvcs.util")
-			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
-			assert(not vim.bo.modified, "test buffer should start clean")
-
 			local previous_system_start = util.system_start
 			local revert_called, mutation_started = false, false
-			helpers.stub(confirm, "open", function(_, on_choice)
-				on_choice("confirm")
-				return {}
-			end)
-			helpers.stub(backends, "is_versioned_async", function(_, on_done)
-				vim.schedule(function()
-					on_done(true)
-				end)
-				return {}
-			end)
-			helpers.stub(backends, "revert_file_async", function(_, on_done, opts)
+			helpers.keep(util, "system_start")
+			stub_discard(false, function()
+				return "confirm"
+			end, function(_, on_done, opts)
 				revert_called = true
 				vim.api.nvim_buf_set_lines(0, 0, -1, false, { "edited while discard was preparing" })
 				---@diagnostic disable-next-line: duplicate-set-field
@@ -790,13 +656,9 @@ return function(ctx)
 					on_done(result, err)
 				end)
 			end)
+			assert(not vim.bo.modified, "test buffer should start clean")
 			helpers.stub(package.loaded, "lazyvcs.buffer_ops", nil)
-			local buffer_ops = require("lazyvcs.buffer_ops")
-
-			helpers.defer(function()
-				util.system_start = previous_system_start
-			end)
-			buffer_ops.revert_buffer()
+			require("lazyvcs.buffer_ops").revert_buffer()
 			wait_for(function()
 				return revert_called
 			end, "buffer discard should reach the backend", ASYNC_TIMEOUT_MS)

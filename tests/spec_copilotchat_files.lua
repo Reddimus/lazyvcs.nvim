@@ -64,12 +64,8 @@ return function(ctx)
 			if kind == "abandon" then
 				files:abandon()
 			else
-				local done = false
-				files:release(function()
-					done = true
-				end)
-				wait(function()
-					return done
+				h.await(function(cb)
+					files:release(cb)
 				end, "identity cleanup did not settle")
 			end
 			assert(vim.fn.readfile(path)[1] == "replacement", "rounded file ID deleted a replacement")

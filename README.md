@@ -78,24 +78,24 @@ flowchart LR
 The `<leader>v` keys come from the install spec above. Everything else is mapped
 only inside LazyVCS windows.
 
-| Key                         | Sidebar                 | Live diff   | Compare                      | Patch      |
-| --------------------------- | ----------------------- | ----------- | ---------------------------- | ---------- |
-| `<CR>`                      | open diff or expand     |             | review file                  | open file  |
-| `]v` / `[v`                 |                         | hunk        | hunk                         | hunk       |
-| `]b` / `[b`                 |                         |             | file                         |            |
-| `<leader>vr`                |                         | revert hunk |                              |            |
-| `ga` / `gu` / `gr`          | stage, unstage, discard |             |                              |            |
-| `c` / `e`                   | commit, edit message    |             | `e`: fit width               |            |
-| `gm`                        | generate message        |             |                              |            |
-| `b`                         | switch branch or target |             | choose base                  |            |
-| `s` / `.`                   | sync, repo actions      |             |                              |            |
-| `C`                         | compare repository      |             |                              |            |
-| `P` / `o` / `p`             |                         |             | preview, edit, metadata      |            |
-| `<leader>vf` / `<leader>ve` |                         |             | file list, edit (panes)      |            |
-| `Y`                         |                         |             |                              | copy patch |
-| `R`                         | refresh                 |             | refresh                      | rerun      |
-| `?`                         | help                    |             | help (`<leader>v?` in panes) |            |
-| `q`                         | close                   | close       | close (file list)            | close      |
+| Key                         | Sidebar                 | Live diff                   | Compare                      | Patch      |
+| --------------------------- | ----------------------- | --------------------------- | ---------------------------- | ---------- |
+| `<CR>`                      | open diff or expand     |                             | review file                  | open file  |
+| `]v` / `[v`                 |                         | hunk                        | hunk                         | hunk       |
+| `]b` / `[b`                 |                         |                             | file                         |            |
+| `<leader>vr` / `va` / `vu`  |                         | revert, stage, unstage hunk |                              |            |
+| `ga` / `gu` / `gr`          | stage, unstage, discard |                             |                              |            |
+| `c` / `e`                   | commit, edit message    |                             | `e`: fit width               |            |
+| `gm`                        | generate message        |                             |                              |            |
+| `b`                         | switch branch or target |                             | choose base                  |            |
+| `s` / `.`                   | sync, repo actions      |                             |                              |            |
+| `C`                         | compare repository      |                             |                              |            |
+| `P` / `o` / `p`             |                         |                             | preview, edit, metadata      |            |
+| `<leader>vf` / `<leader>ve` |                         |                             | file list, edit (panes)      |            |
+| `Y`                         |                         |                             |                              | copy patch |
+| `R`                         | refresh                 |                             | refresh                      | rerun      |
+| `?`                         | help                    |                             | help (`<leader>v?` in panes) |            |
+| `q`                         | close                   | close                       | close (file list)            | close      |
 
 In the commit message input, `gm` (normal mode) or `<C-g>` (insert mode)
 generates a message; change them with `ai.commit_message.generate_key` and
@@ -133,14 +133,15 @@ against BASE. Every Git and SVN buffer also gets gutter signs.
 
 ![Animation in a Python file with gutter signs: :LazyVCS preview shows the file's diff in a float, then :LazyVCS hunk revert removes an added function after a confirmation](.github/images/hunks.webp)
 
-| Key or command         | Action                                          |
-| ---------------------- | ----------------------------------------------- |
-| `]v` / `[v`            | Next / previous hunk                            |
-| `<leader>vr`           | Revert the hunk under the cursor                |
-| `q`                    | Close the live diff (`<leader>q` from the base) |
-| `:LazyVCS preview`     | Show the current file's changes in a float      |
-| `:LazyVCS hunk revert` | Revert a hunk in any Git or SVN buffer          |
-| `:LazyVCS files`       | Pick a changed file                             |
+| Key or command         | Action                                             |
+| ---------------------- | -------------------------------------------------- |
+| `]v` / `[v`            | Next / previous hunk                               |
+| `<leader>vr`           | Revert the hunk under the cursor                   |
+| `q`                    | Close the live diff (`<leader>q` from the base)    |
+| `:LazyVCS preview`     | Show the current file's changes in a float         |
+| `:LazyVCS hunk revert` | Revert a hunk in any Git or SVN buffer             |
+| `:LazyVCS hunk stage`  | Stage a hunk in Git; `<leader>va` in the live diff |
+| `:LazyVCS files`       | Pick a changed file                                |
 
 More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 

@@ -210,6 +210,22 @@ function M.find_current_hunk(hunks, line)
 	return nil
 end
 
+---The hunks with their sides swapped, so the current-side finders and
+---`focus_hunk` work on base lines. `original` is the hunk itself.
+function M.base_side(hunks)
+	local swapped = {}
+	for i, hunk in ipairs(hunks) do
+		swapped[i] = {
+			base_start = hunk.current_start,
+			base_count = hunk.current_count,
+			current_start = hunk.base_start,
+			current_count = hunk.base_count,
+			original = hunk,
+		}
+	end
+	return swapped
+end
+
 function M.find_neighbor_hunk(hunks, line, direction)
 	if direction == "next" then
 		for _, hunk in ipairs(hunks) do

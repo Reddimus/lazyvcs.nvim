@@ -3,12 +3,12 @@ return function(ctx)
 	local backends, signs = require("lazyvcs.backends"), require("lazyvcs.signs")
 	local function guarded(fn)
 		return function()
-			local load, versioned = backends.load_base_async, backends.is_versioned_async
-			local ok, err = xpcall(fn, debug.traceback)
-			backends.load_base_async, backends.is_versioned_async = load, versioned
-			pcall(h.cleanup)
-			vim.cmd("silent! only!")
-			assert(ok, err)
+			h.defer(function()
+				pcall(h.cleanup)
+				vim.cmd("silent! only!")
+			end)
+			h.keep(backends, "load_base_async", "is_versioned_async")
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

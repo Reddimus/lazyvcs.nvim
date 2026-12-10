@@ -1,5 +1,6 @@
 -- Gutter signs: load each file's VCS base, render its hunks, and leave Git
--- buffers to gitsigns.nvim when it owns them. Hunk commands live in signs_hunks.
+-- buffers to gitsigns.nvim when it owns them. Hunk commands live in signs_hunks
+-- and signs_stage.
 local backends = require("lazyvcs.backends")
 local config = require("lazyvcs.config")
 local compare_text = require("lazyvcs.compare_text")
@@ -806,6 +807,8 @@ local hunks = require("lazyvcs.signs_hunks").bind({
 })
 
 M.revert_hunk = hunks.revert_hunk
+M.stage_hunk = hunks.stage_hunk
+M.unstage_hunk = hunks.unstage_hunk
 M.jump_to_hunk = hunks.jump_to_hunk
 M.preview_diff = hunks.preview_diff
 

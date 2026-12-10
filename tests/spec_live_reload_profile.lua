@@ -4,13 +4,11 @@ return function(ctx)
 	local actions, state
 	local function guard(fn)
 		return function()
-			local base, load, profile, notify = backends.load_base_async, backends.load_async, text.profile, util.notify
-			local hidden = vim.o.hidden
-			local ok, err = xpcall(fn, debug.traceback)
-			backends.load_base_async, backends.load_async, text.profile, util.notify = base, load, profile, notify
-			vim.o.hidden = hidden
-			h.cleanup()
-			assert(ok, err)
+			h.keep(vim.o, "hidden")
+			h.keep(backends, "load_base_async", "load_async")
+			h.keep(text, "profile")
+			h.keep(util, "notify")
+			fn()
 		end
 	end
 	local case = h.case_with(guard)

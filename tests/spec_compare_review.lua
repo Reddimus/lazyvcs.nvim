@@ -11,13 +11,13 @@ return function(ctx)
 	local keys = h.feed
 	local function guarded(fn)
 		return function()
-			local encodings, formats, command = vim.o.fileencodings, vim.o.fileformats, common.command
-			local notify = vim.notify
-			local ok, err = xpcall(fn, debug.traceback)
-			common.command, vim.notify = command, notify
-			pcall(compare.close)
-			vim.o.fileencodings, vim.o.fileformats = encodings, formats
-			assert(ok, err)
+			h.keep(vim.o, "fileencodings", "fileformats")
+			h.defer(function()
+				pcall(compare.close)
+			end)
+			h.keep(common, "command")
+			h.keep(vim, "notify")
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)
@@ -421,6 +421,36 @@ return function(ctx)
 		end)
 		assert(not entries and tostring(err):find("^SVN BASE for blame: "), "BASE decode error: " .. tostring(err))
 		compare.close(s)
+	end)
+	-- A link target is decoded with the 'fileencodings' in effect when it
+	-- arrives, like the saved side, even when the list changed meanwhile.
+	cases[#cases + 1] = case("test_core_compare_review_symlink_base_uses_current_fileencodings", function()
+		local f = h.make_git_fixture()
+		local target = f.root .. "/target.bin"
+		write(target, "caf\233")
+		local oid = vim.trim(h.exec({ "git", "hash-object", "-w", target }, f.root))
+		assert(vim.uv.fs_unlink(target))
+		h.exec({ "git", "update-index", "--add", "--cacheinfo", "120000," .. oid .. ",link" }, f.root)
+		h.exec({ "git", "commit", "-m", "latin1 link" }, f.root)
+		assert(vim.uv.fs_symlink("other", f.root .. "/link"))
+		vim.o.fileencodings = "utf-8"
+		local command = common.command
+		-- The list changes while git show is pending.
+		h.stub(common, "command", function(task, repo, args, done, opts)
+			if vim.tbl_contains(args, "show") then
+				return command(task, repo, args, function(...)
+					vim.o.fileencodings = "utf-8,latin1"
+					done(...)
+				end, opts)
+			end
+			return command(task, repo, args, done, opts)
+		end)
+		local result, err = await(function(done)
+			git.preview(snapshot(f), { relpath = "link", status = "M" }, done)
+		end)
+		assert(result, err)
+		assert(result.left_kind == "symlink", tostring(result.left_kind))
+		assert(vim.deep_equal(result.left, { "caf\195\169" }), vim.inspect(result.left))
 	end)
 	return cases
 end
