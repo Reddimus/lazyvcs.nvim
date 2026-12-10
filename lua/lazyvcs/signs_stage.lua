@@ -125,7 +125,7 @@ local function read_index(path, identity, callback)
 	)
 end
 
--- HEAD's blob for relpath, or nil and why there is nothing to restore.
+-- HEAD's blob for relpath and its oid, or nil and why there is nothing to restore.
 local function read_head(root, relpath, callback)
 	git(root, { "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, nil, function(result, err, raw)
 		local revision = result and util.trim(result.stdout)
@@ -155,7 +155,7 @@ local function read_head(root, relpath, callback)
 					if blob.stdout:find("\0", 1, true) then
 						return callback(nil, "Git stores this file as binary; unstage it from the sidebar")
 					end
-					callback(blob.stdout)
+					callback(blob.stdout, nil, oid)
 				end
 			)
 		end)
@@ -446,7 +446,7 @@ local function unstage(job, state, first, last)
 			read_head(
 				identity.root,
 				identity.relpath,
-				job.guard(function(head, head_err)
+				job.guard(function(head, head_err, head_oid)
 					if not head then
 						return job.finish(head_err, "Nothing was unstaged: ")
 					end
@@ -468,7 +468,29 @@ local function unstage(job, state, first, last)
 					end
 					local patch = assert(patch_text(identity.relpath, bytes, unstaged_text(bytes, head, selected)))
 					job.ask(prompt("Unstage", #selected, job.range), function()
-						job.apply(patch, APPLY)
+						-- A commit during the prompt would turn this patch into a staged revert.
+						read_index(
+							state.path,
+							identity,
+							job.guard(function(again, index_err)
+								if not again then
+									return job.finish(index_err, "Nothing was unstaged: ")
+								end
+								read_head(
+									identity.root,
+									identity.relpath,
+									job.guard(function(_, recheck_err, oid)
+										if oid ~= head_oid then
+											return job.finish(
+												recheck_err or "HEAD changed while confirmation was open",
+												"Nothing was unstaged: "
+											)
+										end
+										job.apply(patch, APPLY)
+									end)
+								)
+							end)
+						)
 					end)
 				end)
 			)

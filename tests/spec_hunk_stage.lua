@@ -347,6 +347,22 @@ return function(ctx)
 			wait_staged(f.root, { "-5", "+five" }, "unstage picked a hunk other than the one at the cursor")
 		end),
 
+		case("test_signs_unstage_hunk_rechecks_head_after_confirmation", function()
+			local f, buf = two_hunks({ source_control = { confirm_mutations = true } })
+			local seen = messages()
+			vim.cmd.write()
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 9, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			local confirm = wait_confirm()
+			h.exec({ "git", "commit", "-qm", "commit during the prompt" }, f.root)
+			confirm()
+			wait_message(seen, "Nothing was unstaged")
+			settle()
+			assert(#staged(f.root) == 0, "unstage staged a revert: " .. vim.inspect(staged(f.root)))
+		end),
+
 		case("test_signs_stage_hunk_gitsigns_confirms_from_the_popup", function()
 			local _, buf = s.fixture(false, { use_gitsigns = true, source_control = { confirm_mutations = true } })
 			local calls = 0

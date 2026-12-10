@@ -605,7 +605,8 @@ lines in the index, such as an untracked file, is staged whole with
 with gu in the sidebar. Files that Git stores as binary, files with Mac line
 endings or an end-of-file marker, and files whose `ident` keyword Git expands
 are staged from the sidebar instead. If the index changed since the signs
-loaded, nothing is staged; retry after the signs update.
+loaded, nothing is staged; retry after the signs update. Unstage also stops
+when a commit changes HEAD's copy of the file while its prompt is open.
 
 SVN has no index: both commands report that and change nothing. Compare panes
 show hunks against another base, so staging is unavailable there.
