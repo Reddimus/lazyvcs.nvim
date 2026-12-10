@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- Startup is faster: `setup()` loads 5 lazyvcs modules instead of 30, and each
+  feature loads the first time it is used. Machines without `svn` never load the
+  SVN backend.
+- The README shows a screenshot and the main keys for each feature, and
+  `:help lazyvcs-quickstart` covers first use.
+- Large modules are split so no runtime file is over 1,000 lines, and the Git
+  and SVN backends share one documented contract (`backends/types.lua`).
+
 ## [0.14.3] - 2026-12-10
 
 ### Changed
