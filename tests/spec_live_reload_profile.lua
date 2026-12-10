@@ -13,6 +13,7 @@ return function(ctx)
 			assert(ok, err)
 		end
 	end
+	local case = h.case_with(guard)
 	local function fixture()
 		actions, state = require("lazyvcs.actions"), require("lazyvcs.state")
 		require("lazyvcs").setup({
@@ -82,23 +83,20 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, name in ipairs({ "fileformat", "bomb" }) do
-		cases[#cases + 1] = h.case(
-			"test_live_diff_reload_profile_saved_" .. name,
-			guard(function()
-				local f, buf, s = fixture()
-				local held = hold_base(f)
-				option(buf, name, name == "bomb" and true or "dos")
-				api.nvim_buf_call(buf, vim.cmd.write)
-				vim.wait(50)
-				assert(held.reads == 1 and s.refresh_job, "profile event replaced the pending owner early")
-				held.release()
-				settled(buf, s, held, 2)
-			end)
-		)
+		cases[#cases + 1] = case("test_live_diff_reload_profile_saved_" .. name, function()
+			local f, buf, s = fixture()
+			local held = hold_base(f)
+			option(buf, name, name == "bomb" and true or "dos")
+			api.nvim_buf_call(buf, vim.cmd.write)
+			vim.wait(50)
+			assert(held.reads == 1 and s.refresh_job, "profile event replaced the pending owner early")
+			held.release()
+			settled(buf, s, held, 2)
+		end)
 	end
-	cases[#cases + 1] = h.case(
+	cases[#cases + 1] = case(
 		"test_live_diff_reload_rapid_profiles_coalesce_and_unchanged_profile_reads_once",
-		guard(function()
+		function()
 			local f, buf, s = fixture()
 			local held = hold_base(f)
 			held.release()
@@ -116,138 +114,120 @@ return function(ctx)
 			vim.wait(50)
 			held.release()
 			settled(buf, s, held, 2)
-		end)
+		end
 	)
-	cases[#cases + 1] = h.case(
-		"test_live_diff_reload_latest_read_failure_stops_and_manual_retry_recovers",
-		guard(function()
-			local notices = {}
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.notify = function(message)
-				notices[#notices + 1] = message
-			end
-			local f, buf, s = fixture()
-			local held = hold_base(f, true)
-			option(buf, "fileformat", "dos")
-			vim.wait(50)
-			held.release()
-			ctx.wait_for(function()
-				return held.reads == 2 and not s.refresh_job and s.reload_error
-			end, "replacement read failure did not settle", 15000)
-			vim.wait(100)
-			assert(held.reads == 2 and s.base_invalid and #notices == 1)
-			assert(s.reload_error == "current base read failed")
-			actions.refresh_current()
-			settled(buf, s, held, 3)
-		end)
-	)
+	cases[#cases + 1] = case("test_live_diff_reload_latest_read_failure_stops_and_manual_retry_recovers", function()
+		local notices = {}
+		---@diagnostic disable-next-line: duplicate-set-field
+		util.notify = function(message)
+			notices[#notices + 1] = message
+		end
+		local f, buf, s = fixture()
+		local held = hold_base(f, true)
+		option(buf, "fileformat", "dos")
+		vim.wait(50)
+		held.release()
+		ctx.wait_for(function()
+			return held.reads == 2 and not s.refresh_job and s.reload_error
+		end, "replacement read failure did not settle", 15000)
+		vim.wait(100)
+		assert(held.reads == 2 and s.base_invalid and #notices == 1)
+		assert(s.reload_error == "current base read failed")
+		actions.refresh_current()
+		settled(buf, s, held, 3)
+	end)
 	for _, action in ipairs({ "close", "rename" }) do
-		cases[#cases + 1] = h.case(
-			"test_live_diff_reload_profile_" .. action .. "_does_not_resurrect_owner",
-			guard(function()
-				local f, buf = fixture()
-				local held = hold_base(f)
-				option(buf, "fileformat", "dos")
-				vim.wait(50)
-				if action == "close" then
-					actions.close(buf)
-				else
-					api.nvim_buf_set_name(buf, f.root .. "/renamed.txt")
-				end
-				held.release()
-				ctx.wait_for(function()
-					return not state.get(buf)
-				end, "obsolete owner remained open")
-				vim.wait(100)
-				assert(held.reads == 1 and not state.get(buf), "late read restarted obsolete source")
-			end)
-		)
+		cases[#cases + 1] = case("test_live_diff_reload_profile_" .. action .. "_does_not_resurrect_owner", function()
+			local f, buf = fixture()
+			local held = hold_base(f)
+			option(buf, "fileformat", "dos")
+			vim.wait(50)
+			if action == "close" then
+				actions.close(buf)
+			else
+				api.nvim_buf_set_name(buf, f.root .. "/renamed.txt")
+			end
+			held.release()
+			ctx.wait_for(function()
+				return not state.get(buf)
+			end, "obsolete owner remained open")
+			vim.wait(100)
+			assert(held.reads == 1 and not state.get(buf), "late read restarted obsolete source")
+		end)
 	end
-	cases[#cases + 1] = h.case(
-		"test_live_diff_reload_unsupported_profile_fails_once_then_recovers",
-		guard(function()
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.notify = function() end
-			local f, buf, s = fixture()
-			local held = hold_base(f)
-			option(buf, "binary", true)
-			vim.wait(50)
-			held.release()
-			ctx.wait_for(function()
-				return held.reads == 2 and not s.refresh_job and s.failed_profile_key == text.profile(buf).key
-			end, "unsupported profile did not settle", 15000)
-			vim.wait(100)
-			assert(held.reads == 2 and s.base_invalid and #s.hunks == 0, "unsupported profile retried indefinitely")
-			option(buf, "binary", false)
-			settled(buf, s, held, 3)
-		end)
-	)
-	cases[#cases + 1] = h.case(
-		"test_live_diff_reload_invalid_profile_remains_silent_without_retry_loop",
-		guard(function()
-			local f, buf, s = fixture()
-			local held = hold_base(f)
-			local original = text.profile
-			---@diagnostic disable-next-line: duplicate-set-field
-			text.profile = function(target)
-				if target ~= buf then
-					return original(target)
-				end
+	cases[#cases + 1] = case("test_live_diff_reload_unsupported_profile_fails_once_then_recovers", function()
+		---@diagnostic disable-next-line: duplicate-set-field
+		util.notify = function() end
+		local f, buf, s = fixture()
+		local held = hold_base(f)
+		option(buf, "binary", true)
+		vim.wait(50)
+		held.release()
+		ctx.wait_for(function()
+			return held.reads == 2 and not s.refresh_job and s.failed_profile_key == text.profile(buf).key
+		end, "unsupported profile did not settle", 15000)
+		vim.wait(100)
+		assert(held.reads == 2 and s.base_invalid and #s.hunks == 0, "unsupported profile retried indefinitely")
+		option(buf, "binary", false)
+		settled(buf, s, held, 3)
+	end)
+	cases[#cases + 1] = case("test_live_diff_reload_invalid_profile_remains_silent_without_retry_loop", function()
+		local f, buf, s = fixture()
+		local held = hold_base(f)
+		local original = text.profile
+		---@diagnostic disable-next-line: duplicate-set-field
+		text.profile = function(target)
+			if target ~= buf then
+				return original(target)
 			end
-			held.release()
-			vim.wait(100)
-			assert(held.reads == 1 and not s.refresh_job, "unavailable profile caused a retry loop")
-			text.profile = original
-			assert(state.get(buf) == s)
-		end)
-	)
-	cases[#cases + 1] = h.case(
-		"test_live_diff_reload_superseded_generation_ignores_old_profile_result",
-		guard(function()
-			local f, buf, s = fixture()
-			local held = hold_base(f)
-			option(buf, "fileformat", "dos")
-			local change = actions.begin_base_change(f.root, { f.file1 })
-			actions.finish_base_change(change)
-			settled(buf, s, held, 2)
-			held.release()
-			settled(buf, s, held, 2)
-		end)
-	)
-	cases[#cases + 1] = h.case(
-		"test_live_diff_reload_deferred_profile_retries_once_on_retained_return",
-		guard(function()
-			local f, buf, s = fixture()
-			local held = hold_base(f)
-			local original, late = backends.load_async, nil
-			---@diagnostic disable-next-line: duplicate-set-field
-			backends.load_async = function(path, done, opts)
-				return original(path, function(...)
-					if path == f.file2 then
-						local args = { ... }
-						late = function()
-							done(unpack(args))
-						end
-					else
-						done(...)
+		end
+		held.release()
+		vim.wait(100)
+		assert(held.reads == 1 and not s.refresh_job, "unavailable profile caused a retry loop")
+		text.profile = original
+		assert(state.get(buf) == s)
+	end)
+	cases[#cases + 1] = case("test_live_diff_reload_superseded_generation_ignores_old_profile_result", function()
+		local f, buf, s = fixture()
+		local held = hold_base(f)
+		option(buf, "fileformat", "dos")
+		local change = actions.begin_base_change(f.root, { f.file1 })
+		actions.finish_base_change(change)
+		settled(buf, s, held, 2)
+		held.release()
+		settled(buf, s, held, 2)
+	end)
+	cases[#cases + 1] = case("test_live_diff_reload_deferred_profile_retries_once_on_retained_return", function()
+		local f, buf, s = fixture()
+		local held = hold_base(f)
+		local original, late = backends.load_async, nil
+		---@diagnostic disable-next-line: duplicate-set-field
+		backends.load_async = function(path, done, opts)
+			return original(path, function(...)
+				if path == f.file2 then
+					local args = { ... }
+					late = function()
+						done(unpack(args))
 					end
-				end, opts)
-			end
-			vim.cmd.edit(vim.fn.fnameescape(f.file2))
-			local target = api.nvim_get_current_buf()
-			ctx.wait_for(function()
-				return late and s.phase == "loading"
-			end, "target did not remain pending", 15000)
-			option(buf, "fileformat", "dos")
-			held.release()
-			local pending = assert(state.peek_pending_transfer(s.editable_win))
-			assert(pending.refresh_completion and held.reads == 1, "hidden completion was not deferred")
-			vim.cmd.buffer(buf)
-			settled(buf, s, held, 2)
-			assert(late)()
-			vim.wait(50)
-			assert(state.get(buf) == s and not state.get(target) and held.reads == 2)
-		end)
-	)
+				else
+					done(...)
+				end
+			end, opts)
+		end
+		vim.cmd.edit(vim.fn.fnameescape(f.file2))
+		local target = api.nvim_get_current_buf()
+		ctx.wait_for(function()
+			return late and s.phase == "loading"
+		end, "target did not remain pending", 15000)
+		option(buf, "fileformat", "dos")
+		held.release()
+		local pending = assert(state.peek_pending_transfer(s.editable_win))
+		assert(pending.refresh_completion and held.reads == 1, "hidden completion was not deferred")
+		vim.cmd.buffer(buf)
+		settled(buf, s, held, 2)
+		assert(late)()
+		vim.wait(50)
+		assert(state.get(buf) == s and not state.get(target) and held.reads == 2)
+	end)
 	return cases
 end

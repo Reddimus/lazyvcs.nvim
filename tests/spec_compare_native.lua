@@ -107,169 +107,149 @@ return function(ctx)
 			assert(#errors == 0, table.concat(errors, "\n"))
 		end
 	end
+	local case = h.case_with(guarded)
 
 	local cases = {
-		h.case(
-			"test_comparison_native_file_switch_diffs_only_the_shown_pair",
-			guarded(function()
-				for _, hiddenoff in ipairs({ false, true }) do
-					vim.opt.diffopt:remove("hiddenoff")
-					if hiddenoff then
-						vim.opt.diffopt:append("hiddenoff")
-					end
-					for _, limit in ipairs({ 32, 0 }) do
-						local _, session = distinct_fixture(limit)
-						cycle(session)
-						compare.close(session)
-					end
-				end
-			end)
-		),
-		h.case(
-			"test_comparison_native_metadata_refresh_and_layout_keep_diff_pair",
-			guarded(function()
+		case("test_comparison_native_file_switch_diffs_only_the_shown_pair", function()
+			for _, hiddenoff in ipairs({ false, true }) do
 				vim.opt.diffopt:remove("hiddenoff")
-				local f, session = distinct_fixture()
-				select_file(session, 1)
-				for _ = 1, 3 do
-					vim.api.nvim_set_current_win(session.rightwin)
-					require("lazyvcs").compare_action("metadata")
-					independent(session.leftwin)
-					independent(session.rightwin)
-					require("lazyvcs").compare_action("metadata")
-					check_pair(session, 1)
-					compare.refresh(session)
-					ready(session, "f1.txt")
-					assert(compare.open({ editable = false, path = f.root, base = "HEAD" }) == session)
-					ready(session, "f1.txt")
-					for _, width in ipairs({ 65, 160 }) do
-						vim.o.columns = width
-						vim.api.nvim_exec_autocmds("VimResized", {})
-						check_pair(session, 1)
-					end
+				if hiddenoff then
+					vim.opt.diffopt:append("hiddenoff")
 				end
-				cycle(session)
-				compare.close(session)
-			end)
-		),
-		h.case(
-			"test_comparison_native_picker_restore_does_not_retain_borrowed_diff_buffers",
-			guarded(function()
-				vim.opt.diffopt:remove("hiddenoff")
-				local f, session = distinct_fixture()
-				select_file(session, 1)
-				local cached = session.right
-				select_file(session, 2)
-				for _, win in ipairs({ session.leftwin, session.rightwin, session.sidewin }) do
-					vim.api.nvim_set_current_win(win)
-					local owned = vim.api.nvim_win_get_buf(win)
-					vim.api.nvim_win_set_buf(win, cached)
-					if win ~= session.sidewin then
-						vim.api.nvim_win_call(win, function()
-							vim.cmd("diffthis")
-						end)
-					end
-					local first = vim.fn.bufadd(f.root .. "/f4.txt")
-					local latest = vim.fn.bufadd(f.root .. "/f5.txt")
-					vim.fn.bufload(first)
-					vim.fn.bufload(latest)
-					vim.bo[latest].bufhidden = "unload"
-					vim.api.nvim_win_set_buf(win, first)
-					vim.api.nvim_win_set_buf(win, latest)
-					vim.api.nvim_win_set_cursor(win, { 20, 3 })
-					ctx.wait_for(function()
-						return vim.api.nvim_win_get_buf(win) == owned
-							and vim.api.nvim_get_current_buf() == latest
-							and vim.api.nvim_get_current_win() == session.origin_edit_win
-					end, "picker selection not restored/routed")
-					assert(vim.bo[latest].bufhidden == "unload")
-					assert(vim.deep_equal(vim.api.nvim_win_get_cursor(0), { 20, 3 }))
-					assert(session.shown_item.relpath == "f2.txt")
-					check_pair(session, 2)
+				for _, limit in ipairs({ 32, 0 }) do
+					local _, session = distinct_fixture(limit)
+					cycle(session)
+					compare.close(session)
 				end
-				cycle(session)
-				compare.close(session)
-			end)
-		),
-		h.case(
-			"test_comparison_native_refresh_preserves_unowned_diff_windows",
-			guarded(function()
-				vim.opt.diffopt:remove("hiddenoff")
-				local _, session = distinct_fixture()
-				select_file(session, 1)
-				vim.cmd("split")
-				local user = vim.api.nvim_get_current_win()
-				local buf = vim.api.nvim_create_buf(true, true)
-				vim.api.nvim_win_set_buf(user, buf)
-				vim.api.nvim_win_call(user, function()
-					vim.cmd("diffthis")
-				end)
+			end
+		end),
+		case("test_comparison_native_metadata_refresh_and_layout_keep_diff_pair", function()
+			vim.opt.diffopt:remove("hiddenoff")
+			local f, session = distinct_fixture()
+			select_file(session, 1)
+			for _ = 1, 3 do
+				vim.api.nvim_set_current_win(session.rightwin)
+				require("lazyvcs").compare_action("metadata")
+				independent(session.leftwin)
+				independent(session.rightwin)
+				require("lazyvcs").compare_action("metadata")
+				check_pair(session, 1)
 				compare.refresh(session)
 				ready(session, "f1.txt")
-				assert(
-					vim.api.nvim_get_option_value("diff", { win = user, scope = "local" }),
-					"refresh disabled user diff"
-				)
-				vim.api.nvim_win_call(user, function()
-					vim.cmd("diffoff")
-				end)
-				vim.api.nvim_win_close(user, true)
-				cycle(session)
-				compare.close(session)
-			end)
-		),
-		h.case(
-			"test_comparison_native_window_options_do_not_bind_new_floats",
-			guarded(function()
-				local api = vim.api
-				local names = {
-					"scrollbind",
-					"cursorbind",
-					"number",
-					"relativenumber",
-					"cursorline",
-					"wrap",
-					"spell",
-					"foldenable",
-					"foldcolumn",
-					"signcolumn",
-					"list",
-					"listchars",
-					"winbar",
-					"statusline",
-					"winhighlight",
-				}
-				local win = api.nvim_get_current_win()
-				local defaults = {}
-				for _, name in ipairs(names) do
-					defaults[name] = api.nvim_get_option_value(name, { win = win, scope = "global" })
+				assert(compare.open({ editable = false, path = f.root, base = "HEAD" }) == session)
+				ready(session, "f1.txt")
+				for _, width in ipairs({ 65, 160 }) do
+					vim.o.columns = width
+					vim.api.nvim_exec_autocmds("VimResized", {})
+					check_pair(session, 1)
 				end
-				local _, session = distinct_fixture()
-				for _, pane in ipairs({ session.leftwin, session.rightwin, session.sidewin }) do
-					for name, value in pairs(defaults) do
-						assert(
-							api.nvim_get_option_value(name, { win = pane, scope = "global" }) == value,
-							name .. " leaked"
-						)
-					end
-					api.nvim_win_call(pane, function()
-						local buf = api.nvim_create_buf(false, true)
-						local float = api.nvim_open_win(
-							buf,
-							false,
-							{ relative = "editor", row = 1, col = 1, width = 20, height = 3 }
-						)
-						local ok, err = pcall(independent, float)
-						api.nvim_win_close(float, true)
-						api.nvim_buf_delete(buf, { force = true })
-						assert(ok, err)
+			end
+			cycle(session)
+			compare.close(session)
+		end),
+		case("test_comparison_native_picker_restore_does_not_retain_borrowed_diff_buffers", function()
+			vim.opt.diffopt:remove("hiddenoff")
+			local f, session = distinct_fixture()
+			select_file(session, 1)
+			local cached = session.right
+			select_file(session, 2)
+			for _, win in ipairs({ session.leftwin, session.rightwin, session.sidewin }) do
+				vim.api.nvim_set_current_win(win)
+				local owned = vim.api.nvim_win_get_buf(win)
+				vim.api.nvim_win_set_buf(win, cached)
+				if win ~= session.sidewin then
+					vim.api.nvim_win_call(win, function()
+						vim.cmd("diffthis")
 					end)
 				end
-				require("lazyvcs").compare_action("help")
-				independent(session.helpwin)
-				compare.close(session)
+				local first = vim.fn.bufadd(f.root .. "/f4.txt")
+				local latest = vim.fn.bufadd(f.root .. "/f5.txt")
+				vim.fn.bufload(first)
+				vim.fn.bufload(latest)
+				vim.bo[latest].bufhidden = "unload"
+				vim.api.nvim_win_set_buf(win, first)
+				vim.api.nvim_win_set_buf(win, latest)
+				vim.api.nvim_win_set_cursor(win, { 20, 3 })
+				ctx.wait_for(function()
+					return vim.api.nvim_win_get_buf(win) == owned
+						and vim.api.nvim_get_current_buf() == latest
+						and vim.api.nvim_get_current_win() == session.origin_edit_win
+				end, "picker selection not restored/routed")
+				assert(vim.bo[latest].bufhidden == "unload")
+				assert(vim.deep_equal(vim.api.nvim_win_get_cursor(0), { 20, 3 }))
+				assert(session.shown_item.relpath == "f2.txt")
+				check_pair(session, 2)
+			end
+			cycle(session)
+			compare.close(session)
+		end),
+		case("test_comparison_native_refresh_preserves_unowned_diff_windows", function()
+			vim.opt.diffopt:remove("hiddenoff")
+			local _, session = distinct_fixture()
+			select_file(session, 1)
+			vim.cmd("split")
+			local user = vim.api.nvim_get_current_win()
+			local buf = vim.api.nvim_create_buf(true, true)
+			vim.api.nvim_win_set_buf(user, buf)
+			vim.api.nvim_win_call(user, function()
+				vim.cmd("diffthis")
 			end)
-		),
+			compare.refresh(session)
+			ready(session, "f1.txt")
+			assert(vim.api.nvim_get_option_value("diff", { win = user, scope = "local" }), "refresh disabled user diff")
+			vim.api.nvim_win_call(user, function()
+				vim.cmd("diffoff")
+			end)
+			vim.api.nvim_win_close(user, true)
+			cycle(session)
+			compare.close(session)
+		end),
+		case("test_comparison_native_window_options_do_not_bind_new_floats", function()
+			local api = vim.api
+			local names = {
+				"scrollbind",
+				"cursorbind",
+				"number",
+				"relativenumber",
+				"cursorline",
+				"wrap",
+				"spell",
+				"foldenable",
+				"foldcolumn",
+				"signcolumn",
+				"list",
+				"listchars",
+				"winbar",
+				"statusline",
+				"winhighlight",
+			}
+			local win = api.nvim_get_current_win()
+			local defaults = {}
+			for _, name in ipairs(names) do
+				defaults[name] = api.nvim_get_option_value(name, { win = win, scope = "global" })
+			end
+			local _, session = distinct_fixture()
+			for _, pane in ipairs({ session.leftwin, session.rightwin, session.sidewin }) do
+				for name, value in pairs(defaults) do
+					assert(
+						api.nvim_get_option_value(name, { win = pane, scope = "global" }) == value,
+						name .. " leaked"
+					)
+				end
+				api.nvim_win_call(pane, function()
+					local buf = api.nvim_create_buf(false, true)
+					local float =
+						api.nvim_open_win(buf, false, { relative = "editor", row = 1, col = 1, width = 20, height = 3 })
+					local ok, err = pcall(independent, float)
+					api.nvim_win_close(float, true)
+					api.nvim_buf_delete(buf, { force = true })
+					assert(ok, err)
+				end)
+			end
+			require("lazyvcs").compare_action("help")
+			independent(session.helpwin)
+			compare.close(session)
+		end),
 		h.case("test_comparison_native_base_refresh_keeps_externally_displayed_snapshot", function()
 			local f, s = fixture()
 			local frozen = s.right

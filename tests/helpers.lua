@@ -45,6 +45,14 @@ function M.case(name, fn)
 	return { name, fn }
 end
 
+-- A case constructor that passes each body through wrap, such as a guard that
+-- restores stubs.
+function M.case_with(wrap)
+	return function(name, fn)
+		return { name, wrap(fn) }
+	end
+end
+
 function M.cleanup()
 	local confirm = package.loaded["lazyvcs.source_control.confirm"]
 	if confirm and type(confirm._test_reset_session) == "function" then

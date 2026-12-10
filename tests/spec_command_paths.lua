@@ -37,71 +37,63 @@ return function(ctx)
 			assert(ok, err)
 		end
 	end
+	local case = h.case_with(directory_case)
 	return {
-		h.case(
-			"test_core_directory_completion_hides_dot_names",
-			directory_case(function()
-				assert(vim.deep_equal(complete(""), { "skip/", "visible/" }), "empty prefix exposed .git")
-				assert(vim.deep_equal(complete("."), { "../", "./", ".git/" }), "dot prefix hid navigation entries")
-				assert(vim.deep_equal(complete(".."), { "../" }))
-				assert(vim.deep_equal(complete("./.."), { "./../" }))
-				assert(vim.deep_equal(complete("../.."), { "../../" }))
-				vim.o.wildignore = "../"
-				assert(#complete("..") == 0, "navigation bypassed wildignore")
-			end)
-		),
-		h.case(
-			"test_core_directory_completion_respects_wildignore",
-			directory_case(function(dir)
-				for _, lead in ipairs({ "", dir .. "/" }) do
-					for _, pattern in ipairs({ "skip/", "*/skip", "*/skip/*", "visible/", "*/visible/", "s*" }) do
-						vim.o.wildignore = pattern
-						local expected, actual = vim_directories(lead), complete(lead)
-						assert(
-							vim.deep_equal(actual, expected),
-							pattern
-								.. ": wildignore differs from Vim for "
-								.. lead
-								.. ": "
-								.. vim.inspect(actual)
-								.. " ~= "
-								.. vim.inspect(expected)
-						)
-					end
+		case("test_core_directory_completion_hides_dot_names", function()
+			assert(vim.deep_equal(complete(""), { "skip/", "visible/" }), "empty prefix exposed .git")
+			assert(vim.deep_equal(complete("."), { "../", "./", ".git/" }), "dot prefix hid navigation entries")
+			assert(vim.deep_equal(complete(".."), { "../" }))
+			assert(vim.deep_equal(complete("./.."), { "./../" }))
+			assert(vim.deep_equal(complete("../.."), { "../../" }))
+			vim.o.wildignore = "../"
+			assert(#complete("..") == 0, "navigation bypassed wildignore")
+		end),
+		case("test_core_directory_completion_respects_wildignore", function(dir)
+			for _, lead in ipairs({ "", dir .. "/" }) do
+				for _, pattern in ipairs({ "skip/", "*/skip", "*/skip/*", "visible/", "*/visible/", "s*" }) do
+					vim.o.wildignore = pattern
+					local expected, actual = vim_directories(lead), complete(lead)
+					assert(
+						vim.deep_equal(actual, expected),
+						pattern
+							.. ": wildignore differs from Vim for "
+							.. lead
+							.. ": "
+							.. vim.inspect(actual)
+							.. " ~= "
+							.. vim.inspect(expected)
+					)
 				end
-			end)
-		),
-		h.case(
-			"test_core_directory_completion_wildignore_uses_fileignorecase",
-			directory_case(function(dir)
-				vim.fn.mkdir(dir .. "/MiXeD")
-				for _, lead in ipairs({ "", dir .. "/" }) do
-					for _, pattern in ipairs({ "mixed/", "*/mixed", "*/mixed/", "*/mixed/*" }) do
-						vim.o.wildignore = pattern
-						for _, fic in ipairs({ false, true }) do
-							for _, wic in ipairs({ false, true }) do
-								vim.o.fileignorecase, vim.o.wildignorecase = fic, wic
-								local expected, actual = vim_directories(lead), complete(lead)
-								assert(
-									vim.deep_equal(actual, expected),
-									pattern
-										.. ": completion differs with fileignorecase="
-										.. tostring(fic)
-										.. " wildignorecase="
-										.. tostring(wic)
-										.. " for "
-										.. lead
-										.. ": "
-										.. vim.inspect(actual)
-										.. " ~= "
-										.. vim.inspect(expected)
-								)
-							end
+			end
+		end),
+		case("test_core_directory_completion_wildignore_uses_fileignorecase", function(dir)
+			vim.fn.mkdir(dir .. "/MiXeD")
+			for _, lead in ipairs({ "", dir .. "/" }) do
+				for _, pattern in ipairs({ "mixed/", "*/mixed", "*/mixed/", "*/mixed/*" }) do
+					vim.o.wildignore = pattern
+					for _, fic in ipairs({ false, true }) do
+						for _, wic in ipairs({ false, true }) do
+							vim.o.fileignorecase, vim.o.wildignorecase = fic, wic
+							local expected, actual = vim_directories(lead), complete(lead)
+							assert(
+								vim.deep_equal(actual, expected),
+								pattern
+									.. ": completion differs with fileignorecase="
+									.. tostring(fic)
+									.. " wildignorecase="
+									.. tostring(wic)
+									.. " for "
+									.. lead
+									.. ": "
+									.. vim.inspect(actual)
+									.. " ~= "
+									.. vim.inspect(expected)
+							)
 						end
 					end
 				end
-			end)
-		),
+			end
+		end),
 		h.case(
 			"test_core_named_home_expansion_ignores_wildignore",
 			directory_case(function()
@@ -130,23 +122,20 @@ return function(ctx)
 			assert(ok, result)
 			assert(result == "~lazyvcs_missing_user/project", "empty home rewrote path")
 		end),
-		h.case(
-			"test_core_directory_completion_expands_named_home",
-			directory_case(function(dir)
-				local expand = vim.fn.expand
-				---@diagnostic disable-next-line: duplicate-set-field
-				vim.fn.expand = function(path, ...)
-					if path == "~lazyvcs_test_user" then
-						return dir
-					end
-					return expand(path, ...)
+		case("test_core_directory_completion_expands_named_home", function(dir)
+			local expand = vim.fn.expand
+			---@diagnostic disable-next-line: duplicate-set-field
+			vim.fn.expand = function(path, ...)
+				if path == "~lazyvcs_test_user" then
+					return dir
 				end
-				local ok, result = pcall(complete, "~lazyvcs_test_user/vis")
-				vim.fn.expand = expand
-				assert(ok, result)
-				assert(vim.deep_equal(result, { dir .. "/visible/" }), "named home completion was lost")
-			end)
-		),
+				return expand(path, ...)
+			end
+			local ok, result = pcall(complete, "~lazyvcs_test_user/vis")
+			vim.fn.expand = expand
+			assert(ok, result)
+			assert(vim.deep_equal(result, { dir .. "/visible/" }), "named home completion was lost")
+		end),
 		h.case("test_core_directory_completion_protects_environment_dollars", function()
 			require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
 			local native = require("lazyvcs.source_control.native")

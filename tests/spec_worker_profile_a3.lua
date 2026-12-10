@@ -17,6 +17,7 @@ return function(ctx)
 			assert(ok, err)
 		end
 	end
+	local case = h.case_with(guard)
 	local function setup()
 		require("lazyvcs").setup({
 			use_gitsigns = false,
@@ -98,142 +99,130 @@ return function(ctx)
 		held(requests)
 	end
 	local cases = {
-		h.case(
-			"test_core_compare_worker_profile_change_rejects_stale_public_hunks",
-			guard(function()
-				local _, s = comparison()
-				local requests = hold_first()
-				api.nvim_buf_set_lines(s.right, 1, 2, false, { "   two" })
-				api.nvim_exec_autocmds("TextChanged", { buffer = s.right })
-				held(requests)
-				options("internal,filler,closeoff,iwhiteall")
-				api.nvim_win_call(s.rightwin, vim.cmd.diffupdate)
-				assert(#s.navigation.saved == 0 and api.nvim_win_call(s.rightwin, function()
-					return vim.fn.diff_hlID(2, 1)
-				end) == 0)
-				requests[1].release()
-				ctx.wait_for(function()
-					return s.navigation and not s.navigation.pending and not s.worktree_diff.running
-				end, "new option ranges never settled", 15000)
-				api.nvim_win_set_cursor(s.rightwin, { 1, 0 })
-				keys("]v")
-				assert(api.nvim_win_get_cursor(s.rightwin)[1] == 1, "next hunk used invisible old-option range")
-				keys("[v")
-				assert(api.nvim_win_get_cursor(s.rightwin)[1] == 1, "previous hunk used invisible old-option range")
-				assert(
-					#s.navigation.saved == 0 and requests[#requests].options.ignore_whitespace,
-					"worker did not use current diff options"
-				)
-				assert(api.nvim_buf_get_lines(s.right, 1, 2, false)[1] == "   two", "navigation changed editable text")
-			end)
-		),
-		h.case(
-			"test_core_compare_worker_profile_rapid_flags_and_latest_edit",
-			guard(function()
-				local _, s = comparison()
-				local requests = hold_first()
-				api.nvim_buf_set_lines(s.right, 1, 2, false, { "   two" })
-				api.nvim_exec_autocmds("TextChanged", { buffer = s.right })
-				held(requests)
-				options("internal,filler,closeoff,iwhiteall")
-				api.nvim_buf_set_lines(s.right, 3, 4, false, { "latest real change" })
-				api.nvim_exec_autocmds("TextChanged", { buffer = s.right })
-				ctx.wait_for(function()
-					return s.preview_result.right[4] == "latest real change"
-				end, "latest edit did not queue", 15000)
-				options("internal,filler,closeoff")
-				requests[1].release()
-				ctx.wait_for(function()
-					return s.navigation and not s.navigation.pending and not s.worktree_diff.running
-				end, "latest option/edit did not settle", 15000)
-				api.nvim_win_set_cursor(s.rightwin, { 1, 0 })
-				keys("]v")
-				assert(api.nvim_win_get_cursor(s.rightwin)[1] == 2, "latest edit kept ignored-whitespace coordinates")
-				api.nvim_win_set_cursor(s.rightwin, { 5, 0 })
-				keys("[v")
-				assert(api.nvim_win_get_cursor(s.rightwin)[1] == 4)
-				assert(#s.navigation.saved == 2 and not requests[#requests].options.ignore_whitespace)
-				local count = #requests
-				vim.wait(100, function()
-					return false
-				end, 10)
-				assert(#requests == count, "option correction kept launching workers")
-			end)
-		),
-		h.case(
-			"test_core_compare_worker_profile_close_drops_old_completion",
-			guard(function()
-				local _, s = comparison()
-				local requests = hold_first()
-				api.nvim_buf_set_lines(s.right, 1, 2, false, { "   two" })
-				api.nvim_exec_autocmds("TextChanged", { buffer = s.right })
-				held(requests)
-				options("internal,filler,closeoff,iwhiteall")
-				vim.cmd.tabnew()
-				local foreign = api.nvim_get_current_win()
-				compare.close(s, false)
-				requests[1].release()
-				vim.wait(100, function()
-					return false
-				end, 10)
-				assert(
-					s.closed and #requests == 1 and api.nvim_get_current_win() == foreign,
-					"closed comparison restarted or reclaimed focus"
-				)
-			end)
-		),
+		case("test_core_compare_worker_profile_change_rejects_stale_public_hunks", function()
+			local _, s = comparison()
+			local requests = hold_first()
+			api.nvim_buf_set_lines(s.right, 1, 2, false, { "   two" })
+			api.nvim_exec_autocmds("TextChanged", { buffer = s.right })
+			held(requests)
+			options("internal,filler,closeoff,iwhiteall")
+			api.nvim_win_call(s.rightwin, vim.cmd.diffupdate)
+			assert(#s.navigation.saved == 0 and api.nvim_win_call(s.rightwin, function()
+				return vim.fn.diff_hlID(2, 1)
+			end) == 0)
+			requests[1].release()
+			ctx.wait_for(function()
+				return s.navigation and not s.navigation.pending and not s.worktree_diff.running
+			end, "new option ranges never settled", 15000)
+			api.nvim_win_set_cursor(s.rightwin, { 1, 0 })
+			keys("]v")
+			assert(api.nvim_win_get_cursor(s.rightwin)[1] == 1, "next hunk used invisible old-option range")
+			keys("[v")
+			assert(api.nvim_win_get_cursor(s.rightwin)[1] == 1, "previous hunk used invisible old-option range")
+			assert(
+				#s.navigation.saved == 0 and requests[#requests].options.ignore_whitespace,
+				"worker did not use current diff options"
+			)
+			assert(api.nvim_buf_get_lines(s.right, 1, 2, false)[1] == "   two", "navigation changed editable text")
+		end),
+		case("test_core_compare_worker_profile_rapid_flags_and_latest_edit", function()
+			local _, s = comparison()
+			local requests = hold_first()
+			api.nvim_buf_set_lines(s.right, 1, 2, false, { "   two" })
+			api.nvim_exec_autocmds("TextChanged", { buffer = s.right })
+			held(requests)
+			options("internal,filler,closeoff,iwhiteall")
+			api.nvim_buf_set_lines(s.right, 3, 4, false, { "latest real change" })
+			api.nvim_exec_autocmds("TextChanged", { buffer = s.right })
+			ctx.wait_for(function()
+				return s.preview_result.right[4] == "latest real change"
+			end, "latest edit did not queue", 15000)
+			options("internal,filler,closeoff")
+			requests[1].release()
+			ctx.wait_for(function()
+				return s.navigation and not s.navigation.pending and not s.worktree_diff.running
+			end, "latest option/edit did not settle", 15000)
+			api.nvim_win_set_cursor(s.rightwin, { 1, 0 })
+			keys("]v")
+			assert(api.nvim_win_get_cursor(s.rightwin)[1] == 2, "latest edit kept ignored-whitespace coordinates")
+			api.nvim_win_set_cursor(s.rightwin, { 5, 0 })
+			keys("[v")
+			assert(api.nvim_win_get_cursor(s.rightwin)[1] == 4)
+			assert(#s.navigation.saved == 2 and not requests[#requests].options.ignore_whitespace)
+			local count = #requests
+			vim.wait(100, function()
+				return false
+			end, 10)
+			assert(#requests == count, "option correction kept launching workers")
+		end),
+		case("test_core_compare_worker_profile_close_drops_old_completion", function()
+			local _, s = comparison()
+			local requests = hold_first()
+			api.nvim_buf_set_lines(s.right, 1, 2, false, { "   two" })
+			api.nvim_exec_autocmds("TextChanged", { buffer = s.right })
+			held(requests)
+			options("internal,filler,closeoff,iwhiteall")
+			vim.cmd.tabnew()
+			local foreign = api.nvim_get_current_win()
+			compare.close(s, false)
+			requests[1].release()
+			vim.wait(100, function()
+				return false
+			end, 10)
+			assert(
+				s.closed and #requests == 1 and api.nvim_get_current_win() == foreign,
+				"closed comparison restarted or reclaimed focus"
+			)
+		end),
 	}
 	for _, change in ipairs({ "save", "latest_save", "profile", "close", "rename" }) do
-		cases[#cases + 1] = h.case(
-			"test_live_diff_worker_identity_" .. change,
-			guard(function()
-				local f, buf, s = live()
-				local requests = hold_first()
-				edit_live(buf, requests)
-				if change == "save" or change == "latest_save" then
-					if change == "latest_save" then
-						api.nvim_buf_set_lines(buf, 2499, 2500, false, { "latest row" })
-						ctx.wait_for(function()
-							return s.current_text.lines[2500] == "latest row"
-						end, "latest edit did not queue", 15000)
-					end
-					api.nvim_set_current_win(s.editable_win)
-					vim.cmd.write()
-				elseif change == "profile" then
-					vim.bo[buf].bomb = true
-					api.nvim_exec_autocmds("OptionSet", { pattern = "bomb" })
-				elseif change == "close" then
-					actions.close(s)
-				else
-					api.nvim_buf_set_name(buf, f.root .. "/renamed.txt")
+		cases[#cases + 1] = case("test_live_diff_worker_identity_" .. change, function()
+			local f, buf, s = live()
+			local requests = hold_first()
+			edit_live(buf, requests)
+			if change == "save" or change == "latest_save" then
+				if change == "latest_save" then
+					api.nvim_buf_set_lines(buf, 2499, 2500, false, { "latest row" })
 					ctx.wait_for(function()
-						return not state.get(buf)
-					end, "renamed session did not close", 15000)
+						return s.current_text.lines[2500] == "latest row"
+					end, "latest edit did not queue", 15000)
 				end
-				requests[1].release()
-				if change == "close" or change == "rename" then
-					vim.wait(100, function()
-						return false
-					end, 10)
-					assert(not state.get(buf) and #requests == 1, "old worker resurrected a closed/renamed view")
-					return
-				end
+				api.nvim_set_current_win(s.editable_win)
+				vim.cmd.write()
+			elseif change == "profile" then
+				vim.bo[buf].bomb = true
+				api.nvim_exec_autocmds("OptionSet", { pattern = "bomb" })
+			elseif change == "close" then
+				actions.close(s)
+			else
+				api.nvim_buf_set_name(buf, f.root .. "/renamed.txt")
 				ctx.wait_for(function()
-					return not s.hunks_pending
-						and s.hunk_cache
-						and vim.deep_equal(s.hunk_cache.identity, text.identity(buf))
-				end, "identity change stranded live hunks", 15000)
-				assert(#s.hunks == (change == "latest_save" and 2 or 1))
-				if change == "profile" then
-					assert(s.base_text.profile_key == assert(text.profile(buf)).key)
-				end
-				local count = #requests
+					return not state.get(buf)
+				end, "renamed session did not close", 15000)
+			end
+			requests[1].release()
+			if change == "close" or change == "rename" then
 				vim.wait(100, function()
 					return false
 				end, 10)
-				assert(#requests == count and count <= 3, "identity correction kept launching workers")
-			end)
-		)
+				assert(not state.get(buf) and #requests == 1, "old worker resurrected a closed/renamed view")
+				return
+			end
+			ctx.wait_for(function()
+				return not s.hunks_pending
+					and s.hunk_cache
+					and vim.deep_equal(s.hunk_cache.identity, text.identity(buf))
+			end, "identity change stranded live hunks", 15000)
+			assert(#s.hunks == (change == "latest_save" and 2 or 1))
+			if change == "profile" then
+				assert(s.base_text.profile_key == assert(text.profile(buf)).key)
+			end
+			local count = #requests
+			vim.wait(100, function()
+				return false
+			end, 10)
+			assert(#requests == count and count <= 3, "identity correction kept launching workers")
+		end)
 	end
 	return cases
 end

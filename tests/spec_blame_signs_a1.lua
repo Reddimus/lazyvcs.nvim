@@ -2,6 +2,7 @@ local h = require("helpers")
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
 	local s = require("signs_helpers")(ctx)
+	local case = h.case_with(s.guard)
 	local api, text = vim.api, require("lazyvcs.compare_text")
 	local function write_bytes(path, bytes)
 		local file = assert(io.open(path, "wb"))
@@ -352,9 +353,9 @@ return function(ctx)
 		end),
 	})
 	for _, svn in ipairs({ false, true }) do
-		cases[#cases + 1] = h.case(
+		cases[#cases + 1] = case(
 			(svn and "test_svn_" or "test_") .. "signs_revert_unterminated_trailing_empty_row",
-			s.guard(function()
+			function()
 				local f, buf = s.fixture(svn)
 				write_bytes(f.file, "alpha")
 				s.h.exec(svn and { "svn", "commit", "-m", "no EOF", f.file } or { "git", "add", "sample.txt" }, f.root)
@@ -375,168 +376,162 @@ return function(ctx)
 				assert(not vim.bo[buf].endofline)
 				vim.cmd("silent write")
 				assert(table.concat(vim.fn.readfile(f.file, "b"), "\n") == "alpha", "saved revert changed EOF")
-			end)
+			end
 		)
 	end
 	for _, phase in ipairs({ "mutation", "reload" }) do
-		cases[#cases + 1] = h.case(
-			"test_signs_obsolete_worker_preserves_command_during_" .. phase,
-			s.guard(function()
-				local f, buf = s.fixture(false)
-				s.refresh(buf, true)
-				local work, deliver
-				vim.uv.new_work = function(_, callback)
-					work = {
-						queue = function()
-							return true
-						end,
-					}
-					deliver = callback
-					return work
-				end
-				local lines = {}
-				for i = 1, 10000 do
-					lines[i] = "row " .. i
-				end
-				api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-				api.nvim_win_set_cursor(0, { 1, 0 })
-				vim.cmd("LazyVCS hunk next")
-				assert(deliver, "large diff worker absent")
-				local state = s.signs.current_state(buf)
-				assert(state.compute_waiters and #state.compute_waiters > 0)
-				local change = s.signs.begin_base_change(f.root)
-				local backends, load = require("lazyvcs.backends"), require("lazyvcs.backends").load_base_async
-				local held
-				---@diagnostic disable-next-line: duplicate-set-field
-				backends.load_base_async = function(_, callback)
-					held = callback
-					return { kill = function() end }
-				end
-				if phase == "reload" then
-					s.signs.finish_base_change(change)
-					s.wait(function()
-						return held ~= nil
-					end, "replacement base absent", 15000)
-				end
-				deliver(true, vim.mpack.encode({ { 1, 3, 1, 10000 } }))
-				vim.wait(30)
-				assert(
-					state.compute_waiters and #state.compute_waiters > 0 and state.native_holds > 0,
-					"obsolete worker consumed pending command"
-				)
-				if phase == "mutation" then
-					s.signs.finish_base_change(change)
-					s.wait(function()
-						return held ~= nil
-					end, "settlement load absent", 15000)
-				end
-				-- Keep worker completion deterministic for the replacement comparison.
-				held({ root = f.root, relpath = "sample.txt", base_lines = { "one", "two", "three" } })
-				if state.computing then
-					deliver(true, vim.mpack.encode({ { 1, 3, 1, 10000 } }))
-				end
-				backends.load_base_async = load
+		cases[#cases + 1] = case("test_signs_obsolete_worker_preserves_command_during_" .. phase, function()
+			local f, buf = s.fixture(false)
+			s.refresh(buf, true)
+			local work, deliver
+			vim.uv.new_work = function(_, callback)
+				work = {
+					queue = function()
+						return true
+					end,
+				}
+				deliver = callback
+				return work
+			end
+			local lines = {}
+			for i = 1, 10000 do
+				lines[i] = "row " .. i
+			end
+			api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+			api.nvim_win_set_cursor(0, { 1, 0 })
+			vim.cmd("LazyVCS hunk next")
+			assert(deliver, "large diff worker absent")
+			local state = s.signs.current_state(buf)
+			assert(state.compute_waiters and #state.compute_waiters > 0)
+			local change = s.signs.begin_base_change(f.root)
+			local backends, load = require("lazyvcs.backends"), require("lazyvcs.backends").load_base_async
+			local held
+			---@diagnostic disable-next-line: duplicate-set-field
+			backends.load_base_async = function(_, callback)
+				held = callback
+				return { kill = function() end }
+			end
+			if phase == "reload" then
+				s.signs.finish_base_change(change)
 				s.wait(function()
-					return (state.native_holds or 0) == 0
-				end, "waiting command did not resume", 15000)
+					return held ~= nil
+				end, "replacement base absent", 15000)
+			end
+			deliver(true, vim.mpack.encode({ { 1, 3, 1, 10000 } }))
+			vim.wait(30)
+			assert(
+				state.compute_waiters and #state.compute_waiters > 0 and state.native_holds > 0,
+				"obsolete worker consumed pending command"
+			)
+			if phase == "mutation" then
+				s.signs.finish_base_change(change)
+				s.wait(function()
+					return held ~= nil
+				end, "settlement load absent", 15000)
+			end
+			-- Keep worker completion deterministic for the replacement comparison.
+			held({ root = f.root, relpath = "sample.txt", base_lines = { "one", "two", "three" } })
+			if state.computing then
+				deliver(true, vim.mpack.encode({ { 1, 3, 1, 10000 } }))
+			end
+			backends.load_base_async = load
+			s.wait(function()
+				return (state.native_holds or 0) == 0
+			end, "waiting command did not resume", 15000)
+		end)
+	end
+	cases[#cases + 1] = case("test_signs_large_render_yields_and_cancels_obsolete_batches", function()
+		local _, buf = s.fixture(false)
+		s.refresh(buf, true)
+		local lines = {}
+		for i = 1, 100000 do
+			lines[i] = "x"
+		end
+		local set, delete = api.nvim_buf_set_extmark, api.nvim_buf_del_extmark
+		local calls, per_turn, maximum = 0, 0, 0
+		local function count_operation()
+			per_turn = per_turn + 1
+			maximum = math.max(maximum, per_turn)
+			if per_turn == 1 then
+				vim.schedule(function()
+					per_turn = 0
+				end)
+			end
+		end
+		local active, heartbeat, largest_gap, last = true, 0, 0, vim.uv.hrtime()
+		local timer = assert(vim.uv.new_timer())
+		timer:start(
+			1,
+			1,
+			vim.schedule_wrap(function()
+				if not active then
+					return
+				end
+				heartbeat = heartbeat + 1
+				local now = vim.uv.hrtime()
+				largest_gap, last = math.max(largest_gap, (now - last) / 1e6), now
 			end)
 		)
-	end
-	cases[#cases + 1] = h.case(
-		"test_signs_large_render_yields_and_cancels_obsolete_batches",
-		s.guard(function()
-			local _, buf = s.fixture(false)
-			s.refresh(buf, true)
-			local lines = {}
-			for i = 1, 100000 do
-				lines[i] = "x"
+		---@diagnostic disable-next-line: duplicate-set-field
+		api.nvim_buf_set_extmark = function(b, ns, row, col, opts)
+			if b == buf and opts.sign_text then
+				calls = calls + 1
+				count_operation()
 			end
-			local set, delete = api.nvim_buf_set_extmark, api.nvim_buf_del_extmark
-			local calls, per_turn, maximum = 0, 0, 0
-			local function count_operation()
-				per_turn = per_turn + 1
-				maximum = math.max(maximum, per_turn)
-				if per_turn == 1 then
-					vim.schedule(function()
-						per_turn = 0
-					end)
-				end
+			return set(b, ns, row, col, opts)
+		end
+		---@diagnostic disable-next-line: duplicate-set-field
+		api.nvim_buf_del_extmark = function(b, ns, id)
+			if b == buf then
+				count_operation()
 			end
-			local active, heartbeat, largest_gap, last = true, 0, 0, vim.uv.hrtime()
-			local timer = assert(vim.uv.new_timer())
-			timer:start(
-				1,
-				1,
-				vim.schedule_wrap(function()
-					if not active then
-						return
-					end
-					heartbeat = heartbeat + 1
-					local now = vim.uv.hrtime()
-					largest_gap, last = math.max(largest_gap, (now - last) / 1e6), now
-				end)
-			)
-			---@diagnostic disable-next-line: duplicate-set-field
-			api.nvim_buf_set_extmark = function(b, ns, row, col, opts)
-				if b == buf and opts.sign_text then
-					calls = calls + 1
-					count_operation()
-				end
-				return set(b, ns, row, col, opts)
-			end
-			---@diagnostic disable-next-line: duplicate-set-field
-			api.nvim_buf_del_extmark = function(b, ns, id)
-				if b == buf then
-					count_operation()
-				end
-				return delete(b, ns, id)
-			end
-			local ok, err = xpcall(function()
-				s.edit(buf, lines)
-				s.refresh(buf, false)
-				s.wait(function()
-					return calls >= #lines
-				end, "large signs did not finish", 15000)
-				assert(maximum <= 1000, "sign rendering monopolized one turn: " .. maximum)
-				assert(heartbeat > 1, "rendering did not yield to timers")
-				print(
-					string.format(
-						"SIGN_RENDER heartbeat=%d max_gap_ms=%.1f max_marks_per_turn=%d",
-						heartbeat,
-						largest_gap,
-						maximum
-					)
+			return delete(b, ns, id)
+		end
+		local ok, err = xpcall(function()
+			s.edit(buf, lines)
+			s.refresh(buf, false)
+			s.wait(function()
+				return calls >= #lines
+			end, "large signs did not finish", 15000)
+			assert(maximum <= 1000, "sign rendering monopolized one turn: " .. maximum)
+			assert(heartbeat > 1, "rendering did not yield to timers")
+			print(
+				string.format(
+					"SIGN_RENDER heartbeat=%d max_gap_ms=%.1f max_marks_per_turn=%d",
+					heartbeat,
+					largest_gap,
+					maximum
 				)
-				-- A changed buffer must cancel its pending decorations.
-				s.edit(buf, { "one", "changed", "three" })
-				s.refresh(buf, false)
-				s.wait(function()
-					return s.signs.current_state(buf).sign_render == nil
-				end, "obsolete decorations survived replacement", 15000)
-				assert(#s.marks(buf) == 1, "replacement retained obsolete signs")
-				local before = calls
-				s.edit(buf, lines)
-				s.signs.refresh(buf, false)
-				s.wait(function()
-					return calls > before
-				end, "replacement batch did not start", 15000)
-				assert(calls < before + #lines, "replacement batch did not yield")
-				s.edit(buf, { "one", "changed", "three" })
-				s.signs.refresh(buf, false)
-				s.wait(function()
-					return not s.signs.current_state(buf).sign_render and #s.signs.current_state(buf).hunks == 1
-				end, "superseded batch did not retire", 15000)
-				assert(#s.marks(buf) == 1, "superseded batch restored old signs")
-				assert(maximum <= 1000, "sign deletion monopolized one turn: " .. maximum)
-				api.nvim_buf_delete(buf, { force = true })
-				vim.wait(30)
-			end, debug.traceback)
-			active = false
-			timer:stop()
-			timer:close()
-			api.nvim_buf_set_extmark, api.nvim_buf_del_extmark = set, delete
-			assert(ok, err)
-		end)
-	)
+			)
+			-- A changed buffer must cancel its pending decorations.
+			s.edit(buf, { "one", "changed", "three" })
+			s.refresh(buf, false)
+			s.wait(function()
+				return s.signs.current_state(buf).sign_render == nil
+			end, "obsolete decorations survived replacement", 15000)
+			assert(#s.marks(buf) == 1, "replacement retained obsolete signs")
+			local before = calls
+			s.edit(buf, lines)
+			s.signs.refresh(buf, false)
+			s.wait(function()
+				return calls > before
+			end, "replacement batch did not start", 15000)
+			assert(calls < before + #lines, "replacement batch did not yield")
+			s.edit(buf, { "one", "changed", "three" })
+			s.signs.refresh(buf, false)
+			s.wait(function()
+				return not s.signs.current_state(buf).sign_render and #s.signs.current_state(buf).hunks == 1
+			end, "superseded batch did not retire", 15000)
+			assert(#s.marks(buf) == 1, "superseded batch restored old signs")
+			assert(maximum <= 1000, "sign deletion monopolized one turn: " .. maximum)
+			api.nvim_buf_delete(buf, { force = true })
+			vim.wait(30)
+		end, debug.traceback)
+		active = false
+		timer:stop()
+		timer:close()
+		api.nvim_buf_set_extmark, api.nvim_buf_del_extmark = set, delete
+		assert(ok, err)
+	end)
 	return cases
 end

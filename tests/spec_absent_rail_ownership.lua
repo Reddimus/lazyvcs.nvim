@@ -184,6 +184,7 @@ return function(ctx)
 			assert(ok, err)
 		end
 	end
+	local case = h.case_with(guarded)
 	return {
 		h.case("test_core_absent_rail_early_winnew_user_preferences", function()
 			local script = debug.getinfo(1, "S").source:sub(2)
@@ -200,175 +201,160 @@ return function(ctx)
 				"early-hook matrix did not finish"
 			)
 		end),
-		h.case(
-			"test_live_diff_absent_rail_released_equal_user_options_survive_focus",
-			guarded(function()
-				local f = h.make_git_fixture()
-				h.write_file(f.root .. "/added.txt", "new\n")
-				vim.cmd.edit(vim.fn.fnameescape(f.root .. "/added.txt"))
-				vim.wo.number = true
-				local s = ctx.open_diff()
-				ctx.wait_for(function()
-					return s.rail
-				end, "live rail", 15000)
-				api.nvim_set_current_win(s.base_win)
-				ctx.wait_for(function()
-					return not s.rail
-				end, "rail expand", 15000)
-				vim.wo[s.base_win].number = false
-				api.nvim_set_current_win(s.editable_win)
-				api.nvim_set_current_win(s.base_win)
-				assert(not vim.wo[s.base_win].number, "released rail resurrected a common write")
-				require("lazyvcs.actions").close(s)
+		case("test_live_diff_absent_rail_released_equal_user_options_survive_focus", function()
+			local f = h.make_git_fixture()
+			h.write_file(f.root .. "/added.txt", "new\n")
+			vim.cmd.edit(vim.fn.fnameescape(f.root .. "/added.txt"))
+			vim.wo.number = true
+			local s = ctx.open_diff()
+			ctx.wait_for(function()
+				return s.rail
+			end, "live rail", 15000)
+			api.nvim_set_current_win(s.base_win)
+			ctx.wait_for(function()
+				return not s.rail
+			end, "rail expand", 15000)
+			vim.wo[s.base_win].number = false
+			api.nvim_set_current_win(s.editable_win)
+			api.nvim_set_current_win(s.base_win)
+			assert(not vim.wo[s.base_win].number, "released rail resurrected a common write")
+			require("lazyvcs.actions").close(s)
+		end),
+		case("test_core_absent_rail_active_equal_edits_and_global_defaults", function()
+			local win = api.nvim_get_current_win()
+			local s = apply(win, options(true, "%l"))
+			vim.cmd.split()
+			local focused = api.nvim_get_current_win()
+			for name, value in pairs({
+				number = false,
+				relativenumber = false,
+				signcolumn = "no",
+				foldcolumn = "0",
+				statuscolumn = "",
+				winfixwidth = true,
+			}) do
+				api.nvim_set_option_value(name, value, { win = win, scope = "local" })
+			end
+			assert(api.nvim_get_current_win() == focused)
+			api.nvim_set_option_value("statuscolumn", "%#WarningMsg#GLOBAL%*", { scope = "global" })
+			local projected = rail.user_options(s, win, capture(win))
+			assert(
+				not projected.number and projected.statuscolumn == "" and projected.winfixwidth,
+				"equal edit was not recorded"
+			)
+			api.nvim_win_call(win, function()
+				vim.cmd("setlocal nonumber statuscolumn=LOCAL")
 			end)
-		),
-		h.case(
-			"test_core_absent_rail_active_equal_edits_and_global_defaults",
-			guarded(function()
-				local win = api.nvim_get_current_win()
-				local s = apply(win, options(true, "%l"))
-				vim.cmd.split()
-				local focused = api.nvim_get_current_win()
-				for name, value in pairs({
-					number = false,
-					relativenumber = false,
-					signcolumn = "no",
-					foldcolumn = "0",
-					statuscolumn = "",
-					winfixwidth = true,
-				}) do
-					api.nvim_set_option_value(name, value, { win = win, scope = "local" })
-				end
-				assert(api.nvim_get_current_win() == focused)
-				api.nvim_set_option_value("statuscolumn", "%#WarningMsg#GLOBAL%*", { scope = "global" })
-				local projected = rail.user_options(s, win, capture(win))
-				assert(
-					not projected.number and projected.statuscolumn == "" and projected.winfixwidth,
-					"equal edit was not recorded"
-				)
-				api.nvim_win_call(win, function()
-					vim.cmd("setlocal nonumber statuscolumn=LOCAL")
+			assert(s.rail.before.statuscolumn == "LOCAL")
+			api.nvim_win_call(win, function()
+				vim.cmd("set statuscolumn=PLAIN")
+			end)
+			assert(s.rail.before.statuscolumn == "PLAIN")
+			rail.release(s)
+			assert(not vim.wo[win].number and vim.wo[win].statuscolumn == "PLAIN" and vim.wo[win].winfixwidth)
+		end),
+		case("test_core_absent_rail_tokens_preserve_both_native_clone_origins", function()
+			api.nvim_buf_set_lines(0, 0, -1, false, { "shared text" })
+			local first = api.nvim_get_current_win()
+			vim.cmd.split()
+			local second = api.nvim_get_current_win()
+			vim.cmd.split()
+			local focus = api.nvim_get_current_win()
+			local source = api.nvim_create_namespace("rail-token-source")
+			api.nvim_set_hl(source, "Normal", { bg = 0x102030 })
+			api.nvim_set_hl_ns(source)
+			for _, pair in ipairs({ { first, options(true, "%l") }, { second, options(false, "") } }) do
+				api.nvim_win_set_hl_ns(pair[1], -1)
+				vim.wo[pair[1]].numberwidth = 20
+				apply(pair[1], pair[2])
+			end
+			for _, pair in ipairs({ { first, options(true, "%l") }, { second, options(false, "") } }) do
+				local owner, expected = pair[1], pair[2]
+				local ns = api.nvim_get_hl_ns({ winid = owner })
+				vim.cmd.redraw()
+				assert(vim.fn.getwininfo(owner)[1].textoff == 0, "rail marker reserved columns")
+				local evaluated =
+					api.nvim_eval_statusline(vim.wo[owner].statuscolumn, { winid = owner, use_statuscol_lnum = 1 })
+				assert(evaluated.width == 0 and evaluated.str == "")
+				local clone
+				api.nvim_win_call(owner, function()
+					clone = api.nvim_open_win(
+						api.nvim_get_current_buf(),
+						false,
+						{ relative = "editor", row = 1, col = 1, width = 12, height = 2 }
+					)
 				end)
-				assert(s.rail.before.statuscolumn == "LOCAL")
-				api.nvim_win_call(win, function()
-					vim.cmd("set statuscolumn=PLAIN")
-				end)
-				assert(s.rail.before.statuscolumn == "PLAIN")
-				rail.release(s)
-				assert(not vim.wo[win].number and vim.wo[win].statuscolumn == "PLAIN" and vim.wo[win].winfixwidth)
-			end)
-		),
-		h.case(
-			"test_core_absent_rail_tokens_preserve_both_native_clone_origins",
-			guarded(function()
-				api.nvim_buf_set_lines(0, 0, -1, false, { "shared text" })
-				local first = api.nvim_get_current_win()
+				assert(vim.deep_equal(capture(clone), expected), "clone lost its originating raw options")
+				assert(api.nvim_get_hl_ns({ winid = owner }) == ns, "token changed owner namespace")
+				assert(api.nvim_get_current_win() == focus)
+				api.nvim_win_close(clone, true)
+				api.nvim_set_current_win(owner)
 				vim.cmd.split()
-				local second = api.nvim_get_current_win()
-				vim.cmd.split()
-				local focus = api.nvim_get_current_win()
-				local source = api.nvim_create_namespace("rail-token-source")
-				api.nvim_set_hl(source, "Normal", { bg = 0x102030 })
-				api.nvim_set_hl_ns(source)
-				for _, pair in ipairs({ { first, options(true, "%l") }, { second, options(false, "") } }) do
-					api.nvim_win_set_hl_ns(pair[1], -1)
-					vim.wo[pair[1]].numberwidth = 20
-					apply(pair[1], pair[2])
+				clone = api.nvim_get_current_win()
+				assert(vim.deep_equal(capture(clone), expected), "split lost its originating raw options")
+				api.nvim_win_close(clone, true)
+				api.nvim_set_current_win(focus)
+			end
+		end),
+		case("test_core_absent_rail_closed_and_wiped_origins_clean_saved_options", function()
+			local host = api.nvim_get_current_win()
+			for _, wipe in ipairs({ false, true }) do
+				for _ = 1, 8 do
+					local path = h.tempdir() .. "/closed-rail.txt"
+					h.write_file(path, "closed rail\n")
+					vim.cmd.vsplit(vim.fn.fnameescape(path))
+					local owner, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+					vim.bo[buf].bufhidden = "hide"
+					local expected = options(true, "%l")
+					local s = apply(owner, expected)
+					api.nvim_set_current_win(host)
+					if wipe then
+						api.nvim_buf_delete(buf, { force = true })
+					end
+					if api.nvim_win_is_valid(owner) then
+						api.nvim_win_close(owner, true)
+					end
+					assert(not s.rail, "closed rail retained its slot")
+					if not wipe then
+						vim.cmd.tabnew()
+						vim.cmd.edit(vim.fn.fnameescape(path))
+						assert(vim.deep_equal(capture(0), expected), "closed origin cached its collapsed options")
+						vim.cmd.tabclose()
+					end
+					api.nvim_set_current_win(host)
 				end
-				for _, pair in ipairs({ { first, options(true, "%l") }, { second, options(false, "") } }) do
-					local owner, expected = pair[1], pair[2]
-					local ns = api.nvim_get_hl_ns({ winid = owner })
-					vim.cmd.redraw()
-					assert(vim.fn.getwininfo(owner)[1].textoff == 0, "rail marker reserved columns")
-					local evaluated =
-						api.nvim_eval_statusline(vim.wo[owner].statuscolumn, { winid = owner, use_statuscol_lnum = 1 })
-					assert(evaluated.width == 0 and evaluated.str == "")
-					local clone
-					api.nvim_win_call(owner, function()
-						clone = api.nvim_open_win(
-							api.nvim_get_current_buf(),
-							false,
-							{ relative = "editor", row = 1, col = 1, width = 12, height = 2 }
-						)
-					end)
-					assert(vim.deep_equal(capture(clone), expected), "clone lost its originating raw options")
-					assert(api.nvim_get_hl_ns({ winid = owner }) == ns, "token changed owner namespace")
-					assert(api.nvim_get_current_win() == focus)
-					api.nvim_win_close(clone, true)
-					api.nvim_set_current_win(owner)
-					vim.cmd.split()
-					clone = api.nvim_get_current_win()
-					assert(vim.deep_equal(capture(clone), expected), "split lost its originating raw options")
-					api.nvim_win_close(clone, true)
-					api.nvim_set_current_win(focus)
-				end
-			end)
-		),
-		h.case(
-			"test_core_absent_rail_closed_and_wiped_origins_clean_saved_options",
-			guarded(function()
-				local host = api.nvim_get_current_win()
-				for _, wipe in ipairs({ false, true }) do
-					for _ = 1, 8 do
-						local path = h.tempdir() .. "/closed-rail.txt"
-						h.write_file(path, "closed rail\n")
-						vim.cmd.vsplit(vim.fn.fnameescape(path))
-						local owner, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-						vim.bo[buf].bufhidden = "hide"
-						local expected = options(true, "%l")
-						local s = apply(owner, expected)
-						api.nvim_set_current_win(host)
-						if wipe then
-							api.nvim_buf_delete(buf, { force = true })
-						end
-						if api.nvim_win_is_valid(owner) then
-							api.nvim_win_close(owner, true)
-						end
-						assert(not s.rail, "closed rail retained its slot")
-						if not wipe then
-							vim.cmd.tabnew()
-							vim.cmd.edit(vim.fn.fnameescape(path))
-							assert(vim.deep_equal(capture(0), expected), "closed origin cached its collapsed options")
-							vim.cmd.tabclose()
-						end
-						api.nvim_set_current_win(host)
+			end
+		end),
+		case("test_core_absent_rail_hidden_lifetimes_and_bounded_reuse", function()
+			local path = h.tempdir() .. "/hidden.txt"
+			h.write_file(path, "hidden\n")
+			vim.cmd.edit(vim.fn.fnameescape(path))
+			vim.bo.bufhidden = "hide"
+			local win = api.nvim_get_current_win()
+			local function count()
+				local n = 0
+				for name in pairs(api.nvim_get_hl(0, {})) do
+					if name:match("^LazyVcsRailOwner%d+$") then
+						n = n + 1
 					end
 				end
-			end)
-		),
-		h.case(
-			"test_core_absent_rail_hidden_lifetimes_and_bounded_reuse",
-			guarded(function()
-				local path = h.tempdir() .. "/hidden.txt"
-				h.write_file(path, "hidden\n")
+				return n
+			end
+			local before = count()
+			for i = 1, 30 do
+				local expected = options(i % 2 == 0, i % 2 == 0 and "%l" or "")
+				local s = apply(win, expected)
+				api.nvim_win_set_buf(win, api.nvim_create_buf(false, true))
+				rail.release(s)
 				vim.cmd.edit(vim.fn.fnameescape(path))
-				vim.bo.bufhidden = "hide"
-				local win = api.nvim_get_current_win()
-				local function count()
-					local n = 0
-					for name in pairs(api.nvim_get_hl(0, {})) do
-						if name:match("^LazyVcsRailOwner%d+$") then
-							n = n + 1
-						end
-					end
-					return n
-				end
-				local before = count()
-				for i = 1, 30 do
-					local expected = options(i % 2 == 0, i % 2 == 0 and "%l" or "")
-					local s = apply(win, expected)
-					api.nvim_win_set_buf(win, api.nvim_create_buf(false, true))
-					rail.release(s)
-					vim.cmd.edit(vim.fn.fnameescape(path))
-					assert(vim.deep_equal(capture(win), expected), "hidden record reused another lifetime")
-				end
-				assert(count() <= before + 1, "rail markers grew after completed lifetimes")
-				vim.go.statuscolumn = "GLOBAL"
-				local s = apply(win, options(false, ""))
-				vim.go.statuscolumn = "LATER"
-				rail.release(s)
-				assert(api.nvim_get_option_value("statuscolumn", { win = win, scope = "local" }) == "")
-			end)
-		),
+				assert(vim.deep_equal(capture(win), expected), "hidden record reused another lifetime")
+			end
+			assert(count() <= before + 1, "rail markers grew after completed lifetimes")
+			vim.go.statuscolumn = "GLOBAL"
+			local s = apply(win, options(false, ""))
+			vim.go.statuscolumn = "LATER"
+			rail.release(s)
+			assert(api.nvim_get_option_value("statuscolumn", { win = win, scope = "local" }) == "")
+		end),
 	}
 end

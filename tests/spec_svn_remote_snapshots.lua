@@ -38,6 +38,7 @@ return function(ctx)
 			assert(ok, err)
 		end
 	end
+	local case = h.case_with(guard)
 	local function open(root)
 		local state = native.open({ path = root })
 		settled(state)
@@ -87,213 +88,198 @@ return function(ctx)
 		assert(found_badge and found_action, "repository status or primary action hidden")
 	end
 	return {
-		h.case(
-			"test_svn_source_control_oversized_publish_keeps_incoming_action",
-			guard(function(f)
-				local state = open(f.root)
-				local loader = model.load_repo_summary_async
-				local items, published_version
-				for version = 1, 2 do
-					items = incoming_items(f)
-					items[1].id = items[1].id .. "-" .. version
-					items[1].padding = string.rep("x", 4 * 1024 * 1024)
-					---@diagnostic disable-next-line: duplicate-set-field
-					model.load_repo_summary_async = function(_, opts, _, done)
-						done(model.with_remote_snapshot(opts.previous, { items = items, version = version }))
-					end
-					native.refresh(true)
-					settled(state)
-					assert(not cache.read(f.root), "oversized snapshot retained")
-					displayed(state, f.root, "incoming", "Update")
-					local remote_version = state.lazyvcs_repo_cache[f.root].remote_version
-					assert(remote_version and remote_version ~= published_version, "remote version did not advance")
-					published_version = remote_version
+		case("test_svn_source_control_oversized_publish_keeps_incoming_action", function(f)
+			local state = open(f.root)
+			local loader = model.load_repo_summary_async
+			local items, published_version
+			for version = 1, 2 do
+				items = incoming_items(f)
+				items[1].id = items[1].id .. "-" .. version
+				items[1].padding = string.rep("x", 4 * 1024 * 1024)
+				---@diagnostic disable-next-line: duplicate-set-field
+				model.load_repo_summary_async = function(_, opts, _, done)
+					done(model.with_remote_snapshot(opts.previous, { items = items, version = version }))
 				end
-				model.load_repo_summary_async = loader
-				state.lazyvcs_expanded[model.repo_changes_id(f.root)] = false
-				require("lazyvcs.source_control.ops").open_repo(state, {
-					type = "repo",
-					path = f.root,
-					extra = { repo_root = f.root },
-				})
-				wait(function()
-					return state.lazyvcs_repo_cache[f.root].details_loaded
-						and not state.lazyvcs_repo_cache[f.root].loading_summary
-						and not state.lazyvcs_repo_cache[f.root].loading_details
-				end, "oversized snapshot details did not load", 15000)
-				displayed(state, f.root, "incoming", "Update")
-				assert(
-					state.lazyvcs_repo_cache[f.root].remote_snapshot[1].id == items[1].id,
-					"details restored the first oversized incoming row"
-				)
-				assert(
-					state.lazyvcs_repo_cache[f.root].remote_version == published_version,
-					"details restored the first remote version"
-				)
-				native.refresh(false)
+				native.refresh(true)
 				settled(state)
+				assert(not cache.read(f.root), "oversized snapshot retained")
 				displayed(state, f.root, "incoming", "Update")
-				assert(state.lazyvcs_repo_cache[f.root].remote_snapshot[1].id == items[1].id)
-				vim.cmd.tabnew()
-				local second = open(f.root)
-				displayed(second, f.root, "unknown", "Commit")
-				cache.invalidate(f.root)
-				displayed(state, f.root, "unknown", "Commit")
-				assert(not state.lazyvcs_repo_cache[f.root].remote_local, "invalidation retained private snapshot")
-			end)
-		),
-		h.case(
-			"test_svn_source_control_eviction_notifies_and_stays_unknown",
-			guard(function(f)
-				local state = open(f.root)
-				cache.publish(cache.begin(f.root), incoming_items(f))
-				displayed(state, f.root, "incoming", "Update")
-				for index = 1, 513 do
-					cache.publish(cache.begin(f.root .. "/evict-" .. index), {})
+				local remote_version = state.lazyvcs_repo_cache[f.root].remote_version
+				assert(remote_version and remote_version ~= published_version, "remote version did not advance")
+				published_version = remote_version
+			end
+			model.load_repo_summary_async = loader
+			state.lazyvcs_expanded[model.repo_changes_id(f.root)] = false
+			require("lazyvcs.source_control.ops").open_repo(state, {
+				type = "repo",
+				path = f.root,
+				extra = { repo_root = f.root },
+			})
+			wait(function()
+				return state.lazyvcs_repo_cache[f.root].details_loaded
+					and not state.lazyvcs_repo_cache[f.root].loading_summary
+					and not state.lazyvcs_repo_cache[f.root].loading_details
+			end, "oversized snapshot details did not load", 15000)
+			displayed(state, f.root, "incoming", "Update")
+			assert(
+				state.lazyvcs_repo_cache[f.root].remote_snapshot[1].id == items[1].id,
+				"details restored the first oversized incoming row"
+			)
+			assert(
+				state.lazyvcs_repo_cache[f.root].remote_version == published_version,
+				"details restored the first remote version"
+			)
+			native.refresh(false)
+			settled(state)
+			displayed(state, f.root, "incoming", "Update")
+			assert(state.lazyvcs_repo_cache[f.root].remote_snapshot[1].id == items[1].id)
+			vim.cmd.tabnew()
+			local second = open(f.root)
+			displayed(second, f.root, "unknown", "Commit")
+			cache.invalidate(f.root)
+			displayed(state, f.root, "unknown", "Commit")
+			assert(not state.lazyvcs_repo_cache[f.root].remote_local, "invalidation retained private snapshot")
+		end),
+		case("test_svn_source_control_eviction_notifies_and_stays_unknown", function(f)
+			local state = open(f.root)
+			cache.publish(cache.begin(f.root), incoming_items(f))
+			displayed(state, f.root, "incoming", "Update")
+			for index = 1, 513 do
+				cache.publish(cache.begin(f.root .. "/evict-" .. index), {})
+			end
+			assert(state.lazyvcs_repo_cache[f.root].sync.status == "unknown", "eviction did not notify live tab")
+			displayed(state, f.root, "unknown", "Commit")
+			native.refresh(false)
+			settled(state)
+			displayed(state, f.root, "unknown", "Commit")
+			native.close()
+			state = open(f.root)
+			displayed(state, f.root, "unknown", "Commit")
+			-- Tombstones are bounded too: enough newer drops forget this root.
+			for index = 1, 513 do
+				cache.publish(cache.begin(f.root .. "/drop-" .. index), {})
+			end
+			assert(not cache.is_dropped(f.root), "dropped-root metadata exceeded its bound")
+		end),
+		case("test_svn_source_control_manual_clean_tab_stays_clean_after_mutation", function(f)
+			local clean = open(f.root)
+			vim.cmd.tabnew()
+			local checked = open(f.root)
+			-- Keep the manual tab unchecked while the other tab has checked status.
+			checked.lazyvcs_repo_cache[f.root] =
+				model.with_remote_snapshot(checked.lazyvcs_repo_cache[f.root], { items = {}, version = 1 })
+			local clean_unknown, checked_unknown
+			local start = util.system_start
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, opts, done)
+				if args[1] == "svn" and args[2] == "update" then
+					clean_unknown = clean.lazyvcs_repo_cache[f.root].remote_unknown == true
+					checked_unknown = checked.lazyvcs_repo_cache[f.root].remote_unknown == true
 				end
-				assert(state.lazyvcs_repo_cache[f.root].sync.status == "unknown", "eviction did not notify live tab")
-				displayed(state, f.root, "unknown", "Commit")
-				native.refresh(false)
-				settled(state)
-				displayed(state, f.root, "unknown", "Commit")
-				native.close()
-				state = open(f.root)
-				displayed(state, f.root, "unknown", "Commit")
-				-- Tombstones are bounded too: enough newer drops forget this root.
-				for index = 1, 513 do
-					cache.publish(cache.begin(f.root .. "/drop-" .. index), {})
+				return start(args, opts, done)
+			end
+			local node = { type = "repo", path = f.root, extra = { repo_root = f.root, action = "update" } }
+			require("lazyvcs.source_control.ops").run_primary_action(checked, node)
+			wait(function()
+				local job = require("lazyvcs.state").get_repo_job(f.root)
+				return not job or job.status ~= "running"
+			end, "SVN update did not finish", 15000)
+			assert(clean_unknown == false, "unchecked manual tab became unknown")
+			assert(checked_unknown == true, "checked tab did not become unknown")
+			settled(checked)
+			native.render(clean)
+			assert(clean.lazyvcs_repo_cache[f.root].sync.status == "synced", "manual tab did not settle cleanly")
+			assert(not clean.lazyvcs_repo_visibility[f.root], "clean manual repository became visible")
+		end),
+		case("test_svn_source_control_delayed_local_summary_preserves_mutation_unknown", function(f)
+			local first = open(f.root)
+			cache.publish(cache.begin(f.root), incoming_items(f))
+			vim.cmd.tabnew()
+			local second = open(f.root)
+			local loader = model.load_repo_summary_async
+			local delayed, summary
+			---@diagnostic disable-next-line: duplicate-set-field
+			model.load_repo_summary_async = function(repo, opts, run, done)
+				assert(not opts.remote_refresh, "local refresh requested a remote check")
+				loader(repo, opts, run, function(result)
+					summary, delayed = result, done
+				end)
+			end
+			native.refresh(false)
+			wait(function()
+				return delayed ~= nil
+			end, "local summary did not reach completion", 15000)
+			model.load_repo_summary_async = loader
+			assert(summary.remote_unknown == false, "summary was already unknown before mutation")
+			vim.api.nvim_set_current_tabpage(first.tabid)
+			local start, mutation_done, remote_checks = util.system_start, nil, 0
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, opts, done)
+				if args[1] == "svn" and args[2] == "update" then
+					mutation_done = done
+					return { kill = function() end }
 				end
-				assert(not cache.is_dropped(f.root), "dropped-root metadata exceeded its bound")
-			end)
-		),
-		h.case(
-			"test_svn_source_control_manual_clean_tab_stays_clean_after_mutation",
-			guard(function(f)
-				local clean = open(f.root)
-				vim.cmd.tabnew()
-				local checked = open(f.root)
-				-- Keep the manual tab unchecked while the other tab has checked status.
-				checked.lazyvcs_repo_cache[f.root] =
-					model.with_remote_snapshot(checked.lazyvcs_repo_cache[f.root], { items = {}, version = 1 })
-				local clean_unknown, checked_unknown
-				local start = util.system_start
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, opts, done)
-					if args[1] == "svn" and args[2] == "update" then
-						clean_unknown = clean.lazyvcs_repo_cache[f.root].remote_unknown == true
-						checked_unknown = checked.lazyvcs_repo_cache[f.root].remote_unknown == true
-					end
-					return start(args, opts, done)
+				if args[1] == "svn" and args[2] == "status" and vim.tbl_contains(args, "-u") then
+					remote_checks = remote_checks + 1
 				end
-				local node = { type = "repo", path = f.root, extra = { repo_root = f.root, action = "update" } }
-				require("lazyvcs.source_control.ops").run_primary_action(checked, node)
-				wait(function()
-					local job = require("lazyvcs.state").get_repo_job(f.root)
-					return not job or job.status ~= "running"
-				end, "SVN update did not finish", 15000)
-				assert(clean_unknown == false, "unchecked manual tab became unknown")
-				assert(checked_unknown == true, "checked tab did not become unknown")
-				settled(checked)
-				native.render(clean)
-				assert(clean.lazyvcs_repo_cache[f.root].sync.status == "synced", "manual tab did not settle cleanly")
-				assert(not clean.lazyvcs_repo_visibility[f.root], "clean manual repository became visible")
-			end)
-		),
-		h.case(
-			"test_svn_source_control_delayed_local_summary_preserves_mutation_unknown",
-			guard(function(f)
-				local first = open(f.root)
-				cache.publish(cache.begin(f.root), incoming_items(f))
-				vim.cmd.tabnew()
-				local second = open(f.root)
-				local loader = model.load_repo_summary_async
-				local delayed, summary
-				---@diagnostic disable-next-line: duplicate-set-field
-				model.load_repo_summary_async = function(repo, opts, run, done)
-					assert(not opts.remote_refresh, "local refresh requested a remote check")
-					loader(repo, opts, run, function(result)
-						summary, delayed = result, done
-					end)
-				end
-				native.refresh(false)
-				wait(function()
-					return delayed ~= nil
-				end, "local summary did not reach completion", 15000)
-				model.load_repo_summary_async = loader
-				assert(summary.remote_unknown == false, "summary was already unknown before mutation")
-				vim.api.nvim_set_current_tabpage(first.tabid)
-				local start, mutation_done, remote_checks = util.system_start, nil, 0
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, opts, done)
-					if args[1] == "svn" and args[2] == "update" then
-						mutation_done = done
-						return { kill = function() end }
-					end
-					if args[1] == "svn" and args[2] == "status" and vim.tbl_contains(args, "-u") then
-						remote_checks = remote_checks + 1
-					end
-					return start(args, opts, done)
-				end
-				local node = { type = "repo", path = f.root, extra = { repo_root = f.root, action = "update" } }
-				require("lazyvcs.source_control.ops").run_primary_action(first, node)
-				wait(function()
-					return mutation_done ~= nil
-				end, "SVN mutation did not start", 15000)
-				assert(second.lazyvcs_repo_cache[f.root].remote_unknown, "mutation did not mark other tab unknown")
-				assert(not cache.read(f.root) and not cache.is_dropped(f.root), "mutation retained remote metadata")
-				-- Settle without a remote refresh so only the delayed local result can change tab B.
-				assert(mutation_done)(nil, "cancelled", { code = 130, cancelled = true })
-				wait(function()
-					local job = require("lazyvcs.state").get_repo_job(f.root)
-					return not job or job.status ~= "running"
-				end, "SVN mutation did not settle", 15000)
-				settled(first)
-				vim.api.nvim_set_current_tabpage(second.tabid)
-				-- Only a merged summary can carry this field into the cache.
-				summary.lazyvcs_delayed_marker = true
-				delayed(summary)
-				settled(second)
-				assert(second.lazyvcs_repo_cache[f.root].lazyvcs_delayed_marker, "delayed local summary was discarded")
-				assert(second.lazyvcs_repo_cache[f.root].remote_unknown, "delayed local summary cleared unknown")
-				displayed(second, f.root, "unknown", "Commit")
-				assert(second.lazyvcs_repo_visibility[f.root], "unknown repository hidden with show_clean=false")
-				assert(remote_checks == 0, "local summary or cancellation ran a new remote check")
-				cache.publish(cache.begin(f.root), {})
-				native.render(second)
-				assert(not second.lazyvcs_repo_cache[f.root].remote_unknown, "new snapshot did not clear unknown")
-				assert(second.lazyvcs_repo_cache[f.root].sync.status == "synced", "new empty snapshot did not sync")
-				assert(not second.lazyvcs_repo_visibility[f.root], "checked clean repository remained visible")
-			end)
-		),
-		h.case(
-			"test_svn_source_control_revert_preserves_incoming_and_signs_base",
-			guard(function(f)
-				local state = open(f.root)
-				cache.publish(cache.begin(f.root), incoming_items(f))
-				vim.cmd.tabnew()
-				local second = open(f.root)
-				h.write_file(f.file, "local edit\n")
-				local signs, base_changes = require("lazyvcs.signs"), 0
-				local begin_base = signs.begin_base_change
-				---@diagnostic disable-next-line: duplicate-set-field
-				signs.begin_base_change = function(...)
-					base_changes = base_changes + 1
-					return begin_base(...)
-				end
-				require("lazyvcs.source_control.ops").revert_file(second, {
-					type = "file",
-					path = f.file,
-					extra = { repo_root = f.root, relpath = "sample.txt", section = "changes", status = "M" },
-				})
-				wait(function()
-					local job = require("lazyvcs.state").get_repo_job(f.root)
-					return vim.fn.readfile(f.file)[1] == "one" and (not job or job.status ~= "running")
-				end, "SVN revert did not finish", 15000)
-				assert(base_changes == 0, "SVN revert started a whole-repository signs base change")
-				assert(cache.read(f.root), "SVN revert invalidated incoming snapshot")
-				displayed(state, f.root, "incoming", "Update")
-			end)
-		),
+				return start(args, opts, done)
+			end
+			local node = { type = "repo", path = f.root, extra = { repo_root = f.root, action = "update" } }
+			require("lazyvcs.source_control.ops").run_primary_action(first, node)
+			wait(function()
+				return mutation_done ~= nil
+			end, "SVN mutation did not start", 15000)
+			assert(second.lazyvcs_repo_cache[f.root].remote_unknown, "mutation did not mark other tab unknown")
+			assert(not cache.read(f.root) and not cache.is_dropped(f.root), "mutation retained remote metadata")
+			-- Settle without a remote refresh so only the delayed local result can change tab B.
+			assert(mutation_done)(nil, "cancelled", { code = 130, cancelled = true })
+			wait(function()
+				local job = require("lazyvcs.state").get_repo_job(f.root)
+				return not job or job.status ~= "running"
+			end, "SVN mutation did not settle", 15000)
+			settled(first)
+			vim.api.nvim_set_current_tabpage(second.tabid)
+			-- Only a merged summary can carry this field into the cache.
+			summary.lazyvcs_delayed_marker = true
+			delayed(summary)
+			settled(second)
+			assert(second.lazyvcs_repo_cache[f.root].lazyvcs_delayed_marker, "delayed local summary was discarded")
+			assert(second.lazyvcs_repo_cache[f.root].remote_unknown, "delayed local summary cleared unknown")
+			displayed(second, f.root, "unknown", "Commit")
+			assert(second.lazyvcs_repo_visibility[f.root], "unknown repository hidden with show_clean=false")
+			assert(remote_checks == 0, "local summary or cancellation ran a new remote check")
+			cache.publish(cache.begin(f.root), {})
+			native.render(second)
+			assert(not second.lazyvcs_repo_cache[f.root].remote_unknown, "new snapshot did not clear unknown")
+			assert(second.lazyvcs_repo_cache[f.root].sync.status == "synced", "new empty snapshot did not sync")
+			assert(not second.lazyvcs_repo_visibility[f.root], "checked clean repository remained visible")
+		end),
+		case("test_svn_source_control_revert_preserves_incoming_and_signs_base", function(f)
+			local state = open(f.root)
+			cache.publish(cache.begin(f.root), incoming_items(f))
+			vim.cmd.tabnew()
+			local second = open(f.root)
+			h.write_file(f.file, "local edit\n")
+			local signs, base_changes = require("lazyvcs.signs"), 0
+			local begin_base = signs.begin_base_change
+			---@diagnostic disable-next-line: duplicate-set-field
+			signs.begin_base_change = function(...)
+				base_changes = base_changes + 1
+				return begin_base(...)
+			end
+			require("lazyvcs.source_control.ops").revert_file(second, {
+				type = "file",
+				path = f.file,
+				extra = { repo_root = f.root, relpath = "sample.txt", section = "changes", status = "M" },
+			})
+			wait(function()
+				local job = require("lazyvcs.state").get_repo_job(f.root)
+				return vim.fn.readfile(f.file)[1] == "one" and (not job or job.status ~= "running")
+			end, "SVN revert did not finish", 15000)
+			assert(base_changes == 0, "SVN revert started a whole-repository signs base change")
+			assert(cache.read(f.root), "SVN revert invalidated incoming snapshot")
+			displayed(state, f.root, "incoming", "Update")
+		end),
 		h.case("test_svn_source_control_incoming_survives_reopen_and_tabs", function()
 			require("lazyvcs").setup({
 				use_gitsigns = false,

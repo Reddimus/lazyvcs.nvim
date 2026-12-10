@@ -26,6 +26,7 @@ return function(ctx)
 			end
 		end
 	end
+	local case = h.case_with(guard)
 	local function row(s, kind)
 		for line, node in pairs(s.lazyvcs_line_nodes) do
 			if node.type == kind then
@@ -163,39 +164,30 @@ return function(ctx)
 	end
 	local cases = {}
 	for _, change in ipairs({ "newer", "same_bytes", "unchanged", "failure", "cancel", "old_ai" }) do
-		cases[#cases + 1] = h.case(
-			"test_source_control_commit_draft_owner_" .. change,
-			guard(function()
-				run_git(change)
-			end)
-		)
+		cases[#cases + 1] = case("test_source_control_commit_draft_owner_" .. change, function()
+			run_git(change)
+		end)
 	end
-	cases[#cases + 1] = h.case(
-		"test_source_control_commit_draft_owner_stage_all",
-		guard(function()
-			run_git("newer", true)
-		end)
-	)
-	cases[#cases + 1] = h.case(
-		"test_svn_source_control_commit_draft_owner_no_revision",
-		guard(function()
-			local f, s = fixture(true)
-			local start = util.system_start
-			local committed = false
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, done)
-				if args[1] == "svn" and args[2] == "commit" then
-					committed = true
-					h.exec({ "svn", "revert", "sample.txt" }, f.root)
-				end
-				return start(args, opts, done)
+	cases[#cases + 1] = case("test_source_control_commit_draft_owner_stage_all", function()
+		run_git("newer", true)
+	end)
+	cases[#cases + 1] = case("test_svn_source_control_commit_draft_owner_no_revision", function()
+		local f, s = fixture(true)
+		local start = util.system_start
+		local committed = false
+		---@diagnostic disable-next-line: duplicate-set-field
+		util.system_start = function(args, opts, done)
+			if args[1] == "svn" and args[2] == "commit" then
+				committed = true
+				h.exec({ "svn", "revert", "sample.txt" }, f.root)
 			end
-			at(s, "commit_input")
-			native.dispatch("commit_repo")
-			completed(f.root)
-			assert(committed and not state.get_repo_job(f.root), "no-revision SVN commit failed")
-			assert(s.lazyvcs_commit_drafts[f.root] == "submitted old subject", "no-revision SVN commit lost draft")
-		end)
-	)
+			return start(args, opts, done)
+		end
+		at(s, "commit_input")
+		native.dispatch("commit_repo")
+		completed(f.root)
+		assert(committed and not state.get_repo_job(f.root), "no-revision SVN commit failed")
+		assert(s.lazyvcs_commit_drafts[f.root] == "submitted old subject", "no-revision SVN commit lost draft")
+	end)
 	return cases
 end

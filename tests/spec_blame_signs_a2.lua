@@ -1,6 +1,7 @@
 local h = require("helpers")
 return function(ctx)
 	local t = require("blame_helpers").new(ctx)
+	local case = h.case_with(t.guard)
 	local s = require("signs_helpers")(ctx)
 	local api, blame = vim.api, require("lazyvcs.blame")
 	local function write_bytes(path, bytes)
@@ -166,154 +167,142 @@ return function(ctx)
 			end
 		end),
 	})
-	cases[#cases + 1] = h.case(
-		"test_blame_history_change_cancels_pending_and_scopes_reloads",
-		t.guard(function()
-			local f, buf, _, backend = t.open(false)
-			local run, pending, killed = backend.blame_lines_async, {}, 0
-			t.patch(backend, "blame_lines_async", function(_, callback)
-				pending[#pending + 1] = callback
-				return {
-					kill = function()
-						killed = killed + 1
-					end,
-				}
-			end)
-			blame.blame()
-			assert(blame.blame_split())
-			t.wait(function()
-				return #pending == 2
-			end, "pending views absent", 15000)
-			local _, inline = t.inline(buf)
-			local v = blame._test_blame_views()[buf]
-			local inline_generation, split_generation = inline.generation, v.generation
-			local unrelated = blame.begin_history_change(t.h.tempdir())
-			blame.finish_history_change(unrelated)
-			assert(
-				inline.generation == inline_generation and v.generation == split_generation,
-				"unrelated root invalidated blame"
-			)
-			local change = blame.begin_history_change(f.root)
-			assert(killed == 2, "mutation did not cancel pending views")
-			local stale = assert(backend.blame_lines(f.file))
-			for _, callback in ipairs(pending) do
-				callback(stale)
-			end
-			api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
-			vim.wait(60)
-			assert(not inline.entries and not v.winid and #pending == 2, "unsettled history published or reloaded")
-			t.patch(backend, "blame_lines_async", run)
-			blame.finish_history_change(change)
-			blame.finish_history_change(change)
-			t.loaded(buf)
-			t.wait(function()
-				return v.winid
-			end, "settled split did not reload", 15000)
+	cases[#cases + 1] = case("test_blame_history_change_cancels_pending_and_scopes_reloads", function()
+		local f, buf, _, backend = t.open(false)
+		local run, pending, killed = backend.blame_lines_async, {}, 0
+		t.patch(backend, "blame_lines_async", function(_, callback)
+			pending[#pending + 1] = callback
+			return {
+				kill = function()
+					killed = killed + 1
+				end,
+			}
 		end)
-	)
-	cases[#cases + 1] = h.case(
-		"test_blame_split_narrow_width_keeps_date",
-		t.guard(function()
-			for _, width in ipairs({ 24, 20, 16, 10 }) do
-				local f, buf = t.open(false, { blame = { split_min_width = 10, split_max_width = width } })
-				t.h.exec({ "git", "commit", "-am", "committed" }, f.root)
-				local v = split(buf)
-				local line = api.nvim_buf_get_lines(v.bufnr, 0, 1, false)[1]
-				assert(vim.fn.strdisplaywidth(line) <= width, "narrow row overflowed")
-				assert(line:match("%d%d%d%d%-%d%d%-%d%d$"), "narrow split clipped date")
-				blame.blame_split()
-			end
-		end)
-	)
-	cases[#cases + 1] = h.case(
-		"test_blame_split_clamped_width_keeps_date",
-		t.guard(function()
-			local columns = vim.o.columns
-			t.cleanups[#t.cleanups + 1] = function()
-				vim.o.columns = columns
-			end
-			local f, buf = t.open(false)
+		blame.blame()
+		assert(blame.blame_split())
+		t.wait(function()
+			return #pending == 2
+		end, "pending views absent", 15000)
+		local _, inline = t.inline(buf)
+		local v = blame._test_blame_views()[buf]
+		local inline_generation, split_generation = inline.generation, v.generation
+		local unrelated = blame.begin_history_change(t.h.tempdir())
+		blame.finish_history_change(unrelated)
+		assert(
+			inline.generation == inline_generation and v.generation == split_generation,
+			"unrelated root invalidated blame"
+		)
+		local change = blame.begin_history_change(f.root)
+		assert(killed == 2, "mutation did not cancel pending views")
+		local stale = assert(backend.blame_lines(f.file))
+		for _, callback in ipairs(pending) do
+			callback(stale)
+		end
+		api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
+		vim.wait(60)
+		assert(not inline.entries and not v.winid and #pending == 2, "unsettled history published or reloaded")
+		t.patch(backend, "blame_lines_async", run)
+		blame.finish_history_change(change)
+		blame.finish_history_change(change)
+		t.loaded(buf)
+		t.wait(function()
+			return v.winid
+		end, "settled split did not reload", 15000)
+	end)
+	cases[#cases + 1] = case("test_blame_split_narrow_width_keeps_date", function()
+		for _, width in ipairs({ 24, 20, 16, 10 }) do
+			local f, buf = t.open(false, { blame = { split_min_width = 10, split_max_width = width } })
 			t.h.exec({ "git", "commit", "-am", "committed" }, f.root)
-			vim.o.columns = 20
-			vim.cmd("vsplit | only")
 			local v = split(buf)
 			local line = api.nvim_buf_get_lines(v.bufnr, 0, 1, false)[1]
-			assert(vim.fn.strdisplaywidth(line) <= api.nvim_win_get_width(v.winid), "clamped split overflowed")
-			assert(line:match("%d%d%d%d%-%d%d%-%d%d$"), "clamped split clipped date")
-		end)
-	)
+			assert(vim.fn.strdisplaywidth(line) <= width, "narrow row overflowed")
+			assert(line:match("%d%d%d%d%-%d%d%-%d%d$"), "narrow split clipped date")
+			blame.blame_split()
+		end
+	end)
+	cases[#cases + 1] = case("test_blame_split_clamped_width_keeps_date", function()
+		local columns = vim.o.columns
+		t.cleanups[#t.cleanups + 1] = function()
+			vim.o.columns = columns
+		end
+		local f, buf = t.open(false)
+		t.h.exec({ "git", "commit", "-am", "committed" }, f.root)
+		vim.o.columns = 20
+		vim.cmd("vsplit | only")
+		local v = split(buf)
+		local line = api.nvim_buf_get_lines(v.bufnr, 0, 1, false)[1]
+		assert(vim.fn.strdisplaywidth(line) <= api.nvim_win_get_width(v.winid), "clamped split overflowed")
+		assert(line:match("%d%d%d%d%-%d%d%-%d%d$"), "clamped split clipped date")
+	end)
 	local legacy_variants =
 		{ "latin1", "bom", "eof", "normalized", "encoding_change", "cp1252", "reopened", "reopened_edit" }
 	for _, variant in ipairs(legacy_variants) do
-		cases[#cases + 1] = h.case(
-			"test_blame_legacy_saved_document_" .. variant,
-			t.guard(function()
-				local f, buf = t.open(false)
-				local bytes = variant == "cp1252" and "price \128\ntwo\nthree\n"
-					or (variant == "encoding_change" or variant:find("^reopened")) and "café\ntwo\nthree\n"
-					or variant == "latin1" and "caf\233\ntwo\nthree\n"
-					or variant == "bom" and "\239\187\191one\ntwo\nthree\n"
-					or "one\ntwo\nthree\n"
-				if variant == "normalized" then
-					t.h.write_file(f.root .. "/.gitattributes", "sample.txt working-tree-encoding=UTF-16\n")
-					bytes = "\255\254" .. vim.iconv(bytes, "utf-8", "utf-16le")
+		cases[#cases + 1] = case("test_blame_legacy_saved_document_" .. variant, function()
+			local f, buf = t.open(false)
+			local bytes = variant == "cp1252" and "price \128\ntwo\nthree\n"
+				or (variant == "encoding_change" or variant:find("^reopened")) and "café\ntwo\nthree\n"
+				or variant == "latin1" and "caf\233\ntwo\nthree\n"
+				or variant == "bom" and "\239\187\191one\ntwo\nthree\n"
+				or "one\ntwo\nthree\n"
+			if variant == "normalized" then
+				t.h.write_file(f.root .. "/.gitattributes", "sample.txt working-tree-encoding=UTF-16\n")
+				bytes = "\255\254" .. vim.iconv(bytes, "utf-8", "utf-16le")
+			end
+			write_bytes(f.file, bytes)
+			t.h.exec({ "git", "add", "." }, f.root)
+			t.h.exec({ "git", "commit", "--allow-empty", "-m", "encoded" }, f.root)
+			if variant == "encoding_change" then
+				write_bytes(f.file, "caf\233\ntwo\nthree\n")
+			elseif variant == "reopened_edit" then
+				write_bytes(f.file, "café\ntwo\nedited\n")
+			end
+			-- The reopened variants read committed UTF-8 bytes as Latin-1 text.
+			local latin1 = variant == "latin1" or variant == "encoding_change" or variant:find("^reopened")
+			vim.cmd(variant == "cp1252" and "edit! ++enc=cp1252" or latin1 and "edit! ++enc=latin1" or "edit!")
+			if variant == "eof" then
+				vim.bo[buf].fixendofline, vim.bo[buf].endofline = false, false
+			end
+			local c = assert(require("lazyvcs.compare_text").capture_file(buf, 1048576))
+			local backend = require("lazyvcs.backends.blame_selection")
+			backend._test_reset_legacy_git()
+			t.cleanups[#t.cleanups + 1] = backend._test_reset_legacy_git
+			local process = require("lazyvcs.backends.process")
+			local run = process.lines
+			t.patch(process, "lines", function(args, opts, callback)
+				if args[2] == "blame" and vim.tbl_contains(args, "--contents") then
+					vim.schedule(function()
+						callback(nil, "cannot use --contents with final commit object name")
+					end)
+					return { kill = function() end }
 				end
-				write_bytes(f.file, bytes)
-				t.h.exec({ "git", "add", "." }, f.root)
-				t.h.exec({ "git", "commit", "--allow-empty", "-m", "encoded" }, f.root)
-				if variant == "encoding_change" then
-					write_bytes(f.file, "caf\233\ntwo\nthree\n")
-				elseif variant == "reopened_edit" then
-					write_bytes(f.file, "café\ntwo\nedited\n")
-				end
-				-- The reopened variants read committed UTF-8 bytes as Latin-1 text.
-				local latin1 = variant == "latin1" or variant == "encoding_change" or variant:find("^reopened")
-				vim.cmd(variant == "cp1252" and "edit! ++enc=cp1252" or latin1 and "edit! ++enc=latin1" or "edit!")
-				if variant == "eof" then
-					vim.bo[buf].fixendofline, vim.bo[buf].endofline = false, false
-				end
-				local c = assert(require("lazyvcs.compare_text").capture_file(buf, 1048576))
-				local backend = require("lazyvcs.backends.blame_selection")
-				backend._test_reset_legacy_git()
-				t.cleanups[#t.cleanups + 1] = backend._test_reset_legacy_git
-				local process = require("lazyvcs.backends.process")
-				local run = process.lines
-				t.patch(process, "lines", function(args, opts, callback)
-					if args[2] == "blame" and vim.tbl_contains(args, "--contents") then
-						vim.schedule(function()
-							callback(nil, "cannot use --contents with final commit object name")
-						end)
-						return { kill = function() end }
-					end
-					return run(args, opts, callback)
-				end)
-				local revision = vim.trim(t.h.exec({ "git", "rev-parse", "HEAD" }, f.root))
-				local done, entries, err
-				backend.load(
-					{
-						snapshot = { vcs = "git", root = f.root, head = revision },
-						item = { relpath = "sample.txt" },
-						path = f.file,
-						side = "saved",
-						bytes = c.bytes,
-						text = c.text,
-						first = 1,
-						last = 3,
-					},
-					c.bytes,
-					function(value, why)
-						entries, err, done = value, why, true
-					end
-				)
-				t.wait(function()
-					return done
-				end, "legacy selection absent", 15000)
-				assert(entries, err)
-				assert(not entries[1].uncommitted and not entries[2].uncommitted, "unchanged encoded text lost history")
-				local changed = variant == "eof" or variant == "reopened_edit"
-				assert((entries[3].uncommitted or false) == changed, "last line history incorrect")
+				return run(args, opts, callback)
 			end)
-		)
+			local revision = vim.trim(t.h.exec({ "git", "rev-parse", "HEAD" }, f.root))
+			local done, entries, err
+			backend.load(
+				{
+					snapshot = { vcs = "git", root = f.root, head = revision },
+					item = { relpath = "sample.txt" },
+					path = f.file,
+					side = "saved",
+					bytes = c.bytes,
+					text = c.text,
+					first = 1,
+					last = 3,
+				},
+				c.bytes,
+				function(value, why)
+					entries, err, done = value, why, true
+				end
+			)
+			t.wait(function()
+				return done
+			end, "legacy selection absent", 15000)
+			assert(entries, err)
+			assert(not entries[1].uncommitted and not entries[2].uncommitted, "unchanged encoded text lost history")
+			local changed = variant == "eof" or variant == "reopened_edit"
+			assert((entries[3].uncommitted or false) == changed, "last line history incorrect")
+		end)
 	end
 	cases[#cases + 1] = h.case(
 		"test_signs_large_revert_serialized_empty_eof_row",
@@ -407,20 +396,17 @@ return function(ctx)
 			end, "corrected profile left signs suspended", 2000)
 		end)
 	)
-	cases[#cases + 1] = h.case(
-		"test_signs_preview_disables_inherited_folds",
-		t.guard(function()
-			local _, _, win = t.open(false)
-			folds()
-			vim.cmd("LazyVCS preview")
-			t.wait(function()
-				return api.nvim_get_current_win() ~= win
-			end, "preview absent", 15000)
-			assert(vim.bo.filetype == "diff")
-			assert(vim.fn.foldclosed(1) == -1, "preview is folded")
-			assert(vim.wo[win].foldenable and vim.go.foldenable, "preview changed source/global folds")
-			api.nvim_win_close(0, true)
-		end)
-	)
+	cases[#cases + 1] = case("test_signs_preview_disables_inherited_folds", function()
+		local _, _, win = t.open(false)
+		folds()
+		vim.cmd("LazyVCS preview")
+		t.wait(function()
+			return api.nvim_get_current_win() ~= win
+		end, "preview absent", 15000)
+		assert(vim.bo.filetype == "diff")
+		assert(vim.fn.foldclosed(1) == -1, "preview is folded")
+		assert(vim.wo[win].foldenable and vim.go.foldenable, "preview changed source/global folds")
+		api.nvim_win_close(0, true)
+	end)
 	return cases
 end

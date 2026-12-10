@@ -11,6 +11,7 @@ return function(ctx)
 			assert(ok, err)
 		end
 	end
+	local case = h.case_with(guarded)
 	local function fixture(svn)
 		require("lazyvcs").setup({
 			use_gitsigns = false,
@@ -80,95 +81,83 @@ return function(ctx)
 		assert(vim.fn.readfile(f.file2)[4] == "amber", "discard changed the sibling")
 	end
 	local cases = {
-		h.case(
-			"test_sign_pending_revert_preserves_invocation_context",
-			guarded(function()
-				for _, confirmation in ipairs({ false, true, "suppressed" }) do
-					for _, change in ipairs({ "cursor", "window", "buffer", "rename", "edit", "eof", "unchanged" }) do
-						local f, buf = fixture(false)
-						require("lazyvcs.config").get().source_control.confirm_mutations = confirmation ~= false
-						if confirmation == "suppressed" then
-							require("lazyvcs.source_control.confirm").mutation({}, function() end)
-							vim.fn.maparg("2", "n", false, true).callback()
-						end
-						api.nvim_buf_set_lines(buf, 0, -1, false, { "FIRST", "two", "three", "four", "LAST" })
-						api.nvim_win_set_cursor(0, { 1, 0 })
-						local requests = pending()
-						signs.revert_hunk()
-						wait_requests(requests, 1)
-						if change == "cursor" then
-							api.nvim_win_set_cursor(0, { 5, 0 })
-						elseif change == "window" then
-							vim.cmd("split")
-						elseif change == "buffer" then
-							vim.cmd.enew()
-						elseif change == "rename" then
-							api.nvim_buf_set_name(buf, f.root .. "/renamed.txt")
-						elseif change == "edit" then
-							api.nvim_buf_set_lines(buf, 1, 2, false, { "EDIT" })
-						elseif change == "eof" then
-							vim.bo[buf].endofline = false
-						end
-						deliver(requests[1], f, f.base1)
-						if change == "unchanged" and confirmation == true then
-							vim.fn.maparg("1", "n", false, true).callback()
-						end
-						assert(
-							api.nvim_buf_get_lines(buf, 4, 5, false)[1] == "LAST",
-							"pending revert followed the later cursor"
-						)
-						assert(
-							api.nvim_buf_get_lines(buf, 0, 1, false)[1] == (change == "unchanged" and "one" or "FIRST"),
-							"pending revert accepted changed " .. change
-						)
-						assert(vim.bo.buftype ~= "nofile", "stale hunk opened a prompt")
-						h.cleanup()
-						vim.cmd("silent! only!")
-					end
-				end
-			end)
-		),
-		h.case(
-			"test_sign_rename_invalidates_cached_and_pending_base",
-			guarded(function()
-				for _, loaded in ipairs({ true, false }) do
+		case("test_sign_pending_revert_preserves_invocation_context", function()
+			for _, confirmation in ipairs({ false, true, "suppressed" }) do
+				for _, change in ipairs({ "cursor", "window", "buffer", "rename", "edit", "eof", "unchanged" }) do
 					local f, buf = fixture(false)
-					local requests = pending()
-					signs.refresh(buf, true)
-					wait_requests(requests, 1)
-					if loaded then
-						deliver(requests[1], f, f.base1)
+					require("lazyvcs.config").get().source_control.confirm_mutations = confirmation ~= false
+					if confirmation == "suppressed" then
+						require("lazyvcs.source_control.confirm").mutation({}, function() end)
+						vim.fn.maparg("2", "n", false, true).callback()
 					end
-					api.nvim_buf_set_name(buf, f.file2)
-					api.nvim_buf_set_lines(buf, 0, -1, false, { "EDIT", "blue", "green", "yellow", "orange" })
-					signs.revert_hunk()
-					wait_requests(requests, 2)
-					deliver(requests[2], f, f.base2)
-					if not loaded then
-						deliver(requests[1], f, f.base1)
-					end
+					api.nvim_buf_set_lines(buf, 0, -1, false, { "FIRST", "two", "three", "four", "LAST" })
 					api.nvim_win_set_cursor(0, { 1, 0 })
+					local requests = pending()
 					signs.revert_hunk()
+					wait_requests(requests, 1)
+					if change == "cursor" then
+						api.nvim_win_set_cursor(0, { 5, 0 })
+					elseif change == "window" then
+						vim.cmd("split")
+					elseif change == "buffer" then
+						vim.cmd.enew()
+					elseif change == "rename" then
+						api.nvim_buf_set_name(buf, f.root .. "/renamed.txt")
+					elseif change == "edit" then
+						api.nvim_buf_set_lines(buf, 1, 2, false, { "EDIT" })
+					elseif change == "eof" then
+						vim.bo[buf].endofline = false
+					end
+					deliver(requests[1], f, f.base1)
+					if change == "unchanged" and confirmation == true then
+						vim.fn.maparg("1", "n", false, true).callback()
+					end
 					assert(
-						api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "red",
-						"renamed buffer accepted the previous entry's base"
+						api.nvim_buf_get_lines(buf, 4, 5, false)[1] == "LAST",
+						"pending revert followed the later cursor"
 					)
+					assert(
+						api.nvim_buf_get_lines(buf, 0, 1, false)[1] == (change == "unchanged" and "one" or "FIRST"),
+						"pending revert accepted changed " .. change
+					)
+					assert(vim.bo.buftype ~= "nofile", "stale hunk opened a prompt")
 					h.cleanup()
+					vim.cmd("silent! only!")
 				end
-			end)
-		),
-		h.case(
-			"test_revert_cancels_after_origin_context_changes",
-			guarded(function()
-				discard(false)
-			end)
-		),
-		h.case(
-			"test_svn_revert_cancels_after_origin_context_changes",
-			guarded(function()
-				discard(true)
-			end)
-		),
+			end
+		end),
+		case("test_sign_rename_invalidates_cached_and_pending_base", function()
+			for _, loaded in ipairs({ true, false }) do
+				local f, buf = fixture(false)
+				local requests = pending()
+				signs.refresh(buf, true)
+				wait_requests(requests, 1)
+				if loaded then
+					deliver(requests[1], f, f.base1)
+				end
+				api.nvim_buf_set_name(buf, f.file2)
+				api.nvim_buf_set_lines(buf, 0, -1, false, { "EDIT", "blue", "green", "yellow", "orange" })
+				signs.revert_hunk()
+				wait_requests(requests, 2)
+				deliver(requests[2], f, f.base2)
+				if not loaded then
+					deliver(requests[1], f, f.base1)
+				end
+				api.nvim_win_set_cursor(0, { 1, 0 })
+				signs.revert_hunk()
+				assert(
+					api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "red",
+					"renamed buffer accepted the previous entry's base"
+				)
+				h.cleanup()
+			end
+		end),
+		case("test_revert_cancels_after_origin_context_changes", function()
+			discard(false)
+		end),
+		case("test_svn_revert_cancels_after_origin_context_changes", function()
+			discard(true)
+		end),
 	}
 	do
 		local h, api = ctx.helpers, vim.api
