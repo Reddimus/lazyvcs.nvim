@@ -1472,4 +1472,4 @@ function M._test_inline_enabled()
 	return inline_enabled
 end
 
-return M
+return require("lazyvcs.bootstrap").attach("lazyvcs.blame", M)

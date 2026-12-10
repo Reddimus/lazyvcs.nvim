@@ -4,5 +4,6 @@ end
 
 vim.g.loaded_lazyvcs = 1
 
-require("lazyvcs.commands").setup()
-require("lazyvcs.compare_buffers").setup()
+local bootstrap = require("lazyvcs.bootstrap")
+bootstrap.commands()
+bootstrap.snapshots()

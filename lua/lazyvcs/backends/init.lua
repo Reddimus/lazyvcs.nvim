@@ -2,13 +2,29 @@
 local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
 
-local git = require("lazyvcs.backends.git")
-local svn = require("lazyvcs.backends.svn")
-
 local M = {}
 
-local backends = { git, svn }
-local rank = { [git] = 1, [svn] = 2 }
+-- Probe order; it also breaks ties between equally deep roots.
+local names = { "git", "svn" }
+local rank = { git = 1, svn = 2 }
+
+local function backend_module(name)
+	return require("lazyvcs.backends." .. name)
+end
+
+-- Without an svn executable the SVN probe can only fail, so a machine without
+-- one never loads the SVN backend. Once loaded, the backend checks PATH itself.
+local svn_missing_path
+local function probe_backend(name)
+	if name == "svn" and not package.loaded["lazyvcs.backends.svn"] then
+		local path = vim.env.PATH or ""
+		if svn_missing_path == path or vim.fn.executable("svn") ~= 1 then
+			svn_missing_path = path
+			return nil
+		end
+	end
+	return backend_module(name)
+end
 
 -- Resolving a backend costs one process per backend (`git rev-parse`, `svn info`).
 -- That used to run on every call, including per-keystroke sign refreshes. Cache
@@ -135,8 +151,12 @@ function M.resolve(path, opts)
 	end
 
 	local best, errors = nil, {}
-	for _, backend in ipairs(backends) do
-		local info, probe_err = backend.probe(key)
+	for _, name in ipairs(names) do
+		local backend = probe_backend(name)
+		local info, probe_err
+		if backend then
+			info, probe_err = backend.probe(key)
+		end
 		if info and (not best or #info.root > #best.root) then
 			best = { backend = backend, root = info.root }
 		elseif not info then
@@ -221,26 +241,26 @@ function M.resolve_async(path, on_done, opts)
 		return task
 	end
 	shared.started = true
-	local pending, best, errors = #backends, nil, {}
+	local pending, best, errors = #names, nil, {}
 	local uncertain, roots = {}, {}
-	local function completed(backend, info, err)
+	local function completed(name, info, err)
 		if not shared.owner:is_active() then
 			return
 		end
 		if info and info.root then
-			roots[backend] = info.root
+			roots[name] = info.root
 			if
 				not best
 				or #info.root > #best.root
-				or (#info.root == #best.root and rank[backend] < rank[best.backend])
+				or (#info.root == #best.root and rank[name] < rank[best.backend.name])
 			then
-				best = { backend = backend, root = info.root }
+				best = { backend = backend_module(name), root = info.root }
 			end
 		end
 		if not (info and info.root) then
 			-- A missing executable, spawn failure or timeout cannot disprove a
 			-- previously resolved owner.
-			uncertain[backend] = not repository_failure(err, key, true)
+			uncertain[name] = not repository_failure(err, key, true)
 			add_probe_error(errors, err, key)
 		end
 		pending = pending - 1
@@ -257,8 +277,8 @@ function M.resolve_async(path, on_done, opts)
 			if
 				previous
 				and previous.backend
-				and not roots[previous.backend]
-				and uncertain[previous.backend]
+				and not roots[previous.backend.name]
+				and uncertain[previous.backend.name]
 				and (not best or #best.root <= #previous.root)
 			then
 				best, failure = previous, nil
@@ -279,10 +299,17 @@ function M.resolve_async(path, on_done, opts)
 	end
 	local probe_opts = vim.tbl_extend("force", opts, {})
 	probe_opts.root = nil
-	for _, backend in ipairs(backends) do
-		shared.owner:add(backend.probe_async(key, function(info, err)
-			completed(backend, info, err)
-		end, probe_opts))
+	for _, name in ipairs(names) do
+		local backend = probe_backend(name)
+		if backend then
+			shared.owner:add(backend.probe_async(key, function(info, err)
+				completed(name, info, err)
+			end, probe_opts))
+		else
+			vim.schedule(util.safe_callback(function()
+				completed(name, nil, name .. " executable not found")
+			end))
+		end
 	end
 	return task
 end
@@ -434,10 +461,8 @@ end
 function M.resolve_diff_target(target)
 	target = normalize_target(target)
 	local backend
-	if target.vcs == "git" then
-		backend = git
-	elseif target.vcs == "svn" then
-		backend = svn
+	if target.vcs == "git" or target.vcs == "svn" then
+		backend = backend_module(target.vcs)
 	elseif target.path then
 		backend = M.resolve(target.path)
 	end
@@ -467,10 +492,8 @@ function M.load_diff_target_async(target, on_done, opts)
 			task:finish(result, load_err)
 		end, opts))
 	end
-	if target.vcs == "git" then
-		load(git)
-	elseif target.vcs == "svn" then
-		load(svn)
+	if target.vcs == "git" or target.vcs == "svn" then
+		load(backend_module(target.vcs))
 	elseif target.path then
 		task:add(M.resolve_async(target.path, function(backend, root, err)
 			if not task:is_active() then

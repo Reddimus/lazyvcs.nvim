@@ -32,18 +32,6 @@ local function opts()
 	return config.get().signs
 end
 
--- All groups link to standard highlights so any colorscheme (TokyoNight, AstroDark,
--- ...) themes them for free. `:colorscheme` clears these definitions, so they are
--- re-applied on ColorScheme in M.setup.
-local function setup_highlights()
-	vim.api.nvim_set_hl(0, "LazyVcsSignAdd", { default = true, link = "DiffAdd" })
-	vim.api.nvim_set_hl(0, "LazyVcsSignChange", { default = true, link = "DiffChange" })
-	vim.api.nvim_set_hl(0, "LazyVcsSignDelete", { default = true, link = "DiffDelete" })
-	vim.api.nvim_set_hl(0, "LazyVcsBlame", { default = true, link = "Comment" })
-	vim.api.nvim_set_hl(0, "LazyVcsBlameRevision", { default = true, link = "Comment" })
-	vim.api.nvim_set_hl(0, "LazyVcsBlameAuthor", { default = true, link = "Comment" })
-end
-
 local sign_batch_size = 500
 
 local function retire_signs(bufnr, state)
@@ -1599,7 +1587,6 @@ function M.preview_diff()
 end
 
 function M.setup()
-	setup_highlights()
 	if augroup then
 		pcall(vim.api.nvim_del_augroup_by_id, augroup)
 		augroup = nil
@@ -1609,13 +1596,6 @@ function M.setup()
 	for _, bufnr in ipairs(attached) do
 		clear(bufnr)
 	end
-
-	-- Register highlights even with signs disabled; blame also needs them after ColorScheme.
-	local hl_group = vim.api.nvim_create_augroup("lazyvcs_highlights", { clear = true })
-	vim.api.nvim_create_autocmd("ColorScheme", {
-		group = hl_group,
-		callback = util.safe_callback(setup_highlights),
-	})
 
 	augroup = vim.api.nvim_create_augroup("lazyvcs_signs", { clear = true })
 	-- GitSignsUpdate also fires after attach; its target can be a background buffer.
@@ -1726,4 +1706,4 @@ function M._test_state()
 	}
 end
 
-return M
+return require("lazyvcs.bootstrap").attach("lazyvcs.signs", M)

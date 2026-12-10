@@ -9,10 +9,13 @@ local marker = dir .. "/zzzz-prune-control.txt"
 vim.fn.writefile({ "abandoned" }, marker)
 local old = os.time() - vim.uv.uptime() - 86410
 assert(vim.uv.fs_utime(marker, old, old))
-require("commit_file_helpers").scan(function()
-	require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
-end, function(predicate, message, timeout)
+local pruning = require("commit_file_helpers")
+local function wait(predicate, message, timeout)
 	assert(vim.wait(timeout, predicate, 10), message)
-end)
+end
+pruning.scan(function()
+	require("lazyvcs").setup({ use_gitsigns = false, signs = { enabled = false } })
+	pruning.settle(wait)
+end, wait)
 assert(not vim.uv.fs_stat(marker), "prune did not remove the expired control file")
 vim.cmd("qa!")

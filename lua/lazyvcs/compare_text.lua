@@ -30,31 +30,29 @@ local M = {}
 
 -- Neovim can write a final newline without updating 'endofline'. Keep clean
 -- captures faithful to the bytes just written, including when signs are disabled.
+M.after_write = util.safe_callback(function(args)
+	if not vim.api.nvim_buf_is_valid(args.buf) or vim.v.cmdarg:find("++bin", 1, true) then
+		return
+	end
+	-- Only a write of the buffer's own file adds the newline 'fixendofline' promises.
+	local name = vim.api.nvim_buf_get_name(args.buf)
+	local function full(path)
+		return util.normalize_literal_path(util.absolute_literal_path(path) or path)
+	end
+	if name == "" or full(args.match) ~= full(name) then
+		return
+	end
+	local bo = vim.bo[args.buf]
+	if bo.fixendofline and not bo.binary then
+		bo.endoffile = false
+	end
+	if bo.fixendofline and not bo.binary and not bo.endofline then
+		bo.endofline = true
+	end
+end)
+
 function M.setup()
-	local group = vim.api.nvim_create_augroup("lazyvcs_text", { clear = true })
-	vim.api.nvim_create_autocmd("BufWritePost", {
-		group = group,
-		callback = util.safe_callback(function(args)
-			if not vim.api.nvim_buf_is_valid(args.buf) or vim.v.cmdarg:find("++bin", 1, true) then
-				return
-			end
-			-- Only a write of the buffer's own file adds the newline 'fixendofline' promises.
-			local name = vim.api.nvim_buf_get_name(args.buf)
-			local function full(path)
-				return util.normalize_literal_path(util.absolute_literal_path(path) or path)
-			end
-			if name == "" or full(args.match) ~= full(name) then
-				return
-			end
-			local bo = vim.bo[args.buf]
-			if bo.fixendofline and not bo.binary then
-				bo.endoffile = false
-			end
-			if bo.fixendofline and not bo.binary and not bo.endofline then
-				bo.endofline = true
-			end
-		end),
-	})
+	require("lazyvcs.bootstrap").text()
 end
 
 local function valid_buffer(bufnr)

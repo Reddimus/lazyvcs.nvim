@@ -19,11 +19,11 @@ end
 
 function M.setup(opts)
 	local resolved = config.setup(opts)
-	require("lazyvcs.source_control.commit_files").prune()
-	require("lazyvcs.compare_text").setup()
-	require("lazyvcs.commands").setup()
-	require("lazyvcs.signs").setup()
-	require("lazyvcs.blame").setup()
+	-- Remove messages left by crashed commits without delaying startup.
+	vim.schedule(function()
+		require("lazyvcs.source_control.commit_files").prune()
+	end)
+	require("lazyvcs.bootstrap").setup()
 	require("lazyvcs.integrations.resession").setup()
 	initialized = true
 	return resolved
