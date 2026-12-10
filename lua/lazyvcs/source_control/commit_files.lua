@@ -1,7 +1,6 @@
 local M = {}
 local sequence = 0
 local pruning = false
-local fs = require("lazyvcs.fs")
 
 local function directory()
 	return vim.fn.stdpath("cache") .. "/lazyvcs/commit"
@@ -58,7 +57,7 @@ local function write_record(path, value)
 	if not fd then
 		return nil, err
 	end
-	local ok, written = pcall(fs.write_all, fd, encoded)
+	local ok, written = pcall(require("lazyvcs.fs").write_all, fd, encoded)
 	local synced_ok, synced = pcall(vim.uv.fs_fsync, fd)
 	local closed = vim.uv.fs_close(fd)
 	if not ok or not written or not synced_ok or not synced or not closed then
@@ -89,7 +88,7 @@ function M.create(message)
 	if not fd then
 		return nil, "Could not create private commit message: " .. tostring(open_err)
 	end
-	local written_ok, written, write_err = pcall(fs.write_all, fd, message, 0)
+	local written_ok, written, write_err = pcall(require("lazyvcs.fs").write_all, fd, message, 0)
 	local closed, close_err = vim.uv.fs_close(fd)
 	if not written_ok or not written or not closed then
 		pcall(vim.uv.fs_unlink, path)
