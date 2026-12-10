@@ -343,13 +343,10 @@ return function(ctx)
 			assert(vim.bo.fileencoding == "utf-16le" and vim.bo.bomb)
 			local backend = require("lazyvcs.backends.git")
 			for _, method in ipairs({ "load", "load_base", "load_async", "load_base_async" }) do
-				local payload, err, done
+				local payload, err
 				if method:find("async") then
-					backend[method](f.file, function(value, why)
-						payload, err, done = value, why, true
-					end)
-					ctx.wait_for(function()
-						return done
+					payload, err = h.await(function(cb)
+						backend[method](f.file, cb)
 					end, "encoding load")
 				else
 					payload, err = backend[method](f.file)

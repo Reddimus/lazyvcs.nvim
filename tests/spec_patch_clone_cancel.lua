@@ -1,5 +1,5 @@
 return function(ctx)
-	local h, api = ctx.helpers, vim.api
+	local h, api, p = ctx.helpers, vim.api, require("patch_helpers")
 	local cases = {}
 	local function title(win)
 		return api.nvim_get_option_value("winbar", { win = win, scope = "local" })
@@ -13,35 +13,20 @@ return function(ctx)
 		"other_buffer",
 	}) do
 		cases[#cases + 1] = h.case("test_patch_clone_cancel_" .. mode, function()
-			local backend = require("lazyvcs.backends")
-			local original, held, holding, group = backend.patch_repository_async, nil, true, nil
-			---@diagnostic disable-next-line: duplicate-set-field
-			backend.patch_repository_async = function(repo, path, opts, done)
-				return original(repo, path, opts, function(...)
-					if holding then
-						local args = { ... }
-						held = function()
-							done(unpack(args))
-						end
-					else
-						done(...)
-					end
-				end)
-			end
+			local group
 			h.defer(function()
 				if group then
 					api.nvim_del_augroup_by_id(group)
 				end
-				backend.patch_repository_async = original
-				h.cleanup()
 			end)
+			local hold = p.hold_collections()
 			local f = h.make_git_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
 			local editor = api.nvim_get_current_buf()
 			api.nvim_buf_set_lines(editor, 0, -1, false, { "UNSAVED ORIGINAL EDITOR" })
 			local request = require("lazyvcs").patch({ path = f.root })
 			ctx.wait_for(function()
-				return held ~= nil
+				return hold.held ~= nil
 			end, "real collection did not complete", 15000)
 			local origin, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
 			local clone, extra
@@ -100,7 +85,7 @@ return function(ctx)
 					request:cancel()
 				end
 			end
-			assert(held)()
+			assert(hold.held)()
 			ctx.wait_for(function()
 				return request.cancelled and not vim.bo[buf].modifiable
 			end, "cancel did not become readonly", 5000)
@@ -138,7 +123,7 @@ return function(ctx)
 			end
 			if mode == "loading" then
 				assert(api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "Patch request cancelled.")
-				holding = false
+				hold.holding = false
 				api.nvim_set_current_win(clone)
 				api.nvim_feedkeys("R", "xt", false)
 				ctx.wait_for(function()

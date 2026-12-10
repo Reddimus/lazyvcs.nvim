@@ -21,12 +21,9 @@ return function(ctx)
 		return root, path
 	end
 	local function await(start)
-		local value, failure, finished
-		local task = start(function(result, err)
-			value, failure, finished = result, err, true
-		end)
-		ctx.wait_for(function()
-			return finished
+		local task
+		local value, failure = h.await(function(cb)
+			task = start(cb)
 		end, "index presence did not settle", 15000)
 		return assert(value, failure), task
 	end

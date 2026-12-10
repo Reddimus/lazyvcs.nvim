@@ -1,5 +1,6 @@
 return function(ctx)
-	local h, util = ctx.helpers, require("lazyvcs.util")
+	local h, util, sidebar = ctx.helpers, require("lazyvcs.util"), require("sidebar_helpers")
+	local git = h.git
 	local ops, state_store = require("lazyvcs.source_control.ops"), require("lazyvcs.state")
 	local function setup()
 		h.setup({ source_control = { confirm_mutations = false, sync_button_behavior = "direct" } })
@@ -28,33 +29,14 @@ return function(ctx)
 		local job = finished(root)
 		assert(not job, job and job.error)
 	end
-	local function git(root, ...)
-		return util.trim(h.exec(vim.list_extend({ "git" }, { ... }), root))
-	end
 	local function node_for(f, section, relpath, vcs)
 		local state, repo = state_for(f.root, vcs)
-		local loaded, load_err, done
-		require("lazyvcs.source_control.model").load_repo_details_async(
-			repo,
-			{ remote_refresh = false },
-			function(args, opts, cb)
-				return util.system_start(args, { cwd = opts.cwd or f.root, timeout = opts.timeout_ms }, cb)
-			end,
-			function(value, err)
-				loaded, load_err, done = value, err, true
-			end
-		)
-		ctx.wait_for(function()
-			return done
-		end, "model did not load", 15000)
-		assert(loaded, load_err)
+		local loaded = assert(sidebar.load("details", repo, { remote_refresh = false }))
 		state.lazyvcs_repo_cache[f.root] = loaded
 		for _, group in ipairs(loaded.sections) do
-			if group.id == section then
-				for _, node in ipairs(group.items) do
-					if node.extra.relpath == relpath then
-						return state, loaded, node
-					end
+			for _, node in ipairs(group.id == section and group.items or {}) do
+				if node.extra.relpath == relpath then
+					return state, loaded, node
 				end
 			end
 		end
@@ -102,18 +84,23 @@ return function(ctx)
 		end, "mutation did not finish: " .. kind, 15000)
 	end
 
+	-- Runs `run`, then `before`, under a confirmation popup, which it accepts. Returns
+	-- the prompt it showed.
 	local function confirmed(run, before)
 		require("lazyvcs.config").get().source_control.confirm_mutations = true
 		local confirm = require("lazyvcs.source_control.confirm")
-		local open = confirm.open
-		local popup, prompt
-		---@diagnostic disable-next-line: duplicate-set-field
-		confirm.open = function(opts, cb)
-			prompt = opts.prompt
-			popup = open(opts, cb)
-			return popup
-		end
-		local ok, err = xpcall(function()
+		local open, popup, prompt = confirm.open, nil, nil
+		h.scoped(function()
+			h.defer(function()
+				if popup then
+					popup.close()
+				end
+			end)
+			h.stub(confirm, "open", function(opts, cb)
+				prompt = opts.prompt
+				popup = open(opts, cb)
+				return popup
+			end)
 			run()
 			ctx.wait_for(function()
 				return popup ~= nil
@@ -122,13 +109,8 @@ return function(ctx)
 				before()
 			end
 			vim.fn.maparg("1", "n", false, true).callback()
-		end, debug.traceback)
-		confirm.open = open
-		if popup then
-			popup.close()
-		end
-		assert(ok, err)
-		return prompt
+		end)()
+		return assert(prompt, "confirmation showed no prompt")
 	end
 	local function stale_addition(operation)
 		for _, queued in ipairs({ false, true }) do
@@ -219,31 +201,23 @@ return function(ctx)
 		assert(linked, link_err)
 		local state, _, node = node_for(f, "changes", "dir", "svn")
 		local lstat, checked, followed = vim.uv.fs_lstat, false, false
-		---@diagnostic disable-next-line: duplicate-set-field
-		vim.uv.fs_lstat = function(path, cb)
+		h.stub(vim.uv, "fs_lstat", function(path, cb)
 			if cb then
 				checked = checked or path == target
 				followed = followed or path:sub(1, #target + 1) == target .. "/"
 			end
 			return lstat(path, cb)
-		end
-		local ok, err = xpcall(function()
-			confirmed(function()
-				ops.revert_file(state, node)
-			end)
-			wait_mutation(f.root, "svn_revert")
-			local job = finished(f.root)
-			assert(vim.fn.readfile(outside .. "/child.txt")[1] == "precious outside", "revert followed descendant link")
-			assert(
-				vim.fn.readfile(outside .. "/nested/child.txt")[1] == "precious nested",
-				"revert followed selected link"
-			)
-			assert(job and job.error:find("obstruction"), "directory link must be refused")
-			assert(checked and not followed, "directory validation followed a link instead of refusing it")
-			assert(vim.uv.fs_lstat(target).type == "link", "Discard replaced link")
-		end, debug.traceback)
-		vim.uv.fs_lstat = lstat
-		assert(ok, err)
+		end)
+		confirmed(function()
+			ops.revert_file(state, node)
+		end)
+		wait_mutation(f.root, "svn_revert")
+		local job = finished(f.root)
+		assert(vim.fn.readfile(outside .. "/child.txt")[1] == "precious outside", "revert followed descendant link")
+		assert(vim.fn.readfile(outside .. "/nested/child.txt")[1] == "precious nested", "revert followed selected link")
+		assert(job and job.error:find("obstruction"), "directory link must be refused")
+		assert(checked and not followed, "directory validation followed a link instead of refusing it")
+		assert(vim.uv.fs_lstat(target).type == "link", "Discard replaced link")
 	end
 
 	local function replacement_unstage(rename, queued, missing)
@@ -300,20 +274,16 @@ return function(ctx)
 					}
 				end,
 			}, function() end)
-			local ok, err = xpcall(function()
-				assert(ops.cancel(f.root, { owner = state }) == 0)
-				assert(state_store.get_repo_job(f.root), "owner-filtered cancellation cleared another mutation lock")
-				assert(ops.cancel(nil, { owner = state }) == 0)
-				assert(
-					state_store.get_repo_job(f.root),
-					"global owner-filtered cancellation cleared another mutation lock"
-				)
-			end, debug.traceback)
-			jobs.cancel(function(job)
-				return job.id == id
-			end, "test cleanup")
-			state_store.clear_repo_job(f.root)
-			assert(ok, err)
+			h.defer(function()
+				jobs.cancel(function(job)
+					return job.id == id
+				end, "test cleanup")
+				state_store.clear_repo_job(f.root)
+			end)
+			assert(ops.cancel(f.root, { owner = state }) == 0)
+			assert(state_store.get_repo_job(f.root), "owner-filtered cancellation cleared another mutation lock")
+			assert(ops.cancel(nil, { owner = state }) == 0)
+			assert(state_store.get_repo_job(f.root), "global owner-filtered cancellation cleared another mutation lock")
 		end),
 		h.case("test_source_control_unstage_refuses_subtree_replacement", function()
 			for _, rename in ipairs({ false, true }) do
@@ -355,16 +325,13 @@ return function(ctx)
 			h.write_file(a.file, "A staged work\n")
 			git(a.root, "add", "sample.txt")
 			h.write_file(b.file, "B saved work\n")
-			local saved = vim.env.GIT_INDEX_FILE
-			vim.env.GIT_INDEX_FILE = a.root .. "/.git/index"
-			local ok, err = xpcall(function()
+			h.scoped(function()
+				h.stub(vim.env, "GIT_INDEX_FILE", a.root .. "/.git/index")
 				local state, _, node = node_for(b, "changes", "sample.txt")
 				ops.stage_file(state, node)
 				success(b.root)
 				assert(vim.env.GIT_INDEX_FILE == a.root .. "/.git/index", "editor environment changed")
-			end, debug.traceback)
-			vim.env.GIT_INDEX_FILE = saved
-			assert(ok, err)
+			end)()
 			assert(git(a.root, "show", ":sample.txt") == "A staged work", "Stage changed another checkout's index")
 			assert(git(b.root, "show", ":sample.txt") == "B saved work", "Stage did not update the selected checkout")
 		end),
@@ -407,31 +374,29 @@ return function(ctx)
 		end),
 		h.case("test_source_control_svn_discard_directory_preflight_interruptions", function()
 			for _, mode in ipairs({ "cancel", "timeout", "error", "truncated" }) do
-				setup()
-				local f = svn_directory_fixture()
-				h.exec({ "svn", "delete", "dir" }, f.root)
-				local lstat, start = vim.uv.fs_lstat, util.system_start
-				local pending, done, terminated, raw, failure, spawned
-				---@diagnostic disable-next-line: duplicate-set-field
-				vim.uv.fs_lstat = function(path, cb)
-					if cb and path == f.root .. "/dir" then
-						pending = cb
-						return {}
-					end
-					return lstat(path, cb)
-				end
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, opts, cb)
-					spawned = spawned or vim.tbl_contains(args, "revert")
-					return start(args, opts, function(result, err, output)
-						if mode == "truncated" then
-							output = output or result
-							output.stdout_truncated = true
+				h.scoped(function()
+					setup()
+					local f = svn_directory_fixture()
+					h.exec({ "svn", "delete", "dir" }, f.root)
+					local lstat, start = vim.uv.fs_lstat, util.system_start
+					local pending, done, terminated, raw, failure, spawned
+					h.stub(vim.uv, "fs_lstat", function(path, cb)
+						if cb and path == f.root .. "/dir" then
+							pending = cb
+							return {}
 						end
-						cb(result, err, output)
+						return lstat(path, cb)
 					end)
-				end
-				local ok, err = xpcall(function()
+					h.stub(util, "system_start", function(args, opts, cb)
+						spawned = spawned or vim.tbl_contains(args, "revert")
+						return start(args, opts, function(result, err, output)
+							if mode == "truncated" then
+								output = output or result
+								output.stdout_truncated = true
+							end
+							cb(result, err, output)
+						end)
+					end)
 					local handle = require("lazyvcs.source_control.mutation_start").start(
 						{ root = f.root, vcs = "svn" },
 						{ "svn", "revert", "--depth", "infinity", "--", "dir" },
@@ -474,9 +439,7 @@ return function(ctx)
 						assert(raw.timed_out)
 					end
 					assert(vim.fn.isdirectory(f.root .. "/dir") == 0, "interrupted Discard restored directory")
-				end, debug.traceback)
-				vim.uv.fs_lstat, util.system_start = lstat, start
-				assert(ok, err)
+				end)()
 			end
 		end),
 		h.case("test_source_control_svn_discard_retries_after_cancelled_preflight", function()
@@ -518,22 +481,13 @@ return function(ctx)
 			h.exec({ "svn", "commit", "-m", "caret", "--", "./^@" }, f.root)
 			local backends = require("lazyvcs.backends")
 			h.write_file(path, "changed\n")
-			local versioned, versioned_err, done
-			backends.is_versioned_async(path, function(value, err)
-				versioned, versioned_err, done = value, err, true
-			end)
-			ctx.wait_for(function()
-				return done
-			end, "versioned check did not finish", 15000)
+			local versioned, versioned_err = h.await(function(done)
+				backends.is_versioned_async(path, done)
+			end, "versioned check did not finish")
 			assert(versioned == true, "caret entry was not versioned: " .. tostring(versioned_err))
-			local reverted, revert_err
-			done = false
-			backends.revert_file_async(path, function(value, err)
-				reverted, revert_err, done = value, err, true
-			end)
-			ctx.wait_for(function()
-				return done
-			end, "backend revert did not finish", 15000)
+			local reverted, revert_err = h.await(function(done)
+				backends.revert_file_async(path, done)
+			end, "backend revert did not finish")
 			assert(reverted and vim.fn.readfile(path)[1] == "base", "backend revert failed: " .. tostring(revert_err))
 			h.write_file(path, "changed again\n")
 			local state, _, node = node_for(f, "changes", relpath, "svn")
@@ -768,9 +722,7 @@ return function(ctx)
 						notify = function(err)
 							failure = err
 						end,
-					}, function(args, opts, cb)
-						return util.system_start(args, { cwd = f.root, timeout = opts.timeout_ms }, cb)
-					end)
+					}, sidebar.runner(f.root))
 					ctx.wait_for(function()
 						return completed or failure
 					end, "switch did not finish", 15000)
@@ -795,82 +747,61 @@ return function(ctx)
 			local sibling = vim.fn.bufadd(f.root .. "/dir-other.txt")
 			vim.fn.bufload(sibling)
 			vim.api.nvim_buf_set_lines(sibling, 0, -1, false, { "unsaved sibling" })
-			local confirm, popup, prompt = require("lazyvcs.source_control.confirm"), nil, nil
-			local open = confirm.open
-			require("lazyvcs.config").get().source_control.confirm_mutations = true
-			---@diagnostic disable-next-line: duplicate-set-field
-			confirm.open = function(opts, cb)
-				prompt = opts.prompt
-				popup = open(opts, cb)
-				return popup
-			end
-			local ok, err = xpcall(function()
+			local prompt = confirmed(function()
 				ops.revert_file(state, node)
-				ctx.wait_for(function()
-					return popup ~= nil
-				end, "SVN confirmation did not open", 15000)
-				local subtree_prompt = assert(prompt):find("descendants", 1, true) ~= nil
-				vim.fn.maparg("1", "n", false, true).callback()
-				wait_mutation(f.root, "svn_revert")
-				success(f.root)
-				assert(
-					vim.fn.filereadable(f.root .. "/dir/nested/child.txt") == 1,
-					"directory Discard left children deleted"
-				)
-				assert(vim.deep_equal(vim.fn.readfile(f.root .. "/dir/nested/child.txt"), { "child base" }))
-				assert(h.exec({ "svn", "status" }, f.root) == "", "directory Discard left deletion status")
-				assert(subtree_prompt, "confirmation must name the directory and descendants")
-				assert(vim.bo[sibling].modified, "recursive Discard included a sibling prefix")
-			end, debug.traceback)
-			confirm.open = open
+			end)
+			wait_mutation(f.root, "svn_revert")
+			success(f.root)
+			assert(
+				vim.fn.filereadable(f.root .. "/dir/nested/child.txt") == 1,
+				"directory Discard left children deleted"
+			)
+			assert(vim.deep_equal(vim.fn.readfile(f.root .. "/dir/nested/child.txt"), { "child base" }))
+			assert(h.exec({ "svn", "status" }, f.root) == "", "directory Discard left deletion status")
+			assert(prompt:find("descendants", 1, true), "confirmation must name the directory and descendants")
+			assert(vim.bo[sibling].modified, "recursive Discard included a sibling prefix")
 			vim.api.nvim_buf_delete(sibling, { force = true })
-			if popup then
-				popup.close()
-			end
-			assert(ok, err)
 
 			setup()
 			for _, variant in ipairs({ "modified", "queued", "reclassified" }) do
-				f = svn_directory_fixture()
-				h.exec({ "svn", "delete", "dir" }, f.root)
-				local repo
-				state, repo, node = node_for(f, "changes", "dir", "svn")
-				local buf = vim.fn.bufadd(f.root .. "/dir/nested/child.txt")
-				vim.fn.bufload(buf)
-				vim.bo[buf].buflisted = false
-				local function edit()
-					vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved descendant" })
-				end
-				local command, notify = require("lazyvcs.source_control.jobs").command, util.notify
-				local jobs, notified, queued = require("lazyvcs.source_control.jobs"), false, false
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.notify = function()
-					notified = true
-				end
-				---@diagnostic disable-next-line: duplicate-set-field
-				jobs.command = function(target, kind, args, opts, cb)
-					if kind == "svn_revert" and variant ~= "modified" then
-						local release
-						command(repo, "blocker", { "svn", "status" }, {
-							start = function(_, _, exit)
-								release = exit
-								return {}
-							end,
-						}, function() end)
-						local id = command(target, kind, args, opts, cb)
-						queued = true
-						if variant == "reclassified" then
-							h.exec({ "svn", "revert", "--depth", "infinity", "dir" }, f.root)
-							h.write_file(f.root .. "/dir/nested/child.txt", "saved after reclassification\n")
-						else
-							edit()
-						end
-						release({ code = 0, stdout = "", stderr = "" })
-						return id
+				h.scoped(function()
+					f = svn_directory_fixture()
+					h.exec({ "svn", "delete", "dir" }, f.root)
+					local repo
+					state, repo, node = node_for(f, "changes", "dir", "svn")
+					local buf = vim.fn.bufadd(f.root .. "/dir/nested/child.txt")
+					vim.fn.bufload(buf)
+					vim.bo[buf].buflisted = false
+					local function edit()
+						vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved descendant" })
 					end
-					return command(target, kind, args, opts, cb)
-				end
-				ok, err = xpcall(function()
+					local jobs, notified, queued = require("lazyvcs.source_control.jobs"), false, false
+					local command = jobs.command
+					h.stub(util, "notify", function()
+						notified = true
+					end)
+					h.stub(jobs, "command", function(target, kind, args, opts, cb)
+						if kind == "svn_revert" and variant ~= "modified" then
+							local release
+							command(repo, "blocker", { "svn", "status" }, {
+								start = function(_, _, exit)
+									release = exit
+									return {}
+								end,
+							}, function() end)
+							local id = command(target, kind, args, opts, cb)
+							queued = true
+							if variant == "reclassified" then
+								h.exec({ "svn", "revert", "--depth", "infinity", "dir" }, f.root)
+								h.write_file(f.root .. "/dir/nested/child.txt", "saved after reclassification\n")
+							else
+								edit()
+							end
+							release({ code = 0, stdout = "", stderr = "" })
+							return id
+						end
+						return command(target, kind, args, opts, cb)
+					end)
 					if variant == "modified" then
 						edit()
 					end
@@ -886,10 +817,8 @@ return function(ctx)
 					else
 						assert(vim.bo[buf].modified and vim.fn.filereadable(f.root .. "/dir/nested/child.txt") == 0)
 					end
-				end, debug.traceback)
-				jobs.command, util.notify = command, notify
-				vim.api.nvim_buf_delete(buf, { force = true })
-				assert(ok, err)
+					vim.api.nvim_buf_delete(buf, { force = true })
+				end)()
 			end
 
 			f = svn_directory_fixture()
@@ -999,9 +928,7 @@ return function(ctx)
 		h.case("test_source_control_discard_checks_loaded_buffer_timestamps", function()
 			setup()
 			local start = util.system_start
-			h.keep(vim.o, "autoread")
-			h.keep(util, "system_start")
-			vim.o.autoread = true
+			h.stub(vim.o, "autoread", true)
 			for _, edited in ipairs({ false, true }) do
 				local f = h.make_git_fixture()
 				vim.cmd.edit(vim.fn.fnameescape(f.file))
@@ -1014,8 +941,7 @@ return function(ctx)
 				end, "Compare snapshots did not load", 15000)
 				local base = vim.api.nvim_buf_get_lines(review.left, 0, -1, false)
 				local saved = vim.api.nvim_buf_get_lines(review.right, 0, -1, false)
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, opts, cb)
+				h.stub(util, "system_start", function(args, opts, cb)
 					if edited and args[2] == "restore" then
 						return start(args, opts, function(...)
 							vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved during discard" })
@@ -1023,7 +949,7 @@ return function(ctx)
 						end)
 					end
 					return start(args, opts, cb)
-				end
+				end)
 				ops.revert_file(state, node)
 				success(f.root)
 				assert(vim.deep_equal(vim.fn.readfile(f.file), { "one", "two", "three" }))
@@ -1056,58 +982,56 @@ return function(ctx)
 							or { "fetch", "queued", "unchanged" }
 					)
 				do
-					local f = h.make_git_remote_fixture()
-					git(f.root, "push", "origin", "main")
-					local expected = git(f.root, "rev-parse", "HEAD")
-					git(f.root, "reset", "--hard", "HEAD~1")
-					local before = git(f.root, "rev-parse", "HEAD")
-					git(f.root, "branch", "other")
-					git(f.root, "branch", "--set-upstream-to=origin/main", "other")
-					if when == "publish_queued" then
-						git(f.root, "branch", "--unset-upstream", "main")
-					end
-					local state, repo = state_for(f.root)
-					local start, command = util.system_start, jobs.command
-					local switched, exits = false, {}
-					local function switch()
-						git(f.root, "switch", "other")
-						switched = true
-					end
-					---@diagnostic disable-next-line: duplicate-set-field
-					util.system_start = function(args, opts, cb)
-						if when == "fetch" and args[2] == "fetch" then
-							return start(args, opts, function(...)
+					h.scoped(function()
+						local f = h.make_git_remote_fixture()
+						git(f.root, "push", "origin", "main")
+						local expected = git(f.root, "rev-parse", "HEAD")
+						git(f.root, "reset", "--hard", "HEAD~1")
+						local before = git(f.root, "rev-parse", "HEAD")
+						git(f.root, "branch", "other")
+						git(f.root, "branch", "--set-upstream-to=origin/main", "other")
+						if when == "publish_queued" then
+							git(f.root, "branch", "--unset-upstream", "main")
+						end
+						local state, repo = state_for(f.root)
+						local start, command = util.system_start, jobs.command
+						local switched, exits = false, {}
+						local function switch()
+							git(f.root, "switch", "other")
+							switched = true
+						end
+						h.stub(util, "system_start", function(args, opts, cb)
+							if when == "fetch" and args[2] == "fetch" then
+								return start(args, opts, function(...)
+									switch()
+									cb(...)
+								end)
+							end
+							return start(args, opts, cb)
+						end)
+						h.stub(jobs, "command", function(target, kind, args, opts, cb)
+							if
+								when == "queued" and kind == "git_merge"
+								or when == "publish_queued" and kind == "git_publish"
+							then
+								for _ = 1, require("lazyvcs.config").get().source_control.background.git_workers do
+									command(repo, "blocker", { "git", "status" }, {
+										owner = exits,
+										start = function(_, _, exit)
+											exits[#exits + 1] = exit
+											return {}
+										end,
+									}, function() end)
+								end
+								local id = command(target, kind, args, opts, cb)
 								switch()
-								cb(...)
-							end)
-						end
-						return start(args, opts, cb)
-					end
-					---@diagnostic disable-next-line: duplicate-set-field
-					jobs.command = function(target, kind, args, opts, cb)
-						if
-							when == "queued" and kind == "git_merge"
-							or when == "publish_queued" and kind == "git_publish"
-						then
-							for _ = 1, require("lazyvcs.config").get().source_control.background.git_workers do
-								command(repo, "blocker", { "git", "status" }, {
-									owner = exits,
-									start = function(_, _, exit)
-										exits[#exits + 1] = exit
-										return {}
-									end,
-								}, function() end)
+								for _, exit in ipairs(exits) do
+									exit({ code = 0, stdout = "", stderr = "" })
+								end
+								return id
 							end
-							local id = command(target, kind, args, opts, cb)
-							switch()
-							for _, exit in ipairs(exits) do
-								exit({ code = 0, stdout = "", stderr = "" })
-							end
-							return id
-						end
-						return command(target, kind, args, opts, cb)
-					end
-					local ok, err = xpcall(function()
+							return command(target, kind, args, opts, cb)
+						end)
 						action(state, repo, operation)
 						local job = finished(f.root)
 						if when == "unchanged" then
@@ -1129,9 +1053,7 @@ return function(ctx)
 							)
 							assert(job and job.error:find("retry"), "branch change must report a retry error")
 						end
-					end, debug.traceback)
-					util.system_start, jobs.command = start, command
-					assert(ok, err)
+					end)()
 				end
 			end
 		end),
@@ -1160,21 +1082,18 @@ return function(ctx)
 					local expected = git(f.root, "rev-parse", "HEAD")
 					local state, repo = state_for(f.root)
 					local start, queried = util.system_start, false
-					---@diagnostic disable-next-line: duplicate-set-field
-					util.system_start = function(args, opts, cb)
-						if operation == "publish" and args[2] == "for-each-ref" and not queried then
-							queried = true
-							cb({ code = 0, stdout = "", stderr = "" })
-							return {}
-						end
-						return start(args, opts, cb)
-					end
-					local ok, err = xpcall(function()
+					h.scoped(function()
+						h.stub(util, "system_start", function(args, opts, cb)
+							if operation == "publish" and args[2] == "for-each-ref" and not queried then
+								queried = true
+								cb({ code = 0, stdout = "", stderr = "" })
+								return {}
+							end
+							return start(args, opts, cb)
+						end)
 						action(state, repo, "push")
 						success(f.root)
-					end, debug.traceback)
-					util.system_start = start
-					assert(ok, err)
+					end)()
 					local actual = remote == "." and git(f.root, "rev-parse", "refs/heads/release/main")
 						or git(destination, "rev-parse", "refs/heads/release/main")
 					assert(actual == expected, "Push did not advance the configured " .. remote .. " upstream")
@@ -1189,16 +1108,14 @@ return function(ctx)
 			local state, repo = state_for(f.root)
 			git(f.root, "branch", "-M", "main")
 			local start, pushed = util.system_start, false
-			h.keep(util, "system_start")
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, cb)
+			h.stub(util, "system_start", function(args, opts, cb)
 				if args[2] == "for-each-ref" then
 					cb({ code = 0, stdout = "refs/heads/main\0refs/remotes/origin/main\0origin\0\n", stderr = "" })
 					return {}
 				end
 				pushed = pushed or args[2] == "push"
 				return start(args, opts, cb)
-			end
+			end)
 			action(state, repo, "push")
 			local job = finished(f.root)
 			assert(job and job.error and not pushed, "incomplete upstream metadata must stop Push")

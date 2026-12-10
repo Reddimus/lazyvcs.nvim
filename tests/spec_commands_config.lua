@@ -51,12 +51,8 @@ return function(ctx)
 			local f = h.make_git_fixture()
 			local jobs = require("lazyvcs.source_control.jobs")
 			jobs.clear_history()
-			local done
-			jobs.command({ root = f.root, vcs = "git" }, "buffer", { "git", "show", "missing-revision" }, {}, function()
-				done = true
-			end)
-			ctx.wait_for(function()
-				return done
+			h.await(function(cb)
+				jobs.command({ root = f.root, vcs = "git" }, "buffer", { "git", "show", "missing-revision" }, {}, cb)
 			end, "failed job history", 15000)
 			local history = jobs.history()
 			assert(history[#history].error:find("\n"), "fixture did not produce multiline diagnostics")
@@ -91,12 +87,9 @@ return function(ctx)
 			assert(config.get().signs.sign_priority == 65535, "sign priority exceeded Neovim limit")
 			local f = h.make_git_fixture()
 			vim.cmd.edit(vim.fn.fnameescape(f.file))
-			local signs, done, err = require("lazyvcs.signs"), false, nil
-			signs.refresh(0, true, function(_, failure)
-				err, done = failure, true
-			end)
-			ctx.wait_for(function()
-				return done
+			local signs, err = require("lazyvcs.signs")
+			_, err = h.await(function(cb)
+				signs.refresh(0, true, cb)
 			end, "native sign refresh", 15000)
 			assert(not err, err)
 			local marks = vim.api.nvim_buf_get_extmarks(0, signs._test_state().namespace, 0, -1, { details = true })

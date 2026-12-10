@@ -3,22 +3,20 @@ return function(ctx)
 	local provider = require("lazyvcs.backends.compare_git")
 	local common, util = require("lazyvcs.backends.comparison"), require("lazyvcs.util")
 	local function await(start)
-		local done, value, failure = false, nil, nil
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
+		local value, failure
+		value, failure = h.await(function(cb)
+			start(cb)
 		end, "sparse preview did not complete", 15000)
 		return value, failure
 	end
 	local function guarded(fn)
 		return function()
-			local start, read = util.system_start, common.read_file
-			local ok, err = xpcall(fn, debug.traceback)
-			util.system_start, common.read_file = start, read
-			pcall(require("lazyvcs.compare").close)
-			assert(ok, err)
+			h.defer(function()
+				pcall(require("lazyvcs.compare").close)
+			end)
+			h.keep(util, "system_start")
+			h.keep(common, "read_file")
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

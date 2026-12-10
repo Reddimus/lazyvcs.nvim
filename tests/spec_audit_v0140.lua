@@ -59,7 +59,7 @@ return function(ctx)
 		end),
 		h.case("test_core_window_controls_empty_mapleader", function()
 			local controls = require("lazyvcs.window_controls")
-			local saved_leader = vim.g.mapleader
+			h.keep(vim.g, "mapleader")
 			vim.cmd.tabnew()
 			local tab = api.nvim_get_current_tabpage()
 			local buf = api.nvim_create_buf(false, true)
@@ -71,7 +71,6 @@ return function(ctx)
 
 			h.defer(function()
 				controls.unregister(owner)
-				vim.g.mapleader = saved_leader
 				if api.nvim_tabpage_is_valid(tab) then
 					vim.cmd("tabclose! " .. api.nvim_tabpage_get_number(tab))
 				end
@@ -106,17 +105,11 @@ return function(ctx)
 			assert(vim.fn.maparg("q", "n", false, true).callback == original)
 		end),
 		h.case("test_core_picker_fzf_cancel_triggers_on_close", function()
-			local prev_fzf = package.loaded["fzf-lua"]
-			local notify = vim.notify
 			h.stub(package.loaded, "lazyvcs.picker", nil)
 			h.stub(package.loaded, "snacks.picker.select", {})
-
-			h.defer(function()
-				vim.notify = notify
-				package.loaded["fzf-lua"] = prev_fzf
-			end)
+			h.keep(vim, "notify")
 			local mode = "close_only"
-			package.loaded["fzf-lua"] = {
+			h.stub(package.loaded, "fzf-lua", {
 				fzf_exec = function(entries, opts)
 					if mode == "empty_then_close" then
 						opts.actions.default({})
@@ -126,7 +119,7 @@ return function(ctx)
 					end
 					assert(#entries == 1)
 				end,
-			}
+			})
 			local picker = require("lazyvcs.picker")
 			for _, current in ipairs({ "close_only", "empty_then_close" }) do
 				mode = current
@@ -170,20 +163,16 @@ return function(ctx)
 			local picker = require("lazyvcs.picker")
 			local session = require("lazyvcs.state")
 			local f = h.make_git_fixture()
-			local start, select, notify = util.system_start, picker.select, vim.notify
-			local spawned = 0
-
+			local start, spawned = util.system_start, 0
 			h.defer(function()
-				util.system_start, picker.select, vim.notify = start, select, notify
 				session.clear_repo_job(f.root)
 			end)
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, cb)
+			h.keep(picker, "select")
+			h.stub(util, "system_start", function(args, opts, cb)
 				spawned = spawned + 1
 				return start(args, opts, cb)
-			end
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.notify = function() end
+			end)
+			h.stub(vim, "notify", function() end)
 
 			local repo = {
 				root = f.root,
@@ -236,13 +225,9 @@ return function(ctx)
 			local switch = require("lazyvcs.source_control.switch")
 			local f = h.make_svn_fixture()
 
-			local done, result, status_err
-			svn.changed_files_async(f.root, function(res, err)
-				result, status_err, done = res, err, true
-			end, { timeout_ms = 0 })
-			ctx.wait_for(function()
-				return done == true
-			end, "svn changed_files_async with timeout_ms=0 did not finish", 15000)
+			local result, status_err = h.await(function(done)
+				svn.changed_files_async(f.root, done, { timeout_ms = 0 })
+			end, "svn changed_files_async with timeout_ms=0 did not finish")
 			assert(result and not status_err, tostring(status_err))
 			assert(#result >= 1, "expected sample.txt in SVN changed files")
 
@@ -267,17 +252,15 @@ return function(ctx)
 
 			local util = require("lazyvcs.util")
 			local system_start = util.system_start
-			h.keep(util, "system_start")
 			local switch_args, after_called, notice
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, run_opts, cb)
+			h.stub(util, "system_start", function(args, run_opts, cb)
 				if args[1] == "svn" and args[2] == "switch" then
 					switch_args = args
 					cb({ code = 0, stdout = "", stderr = "" })
 					return { kill = function() end }
 				end
 				return system_start(args, run_opts, cb)
-			end
+			end)
 			local function run_manual_svn(value)
 				switch_args, after_called, notice = nil, false, nil
 				switch.open_async({ root = f.root, vcs = "svn", name = "repo" }, {
@@ -442,6 +425,10 @@ return function(ctx)
 			local patch = require("lazyvcs.patch")
 			local f = h.make_git_fixture()
 			require("lazyvcs.commands").setup()
+			local cwd = vim.fn.getcwd()
+			h.defer(function()
+				vim.cmd.cd(vim.fn.fnameescape(cwd))
+			end)
 			vim.cmd.lcd(f.root)
 			local task = patch.open({ path = f.root })
 			local patch_buf = api.nvim_get_current_buf()

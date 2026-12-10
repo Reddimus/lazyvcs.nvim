@@ -12,7 +12,7 @@ return function(ctx)
 			local f = h.make_git_fixture()
 			local backend = assert(require("lazyvcs.backends").resolve(f.file))
 			local start = util.system_start
-			local checked, mutated, done, result, failure
+			local checked, mutated, result, failure
 			h.stub(util, "system_start", function(args, opts, cb)
 				if args[2] == "ls-files" then
 					return start(args, opts, function(...)
@@ -26,11 +26,8 @@ return function(ctx)
 				mutated = mutated or vim.tbl_contains(args, "restore")
 				return start(args, opts, cb)
 			end)
-			backend.revert_file_async(f.file, function(value, why)
-				done, result, failure = true, value, why
-			end)
-			ctx.wait_for(function()
-				return done
+			result, failure = h.await(function(cb)
+				backend.revert_file_async(f.file, cb)
 			end, "replacement during preflight did not settle", 15000)
 			assert(
 				checked and not result and failure and failure:find("obstruction") and not mutated,
@@ -52,12 +49,8 @@ return function(ctx)
 					local backend = assert(require("lazyvcs.backends").resolve(f.file))
 					local result, failure
 					if async then
-						local done
-						backend.revert_file_async(f.file, function(value, why)
-							done, result, failure = true, value, why
-						end)
-						ctx.wait_for(function()
-							return done
+						result, failure = h.await(function(cb)
+							backend.revert_file_async(f.file, cb)
 						end, "eligible discard did not settle", 15000)
 					else
 						result, failure = backend.revert_file(f.file)
@@ -309,12 +302,9 @@ return function(ctx)
 			end
 			vim.cmd.edit(vim.fn.fnameescape(link))
 			local buf = vim.api.nvim_get_current_buf()
-			local done, result, err
-			backend.load_async(link, function(value, why)
-				result, err, done = value, why, true
-			end)
-			ctx.wait_for(function()
-				return done
+			local result, err
+			result, err = h.await(function(cb)
+				backend.load_async(link, cb)
 			end, "symlink load did not finish", 15000)
 			assert(not result and err, "async loader accepted a symlink base")
 			if live then
@@ -325,12 +315,8 @@ return function(ctx)
 				assert(not require("lazyvcs.state").get(buf), "symlink opened an editable diff")
 			else
 				require("lazyvcs.config").get().signs.enabled = true
-				done = false
-				require("lazyvcs.signs").refresh(buf, true, function(state)
-					result, done = state, true
-				end)
-				ctx.wait_for(function()
-					return done
+				result = h.await(function(cb)
+					require("lazyvcs.signs").refresh(buf, true, cb)
 				end, "ineligible signs did not finish", 15000)
 				assert(not result, "symlink received native hunks")
 			end

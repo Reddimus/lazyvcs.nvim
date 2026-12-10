@@ -11,13 +11,13 @@ return function(ctx)
 	local keys = h.feed
 	local function guarded(fn)
 		return function()
-			local encodings, formats, command = vim.o.fileencodings, vim.o.fileformats, common.command
-			local notify = vim.notify
-			local ok, err = xpcall(fn, debug.traceback)
-			common.command, vim.notify = command, notify
-			pcall(compare.close)
-			vim.o.fileencodings, vim.o.fileformats = encodings, formats
-			assert(ok, err)
+			h.keep(vim.o, "fileencodings", "fileformats")
+			h.defer(function()
+				pcall(compare.close)
+			end)
+			h.keep(common, "command")
+			h.keep(vim, "notify")
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

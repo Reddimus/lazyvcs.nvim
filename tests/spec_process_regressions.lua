@@ -4,13 +4,12 @@ return function(ctx)
 	local ai = require("lazyvcs.source_control.ai")
 	local function guarded(fn)
 		return function()
-			local system, start, rtp = vim.system, util.system_start, vim.o.runtimepath
-			local chat, lazy = package.loaded.CopilotChat, package.loaded["lazy.core.config"]
-			local ok, err = xpcall(fn, debug.traceback)
-			vim.system, util.system_start, vim.o.runtimepath = system, start, rtp
-			package.loaded.CopilotChat, package.loaded["lazy.core.config"] = chat, lazy
-			ai._test_reset_privacy()
-			assert(ok, err)
+			h.defer(ai._test_reset_privacy)
+			h.keep(package.loaded, "CopilotChat", "lazy.core.config")
+			h.keep(vim, "system")
+			h.keep(util, "system_start")
+			h.keep(vim.o, "runtimepath")
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)
@@ -126,11 +125,8 @@ return function(ctx)
 				local root, err = git.root(f.file)
 				assert(root == f.root, "dotfiles root resolution failed: " .. tostring(err))
 				local done, info, failure
-				git.probe_async(f.file, function(value, e)
-					done, info, failure = true, value, e
-				end)
-				wait(function()
-					return done
+				info, failure = h.await(function(cb)
+					git.probe_async(f.file, cb)
 				end)
 				assert(info and info.root == f.root, failure or "asynchronous dotfiles discovery failed")
 				local result = assert(util.system({ "git", "status", "--porcelain", "--", "sample.txt" }, {
@@ -271,12 +267,9 @@ return function(ctx)
 			with_environment({ GIT_DIR = f.git_dir, GIT_WORK_TREE = f.root }, function()
 				local result = assert(util.system({ "git", "rev-parse", "--show-toplevel" }, { cwd = other }))
 				assert(util.canonical_path(util.trim(result.stdout)) == other, "dotfiles redirected another repository")
-				local done, result_async, failure
-				util.system_start({ "git", "rev-parse", "--show-toplevel" }, { cwd = other }, function(value, e)
-					done, result_async, failure = true, value, e
-				end)
-				wait(function()
-					return done
+				local result_async, failure
+				result_async, failure = h.await(function(cb)
+					util.system_start({ "git", "rev-parse", "--show-toplevel" }, { cwd = other }, cb)
 				end)
 				assert(result_async, failure)
 				assert(util.canonical_path(util.trim(result_async.stdout)) == other)
@@ -380,12 +373,9 @@ return function(ctx)
 				if signal ~= 0 then
 					assert(err and err:find(tostring(signal), 1, true))
 				end
-				local done, value, failure, raw
-				util.system_start({ "fixture" }, {}, function(v, e, r)
-					done, value, failure, raw = true, v, e, r
-				end)
-				wait(function()
-					return done
+				local value, failure, raw
+				value, failure, raw = h.await(function(cb)
+					util.system_start({ "fixture" }, {}, cb)
 				end)
 				assert((value ~= nil) == (signal == 0), "asynchronous signal counted as success")
 				assert(raw.signal == signal and raw.code == 0)
@@ -468,12 +458,9 @@ return function(ctx)
 			end
 			local f = h.make_git_fixture()
 			h.exec({ "git", "add", "sample.txt" }, f.root)
-			local done, message, failure
-			ai.generate({ root = f.root, vcs = "git" }, function(m, e)
-				done, message, failure = true, m, e
-			end)
-			wait(function()
-				return done
+			local message, failure
+			message, failure = h.await(function(cb)
+				ai.generate({ root = f.root, vcs = "git" }, cb)
 			end, "provider did not settle", 15000)
 			assert(not message and failure and failure:find("15", 1, true), "provider accepted partial output")
 		end),
@@ -494,12 +481,9 @@ return function(ctx)
 				local args = { "git", "ls-files", "--", "sample.txt" }
 				local value, failure = util.system(args, { cwd = f.root })
 				assert(value and value.stdout == "sample.txt\n", failure)
-				local done, result, error_message
-				util.system_start(args, { cwd = f.root }, function(v, e)
-					done, result, error_message = true, v, e
-				end)
-				wait(function()
-					return done
+				local result, error_message
+				result, error_message = h.await(function(cb)
+					util.system_start(args, { cwd = f.root }, cb)
 				end)
 				assert(result and result.stdout == "sample.txt\n", error_message)
 				assert(vim.env[key] == "1", "editor environment changed")
@@ -538,7 +522,7 @@ return function(ctx)
 				if context ~= "unstaged" then
 					h.exec({ "git", "add", "sample.txt" }, f.root)
 				end
-				local prompt, done, failure
+				local prompt, failure
 				---@diagnostic disable-next-line: duplicate-set-field
 				util.system_start = function(args, opts, cb)
 					if args[1] == "git" then
@@ -548,11 +532,8 @@ return function(ctx)
 					cb({ code = 0, stdout = "Subject" })
 					return {}
 				end
-				ai.generate({ root = f.root, vcs = "git" }, function(_, e)
-					done, failure = true, e
-				end)
-				wait(function()
-					return done
+				_, failure = h.await(function(cb)
+					ai.generate({ root = f.root, vcs = "git" }, cb)
 				end, "context did not settle", 15000)
 				assert(not failure, failure)
 				assert(prompt and prompt:find("+changed", 1, true), "patch missing for " .. context)

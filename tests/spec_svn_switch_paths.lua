@@ -47,12 +47,9 @@ return function(ctx)
 		end
 	end
 	local function collect(repo)
-		local result, failure, finished
-		switch.collect_async(repo, runner(repo), function(value, err)
-			result, failure, finished = value, err, true
-		end)
-		wait(function()
-			return finished
+		local result, failure
+		result, failure = h.await(function(cb)
+			switch.collect_async(repo, runner(repo), cb)
 		end, "SVN collection did not finish", 15000)
 		assert(result, failure)
 		return result

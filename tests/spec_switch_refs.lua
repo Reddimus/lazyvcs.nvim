@@ -8,12 +8,9 @@ return function(ctx)
 		end
 	end
 	local function collect(repo)
-		local finished, result, err
-		switch.collect_async(repo, runner(repo.root), function(value, failure)
-			finished, result, err = true, value, failure
-		end)
-		wait(function()
-			return finished
+		local result, err
+		result, err = h.await(function(cb)
+			switch.collect_async(repo, runner(repo.root), cb)
 		end, "switch collection did not finish", 15000)
 		assert(result, err)
 		return result
@@ -54,9 +51,10 @@ return function(ctx)
 	end
 	local function guarded(fn)
 		return function()
-			local ok, err = xpcall(fn, debug.traceback)
-			pcall(require("lazyvcs.source_control.native").close)
-			assert(ok, err)
+			h.defer(function()
+				pcall(require("lazyvcs.source_control.native").close)
+			end)
+			fn()
 		end
 	end
 	local case = h.case_with(guarded)

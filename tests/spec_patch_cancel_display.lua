@@ -1,5 +1,5 @@
 return function(ctx)
-	local api, h = vim.api, ctx.helpers
+	local api, h, p = vim.api, ctx.helpers, require("patch_helpers")
 	local cases = {}
 	local text = h.buf_text
 	local function wait(fn)
@@ -20,10 +20,10 @@ return function(ctx)
 		"setter_title",
 	}) do
 		cases[#cases + 1] = h.case("test_patch_cancel_display_" .. mode, function()
-			local backend = require("lazyvcs.backends")
-			local original, defer, notify = backend.patch_repository_async, vim.defer_fn, vim.notify
-			local held, group, callbacks, handles, messages = nil, nil, {}, {}, {}
-			local holding = mode ~= "completed" and mode ~= "index"
+			local defer, notify = vim.defer_fn, vim.notify
+			local group, callbacks, handles, messages = nil, {}, {}, {}
+			local hold = p.hold_collections()
+			hold.holding = mode ~= "completed" and mode ~= "index"
 			local function open(path)
 				local request = require("lazyvcs").patch({ path = path })
 				handles[#handles + 1] = request
@@ -32,19 +32,7 @@ return function(ctx)
 			vim.notify = function(message, level)
 				messages[#messages + 1] = { tostring(message), level }
 			end
-			---@diagnostic disable-next-line: duplicate-set-field
-			backend.patch_repository_async = function(repo, path, opts, done)
-				return original(repo, path, opts, function(...)
-					if holding then
-						local args = { ... }
-						held = function()
-							done(unpack(args))
-						end
-					else
-						done(...)
-					end
-				end)
-			end
+
 			if mode == "index" then
 				vim.defer_fn = function(fn, ms)
 					if ms == 1 then
@@ -55,7 +43,7 @@ return function(ctx)
 				end
 			end
 			h.defer(function()
-				backend.patch_repository_async, vim.defer_fn = original, defer
+				vim.defer_fn = defer
 				if group then
 					api.nvim_del_augroup_by_id(group)
 				end
@@ -83,14 +71,14 @@ return function(ctx)
 				return
 			end
 			wait(function()
-				return mode == "index" and #callbacks > 0 or held ~= nil
+				return mode == "index" and #callbacks > 0 or hold.held ~= nil
 			end)
 			assert(request:is_active() and not vim.bo[buf].modifiable)
 			assert(text(buf):find("Loading patch", 1, true) and vim.wo[win].winbar:find("LOADING", 1, true))
 			local newer
 			if mode == "newer" then
 				request:on_cancel(function()
-					holding = false
+					hold.holding = false
 					newer = open(f.root)
 				end)
 			elseif mode == "modified" or mode == "renamed" then
@@ -128,7 +116,7 @@ return function(ctx)
 							if mode == "setter_close" then
 								api.nvim_win_close(win, true)
 							elseif mode == "setter_newer" then
-								holding = false
+								hold.holding = false
 								newer = open(f.root)
 							else
 								if mode == "setter_title" then
@@ -143,15 +131,15 @@ return function(ctx)
 				})
 			end
 			if mode == "reload" then
-				holding = false
+				hold.holding = false
 				api.nvim_feedkeys("R", "xt", false)
 			else
 				assert(request:cancel())
 			end
 			assert(request.cancelled)
 			vim.defer_fn = defer
-			if held then
-				held()
+			if hold.held then
+				hold.held()
 			end
 			for _, callback in ipairs(callbacks) do
 				callback()
@@ -174,7 +162,7 @@ return function(ctx)
 							and vim.bo[buf].modifiable
 							and vim.wo[win].winbar == "SETTER TITLE"
 					)
-					holding = false
+					hold.holding = false
 					local retry = open(f.root)
 					if mode == "setter_title" then
 						wait(function()
@@ -200,7 +188,7 @@ return function(ctx)
 				assert(
 					text(buf) == "retained user bytes" and vim.bo[buf].modifiable and vim.wo[win].winbar == "USER TITLE"
 				)
-				holding = false
+				hold.holding = false
 				local retry = open(f.root)
 				if mode == "modified" then
 					assert(retry.cancelled and api.nvim_get_current_buf() == buf)
@@ -216,7 +204,7 @@ return function(ctx)
 				end)
 				assert(text(buf):find("cancelled", 1, true) and not vim.bo[buf].modifiable)
 				assert(vim.wo[win].winbar:find(mode == "title" and "USER TITLE" or "CANCELLED", 1, true))
-				holding = false
+				hold.holding = false
 				api.nvim_feedkeys("R", "xt", false)
 				wait(function()
 					return text(buf):find("+changed", 1, true) ~= nil and not vim.bo[buf].modifiable

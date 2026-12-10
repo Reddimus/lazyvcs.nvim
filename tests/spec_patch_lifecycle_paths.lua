@@ -1,32 +1,22 @@
 return function(ctx)
-	local h, api = ctx.helpers, vim.api
+	local h, api, p = ctx.helpers, vim.api, require("patch_helpers")
 	local util = require("lazyvcs.util")
 	local cases = {}
-	local write = h.write_bytes
-	local read = h.read_bytes
+	local write, read, keys = h.write_bytes, h.read_bytes, h.feed
 	local function wait(fn)
 		ctx.wait_for(fn, "patch lifecycle/path regression did not settle", 15000)
 	end
-	local keys = h.feed
-	local group, handles
+	local group, track
 	local function open(opts)
-		local task = require("lazyvcs").patch(opts)
-		handles[#handles + 1] = task
-		return task
+		return assert(track)(opts)
 	end
 	local function case(name, fn)
-		cases[#cases + 1] = h.case("test_patch_lifecycle_paths_" .. name, function()
-			local start = util.system_start
-			group = api.nvim_create_augroup("lazyvcs_patch_lifecycle_paths", { clear = true })
-			handles = {}
-			local ok, err = xpcall(fn, debug.traceback)
-			api.nvim_del_augroup_by_id(group)
-			util.system_start = start
-			for _, task in ipairs(handles) do
-				task:cancel()
-			end
-			h.wipe_patch_buffers()
-			assert(ok, err)
+		cases[#cases + 1] = p.case("test_patch_lifecycle_paths_" .. name, function()
+			h.defer(h.wipe_patch_buffers)
+			track = p.tracked()
+			h.keep(util, "system_start")
+			group = p.augroup("lazyvcs_patch_lifecycle_paths")
+			fn()
 		end)
 	end
 	for _, close in ipairs({ false, true }) do
