@@ -2,13 +2,7 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local git, util = require("lazyvcs.backends.git"), require("lazyvcs.util")
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			value, failure, done = result, err, true
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "base validation did not finish", 15000)
+		local value, failure = h.await(start, "base validation did not finish", 15000)
 		return value, failure
 	end
 	local function fixture()

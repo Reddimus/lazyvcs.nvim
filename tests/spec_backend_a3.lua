@@ -2,13 +2,7 @@ return function(ctx)
 	local h = ctx.helpers
 	local root = vim.fs.normalize(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h"))
 	local function await(start)
-		local value, failure, extra, finished
-		start(function(result, err, details)
-			value, failure, extra, finished = result, err, details, true
-		end)
-		ctx.wait_for(function()
-			return finished
-		end, "audit backend operation did not complete", 15000)
+		local value, failure, extra = h.await(start, "audit backend operation did not complete", 15000)
 		return value, failure, extra
 	end
 	return {

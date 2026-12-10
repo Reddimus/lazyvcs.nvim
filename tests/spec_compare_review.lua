@@ -5,13 +5,7 @@ return function(ctx)
 	local git = require("lazyvcs.backends.compare_git")
 	local write = h.write_bytes
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "review regression request", 15000)
+		local value, failure = h.await(start, "review regression request", 15000)
 		return value, failure
 	end
 	local keys = h.feed

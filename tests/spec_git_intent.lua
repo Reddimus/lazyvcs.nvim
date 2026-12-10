@@ -2,13 +2,7 @@ return function(ctx)
 	local h = ctx.helpers
 	local write = h.write_bytes
 	local function await(start)
-		local result, failure, finished
-		start(function(value, err)
-			result, failure, finished = value, err, true
-		end)
-		ctx.wait_for(function()
-			return finished
-		end, "discard did not finish", 15000)
+		local result, failure = h.await(start, "discard did not finish", 15000)
 		return result, failure
 	end
 	local bytes = h.read_bytes

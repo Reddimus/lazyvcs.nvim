@@ -2,13 +2,7 @@ return function(ctx)
 	local h = ctx.helpers
 	local backends = require("lazyvcs.backends")
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			value, failure, done = result, err, true
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "backend regression request", 15000)
+		local value, failure = h.await(start, "backend regression request", 15000)
 		return assert(value, failure)
 	end
 	local bytes = h.write_bytes

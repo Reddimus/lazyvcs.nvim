@@ -6,13 +6,7 @@ return function(ctx)
 	local cases, sessions = {}, {}
 	local keys = h.feed
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "comparison request did not finish", 15000)
+		local value, failure = h.await(start, "comparison request did not finish", 15000)
 		return value, failure
 	end
 	local function ready(s)

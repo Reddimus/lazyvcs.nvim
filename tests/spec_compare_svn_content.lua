@@ -10,13 +10,7 @@ return function(ctx)
 	local keys = h.feed
 	local write = h.write_bytes
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "SVN request", 15000)
+		local value, failure = h.await(start, "SVN request", 15000)
 		return value, failure
 	end
 	local cases = {

@@ -2,13 +2,7 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local write = h.write_bytes
 	local function await(start)
-		local value, failure, done
-		start(function(result, err)
-			value, failure, done = result, err, true
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "presence edge did not settle", 15000)
+		local value, failure = h.await(start, "presence edge did not settle", 15000)
 		return assert(value, failure)
 	end
 	local function setup()

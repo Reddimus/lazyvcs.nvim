@@ -1,13 +1,7 @@
 return function(ctx)
 	local h = ctx.helpers
 	local function await(start)
-		local value, failure, finished
-		start(function(result, err)
-			value, failure, finished = result, err, true
-		end)
-		ctx.wait_for(function()
-			return finished
-		end, "external discovery did not finish", 15000)
+		local value, failure = h.await(start, "external discovery did not finish", 15000)
 		return value, failure
 	end
 	local function fixture()

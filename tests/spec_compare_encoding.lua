@@ -4,13 +4,7 @@ return function(ctx)
 	local write = h.write_bytes
 	local bytes = h.read_bytes
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "decoded preview", 15000)
+		local value, failure = h.await(start, "decoded preview", 15000)
 		return value, failure
 	end
 	local keys = h.feed

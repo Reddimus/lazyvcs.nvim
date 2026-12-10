@@ -4,13 +4,7 @@ return function(ctx)
 	local svn = require("lazyvcs.backends.compare_svn")
 	local oid = string.rep("a", 40)
 	local function await(start)
-		local done, value, failure
-		start(function(result, err)
-			done, value, failure = true, result, err
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "CRLF output did not load")
+		local value, failure = h.await(start, "CRLF output did not load")
 		return assert(value, failure)
 	end
 	-- Feed bytes through the real capture layer, including a CRLF split across chunks.

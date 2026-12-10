@@ -1,13 +1,7 @@
 return function(ctx)
 	local h, backends = ctx.helpers, require("lazyvcs.backends")
 	local function await(start)
-		local value, root, err, done
-		start(function(a, b, c)
-			value, root, err, done = a, b, c, true
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "resolution did not complete", 15000)
+		local value, root, err = h.await(start, "resolution did not complete", 15000)
 		return value, root, err
 	end
 	local function nested(defer_init)

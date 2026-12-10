@@ -238,6 +238,21 @@ function M.exec(args, cwd)
 	return result.stdout or ""
 end
 
+-- Calls start(callback), waits for the callback, and returns its arguments.
+function M.await(start, msg, timeout)
+	local result
+	start(function(...)
+		result = vim.F.pack_len(...)
+	end)
+	assert(
+		vim.wait(timeout or 15000, function()
+			return result ~= nil
+		end, 10),
+		msg or "operation did not finish"
+	)
+	return vim.F.unpack_len(result)
+end
+
 -- Repository discovery is asynchronous at runtime. Tests wait for the same path.
 function M.discover(root, max_depth)
 	local done, specs, err, problems

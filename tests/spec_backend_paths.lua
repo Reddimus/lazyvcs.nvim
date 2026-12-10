@@ -1,13 +1,7 @@
 return function(ctx)
 	local h = ctx.helpers
 	local function await(start)
-		local result, err, done
-		start(function(value, failure)
-			result, err, done = value, failure, true
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "backend read did not complete", 15000)
+		local result, err = h.await(start, "backend read did not complete", 15000)
 		return assert(result, err)
 	end
 	local function load(f, path, extra)

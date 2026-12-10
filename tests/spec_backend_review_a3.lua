@@ -2,13 +2,7 @@ return function(ctx)
 	local h = ctx.helpers
 	local write = h.write_bytes
 	local function await(start)
-		local result, err, finished
-		start(function(value, failure)
-			result, err, finished = value, failure, true
-		end)
-		ctx.wait_for(function()
-			return finished
-		end, "review regression did not finish", 15000)
+		local result, err = h.await(start, "review regression did not finish", 15000)
 		return result, err
 	end
 	return {
