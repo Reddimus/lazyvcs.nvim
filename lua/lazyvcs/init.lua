@@ -19,9 +19,12 @@ end
 
 function M.setup(opts)
 	local resolved = config.setup(opts)
-	-- Remove messages left by crashed commits without delaying startup.
+	-- Remove messages left by crashed commits without delaying startup. Without
+	-- the directory there is nothing to remove, so the module isn't loaded.
 	vim.schedule(function()
-		require("lazyvcs.source_control.commit_files").prune()
+		if vim.uv.fs_stat(vim.fn.stdpath("cache") .. "/lazyvcs/commit") then
+			require("lazyvcs.source_control.commit_files").prune()
+		end
 	end)
 	local bootstrap = require("lazyvcs.bootstrap")
 	bootstrap.setup()
