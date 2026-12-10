@@ -8,11 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- `setup()` without options loads 3 lazyvcs modules and skips option checks,
+  since the defaults are already valid. The Resession integration loads only
+  when Resession does.
+- README images are lossless WebP, about half their previous size.
+- Each test group may run for 20 minutes on every platform, so slower Linux
+  machines no longer time out.
+
 ## [0.15.0] - 2026-12-10
 
 ### Changed
 
-- Startup is faster: `setup()` loads 3 lazyvcs modules instead of 30, and each
+- Startup is faster: `setup()` loads 5 lazyvcs modules instead of 30, and each
   feature loads the first time it is used. Without `svn`, repository lookups no
   longer load the SVN backend.
 - The README shows a screenshot and the main keys for each feature, and
