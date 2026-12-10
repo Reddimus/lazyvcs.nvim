@@ -552,7 +552,7 @@ return function(ctx)
 			function()
 				local backends, git, svn =
 					require("lazyvcs.backends"), require("lazyvcs.backends.git"), require("lazyvcs.backends.svn")
-				local gp, sp = git.probe_async, svn.probe_async
+				local gp, sp, gs, ss = git.probe_async, svn.probe_async, git.probe, svn.probe
 				local dir = h.tempdir()
 				local git_error = "fatal: not a git repository (or any parent): .git"
 				---@diagnostic disable-next-line: duplicate-set-field
@@ -565,20 +565,38 @@ return function(ctx)
 					done(nil, "svn executable not found")
 					return {}
 				end
+				---@diagnostic disable-next-line: duplicate-set-field
+				git.probe = function()
+					return nil, git_error
+				end
+				---@diagnostic disable-next-line: duplicate-set-field
+				svn.probe = function()
+					return nil, "svn executable not found"
+				end
 				local ok, err = pcall(function()
+					local absent = "No Git or SVN working copy found for " .. dir
 					backends.invalidate()
 					local backend, _, failure = await(function(done)
 						backends.resolve_async(dir, done)
 					end)
-					assert(not backend and failure == "No Git or SVN working copy found for " .. dir, failure)
+					assert(not backend and failure == absent, failure)
+					backends.invalidate()
+					_, _, failure = backends.resolve(dir)
+					assert(failure == absent, failure)
 					git_error = "fatal: detected dubious ownership in repository"
 					backends.invalidate()
 					_, _, failure = await(function(done)
 						backends.resolve_async(dir, done)
 					end)
 					assert(failure:find("dubious ownership", 1, true), failure)
+					backends.invalidate()
+					_, _, failure = backends.resolve(dir)
+					assert(
+						failure and failure:find("dubious ownership", 1, true),
+						"sync resolution hid the probe error"
+					)
 				end)
-				git.probe_async, svn.probe_async = gp, sp
+				git.probe_async, svn.probe_async, git.probe, svn.probe = gp, sp, gs, ss
 				backends.invalidate()
 				assert(ok, err)
 			end,

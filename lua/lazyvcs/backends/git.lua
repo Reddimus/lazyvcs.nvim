@@ -106,9 +106,9 @@ local function short_revision(revision)
 end
 
 function M.probe(path)
-	local root = get_root(path)
+	local root, err = get_root(path)
 	if not root then
-		return nil
+		return nil, err
 	end
 	return { root = root }
 end

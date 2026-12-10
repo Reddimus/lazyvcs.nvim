@@ -70,6 +70,45 @@ function M.invalidate(path)
 	in_flight = {}
 end
 
+local function repository_failure(err, path, missing_only)
+	-- Error messages quote repository paths; words within those paths are not
+	-- cancellation, timeout or output-limit diagnostics.
+	err = tostring(err or "")
+	if path then
+		err = err:gsub(vim.pesc(path), "")
+	end
+	err = err:gsub("(['\"]).-%1", ""):lower()
+	if
+		err:find("cancel")
+		or err:find("timed out")
+		or err:find("timeout")
+		or err:find("truncat")
+		or err:find("output limit")
+	then
+		return false
+	end
+	return err:find("not a git repository", 1, true)
+		or err:find("not a working copy", 1, true)
+		or err:find("e155007", 1, true)
+		or (not missing_only and err:find("cannot change to", 1, true))
+end
+
+-- Absence is the normal answer outside a working copy. Keep only errors that explain
+-- why a probe failed, such as Git's dubious-ownership refusal.
+local function add_probe_error(errors, err, key)
+	err = err and tostring(err) or ""
+	if err ~= "" and not repository_failure(err, key, true) and not err:match("executable not found$") then
+		if not vim.tbl_contains(errors, err) then
+			errors[#errors + 1] = err
+		end
+	end
+end
+
+local function absence_error(path, errors)
+	local generic = "No Git or SVN working copy found for " .. path
+	return #errors == 0 and generic or generic .. ": " .. table.concat(errors, "; ")
+end
+
 --- Resolve the backend owning `path`.
 --- The deepest root wins, so a Git checkout nested inside an SVN working copy
 --- (or vice versa) resolves to the inner one.
@@ -95,16 +134,18 @@ function M.resolve(path, opts)
 		cache_evict(key)
 	end
 
-	local best
+	local best, errors = nil, {}
 	for _, backend in ipairs(backends) do
-		local info = backend.probe(key)
+		local info, probe_err = backend.probe(key)
 		if info and (not best or #info.root > #best.root) then
 			best = { backend = backend, root = info.root }
+		elseif not info then
+			add_probe_error(errors, probe_err, key)
 		end
 	end
 
 	if not best then
-		local err = "No Git or SVN working copy found for " .. path
+		local err = absence_error(path, errors)
 		cache_put(key, { err = err, at = vim.uv.now() })
 		return nil, nil, err
 	end
@@ -128,29 +169,6 @@ function M.resolve_cached(path)
 	end
 	cache_evict(key)
 	return nil
-end
-
-local function repository_failure(err, path, missing_only)
-	-- Error messages quote repository paths; words within those paths are not
-	-- cancellation, timeout or output-limit diagnostics.
-	err = tostring(err or "")
-	if path then
-		err = err:gsub(vim.pesc(path), "")
-	end
-	err = err:gsub("(['\"]).-%1", ""):lower()
-	if
-		err:find("cancel")
-		or err:find("timed out")
-		or err:find("timeout")
-		or err:find("truncat")
-		or err:find("output limit")
-	then
-		return false
-	end
-	return err:find("not a git repository", 1, true)
-		or err:find("not a working copy", 1, true)
-		or err:find("e155007", 1, true)
-		or (not missing_only and err:find("cannot change to", 1, true))
 end
 
 ---Asynchronously resolve the backend owning `path`.
@@ -223,14 +241,7 @@ function M.resolve_async(path, on_done, opts)
 			-- A missing executable, spawn failure or timeout cannot disprove a
 			-- previously resolved owner.
 			uncertain[backend] = not repository_failure(err, key, true)
-			if
-				err
-				and err ~= ""
-				and not repository_failure(err, key, true)
-				and not tostring(err):match("executable not found$")
-			then
-				errors[#errors + 1] = err
-			end
+			add_probe_error(errors, err, key)
 		end
 		pending = pending - 1
 		if pending > 0 then
@@ -239,8 +250,7 @@ function M.resolve_async(path, on_done, opts)
 		if in_flight[key] == shared then
 			in_flight[key] = nil
 		end
-		local generic = "No Git or SVN working copy found for " .. path
-		local failure = not best and (#errors == 0 and generic or generic .. ": " .. table.concat(errors, "; ")) or nil
+		local failure = not best and absence_error(path, errors) or nil
 		if shared.generation == cache_generation and not shared.stale then
 			checked_at[key] = vim.uv.now()
 			local previous = probe_cache[key]
