@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-10
+
 ### Changed
 
 - Startup is faster: `setup()` loads 5 lazyvcs modules instead of 30, and each
@@ -1165,7 +1167,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.3...HEAD
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.3...v0.15.0
 [0.14.3]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.0...v0.14.1
