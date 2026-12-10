@@ -116,79 +116,68 @@ return function(ctx)
 		end)
 	end
 	add("markdown_transfer_keeps_target_filetype_window_options", function()
-		local wrap, linebreak, diffopt = vim.o.wrap, vim.o.linebreak, vim.o.diffopt
+		h.keep(vim.o, "wrap", "linebreak", "diffopt")
 		local detecting = vim.fn.exists("#filetypedetect") == 1
 		local group = vim.api.nvim_create_augroup("lazyvcs_test_transfer_filetype", { clear = true })
-		local ok, err = xpcall(function()
-			vim.o.wrap, vim.o.linebreak = false, false
-			vim.opt.diffopt:append("followwrap")
-			vim.cmd("filetype on")
-			local f = h.make_git_markdown_transfer_fixture()
-			vim.api.nvim_create_autocmd("FileType", {
-				group = group,
-				pattern = "markdown",
-				callback = function()
-					vim.opt_local.wrap, vim.opt_local.linebreak = true, true
-				end,
-			})
-			require("lazyvcs").setup({ signs = { enabled = false }, blame = { persist = false } })
-			vim.cmd.tabnew()
-			vim.cmd.edit(vim.fn.fnameescape(f.file1))
-			local s = public_open()
-			-- An explicit change in the old pane must not override the target's FileType settings.
-			vim.wo[s.editable_win].wrap, vim.wo[s.editable_win].linebreak = false, false
-			vim.cmd.edit(vim.fn.fnameescape(f.file2))
-			local r = transferred(s, f.file2)
-			assert(vim.bo[r.editable_bufnr].filetype == "markdown", "target FileType did not run")
-			assert(vim.wo[r.editable_win].wrap and vim.wo[r.editable_win].linebreak, "transfer lost Markdown options")
-			actions.close(r.editable_bufnr)
-			assert(vim.wo[r.editable_win].wrap and vim.wo[r.editable_win].linebreak, "close lost Markdown options")
-		end, debug.traceback)
-		vim.api.nvim_del_augroup_by_id(group)
-		if not detecting then
-			vim.cmd("filetype off")
-		end
-		vim.o.wrap, vim.o.linebreak, vim.o.diffopt = wrap, linebreak, diffopt
-		if not ok then
-			error(err, 0)
-		end
+		h.defer(function()
+			vim.api.nvim_del_augroup_by_id(group)
+			if not detecting then
+				vim.cmd("filetype off")
+			end
+		end)
+		vim.o.wrap, vim.o.linebreak = false, false
+		vim.opt.diffopt:append("followwrap")
+		vim.cmd("filetype on")
+		local f = h.make_git_markdown_transfer_fixture()
+		vim.api.nvim_create_autocmd("FileType", {
+			group = group,
+			pattern = "markdown",
+			callback = function()
+				vim.opt_local.wrap, vim.opt_local.linebreak = true, true
+			end,
+		})
+		require("lazyvcs").setup({ signs = { enabled = false }, blame = { persist = false } })
+		vim.cmd.tabnew()
+		vim.cmd.edit(vim.fn.fnameescape(f.file1))
+		local s = public_open()
+		-- An explicit change in the old pane must not override the target's FileType settings.
+		vim.wo[s.editable_win].wrap, vim.wo[s.editable_win].linebreak = false, false
+		vim.cmd.edit(vim.fn.fnameescape(f.file2))
+		local r = transferred(s, f.file2)
+		assert(vim.bo[r.editable_bufnr].filetype == "markdown", "target FileType did not run")
+		assert(vim.wo[r.editable_win].wrap and vim.wo[r.editable_win].linebreak, "transfer lost Markdown options")
+		actions.close(r.editable_bufnr)
+		assert(vim.wo[r.editable_win].wrap and vim.wo[r.editable_win].linebreak, "close lost Markdown options")
 	end)
 	add("transfer_close_restores_target_number_foldcolumn_and_raw_winbar", function()
-		local winbar = vim.api.nvim_get_option_value("winbar", { scope = "global" })
+		h.keep(vim.go, "winbar")
 		local group = vim.api.nvim_create_augroup("lazyvcs_test_transfer_options", { clear = true })
-		local ok, err = xpcall(function()
-			vim.api.nvim_set_option_value("winbar", "global fallback", { scope = "global" })
-			local f, s = fixture(nil, nil, function()
-				vim.wo.number, vim.wo.foldcolumn, vim.wo.winbar = false, "1", "original"
-			end)
-			local entered = false
-			vim.api.nvim_create_autocmd("BufWinEnter", {
-				group = group,
-				pattern = f.file2,
-				callback = function()
-					entered = true
-					vim.wo.number, vim.wo.foldcolumn, vim.wo.winbar = true, "3", ""
-				end,
-			})
-			vim.wo[s.editable_win].number, vim.wo[s.editable_win].foldcolumn = false, "5"
-			vim.wo[s.editable_win].winbar = "user override"
-			vim.cmd.edit(vim.fn.fnameescape(f.file2))
-			local r = transferred(s, f.file2)
-			assert(entered, "target window options were not set")
-			assert(vim.wo[r.editable_win].number, "transfer lost target number")
-			actions.close(r.editable_bufnr)
-			assert(vim.wo[r.editable_win].number, "close lost target number")
-			assert(vim.wo[r.editable_win].foldcolumn == "3", "close lost target foldcolumn")
-			assert(
-				require("lazyvcs.util").get_win_option(r.editable_win, "winbar") == "",
-				"close lost raw target winbar"
-			)
-		end, debug.traceback)
-		vim.api.nvim_del_augroup_by_id(group)
-		vim.api.nvim_set_option_value("winbar", winbar, { scope = "global" })
-		if not ok then
-			error(err, 0)
-		end
+		h.defer(function()
+			vim.api.nvim_del_augroup_by_id(group)
+		end)
+		vim.api.nvim_set_option_value("winbar", "global fallback", { scope = "global" })
+		local f, s = fixture(nil, nil, function()
+			vim.wo.number, vim.wo.foldcolumn, vim.wo.winbar = false, "1", "original"
+		end)
+		local entered = false
+		vim.api.nvim_create_autocmd("BufWinEnter", {
+			group = group,
+			pattern = f.file2,
+			callback = function()
+				entered = true
+				vim.wo.number, vim.wo.foldcolumn, vim.wo.winbar = true, "3", ""
+			end,
+		})
+		vim.wo[s.editable_win].number, vim.wo[s.editable_win].foldcolumn = false, "5"
+		vim.wo[s.editable_win].winbar = "user override"
+		vim.cmd.edit(vim.fn.fnameescape(f.file2))
+		local r = transferred(s, f.file2)
+		assert(entered, "target window options were not set")
+		assert(vim.wo[r.editable_win].number, "transfer lost target number")
+		actions.close(r.editable_bufnr)
+		assert(vim.wo[r.editable_win].number, "close lost target number")
+		assert(vim.wo[r.editable_win].foldcolumn == "3", "close lost target foldcolumn")
+		assert(require("lazyvcs.util").get_win_option(r.editable_win, "winbar") == "", "close lost raw target winbar")
 	end)
 	add("base_focus_preserves_binding_and_view", function()
 		local _, s = fixture()
@@ -622,7 +611,7 @@ return function(ctx)
 		assert(math.abs(vim.api.nvim_win_get_width(s.base_win) - expected) <= 1, "configured width was discarded")
 	end
 	add("configured_width_survives_rebalance", function()
-		local columns = vim.o.columns
+		h.keep(vim.o, "columns")
 		for _, w in ipairs({ 0.45, 0.3, 0.7, 52 }) do
 			vim.o.columns = 220
 			local _, s = fixture({ base_window = { width = w } })
@@ -634,19 +623,17 @@ return function(ctx)
 			actions.close(s.editable_bufnr)
 			vim.cmd("tabclose!")
 		end
-		vim.o.columns = columns
 	end)
 	add("configured_width_excludes_sidebar", function()
-		local columns = vim.o.columns
+		h.keep(vim.o, "columns")
 		vim.o.columns = 220
 		local _, s = fixture({ base_window = { width = 0.45 } })
 		vim.cmd("topleft vnew")
 		require("lazyvcs.compat").win_set_width(0, 40)
 		width(s, 0.45)
-		vim.o.columns = columns
 	end)
 	add("resize_work_converges", function()
-		local columns = vim.o.columns
+		h.keep(vim.o, "columns")
 		vim.o.columns = 220
 		local _, s = fixture({ base_window = { width = 0.3 } })
 		width(s, 0.3)
@@ -657,7 +644,6 @@ return function(ctx)
 		local before = vim.api.nvim_win_get_width(s.base_win)
 		assert(not layout.rebalance(s), "stacked pair resized")
 		assert(vim.api.nvim_win_get_width(s.base_win) == before)
-		vim.o.columns = columns
 	end)
 	add("sessions_and_requests_are_isolated", function()
 		local first, owner = fixture()
