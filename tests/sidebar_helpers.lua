@@ -14,7 +14,7 @@ function M.load(kind, repo, opts)
 	local model = require("lazyvcs.source_control.model")
 	return require("helpers").await(function(done)
 		model["load_repo_" .. kind .. "_async"](repo, opts or {}, M.runner(repo.root), done)
-	end, "async repository load did not finish", 5000)
+	end, "async repository load did not finish")
 end
 
 -- A sidebar state over discovered `specs` rooted at `root`, plus `fields`.

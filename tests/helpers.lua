@@ -308,7 +308,13 @@ function M.exec(args, cwd)
 	return result.stdout or ""
 end
 
+-- Runs git with `...` in `root` and returns its trimmed output.
+function M.git(root, ...)
+	return vim.trim(M.exec(vim.list_extend({ "git" }, { ... }), root))
+end
+
 -- Calls start(callback), waits for the callback, and returns its arguments.
+---@return any ...
 function M.await(start, msg, timeout)
 	local result
 	start(function(...)
