@@ -15,13 +15,11 @@ return function(ctx)
 		h.case("test_core_window_controls_angle_bracket_mapleader", function()
 			local controls = require("lazyvcs.window_controls")
 			local compat = require("lazyvcs.compat")
-			local saved_leader, saved_local = vim.g.mapleader, vim.g.maplocalleader
+			h.keep(vim.g, "mapleader", "maplocalleader")
 			local buf = api.nvim_create_buf(false, true)
 			local owner, hits = {}, {}
 			h.defer(function()
 				pcall(controls.unregister, owner)
-				vim.g.mapleader = saved_leader
-				vim.g.maplocalleader = saved_local
 				if api.nvim_buf_is_valid(buf) then
 					pcall(api.nvim_buf_delete, buf, { force = true })
 				end
@@ -58,7 +56,7 @@ return function(ctx)
 		end),
 		h.case("test_core_align_contiguous_runs_and_cache_clear", function()
 			local align = require("lazyvcs.align")
-			local saved_cols, saved_lines = vim.o.columns, vim.o.lines
+			h.keep(vim.o, "columns", "lines")
 			vim.o.columns, vim.o.lines = 40, 20
 			require("lazyvcs").setup({ signs = { enabled = false }, base_window = { align_wrapped = "auto" } })
 			local base_buf = api.nvim_create_buf(false, true)
@@ -81,7 +79,6 @@ return function(ctx)
 						pcall(api.nvim_buf_delete, b, { force = true })
 					end
 				end
-				vim.o.columns, vim.o.lines = saved_cols, saved_lines
 			end)
 			local base_lines, edit_lines = {}, {}
 			for i = 1, 20 do
@@ -249,6 +246,8 @@ return function(ctx)
 			actions.close(s1)
 
 			-- `prepare_sessions_save` must apply uncollapsed user options rather than leaking collapsed rail values.
+			h.keep(vim.o, "columns", "lines")
+			h.keep(vim.go, "number")
 			vim.o.columns, vim.o.lines = 160, 40
 			vim.wo.number = true
 			local f2 = h.make_git_fixture()
