@@ -36,8 +36,7 @@ end
 
 local function await_repo_loader(loader, repo, opts)
 	local completed = false
-	local loaded
-	local err
+	local loaded, err
 	loader(repo, opts or {}, async_command_runner(repo.root), function(result, load_err)
 		loaded = result
 		err = load_err
@@ -59,8 +58,7 @@ end
 
 local function collect_switch_targets(switch, repo)
 	local completed = false
-	local context
-	local err
+	local context, err
 	switch.collect_async(repo, async_command_runner(repo.root), function(result, collect_err)
 		context = result
 		err = collect_err
@@ -98,8 +96,7 @@ end
 
 local function refresh_signs(signs, bufnr)
 	local completed = false
-	local state
-	local err
+	local state, err
 	signs.refresh(bufnr, true, function(loaded, load_err)
 		state = loaded
 		err = load_err
@@ -527,10 +524,7 @@ function tests.test_ai_commit_message_auto_falls_back_to_next_cli_provider()
 		return {}
 	end
 
-	local message
-	local err
-	local provider
-	local ok
+	local message, err, provider, ok
 	ok, err = pcall(function()
 		assert(
 			ai.generate({
@@ -616,9 +610,7 @@ end
 
 function tests.test_core_backend_task_cancellation_finish_and_late_add()
 	local Task = require("lazyvcs.backends.task")
-	local cancelled_ids = {}
-	local first_signals = {}
-	local second_signals = {}
+	local cancelled_ids, first_signals, second_signals = {}, {}, {}
 	local task = Task.new(function()
 		error("a cancelled task must not finish")
 	end, {
@@ -847,8 +839,7 @@ function tests.test_core_compat_routes_neovim_011_and_012_apis()
 	local previous_keymap = vim.keymap
 	local previous_text = vim.text
 	local previous_diff = vim.diff
-	local version = 12
-	local calls = {}
+	local version, calls = 12, {}
 	vim.fn = setmetatable({
 		has = function(name)
 			eq(name, "nvim-0.12")
@@ -905,8 +896,7 @@ end
 
 function tests.test_source_control_persist_owns_state_serialization_and_apply()
 	local persist = require("lazyvcs.source_control.persist")
-	local saved_root
-	local saved_value
+	local saved_root, saved_value
 	helpers.stub(persist, "save", function(root, value)
 		saved_root = root
 		saved_value = value
@@ -1034,8 +1024,7 @@ function tests.test_svn_async_blame_cancels_active_child_process()
 	-- Guarantee the global monkey-patch is restored even if an assertion
 	-- fails, so a failure here cannot contaminate later tests.
 	local ok, err = pcall(function()
-		local handles = {}
-		local callbacks = {}
+		local handles, callbacks = {}, {}
 
 		---@diagnostic disable-next-line: duplicate-set-field
 		util.system_start = function(args, opts, on_exit)
@@ -1286,9 +1275,7 @@ function tests.test_source_control_jobs_prioritize_user_work_over_background_ref
 	local jobs = require("lazyvcs.source_control.jobs")
 	jobs.clear_history()
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "git" }
-	local started = {}
-	local pending = {}
-	local order = {}
+	local started, pending, order = {}, {}, {}
 	local function fake_start(args, _, on_done)
 		local name = args[1]
 		started[#started + 1] = name
@@ -1324,9 +1311,7 @@ local function fake_process_start(processes, started)
 	return function(args, opts, on_exit)
 		local name = args[1]
 		local process = { name = name, signals = {}, exited = false }
-		local timeout_timer
-		local kill_timer
-		local forced
+		local timeout_timer, kill_timer, forced
 		local function close_timer(timer)
 			if timer and not timer:is_closing() then
 				timer:stop()
@@ -1337,8 +1322,7 @@ local function fake_process_start(processes, started)
 			if process.exited or forced then
 				return false
 			end
-			local message
-			local raw
+			local message, raw
 			if kind == "timeout" then
 				message = string.format("Timed out after %dms: %s", opts.timeout, name)
 				raw = { code = 124, stdout = "", stderr = message, timed_out = true, reason = "timeout" }
@@ -1401,9 +1385,7 @@ function tests.test_source_control_jobs_cancel_holds_worker_until_delayed_exit()
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
-	local processes = {}
-	local started = {}
-	local done = 0
+	local processes, started, done = {}, {}, 0
 	local callback_err, callback_raw
 	local start = fake_process_start(processes, started)
 	enqueue_fake_svn_job(jobs, repo, start, "cancel-delayed", { kill_grace_ms = 100 }, function(_, err, raw)
@@ -1441,9 +1423,7 @@ function tests.test_source_control_jobs_cancel_forces_kill_after_grace_before_re
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
-	local processes = {}
-	local started = {}
-	local done = 0
+	local processes, started, done = {}, {}, 0
 	local start = fake_process_start(processes, started)
 	enqueue_fake_svn_job(jobs, repo, start, "cancel-kill", { kill_grace_ms = 10 }, function()
 		done = done + 1
@@ -1470,9 +1450,7 @@ function tests.test_source_control_jobs_timeout_racing_late_exit_completes_once(
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
-	local processes = {}
-	local started = {}
-	local done = 0
+	local processes, started, done = {}, {}, 0
 	local forced, callback_err
 	local start = fake_process_start(processes, started)
 	enqueue_fake_svn_job(
@@ -1505,9 +1483,7 @@ function tests.test_source_control_jobs_cancel_racing_late_exit_completes_once()
 
 	local jobs = require("lazyvcs.source_control.jobs")
 	local repo = { root = vim.fn.getcwd(), name = "repo", vcs = "svn" }
-	local processes = {}
-	local started = {}
-	local done = 0
+	local processes, started, done = {}, {}, 0
 	local start = fake_process_start(processes, started)
 	enqueue_fake_svn_job(jobs, repo, start, "cancel-race", { kill_grace_ms = 100 }, function()
 		done = done + 1
@@ -1894,8 +1870,7 @@ function tests.test_source_control_single_repo_root_uses_unique_node_ids()
 
 	local root = model.collect(state, { root = fixture.root, scan_depth = 1 })
 
-	local seen = {}
-	local duplicates = {}
+	local seen, duplicates = {}, {}
 	local function walk(node)
 		if seen[node.id] then
 			duplicates[node.id] = true
@@ -1950,8 +1925,7 @@ function tests.test_source_control_duplicate_repo_names_use_root_identity()
 
 	local root = model.collect(state, { root = workspace, scan_depth = 3 })
 
-	local seen = {}
-	local duplicates = {}
+	local seen, duplicates = {}, {}
 	local function walk(node)
 		if seen[node.id] then
 			duplicates[node.id] = true
@@ -2541,8 +2515,7 @@ function tests.test_svn_status_xml_ignores_external_banner_noise()
 		path_label = "platform",
 	}
 	local completed = false
-	local detail
-	local load_err
+	local detail, load_err
 	model.load_repo_details_async(repo, { remote_refresh = true, changes_sort = "path" }, function(args, _, on_done)
 		local stdout = args[2] == "status" and status_xml or ""
 		on_done({ code = 0, stdout = stdout, stderr = "" })
@@ -2762,8 +2735,7 @@ end
 
 function tests.test_async_system_reports_missing_executable()
 	local util = require("lazyvcs.util")
-	local callback_err
-	local callback_result
+	local callback_err, callback_result
 	util.system_start({ "lazyvcs-definitely-missing-executable" }, {}, function(result, err)
 		callback_result = result
 		callback_err = err
@@ -2778,8 +2750,7 @@ end
 function tests.test_async_system_cancel_waits_for_real_process_exit()
 	local util = require("lazyvcs.util")
 	local process_exit
-	local signals = {}
-	local callback_count = 0
+	local signals, callback_count = {}, 0
 	local callback_raw
 	helpers.stub(vim, "system", function(_, _, on_exit)
 		process_exit = on_exit
@@ -2807,10 +2778,8 @@ end
 
 function tests.test_async_system_owns_timeout_escalation_and_bounded_output()
 	local util = require("lazyvcs.util")
-	local process_exit
-	local system_opts
-	local signals = {}
-	local termination_count = 0
+	local process_exit, system_opts
+	local signals, termination_count = {}, 0
 	local termination_err, termination_raw
 	local callback_count = 0
 	local callback_raw
@@ -2891,8 +2860,7 @@ function tests.test_svn_backend_added_file_uses_empty_base()
 	eq(base.base_label, "EMPTY")
 	eq(base.base_bytes, "")
 
-	local async_result
-	local async_err
+	local async_result, async_err
 	backend.load_base_async(fixture.file, function(result, err)
 		async_result = result
 		async_err = err
@@ -2912,8 +2880,7 @@ function tests.test_svn_added_file_blame_uses_uncommitted_lines()
 	local lines = assert(backend.blame_lines(fixture.file))
 	eq(backend.parse_blame_metadata(lines), { "Uncommitted line", "Uncommitted line" })
 
-	local async_lines
-	local async_err
+	local async_lines, async_err
 	backend.blame_lines_async(fixture.file, function(result, err)
 		async_lines = result
 		async_err = err
@@ -3373,8 +3340,7 @@ function tests.test_live_diff_sync_scroll_catches_unfocused_pane()
 		helpers.exec({ "git", "config", "user.name", "lazyvcs-test" }, root)
 		helpers.exec({ "git", "config", "user.email", "lazyvcs@example.com" }, root)
 
-		local base = {}
-		local current = {}
+		local base, current = {}, {}
 		for i = 1, 120 do
 			base[i] = string.format("line %03d base", i)
 			current[i] = string.format("line %03d current", i)
@@ -4235,8 +4201,7 @@ function tests.test_live_diff_failed_transfer_resets_preexisting_diff_state()
 	local actions = require("lazyvcs.actions")
 	local state = require("lazyvcs.state")
 	local backends = require("lazyvcs.backends")
-	local pending
-	local session
+	local pending, session
 	close_live_at_end(function()
 		return session and session.editable_bufnr
 	end)
@@ -4275,8 +4240,7 @@ function tests.test_live_diff_rapid_transfer_late_exit_resets_preexisting_diff_s
 	local actions = require("lazyvcs.actions")
 	local state = require("lazyvcs.state")
 	local backends = require("lazyvcs.backends")
-	local pending
-	local session
+	local pending, session
 	close_live_at_end(function()
 		return session and session.editable_bufnr
 	end)
@@ -5238,8 +5202,7 @@ function tests.test_source_control_git_switch_executes_checkout_flows()
 	local repo = { root = fixture.root, name = "clone", vcs = "git" }
 	local switch = require("lazyvcs.source_control.switch")
 	local util = require("lazyvcs.util")
-	local before_count = 0
-	local after_count = 0
+	local before_count, after_count = 0, 0
 
 	local function run_pick(predicate, input_value)
 		local expected_after = after_count + 1
@@ -5303,8 +5266,7 @@ end
 function tests.test_source_control_switch_open_async_uses_async_default_mutation()
 	local switch = require("lazyvcs.source_control.switch")
 	local util = require("lazyvcs.util")
-	local command
-	local exit_callback
+	local command, exit_callback
 	local after_count = 0
 
 	helpers.stub(switch, "collect_async", function(_, _, on_done)
@@ -5356,8 +5318,7 @@ function tests.test_source_control_svn_switch_supports_standard_and_manual_layou
 	local util = require("lazyvcs.util")
 	local standard_fixture = helpers.make_svn_switch_fixture()
 	local standard_repo = { root = standard_fixture.root, name = "projects", vcs = "svn" }
-	local before_count = 0
-	local after_count = 0
+	local before_count, after_count = 0, 0
 
 	switch.open_async(standard_repo, {
 		select = function(items, _, on_choice)

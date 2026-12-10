@@ -17,8 +17,7 @@ return function(ctx)
 			local compat = require("lazyvcs.compat")
 			local saved_leader, saved_local = vim.g.mapleader, vim.g.maplocalleader
 			local buf = api.nvim_create_buf(false, true)
-			local owner = {}
-			local hits = {}
+			local owner, hits = {}, {}
 			h.defer(function()
 				pcall(controls.unregister, owner)
 				vim.g.mapleader = saved_leader

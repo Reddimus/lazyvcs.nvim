@@ -1,7 +1,6 @@
 return function(ctx)
 	local h, uv = ctx.helpers, vim.uv
-	local cases = {}
-	local message = "Windows SVN patch filenames must be ASCII"
+	local cases, message = {}, "Windows SVN patch filenames must be ASCII"
 	local function write(path, text)
 		local fd = assert(uv.fs_open(path, "w", 384))
 		assert(uv.fs_write(fd, text, 0) == #text)

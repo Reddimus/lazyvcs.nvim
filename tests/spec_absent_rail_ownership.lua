@@ -52,8 +52,7 @@ if vim.env.LAZYVCS_RAIL_EARLY_CHILD == "1" then
 	})
 	require("lazyvcs").setup({ signs = { enabled = false }, blame = { persist = false } })
 	local util = require("lazyvcs.util")
-	local passed = 0
-	local matrix = {}
+	local passed, matrix = 0, {}
 	for _, split in ipairs({ false, true }) do
 		for _, change in ipairs({ { "number", false }, { "statuscolumn", "CUSTOM" }, { "statuscolumn", "" } }) do
 			matrix[#matrix + 1] = { split = split, change = change, delivery = "nested" }

@@ -14,8 +14,7 @@ return function(ctx)
 	end
 	case("xml_entities_decode_once", function()
 		local parser = require("lazyvcs.backends.xml")
-		local source = "&#38;lt;&#x26;#38;&amp;lt;"
-		local expected = "&lt;&#38;&lt;"
+		local source, expected = "&#38;lt;&#x26;#38;&amp;lt;", "&lt;&#38;&lt;"
 		assert(parser.decode(source) == expected, "XML entities were decoded more than once")
 		local entries =
 			parser.parse_status('<status><entry path="' .. source .. '"><wc-status item="modified"/></entry></status>')

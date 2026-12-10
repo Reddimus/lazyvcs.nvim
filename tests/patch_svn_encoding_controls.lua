@@ -80,8 +80,7 @@ function M.check(h, fixture, parent, rel, bytes, out, sample_before)
 	if added.code == 0 then
 		local listed = command({ "svn", "status", "--xml" }, control)
 		---@type boolean|nil
-		local leaf = false
-		local neighbor = false
+		local leaf, neighbor = false, false
 		local expected = assert(uv.fs_realpath(control .. "/" .. rel))
 		for _, entry in ipairs(require("lazyvcs.backends.xml").parse_status(listed.stdout)) do
 			local actual = entry.wc_item == "added" and uv.fs_realpath(control .. "/" .. entry.path) or nil

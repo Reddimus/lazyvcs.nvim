@@ -247,8 +247,7 @@ return function(ctx)
 	for _, endian in ipairs({ "LE", "BE" }) do
 		cases[#cases + 1] = case("test_core_compare_review_utf16" .. endian:lower() .. "_bom_attribute", function()
 			local f = h.make_git_fixture()
-			local before = "café\nold\n"
-			local after = "café\nnew\n"
+			local before, after = "café\nold\n", "café\nnew\n"
 			local function encoded(value)
 				local le = assert(vim.iconv(value, "utf-8", "utf-16le"))
 				return endian == "LE" and "\255\254" .. le or "\254\255" .. le:gsub("(.)(.)", "%2%1")

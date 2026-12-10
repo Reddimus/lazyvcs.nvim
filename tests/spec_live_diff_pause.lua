@@ -395,9 +395,7 @@ return function(ctx)
 		local paused = wait_paused(win)
 		local backends = require("lazyvcs.backends")
 		local load = backends.load_async
-		local pending = {}
-		local released = false
-		local completed = 0
+		local pending, released, completed = {}, false, 0
 		h.defer(function()
 			backends.load_async = load
 			actions.close(state.for_window(win) or paused)

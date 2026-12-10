@@ -151,8 +151,7 @@ return function(ctx)
 			local confirm = require("lazyvcs.source_control.confirm")
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 
-			local prompt_count = 0
-			local revert_count = 0
+			local prompt_count, revert_count = 0, 0
 			helpers.stub(confirm, "open", function(_, on_choice)
 				prompt_count = prompt_count + 1
 				on_choice(prompt_count == 1 and "confirm_session" or "cancel")
@@ -201,8 +200,7 @@ return function(ctx)
 			local confirm = require("lazyvcs.source_control.confirm")
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 
-			local prompt_count = 0
-			local revert_count = 0
+			local prompt_count, revert_count = 0, 0
 			helpers.stub(confirm, "open", function(_, on_choice)
 				prompt_count = prompt_count + 1
 				on_choice("cancel")
@@ -263,8 +261,7 @@ return function(ctx)
 			local ops = require("lazyvcs.source_control.ops")
 			local persist = require("lazyvcs.source_control.persist")
 			local util = require("lazyvcs.util")
-			local prompt_count = 0
-			local mutation_count = 0
+			local prompt_count, mutation_count = 0, 0
 			helpers.stub(confirm, "open", function(_, on_choice)
 				prompt_count = prompt_count + 1
 				on_choice("confirm_session")
@@ -654,8 +651,7 @@ return function(ctx)
 			local original_win = vim.api.nvim_get_current_win()
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, { "one", "two", "three" })
 			vim.api.nvim_win_set_cursor(original_win, { 2, 0 })
-			local observed_line
-			local chosen
+			local observed_line, chosen
 
 			local popup = confirm.open({
 				prompt = "Confirm test?",
@@ -733,8 +729,7 @@ return function(ctx)
 			local ai = require("lazyvcs.source_control.ai")
 			local util = require("lazyvcs.util")
 			local previous_write = vim.uv.fs_write
-			local attachment_path
-			local attachment_content
+			local attachment_path, attachment_content
 			local write_calls = 0
 			ai._test_reset_privacy()
 			helpers.defer(ai._test_reset_privacy)
@@ -775,8 +770,7 @@ return function(ctx)
 				return {}
 			end)
 
-			local message
-			local generate_err
+			local message, generate_err
 			ai.generate({ vcs = "git", root = helpers.tempdir() }, function(generated, callback_err)
 				message = generated
 				generate_err = callback_err
@@ -846,8 +840,7 @@ return function(ctx)
 			assert(not vim.bo.modified, "test buffer should start clean")
 
 			local previous_system_start = util.system_start
-			local revert_called = false
-			local mutation_started = false
+			local revert_called, mutation_started = false, false
 			helpers.stub(confirm, "open", function(_, on_choice)
 				on_choice("confirm")
 				return {}
@@ -1028,10 +1021,7 @@ return function(ctx)
 		end),
 		helpers.case("test_async_system_reports_per_stream_truncation", function()
 			local util = require("lazyvcs.util")
-			local process_exit
-			local system_opts
-			local callback_result
-			local callback_raw
+			local process_exit, system_opts, callback_result, callback_raw
 			helpers.stub(vim, "system", function(_, opts, on_exit)
 				system_opts = opts
 				process_exit = on_exit
@@ -1099,8 +1089,7 @@ return function(ctx)
 				},
 			}) do
 				local calls = 0
-				local loaded
-				local load_err
+				local loaded, load_err
 				case.loader({ root = "/repo", name = "repo", vcs = case.vcs }, {}, function(_, _, on_done)
 					calls = calls + 1
 					local result = {
@@ -1136,8 +1125,7 @@ return function(ctx)
 				{ name = "refreshed Git status", truncate_call = 3 },
 			}) do
 				local calls = 0
-				local loaded
-				local load_err
+				local loaded, load_err
 				local outputs = { "origin\n", "", "## main...origin/main [behind 1]\n" }
 				model.load_repo_summary_async(
 					{ root = "/repo", name = "repo", vcs = "git" },

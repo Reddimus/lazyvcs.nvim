@@ -11,8 +11,7 @@ return function(ctx)
 			local original, defer, notify = backend.patch_repository_async, vim.defer_fn, vim.notify
 			local original_set_lines = api.nvim_buf_set_lines
 			local held, group, errors, handles, callbacks = nil, nil, {}, {}, {}
-			local owned_buffers = {}
-			local holding = true
+			local owned_buffers, holding = {}, true
 			vim.notify = function(message, level)
 				if level == vim.log.levels.ERROR then
 					errors[#errors + 1] = tostring(message)

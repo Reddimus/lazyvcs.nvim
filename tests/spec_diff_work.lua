@@ -16,8 +16,7 @@ return function()
 		M.start = start
 		assert(ok, err)
 	end
-	local left = "one\ntwo\nthree\nfour\nfive\n"
-	local right = "one\n2\nthree\nfour\nfive\nsix\n"
+	local left, right = "one\ntwo\nthree\nfour\nfive\n", "one\n2\nthree\nfour\nfive\nsix\n"
 	local opts = { algorithm = "histogram" }
 	return {
 		h.case("test_core_diff_work_worker_prefers_text_diff_without_upvalues", function()

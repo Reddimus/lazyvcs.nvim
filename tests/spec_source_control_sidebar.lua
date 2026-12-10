@@ -468,8 +468,7 @@ return function(ctx)
 			}) do
 				assert(text:find(label, 1, true), "escaped label missing: " .. label)
 			end
-			local paths = {}
-			local escaped_newline_rows = 0
+			local paths, escaped_newline_rows = {}, 0
 			for line, node in ipairs(s.lazyvcs_line_nodes) do
 				if node.type == "file" then
 					paths[node.extra.relpath] = node.path

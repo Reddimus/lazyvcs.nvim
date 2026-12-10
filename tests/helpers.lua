@@ -1,6 +1,5 @@
 local M = {}
-local temp_roots = {}
-local deferred = {}
+local temp_roots, deferred = {}, {}
 local native_executable = vim.fn.executable
 
 -- Isolate fixture and plugin Git subprocesses from developer signing settings. Git 2.32+

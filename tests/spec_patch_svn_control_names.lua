@@ -1,7 +1,6 @@
 return function(ctx)
 	local h, uv = ctx.helpers, vim.uv
-	local cases = {}
-	local refusal = "SVN patch filenames cannot contain ASCII control bytes"
+	local cases, refusal = {}, "SVN patch filenames cannot contain ASCII control bytes"
 	local function write(path, bytes)
 		local fd = assert(uv.fs_open(path, "w", 384))
 		assert(uv.fs_write(fd, bytes, 0) == #bytes)
