@@ -172,5 +172,24 @@ return function()
 				assert(#offenders == 0, "use compat.keymap_set/keymap_del: " .. table.concat(offenders, ", "))
 			end,
 		},
+		{
+			-- Neovim 0.13 deprecates these setters; compat keeps them in one place.
+			"test_core_window_resizes_use_compat_helper",
+			function()
+				local offenders = {}
+				for _, path in ipairs(vim.fn.globpath(root .. "/lua", "**/*.lua", false, true)) do
+					local relpath = vim.fs.normalize(path):sub(#root + 2)
+					if relpath ~= "lua/lazyvcs/compat.lua" then
+						local text = read(relpath)
+						for _, name in ipairs({ "nvim_win_set_width", "nvim_win_set_height" }) do
+							if text:find(name, 1, true) then
+								offenders[#offenders + 1] = relpath .. ": " .. name
+							end
+						end
+					end
+				end
+				assert(#offenders == 0, "use compat.win_set_width/win_set_height: " .. table.concat(offenders, ", "))
+			end,
+		},
 	}
 end
