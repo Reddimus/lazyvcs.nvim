@@ -3,11 +3,40 @@ return function(ctx)
 	local function wait_for(predicate, message, timeout)
 		return ctx.wait_for(predicate, message, timeout or 15000)
 	end
+	local function provider(vcs)
+		return require("lazyvcs.backends.comparison").provider(vcs)
+	end
+	-- Resolves `base` for the repository and lists its changes. Returns the items, the
+	-- error, and the snapshot.
+	local function list(vcs, root, base)
+		local p, snapshot = provider(vcs), nil
+		local items, err = h.await(function(done)
+			p.resolve({ root = root, vcs = vcs }, base, function(value, failure)
+				snapshot = value
+				if not value then
+					return done(nil, failure)
+				end
+				p.list(value, true, done)
+			end)
+		end)
+		return items, err, snapshot
+	end
+	local function preview(vcs, snapshot, item)
+		return h.await(function(done)
+			provider(vcs).preview(snapshot, item, done)
+		end)
+	end
+	local function blame(vcs, path, opts)
+		local backend = require("lazyvcs.backends." .. vcs)
+		local lines, err = h.await(function(done)
+			backend.blame_lines_async(path, done, opts)
+		end)
+		return backend.parse_blame_entries(lines), err
+	end
 	return {
 		h.case("test_comparison_retry_recovers_repository_resolution", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			local gitdir = fixture.root .. "/.git"
-			local hidden = fixture.root .. "/saved-git"
+			local fixture = h.make_git_fixture()
+			local gitdir, hidden = fixture.root .. "/.git", fixture.root .. "/saved-git"
 			assert(vim.uv.fs_rename(gitdir, hidden))
 			require("lazyvcs.backends").invalidate()
 			local compare = require("lazyvcs.compare")
@@ -15,7 +44,7 @@ return function(ctx)
 			wait_for(function()
 				return s.message == "Comparison unavailable"
 			end)
-			assert(not table.concat(vim.api.nvim_buf_get_lines(s.right, 0, -1, false), "\n"):find("b:", 1, true))
+			assert(not h.buf_text(s.right):find("b:", 1, true))
 			assert(vim.uv.fs_rename(hidden, gitdir))
 			compare.refresh(s)
 			wait_for(function()
@@ -25,12 +54,11 @@ return function(ctx)
 			compare.close(s)
 		end),
 		h.case("test_git_conflict_comparison_missing_index_stages", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			local util = require("lazyvcs.util")
-			local oid = util.trim(ctx.helpers.exec({ "git", "rev-parse", "HEAD:sample.txt" }, fixture.root))
+			local fixture = h.make_git_fixture()
+			local util, git = require("lazyvcs.util"), require("lazyvcs.backends.git")
+			local oid = util.trim(h.exec({ "git", "rev-parse", "HEAD:sample.txt" }, fixture.root))
 			for _, stages in ipairs({ { 2, 3 }, { 1, 2 }, { 1, 3 } }) do
-				local records = { "0 " .. string.rep("0", #oid) .. "\tsample.txt" }
-				local present = {}
+				local records, present = { "0 " .. string.rep("0", #oid) .. "\tsample.txt" }, {}
 				for _, stage in ipairs(stages) do
 					present[stage] = true
 					records[#records + 1] = "100644 " .. oid .. " " .. stage .. "\tsample.txt"
@@ -41,30 +69,21 @@ return function(ctx)
 					text = true,
 				}):wait()
 				assert(result.code == 0, result.stderr)
-				local done, loaded, failure
-				require("lazyvcs.backends.git").load_diff_target_async(
-					{ root = fixture.root, path = fixture.file, relpath = "sample.txt", section = "merge" },
-					function(value, err)
-						loaded, failure, done = value, err, true
-					end
-				)
-				wait_for(function()
-					return done
+				local loaded, failure = h.await(function(done)
+					local target =
+						{ root = fixture.root, path = fixture.file, relpath = "sample.txt", section = "merge" }
+					git.load_diff_target_async(target, done)
 				end)
 				assert(loaded, failure)
 				for stage, key in ipairs({ "base", "ours", "theirs" }) do
+					local side = loaded[key]
 					assert(
-						#(loaded[key].bytes and util.split_lines(loaded[key].bytes) or loaded[key].lines)
-							== (present[stage] and 3 or 0),
+						#(side.bytes and util.split_lines(side.bytes) or side.lines) == (present[stage] and 3 or 0),
 						key
 					)
 				end
-				done = false
-				require("lazyvcs.backends.git").load_base_async(fixture.file, function(value, err)
-					loaded, failure, done = value, err, true
-				end)
-				wait_for(function()
-					return done
+				loaded, failure = h.await(function(done)
+					git.load_base_async(fixture.file, done)
 				end)
 				assert(loaded == nil and failure == nil, failure or "unmerged index was used for automatic signs")
 			end
@@ -83,51 +102,42 @@ return function(ctx)
 						end,
 					}
 				end
-				local workers = vcs == "git" and 4 or 1
-				for i = 1, workers do
+				for i = 1, vcs == "git" and 4 or 1 do
 					jobs.command(repo, "hydration", { "background" .. i }, { start = start })
 				end
 				local reserved = vcs == "git" and 2 or 1
+				local last = "buffer" .. (reserved + 1)
 				for i = 1, reserved + 1 do
 					jobs.command(repo, "buffer", { "buffer" .. i }, { start = start })
 				end
-				assert(started.buffer1 and not started["buffer" .. (reserved + 1)])
+				assert(started.buffer1 and not started[last])
 				require("lazyvcs.source_control.ops").cancel(nil, { all_owners = true })
-				assert(not started["buffer" .. (reserved + 1)], "sidebar cancellation consumed editor work")
+				assert(not started[last], "sidebar cancellation consumed editor work")
 				pending.buffer1({ code = 0, stdout = "", stderr = "" })
-				assert(started["buffer" .. (reserved + 1)], "reserved worker was not released")
+				assert(started[last], "reserved worker was not released")
 				for i = 2, reserved + 1 do
 					pending["buffer" .. i]({ code = 0, stdout = "", stderr = "" })
 				end
 			end
 		end),
 		h.case("test_svn_comparison_skips_vanished_untracked_file", function()
-			local fixture = ctx.helpers.make_svn_fixture()
+			local fixture = h.make_svn_fixture()
 			local path = fixture.root .. "/vanishes.txt"
-			ctx.helpers.write_file(path, "temporary\n")
+			h.write_file(path, "temporary\n")
 			local url = require("lazyvcs.util").trim(
-				ctx.helpers.exec({ "svn", "info", "--show-item", "url", fixture.root }, fixture.root)
+				h.exec({ "svn", "info", "--show-item", "url", fixture.root }, fixture.root)
 			)
 			local original, vanished = vim.uv.fs_lstat, false
-			h.keep(vim.uv, "fs_lstat")
-			---@diagnostic disable-next-line: duplicate-set-field
-			vim.uv.fs_lstat = function(target, callback)
+			h.stub(vim.uv, "fs_lstat", function(target, callback)
 				if vim.fs.normalize(target) == vim.fs.normalize(path) then
 					vim.fn.delete(path)
 					vanished = true
 				end
 				return original(target, callback)
-			end
-			local done, items, failure
-			require("lazyvcs.backends.comparison").provider("svn").list(
-				{ root = fixture.root, vcs = "svn", url = url, revision = "1", base = url .. "@1" },
-				true,
-				function(value, list_err)
-					items, failure, done = value, list_err, true
-				end
-			)
-			wait_for(function()
-				return done
+			end)
+			local items, failure = h.await(function(done)
+				local snapshot = { root = fixture.root, vcs = "svn", url = url, revision = "1", base = url .. "@1" }
+				provider("svn").list(snapshot, true, done)
 			end)
 			assert(vanished and items, failure or "vanished path was not exercised")
 			for _, item in ipairs(items) do
@@ -135,42 +145,20 @@ return function(ctx)
 			end
 		end),
 		h.case("test_git_comparison_remote_default_suggestion", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			ctx.helpers.exec({ "git", "update-ref", "refs/remotes/origin/trunk", "HEAD" }, fixture.root)
-			ctx.helpers.exec(
-				{ "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk" },
-				fixture.root
-			)
-			local done, context, failure
-			require("lazyvcs.backends.comparison")
-				.provider("git")
-				.context({ root = fixture.root, vcs = "git" }, function(value, err)
-					context, failure, done = value, err, true
-				end)
-			wait_for(function()
-				return done
+			local fixture = h.make_git_fixture()
+			h.exec({ "git", "update-ref", "refs/remotes/origin/trunk", "HEAD" }, fixture.root)
+			h.exec({ "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk" }, fixture.root)
+			local context, failure = h.await(function(done)
+				provider("git").context({ root = fixture.root, vcs = "git" }, done)
 			end)
 			assert(context and context.suggestion == "origin/trunk", failure or vim.inspect(context))
 		end),
 		h.case("test_git_comparison_recreated_rename_source_is_net_addition", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			ctx.helpers.exec({ "git", "restore", "--", "sample.txt" }, fixture.root)
-			ctx.helpers.exec({ "git", "mv", "sample.txt", "renamed.txt" }, fixture.root)
-			ctx.helpers.write_file(fixture.file, "one\ntwo\nthree\n")
-			local provider = require("lazyvcs.backends.comparison").provider("git")
-			local done, items, failure
-			provider.resolve({ root = fixture.root, vcs = "git" }, "HEAD", function(snapshot, err)
-				if not snapshot then
-					failure, done = err, true
-					return
-				end
-				provider.list(snapshot, true, function(value, list_err)
-					items, failure, done = value, list_err, true
-				end)
-			end)
-			wait_for(function()
-				return done
-			end)
+			local fixture = h.make_git_fixture()
+			h.exec({ "git", "restore", "--", "sample.txt" }, fixture.root)
+			h.exec({ "git", "mv", "sample.txt", "renamed.txt" }, fixture.root)
+			h.write_file(fixture.file, "one\ntwo\nthree\n")
+			local items, failure = list("git", fixture.root, "HEAD")
 			assert(
 				items
 					and #items == 1
@@ -181,7 +169,7 @@ return function(ctx)
 			)
 		end),
 		h.case("test_comparison_special_buffer_uses_cwd_and_refresh_recovers_context", function()
-			local fixture = ctx.helpers.make_git_fixture()
+			local fixture = h.make_git_fixture()
 			local cwd = vim.fn.getcwd()
 			local buf = vim.api.nvim_create_buf(false, true)
 			vim.api.nvim_buf_set_name(buf, "lazyvcs://audit-special")
@@ -215,86 +203,42 @@ return function(ctx)
 					end,
 				})
 			end
-			local units = require("lazyvcs.align").pair_units(hunks, 100000, 100000, 100000, 100000, 99921, 99921)
+			local align = require("lazyvcs.align")
+			local units = align.pair_units(hunks, 100000, 100000, 100000, 100000, 99921, 99921)
 			assert(#units == 80 and reads < 600, "viewport lookup inspected " .. reads .. " hunk fields")
 			reads = 0
-			units = require("lazyvcs.align").pair_units(hunks, 100000, 100000, 80, 100000, 1, 99921)
+			units = align.pair_units(hunks, 100000, 100000, 80, 100000, 1, 99921)
 			assert(#units == 160 and reads < 1200, "separated viewports inspected " .. reads .. " hunk fields")
 		end),
 		h.case("test_git_comparison_rename_metadata_and_binary_preview", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			ctx.helpers.exec({ "git", "restore", "--", "sample.txt" }, fixture.root)
+			local fixture = h.make_git_fixture()
+			h.exec({ "git", "restore", "--", "sample.txt" }, fixture.root)
 			local name = vim.fn.has("win32") == 1 and "a@b [literal].txt" or "a@b [literal]\r\n.txt"
-			ctx.helpers.exec({ "git", "mv", "sample.txt", name }, fixture.root)
-			local provider = require("lazyvcs.backends.comparison").provider("git")
-			local done, items, failure, snapshot
-			provider.resolve({ root = fixture.root, vcs = "git" }, "HEAD", function(value, err)
-				if not value then
-					failure, done = err, true
-					return
-				end
-				snapshot = value
-				provider.list(value, true, function(result, list_err)
-					items, failure, done = result, list_err, true
-				end)
-			end)
-			wait_for(function()
-				return done
-			end)
+			h.exec({ "git", "mv", "sample.txt", name }, fixture.root)
+			local items, failure, snapshot = list("git", fixture.root, "HEAD")
 			assert(
 				items and #items == 1 and items[1].status == "R" and items[1].relpath == name,
 				failure or vim.inspect(items)
 			)
-			done = false
-			provider.preview(snapshot, items[1], function(result, err)
-				items, failure, done = result, err, true
-			end)
-			wait_for(function()
-				return done
-			end)
-			assert(items and items.details and vim.deep_equal(items.left, items.right), failure or vim.inspect(items))
+			local shown, err = preview("git", snapshot, items[1])
+			assert(shown and shown.details and vim.deep_equal(shown.left, shown.right), err or vim.inspect(shown))
 			vim.fn.writefile({ "binary\ncontent" }, fixture.root .. "/binary.dat", "b")
-			done = false
-			provider.preview(snapshot, { relpath = "binary.dat", untracked = true, status = "?" }, function(result, err)
-				items, failure, done = result, err, true
-			end)
-			wait_for(function()
-				return done
-			end)
-			assert(not items and failure:match("Binary"), tostring(failure))
+			shown, err = preview("git", snapshot, { relpath = "binary.dat", untracked = true, status = "?" })
+			assert(not shown and err:match("Binary"), tostring(err))
 		end),
 		h.case("test_svn_comparison_filters_nested_ignores_and_shows_properties", function()
-			local fixture = ctx.helpers.make_svn_fixture()
+			local fixture = h.make_svn_fixture()
 			vim.fn.mkdir(fixture.root .. "/new-dir")
 			for _, name in ipairs({ "keep.txt", "ignored.o", "ignored.trash", "two words" }) do
-				ctx.helpers.write_file(fixture.root .. "/new-dir/" .. name, "content\n")
+				h.write_file(fixture.root .. "/new-dir/" .. name, "content\n")
 			end
-			ctx.helpers.exec(
-				{ "svn", "propset", "svn:global-ignores", "*.trash\ntwo words", fixture.root },
-				fixture.root
-			)
-			ctx.helpers.exec({ "svn", "propset", "custom", "value", fixture.file }, fixture.root)
-			local provider = require("lazyvcs.backends.comparison").provider("svn")
-			local done, items, failure, snapshot
-			provider.context({ root = fixture.root, vcs = "svn" }, function(context, context_err)
-				if not context then
-					failure, done = context_err, true
-					return
-				end
-				provider.resolve({ root = fixture.root, vcs = "svn" }, context.suggestion, function(value, err)
-					if not value then
-						failure, done = err, true
-						return
-					end
-					snapshot = value
-					provider.list(value, true, function(result, list_err)
-						items, failure, done = result, list_err, true
-					end)
-				end)
-			end)
-			wait_for(function()
-				return done
-			end, "SVN comparison timed out", 15000)
+			h.exec({ "svn", "propset", "svn:global-ignores", "*.trash\ntwo words", fixture.root }, fixture.root)
+			h.exec({ "svn", "propset", "custom", "value", fixture.file }, fixture.root)
+			local context, context_err = h.await(function(done)
+				provider("svn").context({ root = fixture.root, vcs = "svn" }, done)
+			end, "SVN comparison timed out")
+			assert(context, context_err)
+			local items, failure, snapshot = list("svn", fixture.root, context.suggestion)
 			assert(items, failure)
 			local found = {}
 			for _, item in ipairs(items) do
@@ -307,65 +251,49 @@ return function(ctx)
 					and not found["new-dir/two words"],
 				vim.inspect(items)
 			)
-			done = false
-			provider.preview(snapshot, assert(found["sample.txt"]), function(result, err)
-				items, failure, done = result, err, true
-			end)
-			wait_for(function()
-				return done
-			end, "SVN property preview timed out", 15000)
+			local shown, err = preview("svn", snapshot, assert(found["sample.txt"]))
 			assert(
-				items and items.properties and table.concat(items.properties, "\n"):match("custom"),
-				failure or vim.inspect(items)
+				shown and shown.properties and table.concat(shown.properties, "\n"):match("custom"),
+				err or vim.inspect(shown)
 			)
 		end),
 		h.case("test_git_blame_unborn_index_is_uncommitted", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			ctx.helpers.exec({ "git", "checkout", "--orphan", "unborn" }, fixture.root)
-			local backend = require("lazyvcs.backends.git")
-			local done, entries, failure
-			backend.blame_lines_async(fixture.file, function(lines, err)
-				entries, failure, done = backend.parse_blame_entries(lines), err, true
-			end, { contents = "unsaved\nline\n" })
-			wait_for(function()
-				return done
-			end, "Git blame timed out", 15000)
+			local fixture = h.make_git_fixture()
+			h.exec({ "git", "checkout", "--orphan", "unborn" }, fixture.root)
+			local entries, failure = blame("git", fixture.file, { contents = "unsaved\nline\n" })
 			assert(
 				not failure and #entries == 2 and entries[1].uncommitted and entries[2].uncommitted,
 				failure or vim.inspect(entries)
 			)
 		end),
 		h.case("test_git_staged_refresh_preserves_head_to_index", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			ctx.helpers.exec({ "git", "add", "sample.txt" }, fixture.root)
+			local fixture = h.make_git_fixture()
+			h.exec({ "git", "add", "sample.txt" }, fixture.root)
 			require("lazyvcs").setup({ signs = { enabled = false }, blame = { persist = false } })
-			local done, loaded, err
-			require("lazyvcs.backends").load_diff_target_async({
-				vcs = "git",
-				root = fixture.root,
-				path = fixture.file,
-				relpath = "sample.txt",
-				section = "staged",
-				status = "M",
-			}, function(value, failure)
-				loaded, err, done = value, failure, true
-			end)
-			wait_for(function()
-				return done
+			local loaded, err = h.await(function(done)
+				require("lazyvcs.backends").load_diff_target_async({
+					vcs = "git",
+					root = fixture.root,
+					path = fixture.file,
+					relpath = "sample.txt",
+					section = "staged",
+					status = "M",
+				}, done)
 			end)
 			assert(loaded, err)
-			require("lazyvcs.actions").open_target(loaded)
+			local actions = require("lazyvcs.actions")
+			actions.open_target(loaded)
 			local session = require("lazyvcs.state").current()
 			assert(session and session.base_lines[2] == "two")
-			require("lazyvcs.actions").refresh_current()
+			actions.refresh_current()
 			wait_for(function()
 				return session.refresh_job == nil
 			end)
 			assert(session.base_lines[2] == "two" and #session.hunks == 1)
-			require("lazyvcs.actions").close()
+			actions.close()
 		end),
 		h.case("test_backend_probe_callback_failure_preserves_subscribers", function()
-			local fixture = ctx.helpers.make_git_fixture()
+			local fixture = h.make_git_fixture()
 			local backends = require("lazyvcs.backends")
 			backends.invalidate()
 			local called, reported = 0, 0
@@ -385,38 +313,30 @@ return function(ctx)
 			end)
 		end),
 		h.case("test_backend_probe_shared_cancellation_preserves_other_subscriber", function()
-			local fixture = ctx.helpers.make_git_fixture()
+			local fixture = h.make_git_fixture()
 			local backends = require("lazyvcs.backends")
 			backends.invalidate()
-			local done, resolved
 			local cancelled_calls = 0
-			local first = backends.resolve_async(fixture.file, function()
-				cancelled_calls = cancelled_calls + 1
-			end)
-			backends.resolve_async(fixture.file, function(value)
-				resolved, done = value, true
-			end)
-			first:kill()
-			wait_for(function()
-				return done
+			local resolved = h.await(function(done)
+				local first = backends.resolve_async(fixture.file, function()
+					cancelled_calls = cancelled_calls + 1
+				end)
+				backends.resolve_async(fixture.file, done)
+				first:kill()
 			end)
 			assert(resolved and resolved.name == "git")
 			assert(cancelled_calls == 0, "cancelled subscriber ran")
 		end),
 		h.case("test_git_signs_delegate_without_loading_base", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			local backends = require("lazyvcs.backends")
-			h.keep(backends, "load_base_async")
-			h.keep(package.loaded, "gitsigns")
-			package.loaded.gitsigns = {
+			local fixture = h.make_git_fixture()
+			h.stub(package.loaded, "gitsigns", {
 				get_hunks = function()
 					return {}
 				end,
-			}
-			---@diagnostic disable-next-line: duplicate-set-field
-			backends.load_base_async = function()
+			})
+			h.stub(require("lazyvcs.backends"), "load_base_async", function()
 				error("delegated signs loaded content")
-			end
+			end)
 			require("lazyvcs").setup({ use_gitsigns = true, blame = { persist = false } })
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 			h.await(function(callback)
@@ -424,8 +344,8 @@ return function(ctx)
 			end)
 		end),
 		h.case("test_git_comparison_saved_net_changes_and_readonly_ui", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			ctx.helpers.write_file(fixture.root .. "/new.txt", "new file\n")
+			local fixture = h.make_git_fixture()
+			h.write_file(fixture.root .. "/new.txt", "new file\n")
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 			local origin = vim.api.nvim_get_current_win()
 			local compare = require("lazyvcs.compare")
@@ -450,72 +370,27 @@ return function(ctx)
 			assert(vim.api.nvim_get_current_win() == origin)
 		end),
 		h.case("test_git_comparison_deduplicates_index_delete_recreated_path", function()
-			local fixture = ctx.helpers.make_git_fixture()
-			ctx.helpers.exec({ "git", "restore", "--", "sample.txt" }, fixture.root)
-			ctx.helpers.exec({ "git", "rm", "--cached", "sample.txt" }, fixture.root)
-			local provider = require("lazyvcs.backends.comparison").provider("git")
-			local done, items, err
-			provider.resolve({ root = fixture.root, vcs = "git" }, "HEAD", function(snapshot, failure)
-				if not snapshot then
-					err, done = failure, true
-					return
-				end
-				provider.list(snapshot, true, function(result, list_err)
-					items, err, done = result, list_err, true
-				end)
-			end)
-			wait_for(function()
-				return done
-			end)
+			local fixture = h.make_git_fixture()
+			h.exec({ "git", "restore", "--", "sample.txt" }, fixture.root)
+			h.exec({ "git", "rm", "--cached", "sample.txt" }, fixture.root)
+			local items, err = list("git", fixture.root, "HEAD")
 			assert(items and #items == 0, err or vim.inspect(items))
 		end),
 		h.case("test_svn_comparison_explicit_branch_and_untracked", function()
-			local fixture = ctx.helpers.make_svn_switch_fixture()
-			ctx.helpers.write_file(fixture.root .. "/new.txt", "new\n")
-			local provider = require("lazyvcs.backends.comparison").provider("svn")
-			local done, items, err, snapshot
-			provider.resolve({ root = fixture.root, vcs = "svn" }, fixture.release_url .. "@1", function(value, failure)
-				snapshot = value
-				if not value then
-					err, done = failure, true
-					return
-				end
-				provider.list(value, true, function(result, list_err)
-					items, err, done = result, list_err, true
-				end)
-			end)
-			wait_for(function()
-				return done
-			end)
+			local fixture = h.make_svn_switch_fixture()
+			h.write_file(fixture.root .. "/new.txt", "new\n")
+			local items, err, snapshot = list("svn", fixture.root, fixture.release_url .. "@1")
 			assert(items and #items >= 2, err or vim.inspect(items))
 			local sample
 			for _, item in ipairs(items) do
-				if item.relpath == "sample.txt" then
-					sample = item
-				end
+				sample = item.relpath == "sample.txt" and item or sample
 			end
-			assert(sample, vim.inspect(items))
-			done = false
-			provider.preview(snapshot, sample, function(result, failure)
-				err = failure
-				items = result
-				done = true
-			end)
-			wait_for(function()
-				return done
-			end)
-			assert(items and items.left[1] == "release" and items.right[1] == "trunk", err or vim.inspect(items))
+			local shown, failure = preview("svn", snapshot, assert(sample, vim.inspect(items)))
+			assert(shown and shown.left[1] == "release" and shown.right[1] == "trunk", failure or vim.inspect(shown))
 		end),
 		h.case("test_svn_blame_maps_saved_and_unsaved_lines", function()
-			local fixture = ctx.helpers.make_svn_fixture()
-			local done, entries, err
-			local backend = require("lazyvcs.backends.svn")
-			backend.blame_lines_async(fixture.file, function(lines, failure)
-				entries, err, done = backend.parse_blame_entries(lines), failure, true
-			end, { contents = "inserted\none\nchanged\nthree\n" })
-			wait_for(function()
-				return done
-			end)
+			local fixture = h.make_svn_fixture()
+			local entries, err = blame("svn", fixture.file, { contents = "inserted\none\nchanged\nthree\n" })
 			assert(not err, err)
 			assert(#entries == 4 and entries[1].uncommitted and entries[3].uncommitted)
 			assert(entries[2].revision == "1" and entries[4].revision == "1")
@@ -525,31 +400,22 @@ return function(ctx)
 			assert(#units == 80 and units[1].base[1] == 199921)
 		end),
 		h.case("test_svn_literal_at_filename", function()
-			local fixture = ctx.helpers.make_svn_fixture()
+			local fixture = h.make_svn_fixture()
 			local path = fixture.root .. "/a@b.txt"
-			ctx.helpers.write_file(path, "literal\n")
-			ctx.helpers.exec({ "svn", "add", path .. "@" }, fixture.root)
-			ctx.helpers.exec({ "svn", "commit", "-m", "literal", path .. "@" }, fixture.root)
-			local done, result, err
-			require("lazyvcs.backends.svn").load_async(path, function(value, failure)
-				result, err, done = value, failure, true
-			end)
-			wait_for(function()
-				return done
+			h.write_file(path, "literal\n")
+			h.exec({ "svn", "add", path .. "@" }, fixture.root)
+			h.exec({ "svn", "commit", "-m", "literal", path .. "@" }, fixture.root)
+			local result, err = h.await(function(done)
+				require("lazyvcs.backends.svn").load_async(path, done)
 			end)
 			assert(result and result.base_bytes == "literal\n", err)
 		end),
 		h.case("test_command_lines_reject_truncated_success", function()
-			local util = require("lazyvcs.util")
-			local done, lines, err
-			util.system_lines_start({ vim.v.progpath, "--headless", "-u", "NONE", "-l", "-" }, {
-				stdin = 'io.stdout:write(string.rep("line\\n", 1000))',
-				output_limit_bytes = 512,
-			}, function(value, failure)
-				lines, err, done = value, failure, true
-			end)
-			wait_for(function()
-				return done
+			local lines, err = h.await(function(done)
+				require("lazyvcs.util").system_lines_start(h.nvim("-l", "-"), {
+					stdin = 'io.stdout:write(string.rep("line\\n", 1000))',
+					output_limit_bytes = 512,
+				}, done)
 			end)
 			assert(lines == nil and err and err:match("truncated"), "partial contents must be rejected")
 		end),
@@ -564,10 +430,10 @@ return function(ctx)
 			assert(#entries == 1 and entries[1].full_revision == oid)
 		end),
 		h.case("test_svn_blame_ignored_file_is_ineligible", function()
-			local fixture = ctx.helpers.make_svn_fixture()
+			local fixture = h.make_svn_fixture()
 			local path = fixture.root .. "/ignored.txt"
-			ctx.helpers.write_file(path, "ignored\n")
-			ctx.helpers.exec({ "svn", "propset", "svn:ignore", "ignored.txt", fixture.root }, fixture.root)
+			h.write_file(path, "ignored\n")
+			h.exec({ "svn", "propset", "svn:ignore", "ignored.txt", fixture.root }, fixture.root)
 			local lines, err = h.await(function(callback)
 				require("lazyvcs.backends.svn").blame_lines_async(path, callback)
 			end)
