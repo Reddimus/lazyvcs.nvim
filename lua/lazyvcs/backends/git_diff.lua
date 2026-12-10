@@ -188,10 +188,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			"--",
 			relpath,
 		}
-		local function attributes_loaded(raw, err)
-			if not task:is_active() then
-				return
-			end
+		local attributes_loaded = task:guard(function(raw, err)
 			if not raw then
 				return done(nil, "Git snapshot attributes: " .. tostring(err))
 			end
@@ -201,7 +198,7 @@ function M.load_diff_target_async(target, on_done, opts)
 				return done(nil, parse_err or "Git returned no exact snapshot attribute record")
 			end
 			done(attributes.encoding(parsed) and { hint = false, encoding = "utf-8" } or {})
-		end
+		end)
 		local function changed_attributes()
 			local text = require("lazyvcs.compare_text")
 			local prefix = bytes:sub(1, 4)

@@ -158,10 +158,7 @@ function M.blame_lines_async(path, on_done, opts)
 									end))
 								end
 								if policy.validate and not opts.text then
-									local function captured(bytes, read_err)
-										if not task:is_active() then
-											return
-										end
+									local captured = task:guard(function(bytes, read_err)
 										if not bytes then
 											return task:finish(nil, read_err)
 										end
@@ -176,7 +173,7 @@ function M.blame_lines_async(path, on_done, opts)
 										end
 										opts.text, opts.contents = decoded, bytes
 										blame()
-									end
+									end)
 									if opts.contents ~= nil then
 										captured(
 											type(opts.contents) == "table" and util.join_lines(opts.contents)

@@ -62,10 +62,7 @@ end
 
 local function discover_root_async(path, opts, callback)
 	local task = Task.new(callback)
-	local function probe(cwd, cwd_err)
-		if not task:is_active() then
-			return
-		end
+	local probe = task:guard(function(cwd, cwd_err)
 		if not cwd then
 			return task:finish(nil, cwd_err)
 		end
@@ -76,7 +73,7 @@ local function discover_root_async(path, opts, callback)
 		}, function(root, err, extra)
 			task:finish(root, err, extra)
 		end))
-	end
+	end)
 	if opts.root then
 		vim.schedule(util.safe_callback(function()
 			probe(opts.root)
@@ -435,10 +432,7 @@ end
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
 	return process.locate_async(M, path, on_done, opts, "Not a Git working tree", function(task, root, relpath, timeout)
-		local function perform_restore()
-			if not task:is_active() then
-				return
-			end
+		local perform_restore = task:guard(function()
 			local current, current_err = util.relpath(root, path)
 			if current ~= relpath or util.canonical_path(root) ~= root then
 				return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
@@ -452,7 +446,7 @@ function M.revert_file_async(path, on_done, opts)
 			}, function(result, restore_err)
 				task:finish(result, restore_err)
 			end))
-		end
+		end)
 		local function restore()
 			task:add(
 				require("lazyvcs.backends.git_index").intent_to_add_async(

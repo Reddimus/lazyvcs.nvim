@@ -72,16 +72,13 @@ function M.load(task, snapshot, command, done, local_path)
 	task:set_deadline(30000, "SVN replacement comparison timed out; narrow the comparison")
 	local deadline = vim.uv.hrtime() / 1e6 + 30000
 	local candidates, rows, count, bytes = {}, {}, 0, 0
-	local function request(args, callback, opts)
-		if not task:is_active() then
-			return
-		end
+	local request = task:guard(function(args, callback, opts)
 		local remaining = math.floor(deadline - vim.uv.hrtime() / 1e6)
 		if remaining <= 0 then
 			return done(nil, "SVN replacement comparison timed out; narrow the comparison")
 		end
 		command(task, snapshot, args, callback, vim.tbl_extend("force", opts or {}, { timeout_ms = remaining }))
-	end
+	end)
 	local function relative(path)
 		if path == snapshot.url then
 			return "."
