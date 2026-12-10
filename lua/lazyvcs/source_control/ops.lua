@@ -40,20 +40,16 @@ local repo_generation = sidebar_state.repo_generation
 local invalidate_hydration = sidebar_state.invalidate_hydration
 local repo_changes_expanded = sidebar_state.repo_changes_expanded
 local set_repo_changes_expanded = sidebar_state.set_repo_changes_expanded
-local restart_source = sidebar_state.restart_source
 local navigate_if_visible = sidebar_state.navigate_if_visible
-local clear_repo_details_loading = sidebar_state.clear_repo_details_loading
 local refresh_repo = sidebar_state.refresh_repo
 local confirm_mutation = repo_jobs.confirm_mutation
 local current_repo_job = repo_jobs.current_repo_job
 local repo_is_busy = repo_jobs.repo_is_busy
 local notify_repo_busy = repo_jobs.notify_repo_busy
 local clear_repo_job_errors = repo_jobs.clear_repo_job_errors
-local set_repo_job = repo_jobs.set_repo_job
 local start_repo_job = repo_jobs.start_repo_job
-local start_command = repo_jobs.start_command
 local start_simple_repo_job = repo_jobs.start_simple_repo_job
-local start_git_push = git_sync.start_git_push
+local settle = repo_jobs.settle
 local start_git_integrate = git_sync.start_git_integrate
 
 local function repo_needs_publish(repo)
@@ -136,37 +132,30 @@ end
 function M.refresh(state, remote_refresh)
 	require("lazyvcs.backends").invalidate(state.path)
 	clear_repo_job_errors()
-	restart_source(state, remote_refresh)
+	sidebar_state.restart_source(state, remote_refresh)
+end
+
+-- Change one persisted view setting and redraw.
+local function set_view(state, name, value)
+	persist.mark(state, name)
+	state["lazyvcs_" .. name] = value
+	persist.save_state(state)
+	navigate(state)
 end
 
 function M.toggle_show_clean(state)
-	persist.mark(state, "show_clean")
-	state.lazyvcs_show_clean = not state.lazyvcs_show_clean
-	persist.save_state(state)
-	navigate(state)
+	set_view(state, "show_clean", not state.lazyvcs_show_clean)
 end
 
 function M.toggle_changes_view_mode(state)
-	persist.mark(state, "changes_view_mode")
-	state.lazyvcs_changes_view_mode = state.lazyvcs_changes_view_mode == "tree" and "list" or "tree"
-	persist.save_state(state)
-	navigate(state)
+	set_view(state, "changes_view_mode", state.lazyvcs_changes_view_mode == "tree" and "list" or "tree")
 end
 
+local NEXT_SORT = { path = "name", name = "status", status = "path" }
+
 function M.cycle_changes_sort(state)
-	persist.mark(state, "changes_sort")
 	local current = state.lazyvcs_changes_sort or config.get().source_control.changes_sort
-	local order = { "path", "name", "status" }
-	local next_index = 1
-	for index, value in ipairs(order) do
-		if value == current then
-			next_index = (index % #order) + 1
-			break
-		end
-	end
-	state.lazyvcs_changes_sort = order[next_index]
-	persist.save_state(state)
-	navigate(state)
+	set_view(state, "changes_sort", NEXT_SORT[current] or "path")
 end
 
 function M.focus_repo(state, node, activate_changes)
@@ -359,6 +348,14 @@ function M.cancel(path, opts)
 	return count + ai_count
 end
 
+local function repaint(state)
+	if state.lazyvcs_repaint then
+		state.lazyvcs_repaint(state)
+	else
+		navigate_if_visible(state)
+	end
+end
+
 function M.cancel_repo(state, node)
 	local repo = current_repo(state, node or current_node(state))
 	if not repo then
@@ -380,11 +377,7 @@ function M.cancel_repo(state, node)
 		if handle and type(handle.kill) == "function" then
 			pcall(handle.kill, handle, 15)
 		end
-		if state.lazyvcs_repaint then
-			state.lazyvcs_repaint(state)
-		else
-			navigate_if_visible(state)
-		end
+		repaint(state)
 		util.notify(
 			count > 0 and string.format("Cancelled %d active operation(s)", count) or "No active operation to cancel",
 			count > 0 and vim.log.levels.INFO or vim.log.levels.WARN
@@ -392,17 +385,13 @@ function M.cancel_repo(state, node)
 		return count
 	end
 	local hydration_count = invalidate_hydration(state, repo.root, "user")
-	clear_repo_details_loading(state, repo.root)
+	sidebar_state.clear_repo_details_loading(state, repo.root)
 	if state.lazyvcs_diff_target_root == repo.root then
 		M.cancel_diff_target(state, "user")
 	end
 	local count = hydration_count + M.cancel(repo.root, { owner = state })
 	count = count + M.cancel(repo.root, { owner = repo.root })
-	if state.lazyvcs_repaint then
-		state.lazyvcs_repaint(state)
-	else
-		navigate_if_visible(state)
-	end
+	repaint(state)
 	util.notify(
 		count == 1 and ("Cancelled the active operation for " .. repo.name)
 			or string.format("Cancelled %d operations for %s", count, repo.name),
@@ -515,25 +504,13 @@ local function execute_repo_action(state, repo, action, node)
 		return M.switch_repo(state, node)
 	end
 	if action == "fetch" then
-		start_repo_job(state, repo, {
-			action = "fetch",
-			label = "Fetching...",
-			sync_text = "Fetch",
-			remote_refresh = false,
-			start = function(resolve, reject)
-				start_command(
-					repo,
-					"git_fetch",
-					{ "git", "fetch", "--all", "--prune", "--quiet" },
-					function(result, err, raw)
-						if err then
-							return reject(err, raw)
-						end
-						resolve(result, raw)
-					end
-				)
-			end,
-		})
+		start_simple_repo_job(
+			state,
+			repo,
+			{ action = "fetch", label = "Fetching...", sync_text = "Fetch", remote_refresh = false },
+			"git_fetch",
+			{ "git", "fetch", "--all", "--prune", "--quiet" }
+		)
 		return
 	end
 	if action == "pull" then
@@ -546,12 +523,7 @@ local function execute_repo_action(state, repo, action, node)
 			close_sessions = true,
 			guard_modified_buffers = true,
 			start = function(resolve, reject)
-				start_git_integrate(repo, false, function(result, err, raw)
-					if err then
-						return reject(err, raw)
-					end
-					resolve(result, raw)
-				end)
+				start_git_integrate(repo, false, settle(resolve, reject))
 			end,
 		})
 		return
@@ -564,18 +536,13 @@ local function execute_repo_action(state, repo, action, node)
 			sync_text = publishing and "Publish" or "Push",
 			remote_refresh = true,
 			start = function(resolve, reject)
-				start_git_push(repo, function(result, err, raw)
-					if err then
-						return reject(err, raw)
-					end
-					resolve(result, raw)
-				end)
+				git_sync.start_git_push(repo, settle(resolve, reject))
 			end,
 		})
 		return
 	end
 	if action == "update" or (action == "sync" and repo.vcs ~= "git") then
-		start_repo_job(state, repo, {
+		start_simple_repo_job(state, repo, {
 			action = action,
 			label = "Updating...",
 			sync_text = "Update",
@@ -583,21 +550,7 @@ local function execute_repo_action(state, repo, action, node)
 			checktime = true,
 			close_sessions = true,
 			guard_modified_buffers = true,
-			start = function(resolve, reject)
-				start_command(
-					repo,
-					"svn_update",
-					{ "svn", "update", util.svn_target(repo.root) },
-					function(result, err, raw)
-						if err then
-							return reject(err, raw)
-						end
-						resolve(result, raw)
-					end,
-					{ guard_modified_buffers = true }
-				)
-			end,
-		})
+		}, "svn_update", { "svn", "update", util.svn_target(repo.root) }, { guard_modified_buffers = true })
 		return
 	end
 	if action == "sync" then
@@ -609,12 +562,7 @@ local function execute_repo_action(state, repo, action, node)
 			remote_refresh = false,
 			checktime = true,
 			start = function(resolve, reject)
-				start_git_integrate(repo, true, function(result, err, raw)
-					if err then
-						return reject(err, raw)
-					end
-					resolve(result, raw)
-				end)
+				start_git_integrate(repo, true, settle(resolve, reject))
 			end,
 		})
 		return
@@ -632,7 +580,7 @@ function M.switch_repo(state, node)
 	end
 
 	local marker = {}
-	set_repo_job(state, repo.root, {
+	repo_jobs.set_repo_job(state, repo.root, {
 		token = marker,
 		owner = state,
 		status = "running",
@@ -682,31 +630,30 @@ function M.switch_repo(state, node)
 			local label = choice and (choice.label or choice.short or choice.text or choice.name) or "selected target"
 			confirm_mutation(state, "Switch " .. target_repo.name .. " to " .. label .. "?", function()
 				local guard_worktree = not (choice and choice.preserves_worktree)
-				start_repo_job(state, target_repo, {
-					action = "switch",
-					label = "Switching...",
-					sync_text = "Switch",
-					remote_refresh = false,
-					checktime = true,
-					close_sessions = true,
-					guard_modified_buffers = guard_worktree,
-					start = function(resolve, reject)
-						start_command(target_repo, "switch_mutation", args, function(result, err, raw)
-							if err then
-								return reject(err, raw)
+				start_simple_repo_job(
+					state,
+					target_repo,
+					{
+						action = "switch",
+						label = "Switching...",
+						sync_text = "Switch",
+						remote_refresh = false,
+						checktime = true,
+						close_sessions = true,
+						guard_modified_buffers = guard_worktree,
+						after_success = function(result)
+							if type(mutation_opts.on_success) == "function" then
+								mutation_opts.on_success(result)
 							end
-							resolve(result, raw)
-						end, {
-							cwd = mutation_opts.cwd or target_repo.root,
-							guard_modified_buffers = guard_worktree,
-						})
-					end,
-					after_success = function(result)
-						if type(mutation_opts.on_success) == "function" then
-							mutation_opts.on_success(result)
-						end
-					end,
-				})
+						end,
+					},
+					"switch_mutation",
+					args,
+					{
+						cwd = mutation_opts.cwd or target_repo.root,
+						guard_modified_buffers = guard_worktree,
+					}
+				)
 			end)
 		end,
 		after_mutation = function() end,
@@ -739,30 +686,13 @@ function M.repo_action_picker(state, node)
 		return
 	end
 	local busy, job = repo_is_busy(repo.root)
+	local actions, prompt = repo_actions(repo), "Actions for " .. repo.name
 	if busy and job then
-		return picker.select({
-			{
-				label = "Cancel " .. (job.label or job.sync_text or "Operation"),
-				action = "cancel",
-			},
-		}, {
-			prompt = "Operation running for " .. repo.name,
-			format_item = function(item)
-				return item.label
-			end,
-			snacks = {
-				layout = "select",
-				matcher = { sort_empty = true },
-			},
-		}, function(choice)
-			if choice then
-				execute_repo_action(state, repo, choice.action, node)
-			end
-		end)
+		actions = { { label = "Cancel " .. (job.label or job.sync_text or "Operation"), action = "cancel" } }
+		prompt = "Operation running for " .. repo.name
 	end
-	local actions = repo_actions(repo)
-	picker.select(actions, {
-		prompt = "Actions for " .. repo.name,
+	return picker.select(actions, {
+		prompt = prompt,
 		format_item = function(item)
 			return item.label
 		end,
@@ -771,10 +701,9 @@ function M.repo_action_picker(state, node)
 			matcher = { sort_empty = true },
 		},
 	}, function(choice)
-		if not choice then
-			return
+		if choice then
+			execute_repo_action(state, repo, choice.action, node)
 		end
-		execute_repo_action(state, repo, choice.action, node)
 	end)
 end
 

@@ -9,7 +9,6 @@ local M = {}
 
 local start_command = repo_jobs.start_command
 local current_repo_job = repo_jobs.current_repo_job
-local close_sessions_for_repo = repo_jobs.close_sessions_for_repo
 
 local function parse_git_branch_state(line)
 	line = line or ""
@@ -216,7 +215,7 @@ local function start_git_fast_forward(repo, branch, upstream, ask, on_done)
 						{ code = 130, stdout = "", stderr = "Cancelled", cancelled = true }
 					)
 				end
-				close_sessions_for_repo(repo.root)
+				repo_jobs.close_sessions_for_repo(repo.root)
 			end
 			start_command(repo, "git_merge", { "git", "merge", "--ff-only", oid }, on_done, {
 				guard_modified_buffers = true,

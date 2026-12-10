@@ -12,11 +12,8 @@ local window = require("lazyvcs.source_control.window")
 local M = {}
 
 local states = window.states
-local tabid = window.tabid
-local valid_buf = window.valid_buf
 local owns_window = window.owns_window
 local safely = window.safely
-local capture_view = render.capture_view
 
 local invalidate_hydration
 local reload_local_repo_for_state
@@ -201,7 +198,7 @@ invalidate_hydration = function(state, repo_root, reason, defer_cancel)
 		or reason == "repository refreshed"
 		or reason == "repository changed"
 	then
-		local current = capture_view(state)
+		local current = render.capture_view(state)
 		local pending = state.lazyvcs_refresh_view
 		local saved = pending and vim.deep_equal(current, pending.expected) and pending.saved or current
 		state.lazyvcs_refresh_view = { saved = saved, expected = current }
@@ -415,8 +412,8 @@ local function start_summary_hydration(state, remote_refresh, remote_refresh_roo
 end
 
 function M.navigate(state)
-	state = state or states[tabid()]
-	if not state or not valid_buf(state.bufnr) then
+	state = state or states[window.tabid()]
+	if not state or not window.valid_buf(state.bufnr) then
 		return
 	end
 	render.render(state)

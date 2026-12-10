@@ -10,10 +10,8 @@ local M = {}
 
 local normalize = util.normalize_literal_path
 local canonical_root = util.canonical_path
-local basename = vim.fs.basename
 local sync_badge = repo_status.sync_badge
 local placeholder_status = repo_status.make_placeholder
-local sort_items = status_parse.sort_items
 
 function M.repo_selector_id(root)
 	return normalize(root) .. "::selector"
@@ -220,7 +218,7 @@ local function folder_tree_from_items(repo, section, items, compact)
 
 	for _, item in ipairs(items) do
 		local relpath = item.extra.relpath
-		item.name = basename(relpath)
+		item.name = vim.fs.basename(relpath)
 		if item.extra.renamed_from then
 			item.name = item.name .. " <- " .. item.extra.renamed_from
 		end
@@ -304,7 +302,7 @@ local function make_section_node(repo, section, source_opts, state)
 		local cache_key = section_content_signature(repo, section, source_opts)
 		children = cached_section_children(state, cache_key, function()
 			local items = vim.deepcopy(section.items)
-			sort_items(items, source_opts.changes_sort)
+			status_parse.sort_items(items, source_opts.changes_sort)
 			return source_opts.changes_view_mode == "tree"
 					and folder_tree_from_items(repo, section, items, source_opts.compact_folders)
 				or items

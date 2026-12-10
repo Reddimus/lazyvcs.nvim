@@ -12,10 +12,8 @@ local M = {}
 
 local states = window.states
 local tabid = window.tabid
-local valid_win = window.valid_win
 local valid_buf = window.valid_buf
 local owns_window = window.owns_window
-local schedule = window.schedule
 
 local ns = vim.api.nvim_create_namespace("lazyvcs_native")
 local strwidth = vim.api.nvim_strwidth
@@ -330,7 +328,7 @@ local function restore_view(state, saved)
 		local line = vim.api.nvim_buf_get_lines(state.bufnr, lnum - 1, lnum, false)[1] or ""
 		vim.api.nvim_win_set_cursor(state.winid, { lnum, math.min(saved.col or 0, #line) })
 	end)
-	if valid_win(current_win) and vim.api.nvim_get_current_win() ~= current_win then
+	if window.valid_win(current_win) and vim.api.nvim_get_current_win() ~= current_win then
 		pcall(vim.api.nvim_set_current_win, current_win)
 	end
 end
@@ -434,7 +432,7 @@ function M.schedule_render(state)
 		return
 	end
 	state.lazyvcs_render_pending = true
-	schedule(function()
+	window.schedule(function()
 		state.lazyvcs_render_pending = false
 		if states[state.tabid] == state and owns_window(state) then
 			M.render(state)

@@ -100,18 +100,14 @@ local function copilot_chat_installed()
 	return ok and lazy_config.plugins and lazy_config.plugins["CopilotChat.nvim"] ~= nil or false
 end
 
-local function executable(name)
-	return executable_checker(name)
-end
-
 local function provider_available(provider)
 	if provider == "copilotchat" then
 		return copilot_chat_installed()
 	end
 	if provider == "copilot_cli" then
-		return executable("copilot")
+		return executable_checker("copilot")
 	end
-	return executable(provider)
+	return executable_checker(provider)
 end
 
 local function configured_providers()
@@ -266,57 +262,21 @@ end
 local function git_context(request, repo_root, callback)
 	local timeout = config.get().source_control.background.status_timeout_ms
 	local context = config.get().ai.commit_message.context
+	local diff_options = { "--no-ext-diff", "--no-textconv", "--no-color", "--stat", "--patch", "--unified=1" }
+	local function command(args)
+		return { args = args, cwd = repo_root, timeout = timeout }
+	end
 	local commands = {
-		{
-			args = {
-				"git",
-				"-c",
-				"diff.autoRefreshIndex=false",
-				"diff",
-				"--staged",
-				"--no-ext-diff",
-				"--no-textconv",
-				"--no-color",
-				"--stat",
-				"--patch",
-				"--unified=1",
-			},
-			cwd = repo_root,
-			timeout = timeout,
-		},
-		{
-			args = {
-				"git",
-				"-c",
-				"diff.autoRefreshIndex=false",
-				"diff",
-				"--no-ext-diff",
-				"--no-textconv",
-				"--no-color",
-				"--stat",
-				"--patch",
-				"--unified=1",
-			},
-			cwd = repo_root,
-			timeout = timeout,
-		},
-		{
-			args = { "git", "status", "--short" },
-			cwd = repo_root,
-			timeout = timeout,
-		},
+		command(vim.list_extend({ "git", "-c", "diff.autoRefreshIndex=false", "diff", "--staged" }, diff_options)),
+		command(vim.list_extend({ "git", "-c", "diff.autoRefreshIndex=false", "diff" }, diff_options)),
+		command({ "git", "status", "--short" }),
 	}
 	if context == "staged_first" then
 		return run_context_commands(request, commands, 1, callback)
 	end
-	if context == "staged" then
-		return run_context_commands(request, { commands[1] }, 1, callback)
-	end
-	if context == "unstaged" then
-		return run_context_commands(request, { commands[2] }, 1, callback)
-	end
-	if context == "status" then
-		return run_context_commands(request, { commands[3] }, 1, callback)
+	local only = ({ staged = 1, unstaged = 2, status = 3 })[context]
+	if only then
+		return run_context_commands(request, { commands[only] }, 1, callback)
 	end
 	collect_context_commands(request, commands, callback)
 end

@@ -45,12 +45,7 @@ local basename = vim.fs.basename
 
 local parse_svn_info_xml = svn_xml.parse_info
 local sync_badge = repo_status.sync_badge
-local svn_branch_from_info = status_parse.svn_branch_from_info
-local git_cap_metadata = status_parse.git_cap_metadata
 local build_git_summary = status_parse.build_git_summary
-local build_git_detail = status_parse.build_git_detail
-local build_svn_summary = status_parse.build_svn_summary
-local build_svn_detail = status_parse.build_svn_detail
 
 local function annotate_repos(root, repos)
 	local name_counts = {}
@@ -232,7 +227,7 @@ local function finish_incomplete(repo, opts, run_command, on_done, scope, output
 	status.detail_incomplete = scope == "details" or previous.detail_incomplete
 	status.sync = sync_badge("Incomplete", "incomplete", "DiagnosticWarn")
 	if repo.vcs == "git" then
-		local metadata = git_cap_metadata(output.stdout or "", version)
+		local metadata = status_parse.git_cap_metadata(output.stdout or "", version)
 		if metadata then
 			if metadata.branch ~= status.branch then
 				status.upstream, status.upstream_gone = nil, false
@@ -252,10 +247,50 @@ local function finish_incomplete(repo, opts, run_command, on_done, scope, output
 		if info and not info.stdout_truncated then
 			local parsed = parse_svn_info_xml(info.stdout)
 			if parsed and parsed.url then
-				status.branch = svn_branch_from_info(info.stdout)
+				status.branch = status_parse.svn_branch_from_info(info.stdout)
 			end
 		end
 		on_done(status)
+	end)
+end
+
+-- `svn status`, then `svn info`, both as `kind` work; `build` turns their output
+-- into the repository record. `retry` may take over a failed status read.
+local function load_svn_status(repo, opts, run_command, kind, build, on_done, retry)
+	local args = { "svn", "status", "--xml", "--ignore-externals" }
+	if opts.remote_refresh then
+		args[#args + 1] = "-u"
+	end
+	args[#args + 1] = util.svn_target(repo.root)
+	run_command(args, {
+		kind = opts.remote_refresh and "remote" or kind,
+		output_limit_bytes = STATUS_OUTPUT_LIMIT,
+		timeout_ms = opts.remote_refresh and opts.remote_timeout_ms or opts.status_timeout_ms,
+	}, function(status, status_err, raw)
+		local capped = status_cap(status, raw)
+		if capped then
+			return finish_incomplete(repo, opts, run_command, on_done, kind, capped)
+		end
+		if not status then
+			if retry and retry(status_err) then
+				return
+			end
+			return on_done(nil, status_err)
+		end
+		run_command(
+			{ "svn", "info", "--xml", util.svn_target(repo.root) },
+			{ kind = kind, timeout_ms = opts.status_timeout_ms, output_limit_bytes = STATUS_OUTPUT_LIMIT },
+			function(info, info_err)
+				if not info then
+					return on_done(nil, info_err)
+				end
+				local info_truncated_err = truncated_output_error(info, "SVN info")
+				if info_truncated_err then
+					return on_done(nil, info_truncated_err)
+				end
+				on_done(build(repo, opts, status.stdout, info and info.stdout or nil))
+			end
+		)
 	end)
 end
 
@@ -334,47 +369,19 @@ function M.load_repo_summary_async(repo, opts, run_command, on_done)
 		return
 	end
 
-	local args = { "svn", "status", "--xml", "--ignore-externals" }
-	if opts.remote_refresh then
-		args[#args + 1] = "-u"
-	end
-	args[#args + 1] = util.svn_target(repo.root)
-	run_command(args, {
-		kind = opts.remote_refresh and "remote" or "summary",
-		output_limit_bytes = STATUS_OUTPUT_LIMIT,
-		timeout_ms = opts.remote_refresh and opts.remote_timeout_ms or opts.status_timeout_ms,
-	}, function(status, status_err, raw)
-		local capped = status_cap(status, raw)
-		if capped then
-			return finish_incomplete(repo, opts, run_command, on_done, "summary", capped)
+	load_svn_status(repo, opts, run_command, "summary", status_parse.build_svn_summary, on_done, function(status_err)
+		if not opts.remote_refresh or tostring(status_err):match("^[Cc]ancel") then
+			return false
 		end
-		if not status then
-			if opts.remote_refresh and not tostring(status_err):match("^[Cc]ancel") then
-				local local_opts = vim.tbl_extend("force", opts, { remote_refresh = false })
-				return M.load_repo_summary_async(repo, local_opts, run_command, function(local_status, local_err)
-					if local_status then
-						local_status.remote_error = status_err
-						local_status.sync = sync_badge("!", "error", "DiagnosticError")
-					end
-					on_done(local_status, local_err)
-				end)
+		local local_opts = vim.tbl_extend("force", opts, { remote_refresh = false })
+		M.load_repo_summary_async(repo, local_opts, run_command, function(local_status, local_err)
+			if local_status then
+				local_status.remote_error = status_err
+				local_status.sync = sync_badge("!", "error", "DiagnosticError")
 			end
-			return on_done(nil, status_err)
-		end
-		run_command(
-			{ "svn", "info", "--xml", util.svn_target(repo.root) },
-			{ kind = "summary", timeout_ms = opts.status_timeout_ms, output_limit_bytes = STATUS_OUTPUT_LIMIT },
-			function(info, info_err)
-				if not info then
-					return on_done(nil, info_err)
-				end
-				local info_truncated_err = truncated_output_error(info, "SVN info")
-				if info_truncated_err then
-					return on_done(nil, info_truncated_err)
-				end
-				on_done(build_svn_summary(repo, opts, status.stdout, info and info.stdout or nil))
-			end
-		)
+			on_done(local_status, local_err)
+		end)
+		return true
 	end)
 end
 
@@ -416,7 +423,7 @@ function M.load_repo_details_async(repo, opts, run_command, on_done)
 					end
 				end
 				local function finish()
-					on_done(build_git_detail(repo, opts, "## " .. branch .. "\n", files.stdout))
+					on_done(status_parse.build_git_detail(repo, opts, "## " .. branch .. "\n", files.stdout))
 				end
 				if opts.has_remotes ~= nil or (opts.previous or {}).has_remotes ~= nil then
 					return finish()
@@ -441,38 +448,7 @@ function M.load_repo_details_async(repo, opts, run_command, on_done)
 		return
 	end
 
-	local args = { "svn", "status", "--xml", "--ignore-externals" }
-	if opts.remote_refresh then
-		args[#args + 1] = "-u"
-	end
-	args[#args + 1] = util.svn_target(repo.root)
-	run_command(args, {
-		kind = opts.remote_refresh and "remote" or "details",
-		output_limit_bytes = STATUS_OUTPUT_LIMIT,
-		timeout_ms = opts.remote_refresh and opts.remote_timeout_ms or opts.status_timeout_ms,
-	}, function(status, status_err, raw)
-		local capped = status_cap(status, raw)
-		if capped then
-			return finish_incomplete(repo, opts, run_command, on_done, "details", capped)
-		end
-		if not status then
-			return on_done(nil, status_err)
-		end
-		run_command(
-			{ "svn", "info", "--xml", util.svn_target(repo.root) },
-			{ kind = "details", timeout_ms = opts.status_timeout_ms, output_limit_bytes = STATUS_OUTPUT_LIMIT },
-			function(info, info_err)
-				if not info then
-					return on_done(nil, info_err)
-				end
-				local info_truncated_err = truncated_output_error(info, "SVN info")
-				if info_truncated_err then
-					return on_done(nil, info_truncated_err)
-				end
-				on_done(build_svn_detail(repo, opts, status.stdout, info and info.stdout or nil))
-			end
-		)
-	end)
+	load_svn_status(repo, opts, run_command, "details", status_parse.build_svn_detail, on_done)
 end
 
 return M
