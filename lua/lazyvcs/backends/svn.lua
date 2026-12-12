@@ -178,18 +178,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 		}
 	end
 
-	task:add(wc.discover_root_async(path, opts, function(result, err, extra)
-		if not task:is_active() then
-			return
-		end
-		if err then
-			return task:finish(nil, err, extra)
-		end
-		local root = result
-		local relpath, path_err = util.relpath(root, path)
-		if not relpath then
-			return task:finish(nil, path_err)
-		end
+	local on_root = process.with_relpath(task, path, function(root, relpath)
 		local target = util.svn_wc_target(relpath)
 		-- Entries scheduled for addition have no BASE text yet.
 		local function finish_added()
@@ -263,7 +252,8 @@ local function load_payload_async(path, on_done, opts, base_only)
 				)
 			end))
 		end))
-	end))
+	end)
+	task:add(wc.discover_root_async(path, opts, on_root))
 	return task
 end
 
