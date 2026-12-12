@@ -95,6 +95,7 @@ return function()
 			end
 			local installed = evaluate(readme_spec, "README")
 			local minor = assert(read("CHANGELOG.md"):match("\n## %[(%d+%.%d+)%.%d+%]"), "no release heading")
+			assert(read("SECURITY.md"):match("|%s*(%d+%.%d+)%.x%s*|%s*Yes%s*|") == minor, "stale supported minor")
 			assert(installed.version == "^" .. minor, "install spec must select the supported minor: ^" .. minor)
 			assert(
 				vim.deep_equal(installed, evaluate(doc_spec, "lazyvcs.txt")),

@@ -21,7 +21,7 @@ inner spec to your plugin list:
 return {
   {
     "Reddimus/lazyvcs.nvim",
-    version = "^0.16",
+    version = "^0.17",
     main = "lazyvcs",
     cmd = "LazyVCS",
     event = { "BufReadPost", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
