@@ -13,7 +13,8 @@ and this project adheres to
 ### Added
 
 - `:LazyVCS conflicts` lists unresolved Git or SVN conflicts. Select a file to
-  edit it without staging it or marking it resolved.
+  edit it without staging it or marking it resolved. Use `next`, `prev` or
+  `list` to find opening markers in the current buffer.
 - During slow multi-repository refreshes, the sidebar shows how many status
   checks have finished.
 

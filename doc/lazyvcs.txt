@@ -150,12 +150,21 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       SVN property changes are included; clean external markers
                       are excluded.
 
-:LazyVCS conflicts    List unresolved Git (U) or SVN (C) conflicts in the
+:LazyVCS conflicts [files]
+                      List unresolved Git (U) or SVN (C) conflicts in the
                       current file's working copy, or the current directory
                       if no file is open. Includes SVN property and tree
                       conflicts, but skips externals. Select a regular file
                       to edit it. Missing paths, directories and symlinks
                       show a warning. Selection never stages or resolves.
+
+:LazyVCS conflicts {next, prev, list}
+                      Find opening markers in the current buffer, including
+                      unsaved edits. Looks for at least seven < characters at
+                      the start of a line followed by whitespace or end of
+                      line. next and prev stop at the ends. list opens a new
+                      window-local location list; :lolder restores the last
+                      one. A conflict can exist without any text markers.
 
 :LazyVCS preview      Preview the current buffer diff in a floating window.
 

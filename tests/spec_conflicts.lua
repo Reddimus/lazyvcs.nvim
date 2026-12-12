@@ -54,6 +54,50 @@ return function(ctx)
 	end
 
 	return {
+		helpers.case("test_conflicts_navigate_unsaved_markers_and_keep_list_history", function()
+			local events, fixture = observe(), helpers.make_git_fixture()
+			vim.cmd.tabnew()
+			helpers.defer(function()
+				vim.cmd("tabclose!")
+			end)
+			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+			local source, saved = api.nvim_get_current_buf(), helpers.read_bytes(fixture.file)
+			local quickfix, pattern = vim.fn.getqflist({ all = 1 }), vim.fn.getreg("/")
+			vim.fn.setloclist(0, {}, " ", { title = "Earlier", items = { { bufnr = source, lnum = 1 } } })
+			vim.cmd("LazyVCS conflicts list")
+			assert(
+				events[1].message == "No conflict markers" and vim.fn.getloclist(0, { title = 1 }).title == "Earlier"
+			)
+			local lines = {
+				"<<<<<< short",
+				"<<<<<<< HEAD",
+				"ours",
+				"=======",
+				"theirs",
+				">>>>>>> other",
+				"<<<<<<<not a marker",
+				"<<<<<<<< .mine",
+			}
+			api.nvim_buf_set_lines(source, 0, -1, false, lines)
+			api.nvim_win_set_cursor(0, { 1, 0 })
+			for _, step in ipairs({ { "next", 2 }, { "next", 8 }, { "next", 8 }, { "prev", 2 }, { "prev", 2 } }) do
+				vim.cmd("LazyVCS conflicts " .. step[1])
+				helpers.eq(api.nvim_win_get_cursor(0)[1], step[2])
+				api.nvim_win_set_cursor(0, { step[2], 3 })
+			end
+			vim.cmd("LazyVCS conflicts list")
+			assert(vim.bo.buftype == "quickfix")
+			vim.cmd.lclose()
+			local items = vim.fn.getloclist(0)
+			assert(#items == 2 and items[1].bufnr == source and items[1].lnum == 2 and items[2].lnum == 8)
+			vim.cmd("silent lolder")
+			assert(vim.fn.getloclist(0, { title = 1 }).title == "Earlier")
+			helpers.eq(vim.fn.getqflist({ all = 1 }), quickfix)
+			helpers.eq(api.nvim_buf_get_lines(source, 0, -1, false), lines)
+			assert(
+				vim.fn.getreg("/") == pattern and vim.bo[source].modified and helpers.read_bytes(fixture.file) == saved
+			)
+		end),
 		helpers.case("test_conflicts_git_picker_opens_literal_worktree_file_without_stage_zero", function()
 			local events = observe()
 			local fixture, other = helpers.make_git_fixture(), helpers.make_git_fixture()

@@ -13,6 +13,12 @@ local function call(module, name)
 	end
 end
 
+local function marker(action)
+	return function()
+		return require("lazyvcs.buffer_ops").conflict_markers(action)
+	end
+end
+
 -- Paths passed to `:LazyVCS sidebar` or `:LazyVCS patch` expand `~` and
 -- environment variables. Filesystem data and Lua API paths use
 -- `util.normalize_literal_path` instead.
@@ -172,8 +178,14 @@ local spec = {
 		run = call("lazyvcs.buffer_ops", "files"),
 	},
 	conflicts = {
-		desc = "Browse unresolved conflicts",
-		run = call("lazyvcs.buffer_ops", "conflicts"),
+		desc = "Browse unresolved files or conflict markers",
+		default = "files",
+		verbs = {
+			files = { run = call("lazyvcs.buffer_ops", "conflicts") },
+			list = { run = marker("list") },
+			next = { run = marker("next") },
+			prev = { run = marker("prev") },
+		},
 	},
 	preview = {
 		desc = "Preview the current buffer diff",

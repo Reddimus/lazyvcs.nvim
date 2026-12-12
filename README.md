@@ -129,6 +129,9 @@ against BASE. Every Git and SVN buffer also gets gutter signs.
 | `:LazyVCS files`        | Pick a changed file                                |
 | `:LazyVCS conflicts`    | Edit a conflicted file without marking it resolved |
 
+In 0.17+, use `:LazyVCS conflicts next` or `prev` to jump between opening
+markers, or `:LazyVCS conflicts list` to see them in the window's location list.
+
 More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 
 ## Compare
