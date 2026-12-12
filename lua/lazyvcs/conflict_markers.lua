@@ -37,35 +37,39 @@ local function marker(line)
 		return
 	end
 	local _, width = line:find("^" .. kind .. "+")
-	if width < 7 or line:sub(width + 1, width + 1):find("%S") or (kind == "=" and line:find("%S", width + 1)) then
+	if line:sub(width + 1, width + 1):find("%S") or (kind == "=" and line:find("%S", width + 1)) then
 		return
 	end
 	return kind, width
 end
 
 local function boundaries(lines, cursor)
-	local parts = {}
+	local pending, found = {}, nil
 	for index, line in ipairs(lines) do
 		local kind, width = marker(line)
-		if kind == ">" and index < cursor then
-			parts = {}
-		elseif kind and (kind == "<" or #parts > 0) then
-			parts[#parts + 1] = { kind = kind, width = width, index = index }
-			if kind == ">" then
-				break
+		local block = pending[width]
+		if not block then
+			if kind == "<" and index <= cursor then
+				pending[width] = { start = index, width = width }
 			end
+		elseif kind == ">" then
+			pending[width] = nil
+			if index >= cursor and block.divider and not block.invalid then
+				if found then
+					return
+				end
+				block.finish = index
+				found = block
+			end
+		elseif kind == "|" and not block.base and not block.divider then
+			block.base = index
+		elseif kind == "=" and not block.divider then
+			block.divider = index
+		else
+			block.invalid = true
 		end
 	end
-	local order = #parts == 4 and "<|=>" or "<=>"
-	if #parts ~= #order or parts[1].index > cursor then
-		return
-	end
-	for index, part in ipairs(parts) do
-		if part.kind ~= order:sub(index, index) or part.width ~= parts[1].width then
-			return
-		end
-	end
-	return parts
+	return found
 end
 
 local function enclosing(bufnr, row)
@@ -84,23 +88,23 @@ local function enclosing(bufnr, row)
 		last = last - 1
 	end
 	local lines = api.nvim_buf_get_lines(bufnr, first - 1, last, false)
-	local parts = boundaries(lines, row - first + 1)
-	if not parts then
+	local block = boundaries(lines, row - first + 1)
+	if not block then
 		return nil, missing
 	end
-	local start, finish = parts[1].index, parts[#parts].index
+	local start, finish = block.start, block.finish
 	if finish - start >= max_lines or bytes(first + start - 1, first + finish - 1) > max_bytes then
 		return nil, oversized
 	end
 	local function heading(name, position)
-		local label = lines[position]:sub(parts[1].width + 1):gsub("^%s+", "")
+		local label = lines[position]:sub(block.width + 1):gsub("^%s+", "")
 		return label == "" and name or name .. ": " .. label
 	end
-	local divider = parts[#parts - 1].index
+	local divider = block.divider
 	lines[start], lines[divider] = heading("Ours", start), heading("Theirs", finish)
 	local headings = { 0, divider - start }
-	if #parts == 4 then
-		local base = parts[2].index
+	if block.base then
+		local base = block.base
 		lines[base] = heading("Base", base)
 		headings[3] = base - start
 	end

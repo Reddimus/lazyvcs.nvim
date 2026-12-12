@@ -168,8 +168,8 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
 
 :LazyVCS conflicts preview
                       Show both sides and any diff3 base of the conflict at
-                      the cursor, including unsaved edits. Markers must have
-                      matching widths. Limit: 1,000 lines and 1 MiB per block.
+                      the cursor, including unsaved edits. Any marker width
+                      works if all markers match. Limit: 1,000 lines and 1 MiB.
                       Press q or <Esc> to close. Nothing is written or staged.
 
 :LazyVCS preview      Preview the current buffer diff in a floating window.

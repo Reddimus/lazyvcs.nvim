@@ -73,7 +73,9 @@ return function(ctx)
 			vim.wo.winfixbuf = true
 			local simple = "<<<<<<<\n=======\nother\n>>>>>>>\nbetween\n"
 			local diff3 = "<<<<<<<< HEAD\n  edited\n\n|||||||| base\nold\n========\ntheirs\n>>>>>>>> topic %s"
-			api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(simple .. diff3, "\n"))
+			local wide = "\n<<<<<<<< ours\nTitle\n=======\n>>>>>>> literal\n========\nbody\n>>>>>>>> theirs"
+			local short = "\n<<<<< local\nleft\n=====\nright\n>>>>> remote"
+			api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(simple .. diff3 .. wide .. short, "\n"))
 			local tick = api.nvim_buf_get_changedtick(buf)
 			local function check(row, expected, key)
 				api.nvim_win_set_cursor(win, { row, 2 })
@@ -89,6 +91,10 @@ return function(ctx)
 			local expected = { "Ours: HEAD", "  edited", "", "Base: base", "old", "Theirs: topic %s", "theirs" }
 			check(10, expected, "<Esc>")
 			check(13, expected, "q")
+			local literal = { "Ours: ours", "Title", "=======", ">>>>>>> literal", "Theirs: theirs", "body" }
+			check(15, literal, "q")
+			check(19, literal, "q")
+			check(23, { "Ours: local", "left", "Theirs: remote", "right" }, "q")
 			assert(#events == 0 and vim.fn.getreg("/") == pattern and api.nvim_buf_get_changedtick(buf) == tick)
 			assert(
 				vim.bo.modified and helpers.read_bytes(fixture.file) == saved and helpers.read_bytes(index) == stages
@@ -98,6 +104,7 @@ return function(ctx)
 			local events = observe()
 			scratch_tab()
 			local buf = api.nvim_get_current_buf()
+			local nested = "<<<<<<<\n<<<<<<<<\n========\n>>>>>>>>\n=======\n>>>>>>>"
 			for index, text in ipairs({
 				"ordinary",
 				("<"):rep(1000000),
@@ -106,10 +113,11 @@ return function(ctx)
 				"<<<<<<<\n======= extra\n>>>>>>>",
 				"<<<<<<<\n=======\n|||||||\n>>>>>>>",
 				"<<<<<<<\n<<<<<<<\n=======\n>>>>>>>\n=======\n>>>>>>>",
+				nested,
 				"before\n<<<<<<<\n=======\n>>>>>>>",
 			}) do
 				api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, "\n"))
-				api.nvim_win_set_cursor(0, { 1, 0 })
+				api.nvim_win_set_cursor(0, { text == nested and 2 or 1, 0 })
 				vim.cmd("LazyVCS conflicts preview")
 				assert(api.nvim_get_current_buf() == buf and events[index].message:match("^No complete conflict"))
 			end
