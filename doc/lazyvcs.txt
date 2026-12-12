@@ -177,6 +177,15 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       works if all markers match. Limit: 1,000 lines and 1 MiB.
                       Press q or <Esc> to close. Nothing is written or staged.
 
+:LazyVCS conflicts choose
+                      Open the same preview with three local keys: o keeps
+                      ours, t keeps theirs, b keeps ours followed by theirs.
+                      The base and markers are removed. q or <Esc> cancels.
+                      This edits only the current buffer. Press u to undo.
+                      Requires an editable file buffer with undo enabled.
+                      Reopen if the text changes while choosing. Review and
+                      save before you stage in Git or mark resolved in SVN.
+
 :LazyVCS preview      Preview the current buffer diff in a floating window.
 
 :LazyVCS revert       Discard saved working-tree changes in the current file,

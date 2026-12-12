@@ -678,7 +678,7 @@ return function(ctx)
 				assert(vim.tbl_contains(blame_verbs, verb), "missing blame verb: " .. verb)
 			end
 			eq(complete("", "LazyVCS hunk "), { "next", "prev", "revert", "stage", "unstage" })
-			eq(complete("", "LazyVCS conflicts "), { "files", "list", "next", "prev", "preview" })
+			eq(complete("", "LazyVCS conflicts "), { "choose", "files", "list", "next", "prev", "preview" })
 			eq(complete("c", "LazyVCS conflicts list c"), { "complete" })
 			-- Leaf subcommands take no verbs, and unknown ones yield nothing rather than erroring.
 			eq(complete("", "LazyVCS files "), {})
