@@ -24,15 +24,24 @@ function M.change(root, paths)
 	return change
 end
 
+function M.matches(change, root, path, verify_membership)
+	if root and M.path_identity(root, false, change.ignorecase) ~= change.root then
+		return false
+	end
+	local check_parent = not root or verify_membership
+	if not check_parent and not change.paths then
+		return true
+	end
+	local entry = M.path_identity(path, true, change.ignorecase)
+	return (not change.paths or change.paths[entry] == true)
+		and (not check_parent or util.relative_literal_path(change.root, entry, change.ignorecase) ~= nil)
+end
+
 function M.new(changes)
 	local requests = {}
 	local gate = {}
-	local identity = M.path_identity
 	local function matches(change, request)
-		local path = identity(request.path, true, change.ignorecase)
-		return (not request.root or identity(request.root, false, change.ignorecase) == change.root)
-			and (not change.paths or change.paths[path])
-			and util.relative_literal_path(change.root, path, change.ignorecase) ~= nil
+		return M.matches(change, request.root, request.path, true)
 	end
 	local function active_change(request)
 		for change in pairs(changes) do

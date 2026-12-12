@@ -26,7 +26,6 @@ local transfer
 local base_changes = {}
 local build_reads = require("lazyvcs.live_build_reads")
 local base_reads = build_reads.new(base_changes)
-local path_identity = build_reads.path_identity
 
 -- Collapse an error (often a multi-line Lua traceback) into a single short line.
 -- Multi-line messages overflow the command area and make interactive Neovim wait
@@ -388,8 +387,8 @@ attach_session, ensure_global_autocmds = events.attach_session, events.ensure_gl
 
 local function change_matches(change, session)
 	return not session.readonly_comparison
-		and path_identity(session.root, false, change.ignorecase) == change.root
-		and (not change.paths or change.paths[path_identity(session.source_path, true, change.ignorecase)])
+		and session.root
+		and build_reads.matches(change, session.root, session.source_path)
 end
 
 function M.begin_base_change(root, paths)
