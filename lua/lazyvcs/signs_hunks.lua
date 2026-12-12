@@ -522,7 +522,7 @@ local function show_preview(text)
 		lines = { "No changes" }
 	end
 
-	return require("lazyvcs.preview")("Diff", lines, "diff")
+	require("lazyvcs.preview")("Diff", lines, "diff")
 end
 
 local function preview_request(context, loaded, release)

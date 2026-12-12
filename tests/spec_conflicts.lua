@@ -100,6 +100,20 @@ return function(ctx)
 				vim.bo.modified and helpers.read_bytes(fixture.file) == saved and helpers.read_bytes(index) == stages
 			)
 		end),
+		helpers.case("test_conflicts_preview_closes_only_the_invoking_copy", function()
+			observe()
+			scratch_tab()
+			local source = api.nvim_get_current_buf()
+			api.nvim_buf_set_lines(source, 0, -1, false, { "<<<<<<<", "=======", ">>>>>>>" })
+			vim.cmd("LazyVCS conflicts preview")
+			local original, preview = api.nvim_get_current_win(), api.nvim_get_current_buf()
+			local copy =
+				api.nvim_open_win(preview, true, { relative = "editor", width = 20, height = 2, row = 1, col = 1 })
+			api.nvim_win_set_buf(original, source)
+			helpers.feed("q")
+			assert(not api.nvim_win_is_valid(copy) and not api.nvim_buf_is_valid(preview))
+			assert(api.nvim_win_get_buf(original) == source)
+		end),
 		helpers.case("test_conflicts_preview_refuses_incomplete_or_ambiguous_blocks", function()
 			local events = observe()
 			scratch_tab()

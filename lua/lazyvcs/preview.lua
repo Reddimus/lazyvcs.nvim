@@ -8,6 +8,14 @@ return function(title, lines, filetype)
 		return util.notify("Editor is too small for a " .. title:lower() .. " preview", vim.log.levels.INFO)
 	end
 	local buf, win
+	local function shows_preview(target)
+		return util.win_is_valid(target) and vim.api.nvim_win_get_buf(target) == buf
+	end
+	local function close_preview(target)
+		if shows_preview(target) then
+			vim.api.nvim_win_close(target, false)
+		end
+	end
 	local ok, err = pcall(function()
 		buf = vim.api.nvim_create_buf(false, true)
 		vim.bo[buf].buftype = "nofile"
@@ -31,22 +39,19 @@ return function(title, lines, filetype)
 			footer = " q / Esc close ",
 			footer_pos = "right",
 		})
+		assert(shows_preview(win), "Preview window was redirected")
 		util.unbind_window(win)
 		util.set_win_option(win, "foldenable", false)
-		local close_preview = util.safe_callback(function()
-			if util.win_is_valid(win) then
-				vim.api.nvim_win_close(win, true)
-			end
+		local dismiss = util.safe_callback(function()
+			close_preview(vim.api.nvim_get_current_win())
 		end)
-		compat.keymap_set("n", "q", close_preview, { buffer = buf, silent = true, nowait = true })
-		compat.keymap_set("n", "<Esc>", close_preview, { buffer = buf, silent = true, nowait = true })
+		compat.keymap_set("n", "q", dismiss, { buffer = buf, silent = true, nowait = true })
+		compat.keymap_set("n", "<Esc>", dismiss, { buffer = buf, silent = true, nowait = true })
 	end)
 	if not ok then
-		if win and util.win_is_valid(win) then
-			pcall(vim.api.nvim_win_close, win, true)
-		end
-		if buf and util.buf_is_valid(buf) then
-			pcall(vim.api.nvim_buf_delete, buf, { force = true })
+		pcall(close_preview, win)
+		if util.buf_is_valid(buf) and #vim.fn.win_findbuf(buf) == 0 then
+			pcall(vim.api.nvim_buf_delete, buf, {})
 		end
 		return util.notify("Unable to open " .. title:lower() .. " preview: " .. tostring(err), vim.log.levels.WARN)
 	end
