@@ -117,4 +117,79 @@ function M.expanded(root)
 	return state, model.collect(state, { root = root, scan_depth = 1 }), specs
 end
 
+function M.setup(source)
+	require("helpers").setup({
+		blame = { persist = false },
+		source_control = vim.tbl_extend(
+			"force",
+			{ remote_refresh = "manual", auto_expand_width = false },
+			source or {}
+		),
+	})
+end
+
+function M.guarded(fn)
+	return function()
+		M.setup()
+		local ok, err = xpcall(fn, debug.traceback)
+		pcall(require("lazyvcs.source_control.native").close)
+		vim.cmd("silent! tabonly!")
+		vim.cmd("silent! only!")
+		if not ok then
+			error(err, 0)
+		end
+	end
+end
+
+function M.settled(state, message)
+	assert(
+		vim.wait(15000, function()
+			return not state.lazyvcs_discovering and not state.lazyvcs_hydration_active
+		end, 10),
+		message or "sidebar status did not load"
+	)
+	return state
+end
+
+function M.open(root, message)
+	return M.settled(require("lazyvcs.source_control.native").open({ path = root }), message)
+end
+
+function M.load_details(state, root)
+	local changes = { type = "repo_changes", path = root, extra = { repo_root = root } }
+	require("lazyvcs.source_control.ops").open_repo(state, changes, function() end)
+	assert(
+		vim.wait(15000, function()
+			return state.lazyvcs_repo_cache[root].details_loaded
+		end, 10),
+		"details not ready"
+	)
+end
+
+function M.select_node(state, predicate)
+	for line, node in ipairs(state.lazyvcs_line_nodes) do
+		if predicate(node) then
+			vim.api.nvim_win_set_cursor(state.winid, { line, 0 })
+			return node
+		end
+	end
+	error("sidebar node not found")
+end
+
+function M.press(bufnr, lhs)
+	for _, mapping in ipairs(vim.api.nvim_buf_get_keymap(bufnr, "n")) do
+		if mapping.lhs == lhs or (lhs:sub(1, 1) == "<" and mapping.lhs:lower() == lhs:lower()) then
+			return mapping.callback()
+		end
+	end
+	error("sidebar mapping not found: " .. lhs)
+end
+
+function M.key(state, lhs, predicate)
+	if predicate then
+		M.select_node(state, predicate)
+	end
+	return M.press(state.bufnr, lhs)
+end
+
 return M

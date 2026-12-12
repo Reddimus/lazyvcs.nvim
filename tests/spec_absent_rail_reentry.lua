@@ -178,38 +178,9 @@ return function()
 		local s = {}
 		rail.apply(s, origin, false)
 		own(s)
-		local record, clones, armed = s.rail, {}, true
-		hooks[#hooks + 1] = api.nvim_create_autocmd("WinNew", {
-			callback = function()
-				if armed then
-					armed = false
-					-- A normal non-nested user hook defers nested clone cleanup.
-					api.nvim_win_call(origin, function()
-						for i = 1, 2 do
-							clones[i] = api.nvim_open_win(
-								buf,
-								false,
-								{ relative = "editor", row = i, col = 1, width = 12, height = 2 }
-							)
-						end
-					end)
-				end
-			end,
-		})
-		api.nvim_open_win(buf, false, { relative = "editor", row = 4, col = 1, width = 12, height = 2 })
-		assert(
-			#clones == 2
-				and vim.wo[clones[1]].statuscolumn == record.token
-				and vim.wo[clones[2]].statuscolumn == record.token
-		)
-		local order = {}
-		for i, win in ipairs(api.nvim_list_wins()) do
-			order[win] = i
-		end
-		local first, later = clones[1], clones[2]
-		if order[first] > order[later] then
-			first, later = later, first
-		end
+		local record = s.rail
+		local first, later = h.open_nested_winnew_floating_copies(origin, buf)
+		assert(vim.wo[first].statuscolumn == record.token and vim.wo[later].statuscolumn == record.token)
 		local fired = 0
 		hooks[#hooks + 1] = api.nvim_create_autocmd("OptionSet", {
 			pattern = names,

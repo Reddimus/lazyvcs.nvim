@@ -6,18 +6,10 @@ return function(ctx)
 		require("lazyvcs.source_control.ops"),
 		require("lazyvcs.util")
 	local runtime, sidebar = require("lazyvcs.state"), require("sidebar_helpers")
-	local function settled(s)
-		ctx.wait_for(function()
-			return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
-		end, "summary not ready", 15000)
-	end
+	local settled = sidebar.settled
 	local function open(root)
-		local s = native.open({ path = root })
-		settled(s)
-		ops.open_repo(s, { type = "repo_changes", path = root, extra = { repo_root = root } }, function() end)
-		ctx.wait_for(function()
-			return s.lazyvcs_repo_cache[root].details_loaded
-		end, "details not ready", 15000)
+		local s = sidebar.open(root)
+		sidebar.load_details(s, root)
 		s.lazyvcs_expanded[root .. "::section::untracked"] = true
 		s.lazyvcs_expanded[root .. "::section::staged"] = true
 		native.render(s)

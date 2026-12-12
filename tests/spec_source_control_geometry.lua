@@ -1,31 +1,17 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
-	local native, ops = require("lazyvcs.source_control.native"), require("lazyvcs.source_control.ops")
+	local native, sidebar = require("lazyvcs.source_control.native"), require("sidebar_helpers")
+	local key = sidebar.key
 	local function open()
 		h.setup({ source_control = { width = 30, remote_refresh = "manual", auto_expand_width = false } })
 		local f = h.make_git_fixture()
 		local name = "long_界_filename_that_needs_a_wider_sidebar.txt"
 		h.write_file(f.root .. "/" .. name, "new\n")
-		local s = native.open({ path = f.root })
-		ctx.wait_for(function()
-			return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
-		end, "summary not ready", 15000)
-		ops.open_repo(s, { type = "repo_changes", path = f.root, extra = { repo_root = f.root } }, function() end)
-		ctx.wait_for(function()
-			return s.lazyvcs_repo_cache[f.root].details_loaded
-		end, "details not ready", 15000)
+		local s = sidebar.open(f.root)
+		sidebar.load_details(s, f.root)
 		s.lazyvcs_expanded[f.root .. "::section::untracked"] = true
 		native.render(s)
 		return s, f, name
-	end
-	local function key(s, lhs)
-		for _, map in ipairs(api.nvim_buf_get_keymap(s.bufnr, "n")) do
-			if map.lhs == lhs then
-				map.callback()
-				return
-			end
-		end
-		error("missing mapping " .. lhs)
 	end
 	local function guarded(fn)
 		return function()
