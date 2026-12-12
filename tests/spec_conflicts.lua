@@ -61,6 +61,96 @@ return function(ctx)
 	end
 
 	return {
+		helpers.case("test_conflicts_choose_unsaved_sides_as_one_undoable_edit", function()
+			local events, fixture = observe(), helpers.make_git_fixture()
+			scratch_tab()
+			unmerged(fixture.root, { ["sample.txt"] = "123" })
+			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+			local buf, index = api.nvim_get_current_buf(), fixture.root .. "/.git/index"
+			local saved, stages = helpers.read_bytes(fixture.file), helpers.read_bytes(index)
+			local function check(block, row, key, expected)
+				local text = "before\n" .. block .. "\nafter"
+				api.nvim_buf_set_lines(buf, 0, -1, true, vim.split(text, "\n"))
+				api.nvim_win_set_cursor(0, { row, 0 })
+				vim.cmd("LazyVCS conflicts choose")
+				local preview = api.nvim_get_current_buf()
+				assert(preview ~= buf and vim.bo.readonly and not vim.bo.modifiable, "missing choice preview")
+				helpers.eq(helpers.buf_text(buf), text)
+				helpers.feed(key)
+				assert(not api.nvim_buf_is_valid(preview) and api.nvim_get_current_buf() == buf)
+				if expected then
+					helpers.eq(helpers.buf_text(buf), "before\n" .. expected .. "after")
+					helpers.feed("u")
+				end
+				helpers.eq(helpers.buf_text(buf), text)
+			end
+			local block = "<<<<< HEAD\n  ours\n\n||||| base\nold\n=====\r\ntheirs\r\n>>>>> other"
+			check(block, 3, "q")
+			check(block, 4, "<Esc>")
+			check(block, 5, "o", "  ours\n\n")
+			check(block, 9, "t", "theirs\r\n")
+			check(block, 2, "b", "  ours\n\ntheirs\r\n")
+			check("<<<<<<<\n=======\nother\n>>>>>>>", 2, "o", "")
+			check("<<<<<<<<\n=======\n========\n>>>>>>>>", 3, "b", "=======\n")
+			local first = "<<<<<<<\nleft\n=======\nright\n>>>>>>>\n"
+			check(first .. "<<<<<<<\n> quote\n=======\nother\n>>>>>>>", 8, "o", first .. "> quote\n")
+			assert(#events == 0 and helpers.read_bytes(fixture.file) == saved and helpers.read_bytes(index) == stages)
+		end),
+		helpers.case("test_conflicts_choose_refuses_unsafe_or_stale_edits", function()
+			local events = observe()
+			scratch_tab()
+			local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+			local function refuse(change, args)
+				local before, notified = helpers.buf_text(buf), #events
+				vim.cmd("LazyVCS conflicts choose" .. (args or ""))
+				if change then
+					assert(api.nvim_get_current_buf() ~= buf)
+					change()
+					helpers.feed("t")
+				end
+				assert(api.nvim_get_current_win() == win and #events > notified, "expected choice refusal")
+				helpers.eq(helpers.buf_text(buf), before)
+			end
+			local nested = { "<<<<<<<", "<<<<<<<<", "========", ">>>>>>>>", "=======", ">>>>>>>" }
+			api.nvim_buf_set_lines(buf, 0, -1, true, nested)
+			refuse()
+			local crossing =
+				{ "<<<<<<< A", "a", "=======", "<<<<<<<< B", "b", ">>>>>>> A", "========", "c", ">>>>>>>> B" }
+			api.nvim_buf_set_lines(buf, 0, -1, true, crossing)
+			for row = 1, #crossing do
+				api.nvim_win_set_cursor(win, { row, 0 })
+				refuse()
+			end
+			api.nvim_buf_set_lines(buf, 3, 3, true, vim.fn["repeat"]({ "padding" }, 992))
+			api.nvim_win_set_cursor(win, { 1001, 0 })
+			refuse()
+			api.nvim_buf_set_lines(buf, 0, -1, true, { "<<<<<<<", "local", "=======", "other", ">>>>>>>" })
+			refuse(nil, " theirs")
+			vim.bo.readonly = true
+			refuse()
+			vim.bo.readonly = false
+			vim.bo.undolevels = -1
+			refuse()
+			vim.cmd("setlocal undolevels<")
+			refuse(function()
+				api.nvim_buf_set_lines(buf, 1, 2, true, { "local" })
+			end)
+			refuse(function()
+				vim.bo.readonly, vim.bo.modifiable = false, true
+				api.nvim_buf_set_lines(0, -2, -1, true, { "replacement" })
+			end)
+			refuse(function()
+				local hook = api.nvim_create_autocmd("WinEnter", {
+					once = true,
+					callback = function()
+						vim.bo[buf].modifiable = false
+					end,
+				})
+				helpers.defer(function()
+					pcall(api.nvim_del_autocmd, hook)
+				end)
+			end)
+		end),
 		helpers.case("test_conflicts_preview_unsaved_sides_without_resolving", function()
 			local events, fixture = observe(), helpers.make_git_fixture()
 			scratch_tab()
@@ -419,7 +509,13 @@ return function(ctx)
 			local saved = helpers.read_bytes(fixture.file)
 			picker.choose(item)
 			assert(api.nvim_buf_get_name(0) == fixture.file and vim.bo.modifiable)
+			vim.cmd("LazyVCS conflicts next complete")
+			vim.cmd("LazyVCS conflicts choose")
+			helpers.feed("t")
+			helpers.eq(helpers.buf_text(0), "one\nremote\nthree")
+			assert(helpers.exec({ "svn", "status", "sample.txt" }, root):match("^C"))
 			assert(helpers.read_bytes(fixture.file) == saved)
+			helpers.feed("u")
 			helpers.exec({ "svn", "resolve", "--accept", "working", "sample.txt" }, root)
 			assert(browse(events).message == "No conflicts")
 		end),

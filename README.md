@@ -39,8 +39,15 @@ return {
 
 `"*"` selects the latest stable release. Upgrading from an older pin? Change
 `version` to `"*"` and run `:Lazy update lazyvcs.nvim`. Keep the events for
-gutter signs and Compare reloads. With native packages, call
-`require("lazyvcs").setup()`. Restart Neovim and run `:checkhealth lazyvcs`.
+gutter signs and Compare reloads.
+
+**Native packages (0.18+):** Extract `lazyvcs.nvim-v*.zip` from the
+[release assets](https://github.com/Reddimus/lazyvcs.nvim/releases/latest) under
+`site/pack/plugins/start/` in the directory shown by `:echo stdpath('data')`.
+Call `require("lazyvcs").setup()` in your config. Restart Neovim and run
+`:helptags ALL` for the manual.
+
+Check either install with `:checkhealth lazyvcs`.
 
 ## Start here
 
@@ -73,8 +80,6 @@ flowchart LR
   Sidebar -->|"c / b / s"| Actions["Commit, Switch, Sync"]
   Compare -->|"o / <leader>ve"| EditBuf["Editable Worktree"]
 ```
-
-![Animated tour in seven slides: a Python file with gutter signs, its live diff, the same diff beside the sidebar, Compare against main, an added file in Compare, the working-directory patch, and a blame float](.github/images/workflow.webp)
 
 ## Default keys
 
@@ -128,15 +133,20 @@ against BASE. Every Git and SVN buffer also gets gutter signs.
 | `:LazyVCS files`        | Pick a changed file                                |
 | `:LazyVCS conflicts`    | Edit a conflicted file without marking it resolved |
 
-In 0.17+, `:LazyVCS conflicts next`, `prev`, and `list` find opening markers at
-least seven characters wide.
-
-**Only on `main`:** `:LazyVCS conflicts preview` shows both sides of the
-conflict under the cursor and the common base, if present. Press `q` to return
-to your edits. Add `complete` to `next`, `prev`, or `list` to find whole
-conflicts of any marker width, for example `:LazyVCS conflicts list complete`.
-
 More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
+
+## Conflicts
+
+Use `:LazyVCS conflicts next`, `prev`, or `list` to find opening markers at
+least seven characters wide. In 0.18+, add `complete` to find whole conflicts of
+any marker width, for example `:LazyVCS conflicts list complete`.
+
+On a conflict, run `:LazyVCS conflicts preview` to inspect it or
+`:LazyVCS conflicts choose` to edit it (0.18+). Press `o` for ours, `t` for
+theirs, `b` for both in that order, or `q` to cancel. One `u` restores the
+block. Review and save your edits before staging in Git or resolving in SVN.
+
+![Conflict preview showing a greeting from HEAD, the common base and the incoming branch, with keys to choose a side or cancel](.github/images/conflict.webp)
 
 ## Compare
 

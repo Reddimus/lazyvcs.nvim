@@ -311,6 +311,19 @@ function M.read_bytes(path)
 	return bytes
 end
 
+function M.uv_write_bytes(path, bytes)
+	local fd = assert(vim.uv.fs_open(path, "w", 384))
+	assert(vim.uv.fs_write(fd, bytes, 0) == #bytes)
+	assert(vim.uv.fs_close(fd))
+end
+
+function M.uv_read_bytes(path)
+	local fd = assert(vim.uv.fs_open(path, "r", 438))
+	local bytes = assert(vim.uv.fs_read(fd, assert(vim.uv.fs_fstat(fd)).size, 0))
+	assert(vim.uv.fs_close(fd))
+	return bytes
+end
+
 -- Types keys as a user would and runs what they trigger before returning.
 function M.feed(keys)
 	vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "xt", false)

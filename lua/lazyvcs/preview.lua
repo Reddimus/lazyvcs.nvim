@@ -1,7 +1,7 @@
 local util = require("lazyvcs.util")
 local compat = require("lazyvcs.compat")
 
-return function(title, lines, filetype)
+return function(title, lines, filetype, footer)
 	local width = math.min(math.max(60, math.floor(vim.o.columns * 0.7)), vim.o.columns - 4)
 	local height = math.min(math.max(4, #lines), vim.o.lines - 6)
 	if width < 1 or height < 1 then
@@ -36,7 +36,7 @@ return function(title, lines, filetype)
 			style = "minimal",
 			border = "rounded",
 			title = " LazyVCS " .. title .. " ",
-			footer = " q / Esc close ",
+			footer = footer or " q / Esc close ",
 			footer_pos = "right",
 		})
 		assert(shows_preview(win), "Preview window was redirected")
@@ -55,5 +55,5 @@ return function(title, lines, filetype)
 		end
 		return util.notify("Unable to open " .. title:lower() .. " preview: " .. tostring(err), vim.log.levels.WARN)
 	end
-	return buf
+	return buf, win
 end

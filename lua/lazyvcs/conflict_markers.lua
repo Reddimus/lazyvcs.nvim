@@ -105,12 +105,14 @@ function M.navigate(action, complete)
 	vim.cmd("normal! zv")
 end
 
-local function boundaries(lines, cursor)
-	local pending, found = {}, nil
+local function boundaries(lines, cursor, choosing)
+	local pending, found, previous_end = {}, nil, 0
 	for index, line in ipairs(lines) do
 		local block = advance(pending, index, line, cursor)
-		if block and index >= cursor then
-			if found then
+		if block and index < cursor then
+			previous_end = index
+		elseif block then
+			if found or (choosing and block.start <= previous_end) then
 				return
 			end
 			found = block
@@ -122,7 +124,7 @@ local function boundaries(lines, cursor)
 	return found
 end
 
-local function enclosing(bufnr, row)
+local function enclosing(bufnr, row, choosing)
 	local function bytes(first, last)
 		return api.nvim_buf_get_offset(bufnr, last) - api.nvim_buf_get_offset(bufnr, first - 1)
 	end
@@ -138,13 +140,21 @@ local function enclosing(bufnr, row)
 		last = last - 1
 	end
 	local lines = api.nvim_buf_get_lines(bufnr, first - 1, last, false)
-	local block = boundaries(lines, row - first + 1)
+	local block = boundaries(lines, row - first + 1, choosing)
 	if not block then
 		return nil, missing
 	end
 	local start, finish = block.start, block.finish
 	if finish - start >= max_lines or bytes(first + start - 1, first + finish - 1) > max_bytes then
 		return nil, oversized
+	end
+	if choosing then
+		for index = start + 1, finish - 1 do
+			local kind = marker(lines[index])
+			if kind == "<" or (kind == ">" and first > 1) then
+				return nil, "Markers may overlap another conflict; edit this block manually"
+			end
+		end
 	end
 	local function heading(name, position)
 		local label = lines[position]:sub(block.width + 1):gsub("^%s+", "")
@@ -158,20 +168,72 @@ local function enclosing(bufnr, row)
 		lines[base] = heading("Base", base)
 		headings[3] = base - start
 	end
-	return { lines = vim.list_slice(lines, start, finish - 1), headings = headings }
+	return {
+		lines = vim.list_slice(lines, start, finish - 1),
+		headings = headings,
+		first = first + start - 2,
+		last = first + finish - 1,
+	}
 end
 
-function M.preview()
-	local content, err = enclosing(api.nvim_get_current_buf(), vim.fn.line("."))
+local function editable()
+	return vim.bo.buftype == "" and vim.bo.modifiable and not vim.bo.readonly and vim.o.undolevels >= 0
+end
+
+local function side_lines(content, key)
+	local divider, base = content.headings[2], content.headings[3]
+	local result = key == "t" and {} or vim.list_slice(content.lines, 2, base or divider)
+	if key ~= "o" then
+		vim.list_extend(result, vim.list_slice(content.lines, divider + 2))
+	end
+	return result
+end
+
+function M.preview(choosing)
+	if choosing and not editable() then
+		return util.notify("Choosing sides requires an editable file buffer with undo enabled", vim.log.levels.WARN)
+	end
+	local source, origin = api.nvim_get_current_buf(), api.nvim_get_current_win()
+	local tick, row = api.nvim_buf_get_changedtick(source), vim.fn.line(".")
+	local content, err = enclosing(source, row, choosing)
 	if not content then
 		return util.notify(err, vim.log.levels.INFO)
 	end
-	local preview = require("lazyvcs.preview")("Conflict", content.lines)
-	if preview then
-		local namespace = api.nvim_create_namespace("lazyvcs_conflict")
-		for _, row in ipairs(content.headings) do
-			api.nvim_buf_set_extmark(preview, namespace, row, 0, { line_hl_group = "Title" })
+	local footer = choosing and " o ours · t theirs · b both · q / Esc cancel " or nil
+	local preview, win = require("lazyvcs.preview")("Conflict", content.lines, nil, footer)
+	if not preview or not win then
+		return
+	end
+	local namespace = api.nvim_create_namespace("lazyvcs_conflict")
+	for _, heading in ipairs(content.headings) do
+		api.nvim_buf_set_extmark(preview, namespace, heading, 0, { line_hl_group = "Title" })
+	end
+	if not choosing then
+		return
+	end
+	local function choose(key)
+		if api.nvim_get_current_win() ~= win or api.nvim_get_current_buf() ~= preview then
+			return util.notify("Choose a side in the original preview", vim.log.levels.WARN)
 		end
+		local unchanged = vim.deep_equal(api.nvim_buf_get_lines(preview, 0, -1, true), content.lines)
+		api.nvim_win_close(win, false)
+		if
+			not unchanged
+			or api.nvim_get_current_win() ~= origin
+			or api.nvim_get_current_buf() ~= source
+			or api.nvim_buf_get_changedtick(source) ~= tick
+			or vim.fn.line(".") ~= row
+			or not editable()
+		then
+			return util.notify("Conflict or window changed; reopen the preview", vim.log.levels.WARN)
+		end
+		api.nvim_buf_set_lines(source, content.first, content.last, true, side_lines(content, key))
+	end
+	for _, key in ipairs({ "o", "t", "b" }) do
+		local callback = util.safe_callback(function()
+			choose(key)
+		end)
+		require("lazyvcs.compat").keymap_set("n", key, callback, { buffer = preview, silent = true, nowait = true })
 	end
 end
 

@@ -82,7 +82,10 @@ jobs:
           if [[ "${TAG}" == *-* ]]; then
             prerelease+=(--prerelease)
           fi
-          gh release create "${TAG}" \
+          package="lazyvcs.nvim-${TAG}.zip"
+          git archive --format=zip --prefix=lazyvcs.nvim/ -o "$package" HEAD lua plugin doc/lazyvcs.txt LICENSE
+          sha256sum "$package" > "$package.sha256"
+          gh release create "${TAG}" "$package" "$package.sha256" \
             --verify-tag \
             --title "${TAG}" \
             --notes-file release-notes.md "${prerelease[@]}"

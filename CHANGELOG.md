@@ -8,12 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-11
+
 ### Added
 
 - `:LazyVCS conflicts preview` shows both sides of the conflict under the
   cursor, including unsaved edits and the common base when present. Add
   `complete` to `conflicts next`, `prev`, or `list` to find complete conflicts
   with custom marker widths.
+- `:LazyVCS conflicts choose` lets you keep ours, theirs, or both in one
+  undoable buffer edit. It never saves, stages, or marks a conflict resolved.
+- Native packages can use the smaller `lazyvcs.nvim-v0.18.0.zip` release asset
+  with the plugin, help and license. A SHA-256 checksum accompanies it.
 
 ## [0.17.0] - 2026-12-11
 
@@ -1233,7 +1239,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.15.0...v0.16.0

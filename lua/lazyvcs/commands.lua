@@ -185,9 +185,17 @@ local spec = {
 		run = call("lazyvcs.buffer_ops", "files"),
 	},
 	conflicts = {
-		desc = "Browse unresolved files or conflict markers",
+		desc = "Browse conflicts or choose sides in the buffer",
 		default = "files",
 		verbs = {
+			choose = {
+				run = function(args)
+					if #args > 0 then
+						return require("lazyvcs.util").notify("Expected: conflicts choose", vim.log.levels.ERROR)
+					end
+					return require("lazyvcs.conflict_markers").preview(true)
+				end,
+			},
 			files = { run = call("lazyvcs.buffer_ops", "conflicts") },
 			list = marker("list"),
 			next = marker("next"),
