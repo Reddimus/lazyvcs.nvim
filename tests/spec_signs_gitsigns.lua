@@ -2,15 +2,32 @@ local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local case = h.case_with(s.guard)
-	local function attach(buf, reset)
+	local function attach(buf, reset, hunks)
 		package.loaded.gitsigns = {
 			get_hunks = function(target)
-				return target == buf and s.gitsigns_hunks() or nil
+				return target == buf and (hunks or s.gitsigns_hunks()) or nil
 			end,
 			reset_hunk = reset,
 		}
 		s.signs.refresh(buf, false)
 		s.api.nvim_win_set_cursor(0, { 2, 0 })
+	end
+	local function attach_mutable(buf, opts)
+		local state = { buf = buf, hunks = s.gitsigns_hunks(), resets = 0, refreshes = 0 }
+		attach(buf, function()
+			state.resets = state.resets + 1
+			local lines = opts.reset_lines or assert(package.loaded.gitsigns.get_hunks(buf))[1].removed.lines
+			s.api.nvim_buf_set_lines(buf, 1, 2, false, lines)
+		end, state.hunks)
+		if not opts.no_refresh_api then
+			package.loaded.gitsigns.refresh = function()
+				state.refreshes = state.refreshes + 1
+				if opts.refresh then
+					opts.refresh(state.hunks)
+				end
+			end
+		end
+		return state
 	end
 	local function change_index(fixture, action)
 		local root = fixture.root
@@ -56,22 +73,7 @@ return function(ctx)
 			signs = { max_file_bytes = 1 },
 			source_control = { confirm_mutations = true },
 		})
-		local pending = { buf = buf, resets = 0, refreshes = 0 }
-		attach(buf, function()
-			pending.resets = pending.resets + 1
-			local hunks = assert(package.loaded.gitsigns.get_hunks(buf))
-			s.api.nvim_buf_set_lines(buf, 1, 2, false, hunks[1].removed.lines)
-		end)
-		local hunks = assert(package.loaded.gitsigns.get_hunks(buf))
-		---@diagnostic disable-next-line: duplicate-set-field
-		package.loaded.gitsigns.get_hunks = function(target)
-			return target == buf and hunks or nil
-		end
-		if not no_refresh_api then
-			package.loaded.gitsigns.refresh = function()
-				pending.refreshes = pending.refreshes + 1
-			end
-		end
+		local pending = attach_mutable(buf, { no_refresh_api = no_refresh_api })
 		local change = s.signs.begin_base_change(f.root, { f.file })
 		vim.cmd("LazyVCS hunk revert")
 		s.wait(function()
@@ -90,7 +92,7 @@ return function(ctx)
 		end
 		function pending.publish(target)
 			if target == buf then
-				hunks[1].removed.lines = { "staged" }
+				pending.hunks[1].removed.lines = { "staged" }
 			end
 			s.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = target } })
 		end
@@ -269,19 +271,7 @@ return function(ctx)
 					signs = { max_file_bytes = large and 1 or 1024 },
 					source_control = { confirm_mutations = true },
 				})
-				local resets, refreshes = 0, 0
-				attach(buf, function()
-					resets = resets + 1
-					s.api.nvim_buf_set_lines(buf, 1, 2, false, { "staged" })
-				end)
-				local hunks = assert(package.loaded.gitsigns.get_hunks(buf))
-				---@diagnostic disable-next-line: duplicate-set-field
-				package.loaded.gitsigns.get_hunks = function(target)
-					return target == buf and hunks or nil
-				end
-				package.loaded.gitsigns.refresh = function()
-					refreshes = refreshes + 1
-				end
+				local gitsigns = attach_mutable(buf, { reset_lines = { "staged" } })
 				local change = s.signs.begin_base_change(f.root, { f.file })
 				s.h.write_file(f.file, "one\nstaged\nthree\n")
 				s.h.exec({ "git", "add", "sample.txt" }, f.root)
@@ -290,22 +280,22 @@ return function(ctx)
 				s.signs.refresh(buf, false)
 				vim.cmd("LazyVCS hunk revert")
 				s.wait(function()
-					return refreshes == 1 or type(vim.fn.maparg("1", "n", false, true).callback) == "function"
+					return gitsigns.refreshes == 1 or type(vim.fn.maparg("1", "n", false, true).callback) == "function"
 				end, "recent settlement command did not start", 15000)
 				if large then
-					assert(refreshes == 1, "recent settlement consumed stale gitsigns hunks")
+					assert(gitsigns.refreshes == 1, "recent settlement consumed stale gitsigns hunks")
 					assert(type(vim.fn.maparg("1", "n", false, true).callback) ~= "function")
 					local other = s.api.nvim_create_buf(false, true)
 					s.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = other } })
 					assert(type(vim.fn.maparg("1", "n", false, true).callback) ~= "function")
 					s.api.nvim_buf_delete(other, { force = true })
-					hunks[1].removed.lines = { "staged" }
+					gitsigns.hunks[1].removed.lines = { "staged" }
 					s.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = buf } })
 					s.wait(function()
 						return type(vim.fn.maparg("1", "n", false, true).callback) == "function"
 					end, "matching update did not open confirmation")
 				else
-					assert(refreshes == 0, "native revert waited for gitsigns freshness")
+					assert(gitsigns.refreshes == 0, "native revert waited for gitsigns freshness")
 				end
 				assert(#s.marks(buf) == 0)
 				vim.fn.maparg("1", "n", false, true).callback()
@@ -319,7 +309,7 @@ return function(ctx)
 				s.wait(function()
 					return type(vim.fn.maparg("1", "n", false, true).callback) == "function"
 				end, "settlement mark was not cleared", 15000)
-				assert(refreshes == (large and 1 or 0))
+				assert(gitsigns.refreshes == (large and 1 or 0))
 				vim.fn.maparg("3", "n", false, true).callback()
 			end
 		end),
@@ -396,27 +386,18 @@ return function(ctx)
 		end),
 		case("test_signs_large_file_delegated_revert_waits_for_staging", function()
 			local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 1 } })
-			local resets = 0
-			attach(buf, function()
-				resets = resets + 1
-				local hunks = assert(package.loaded.gitsigns.get_hunks(buf))
-				s.api.nvim_buf_set_lines(buf, 1, 2, false, hunks[1].removed.lines)
-			end)
-			local hunks = assert(package.loaded.gitsigns.get_hunks(buf))
-			---@diagnostic disable-next-line: duplicate-set-field
-			package.loaded.gitsigns.get_hunks = function(target)
-				return target == buf and hunks or nil
-			end
-			package.loaded.gitsigns.refresh = function()
-				assert(s.api.nvim_get_current_buf() == buf, "refreshed the wrong buffer")
-				vim.defer_fn(function()
-					hunks[1].removed.lines = { "staged" }
-					s.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = buf } })
-				end, 80)
-			end
+			local gitsigns = attach_mutable(buf, {
+				refresh = function(hunks)
+					assert(s.api.nvim_get_current_buf() == buf, "refreshed the wrong buffer")
+					vim.defer_fn(function()
+						hunks[1].removed.lines = { "staged" }
+						s.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = buf } })
+					end, 80)
+				end,
+			})
 			local exit = revert_during_stage(f, buf)
 			assert(
-				resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed",
+				gitsigns.resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed",
 				"large-file delegated revert consumed unsettled index"
 			)
 			-- Refreshes while waiting must retain the command's settlement waiter.
@@ -428,7 +409,7 @@ return function(ctx)
 				return s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] ~= "changed"
 			end, "large-file revert did not resume after staging")
 			assert(
-				resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "staged",
+				gitsigns.resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "staged",
 				"waited revert reset against stale pre-stage gitsigns hunks"
 			)
 			assert((s.signs.current_state(buf).native_holds or 0) == 0)

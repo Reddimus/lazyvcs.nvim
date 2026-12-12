@@ -1,17 +1,7 @@
 return function(ctx)
 	local h, uv = ctx.helpers, vim.uv
 	local cases = {}
-	local function write(path, bytes)
-		local fd = assert(uv.fs_open(path, "w", 384))
-		assert(uv.fs_write(fd, bytes, 0) == #bytes)
-		assert(uv.fs_close(fd))
-	end
-	local function read(path)
-		local fd = assert(uv.fs_open(path, "r", 438))
-		local bytes = assert(uv.fs_read(fd, assert(uv.fs_fstat(fd)).size, 0))
-		assert(uv.fs_close(fd))
-		return bytes
-	end
+	local write, read = h.uv_write_bytes, h.uv_read_bytes
 	local function fixture(parent)
 		local f = h.make_svn_fixture()
 		f.relative = parent .. "/leaf"

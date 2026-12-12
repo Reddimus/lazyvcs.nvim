@@ -255,6 +255,34 @@ return function(ctx)
 		assert(job and job.error:find("retry"), "stale file Unstage must request refresh and retry")
 	end
 
+	local function setup_merge_conflict(relpath, opts)
+		setup()
+		local fixture = h.make_git_fixture()
+		local root = fixture.root
+		local path = root .. "/" .. relpath
+		git(root, "restore", "sample.txt")
+		git(root, "branch", "-M", "main")
+		if opts.base then
+			h.write_file(path, opts.base)
+			git(root, "add", "--", "./" .. relpath)
+			git(root, "commit", "-m", "base")
+		end
+		git(root, "checkout", "-b", "other")
+		h.write_file(path, "other branch\n")
+		git(root, "commit", "-am", "other")
+		git(root, "checkout", "main")
+		if opts.deleted then
+			git(root, "rm", "--", "./" .. relpath)
+		else
+			h.write_file(path, "head content\n")
+		end
+		git(root, "commit", "-am", "head")
+		local merge = vim.system({ "git", "merge", "other" }, { cwd = root }):wait()
+		assert(merge.code ~= 0, "fixture must conflict")
+		local state, _, node = node_for(fixture, "merge", relpath)
+		return root, path, state, node
+	end
+
 	local cases = {
 		h.case("test_source_control_owner_cancel_preserves_other_mutation_lock", function()
 			setup()
@@ -604,66 +632,34 @@ return function(ctx)
 		end),
 		h.case("test_source_control_discard_merge_conflicts_to_head", function()
 			for _, deleted in ipairs({ false, true }) do
-				setup()
-				local f = h.make_git_fixture()
-				git(f.root, "restore", "sample.txt")
-				git(f.root, "branch", "-M", "main")
-				git(f.root, "checkout", "-b", "other")
-				h.write_file(f.file, "other branch\n")
-				git(f.root, "commit", "-am", "other")
-				git(f.root, "checkout", "main")
-				if deleted then
-					git(f.root, "rm", "sample.txt")
-				else
-					h.write_file(f.file, "head content\n")
-				end
-				git(f.root, "commit", "-am", "head")
-				local merge = vim.system({ "git", "merge", "other" }, { cwd = f.root }):wait()
-				assert(merge.code ~= 0, "fixture must conflict")
-				local state, _, node = node_for(f, "merge", "sample.txt")
+				local root, path, state, node = setup_merge_conflict("sample.txt", { deleted = deleted })
 				local prompt = confirmed(function()
 					ops.revert_file(state, node)
 				end)
-				success(f.root)
-				assert(git(f.root, "status", "--porcelain") == "", "Discard left conflict unresolved")
+				success(root)
+				assert(git(root, "status", "--porcelain") == "", "Discard left conflict unresolved")
 				assert(
 					prompt:find("HEAD", 1, true) and prompt:find("index", 1, true),
 					"conflict prompt must explain restore source and index replacement"
 				)
 				if deleted then
-					assert(vim.fn.filereadable(f.file) == 0)
+					assert(vim.fn.filereadable(path) == 0)
 				else
-					assert(vim.fn.readfile(f.file)[1] == "head content")
+					assert(vim.fn.readfile(path)[1] == "head content")
 				end
 			end
 		end),
 		h.case("test_source_control_discard_merge_conflict_keeps_pathspec_magic_name", function()
 			h.skip_if(vim.fn.has("win32") == 1, "Windows filenames cannot contain ':'")
-			setup()
-			local f = h.make_git_fixture()
 			-- Without literal pathspecs Git reads ":magic.txt" as "magic.txt",
 			-- finds nothing in HEAD, and Discard deletes the file.
 			local name = ":magic.txt"
-			local path = f.root .. "/" .. name
-			git(f.root, "restore", "sample.txt")
-			git(f.root, "branch", "-M", "main")
-			h.write_file(path, "base\n")
-			git(f.root, "add", "--", "./" .. name)
-			git(f.root, "commit", "-m", "base")
-			git(f.root, "checkout", "-b", "other")
-			h.write_file(path, "other branch\n")
-			git(f.root, "commit", "-am", "other")
-			git(f.root, "checkout", "main")
-			h.write_file(path, "head content\n")
-			git(f.root, "commit", "-am", "head")
-			local merge = vim.system({ "git", "merge", "other" }, { cwd = f.root }):wait()
-			assert(merge.code ~= 0, "fixture must conflict")
-			local state, _, node = node_for(f, "merge", name)
+			local root, path, state, node = setup_merge_conflict(name, { base = "base\n" })
 			confirmed(function()
 				ops.revert_file(state, node)
 			end)
-			success(f.root)
-			assert(git(f.root, "status", "--porcelain") == "", "Discard left the conflict or staged a deletion")
+			success(root)
+			assert(git(root, "status", "--porcelain") == "", "Discard left the conflict or staged a deletion")
 			assert(vim.fn.filereadable(path) == 1, "Discard deleted " .. name)
 			assert(vim.fn.readfile(path)[1] == "head content", "Discard did not restore HEAD content")
 		end),

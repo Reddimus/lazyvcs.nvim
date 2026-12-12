@@ -71,17 +71,7 @@ return function(ctx)
 		assert(out.value, out.err)
 		assert(#out.value == 4, "supplied text was not used for attribution")
 	end)
-	local function write(path, bytes)
-		local fd = assert(uv.fs_open(path, "w", 384))
-		assert(uv.fs_write(fd, bytes, 0) == #bytes)
-		assert(uv.fs_close(fd))
-	end
-	local function read(path)
-		local fd = assert(uv.fs_open(path, "r", 438))
-		local bytes = assert(uv.fs_read(fd, assert(uv.fs_fstat(fd)).size, 0))
-		assert(uv.fs_close(fd))
-		return bytes
-	end
+	local write, read = h.uv_write_bytes, h.uv_read_bytes
 	local function xml(root, padding)
 		root = root:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
 		return '<?xml version="1.0" encoding="UTF-8"?>\n<info><entry kind="dir" path="." revision="1"><url>file:///unused</url><repository><root>file:///unused</root><uuid>x</uuid></repository><wc-info><wcroot-abspath>'
