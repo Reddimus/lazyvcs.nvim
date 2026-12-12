@@ -75,23 +75,7 @@ local function discover_root_async(path, opts, callback)
 	return process.probe_directory(task, path, opts, probe)
 end
 
-function M.probe_async(path, on_done, opts)
-	opts = opts or {}
-	local task = Task.new(on_done)
-	if executable.missing(task, "git") then
-		return task
-	end
-	task:add(discover_root_async(path, opts, function(root, err, extra)
-		if not root then
-			return task:finish(nil, err, extra)
-		end
-		if root == "" then
-			return task:finish(nil, "Git returned an empty working-tree root")
-		end
-		task:finish({ root = root })
-	end))
-	return task
-end
+M.probe_async = process.root_probe(M.name, discover_root_async, "Git returned an empty working-tree root")
 
 function M.load(path)
 	local payload, err = M.load_base(path)
@@ -107,25 +91,11 @@ function M.root(path)
 	return get_root(path)
 end
 
-function M.is_versioned_async(path, on_done, opts)
-	return process.locate_async(M, path, on_done, opts, nil, function(task, root, relpath, timeout)
-		task:add(
-			process.start(
-				{ "git", "ls-files", "--error-unmatch", "--", relpath },
-				{ cwd = root, timeout = timeout },
-				function(result, tracked_err, raw)
-					if result then
-						return task:finish(true)
-					end
-					if raw and raw.code == 1 then
-						return task:finish(false)
-					end
-					task:finish(false, tracked_err)
-				end
-			)
-		)
-	end, false)
-end
+M.is_versioned_async = process.tracking_probe(M, function(relpath)
+	return { "git", "ls-files", "--error-unmatch", "--", relpath }
+end, function(_, raw)
+	return raw and raw.code == 1
+end)
 
 -- Base content for gutter signs and previews: the index, matching what the live
 -- diff compares against. Untracked files have an empty base, the Git counterpart

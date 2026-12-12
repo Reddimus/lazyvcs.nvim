@@ -80,24 +80,7 @@ function M.probe(path)
 	return { root = root }
 end
 
-function M.probe_async(path, on_done, opts)
-	opts = opts or {}
-	local task = Task.new(on_done)
-	if executable.missing(task, "svn") then
-		return task
-	end
-	task:add(wc.discover_root_async(path, opts, function(result, err, extra)
-		if not result then
-			return task:finish(nil, err, extra)
-		end
-		local root = result
-		if root == "" then
-			return task:finish(nil, "Subversion returned an empty working-copy root")
-		end
-		task:finish({ root = root })
-	end))
-	return task
-end
+M.probe_async = process.root_probe(M.name, wc.discover_root_async, "Subversion returned an empty working-copy root")
 
 function M.load(path)
 	local payload, err = M.load_base(path)
@@ -113,25 +96,9 @@ function M.root(path)
 	return wc.get_root(path)
 end
 
-function M.is_versioned_async(path, on_done, opts)
-	return process.locate_async(M, path, on_done, opts, nil, function(task, root, relpath, timeout)
-		task:add(
-			process.start(
-				{ "svn", "info", "--", util.svn_wc_target(relpath) },
-				{ cwd = root, timeout = timeout },
-				function(result, tracked_err, raw)
-					if result then
-						return task:finish(true)
-					end
-					if wc.is_unversioned_error(tracked_err, raw) then
-						return task:finish(false)
-					end
-					task:finish(false, tracked_err)
-				end
-			)
-		)
-	end, false)
-end
+M.is_versioned_async = process.tracking_probe(M, function(relpath)
+	return { "svn", "info", "--", util.svn_wc_target(relpath) }
+end, wc.is_unversioned_error)
 
 function M.load_base(path)
 	local root, relpath = process.locate(wc.get_root, path, "Not an SVN working copy")

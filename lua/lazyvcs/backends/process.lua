@@ -56,6 +56,25 @@ function M.probe_directory(task, path, opts, probe)
 	return task
 end
 
+function M.root_probe(name, discover, empty_error)
+	return function(path, on_done, opts)
+		local task = Task.new(on_done)
+		if executable.missing(task, name) then
+			return task
+		end
+		task:add(discover(path, opts or {}, function(root, err, extra)
+			if not root then
+				return task:finish(nil, err, extra)
+			end
+			if root == "" then
+				return task:finish(nil, empty_error)
+			end
+			task:finish({ root = root })
+		end))
+		return task
+	end
+end
+
 function M.with_relpath(task, path, fn)
 	return task:guard(function(root, err, extra)
 		if err then
@@ -134,6 +153,23 @@ function M.start(args, opts, callback)
 		task:finish(result, err, raw)
 	end))
 	return task
+end
+
+function M.tracking_probe(backend, command, is_unversioned)
+	local function check(task, root, relpath, timeout)
+		task:add(M.start(command(relpath), { cwd = root, timeout = timeout }, function(result, err, raw)
+			if result then
+				return task:finish(true)
+			end
+			if is_unversioned(err, raw) then
+				return task:finish(false)
+			end
+			task:finish(false, err)
+		end))
+	end
+	return function(path, on_done, opts)
+		return M.locate_async(backend, path, on_done, opts, nil, check, false)
+	end
 end
 
 local function truncation_error(args, opts)
