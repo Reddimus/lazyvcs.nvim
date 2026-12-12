@@ -105,12 +105,14 @@ function M.navigate(action, complete)
 	vim.cmd("normal! zv")
 end
 
-local function boundaries(lines, cursor)
-	local pending, found = {}, nil
+local function boundaries(lines, cursor, choosing)
+	local pending, found, previous_end = {}, nil, 0
 	for index, line in ipairs(lines) do
 		local block = advance(pending, index, line, cursor)
-		if block and index >= cursor then
-			if found then
+		if block and index < cursor then
+			previous_end = index
+		elseif block then
+			if found or (choosing and block.start <= previous_end) then
 				return
 			end
 			found = block
@@ -138,7 +140,7 @@ local function enclosing(bufnr, row, choosing)
 		last = last - 1
 	end
 	local lines = api.nvim_buf_get_lines(bufnr, first - 1, last, false)
-	local block = boundaries(lines, row - first + 1)
+	local block = boundaries(lines, row - first + 1, choosing)
 	if not block then
 		return nil, missing
 	end

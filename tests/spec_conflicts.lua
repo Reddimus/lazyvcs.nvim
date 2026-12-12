@@ -112,6 +112,13 @@ return function(ctx)
 			local nested = { "<<<<<<<", "<<<<<<<<", "========", ">>>>>>>>", "=======", ">>>>>>>" }
 			api.nvim_buf_set_lines(buf, 0, -1, true, nested)
 			refuse()
+			local crossing =
+				{ "<<<<<<< A", "a", "=======", "<<<<<<<< B", "b", ">>>>>>> A", "========", "c", ">>>>>>>> B" }
+			api.nvim_buf_set_lines(buf, 0, -1, true, crossing)
+			for row = 1, #crossing do
+				api.nvim_win_set_cursor(win, { row, 0 })
+				refuse()
+			end
 			api.nvim_buf_set_lines(buf, 0, -1, true, { "<<<<<<<", "local", "=======", "other", ">>>>>>>" })
 			refuse(nil, " theirs")
 			vim.bo.readonly = true
