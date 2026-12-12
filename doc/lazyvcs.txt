@@ -146,9 +146,16 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       current buffer.
 
 :LazyVCS files        Pick individual changed and nonignored untracked files.
-                     All seven unresolved Git status pairs show as U/conflicted.
-                     SVN property changes are included; clean external markers
-                     are excluded.
+                      All seven unresolved Git status pairs show as U/conflicted.
+                      SVN property changes are included; clean external markers
+                      are excluded.
+
+:LazyVCS conflicts    List unresolved Git (U) or SVN (C) conflicts in the
+                      current file's working copy, or the current directory
+                      if no file is open. Includes SVN property and tree
+                      conflicts, but skips externals. Select a regular file
+                      to edit it. Missing paths, directories and symlinks
+                      show a warning. Selection never stages or resolves.
 
 :LazyVCS preview      Preview the current buffer diff in a floating window.
 
@@ -802,6 +809,10 @@ reopened.
 The input grows to show multiple lines and scrolls through longer messages.
 Failed or cancelled commits preserve the draft. Sidebar Git commits store
 UTF-8 messages without changing repository configuration.
+
+When several repositories take longer than 200 ms to refresh, the header shows
+how many status checks have finished, including failures. The count disappears
+when the last check finishes or you cancel the refresh.
 
 Refresh restores previously loaded or loading expanded changes and preserves
 section and folder expansion. It also restores the selected file unless you

@@ -171,6 +171,10 @@ local spec = {
 		desc = "Browse changed files",
 		run = call("lazyvcs.buffer_ops", "files"),
 	},
+	conflicts = {
+		desc = "Browse unresolved conflicts",
+		run = call("lazyvcs.buffer_ops", "conflicts"),
+	},
 	preview = {
 		desc = "Preview the current buffer diff",
 		run = call("lazyvcs.buffer_ops", "preview_diff"),

@@ -349,7 +349,7 @@ function M.revert_file_async(path, on_done, opts)
 	)
 end
 
-function M.parse_status(raw, root)
+function M.parse_status(raw, root, conflicts_only)
 	local items = {}
 	local codes = {
 		modified = "M",
@@ -370,7 +370,7 @@ function M.parse_status(raw, root)
 			elseif not code and item.wc_props == "modified" then
 				code = "M"
 			end
-			if code then
+			if code and (not conflicts_only or (code == "C" and not item.file_external)) then
 				local path = item.path
 				items[#items + 1] = {
 					status = code,
@@ -406,12 +406,19 @@ function M.changed_files_async(path, on_done, opts)
 		if not info then
 			return task:finish(nil, err or "Not an SVN working copy", extra)
 		end
-		task:add(process.bytes({ "svn", "status", "--xml" }, {
+		local args = { "svn", "status", "--xml" }
+		if opts.conflicts_only then
+			args[#args + 1] = "--ignore-externals"
+		end
+		task:add(process.bytes(args, {
 			cwd = info.root,
 			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
 		}, function(lines, status_err)
 			if not lines then
 				return task:finish(nil, status_err)
+			end
+			if opts.conflicts_only then
+				return task:finish(M.parse_status(lines, info.root, true))
 			end
 			require("lazyvcs.backends.svn_untracked").expand(
 				task,

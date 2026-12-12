@@ -127,6 +127,7 @@ against BASE. Every Git and SVN buffer also gets gutter signs.
 | `:LazyVCS hunk stage`   | Stage a hunk in Git; `<leader>va` in the live diff |
 | `:LazyVCS hunk unstage` | Unstage a Git hunk; `<leader>vu` in the live diff  |
 | `:LazyVCS files`        | Pick a changed file                                |
+| `:LazyVCS conflicts`    | Edit a conflicted file without marking it resolved |
 
 More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 

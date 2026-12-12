@@ -1,0 +1,186 @@
+return function(ctx)
+	local helpers, api = ctx.helpers, vim.api
+	local function observe()
+		helpers.setup()
+		local events = {}
+		helpers.stub(require("lazyvcs.picker"), "select", function(items, options, choose)
+			events[#events + 1] = { items = items, options = options, choose = choose }
+		end)
+		helpers.stub(require("lazyvcs.util"), "notify", function(message, level)
+			events[#events + 1] = { message = message, level = level }
+		end)
+		return events
+	end
+
+	local function browse(events)
+		local next_event = #events + 1
+		vim.cmd("LazyVCS conflicts")
+		ctx.wait_for(function()
+			return events[next_event]
+		end, "conflict picker did not respond", ctx.async_timeout_ms)
+		return events[next_event]
+	end
+
+	local function in_directory(path)
+		local cwd = vim.fn.getcwd()
+		helpers.defer(function()
+			vim.fn.chdir(cwd)
+		end)
+		vim.fn.chdir(path)
+	end
+
+	local function find(picker, path)
+		for _, item in ipairs(assert(picker.items, picker.message)) do
+			if item.path == path then
+				return item
+			end
+		end
+		error("Missing conflict: " .. path)
+	end
+
+	local function unmerged(root, stages)
+		local blob = helpers.git(root, "rev-parse", "HEAD:sample.txt")
+		local records = {}
+		for path, mask in pairs(stages) do
+			for stage in mask:gmatch("%d") do
+				records[#records + 1] = ("100644 %s %s\t%s\0"):format(blob, stage, path)
+			end
+		end
+		local result = vim.system({ "git", "update-index", "-z", "--index-info" }, {
+			cwd = root,
+			stdin = table.concat(records),
+		}):wait()
+		assert(result.code == 0, result.stderr)
+	end
+
+	return {
+		helpers.case("test_conflicts_git_picker_opens_literal_worktree_file_without_stage_zero", function()
+			local events = observe()
+			local fixture, other = helpers.make_git_fixture(), helpers.make_git_fixture()
+			local root = fixture.root
+			local literal = "$HOME [#] 10%" .. (vim.fn.has("win32") == 1 and "" or "|\t\n") .. ".txt"
+			local path = root .. "/" .. literal
+			helpers.write_bytes(path, "conflicted text\n")
+			helpers.write_file(root .. "/untracked", "not a conflict\n")
+			unmerged(root, { DD = "1", AU = "2", UA = "3", UD = "12", DU = "13", AA = "23", [literal] = "123" })
+			unmerged(other.root, { elsewhere = "123" })
+			in_directory(other.root)
+			helpers.stub(vim.o, "hidden", true)
+			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+			local source = api.nvim_get_current_buf()
+			api.nvim_buf_set_lines(source, 0, -1, false, { "unsaved source" })
+			local index = helpers.read_bytes(root .. "/.git/index")
+			local quickfix = vim.fn.getqflist({ all = 1 })
+			local picker = browse(events)
+			assert(picker.items, picker.message)
+			assert(picker.options.prompt == "GIT conflicts")
+			assert(#picker.items == 7)
+			for _, name in ipairs({ "DD", "AU", "UA", "UD", "DU", "AA", literal }) do
+				local item = find(picker, name)
+				assert(item.status == "U" and item.absolute_path == root .. "/" .. name)
+			end
+			local selected = find(picker, literal)
+			assert(not picker.options.format_item(selected):find("%c"))
+			picker.choose(selected)
+			assert(api.nvim_buf_get_name(0) == path and vim.bo.modifiable and vim.bo.buftype == "")
+			helpers.eq(api.nvim_buf_get_lines(0, 0, -1, false), { "conflicted text" })
+			local edited = api.nvim_get_current_buf()
+			api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved resolution" })
+			vim.cmd.buffer(source)
+			local again = browse(events)
+			again.choose(find(again, literal))
+			assert(#events == 2 and api.nvim_get_current_buf() == edited, "lost the hidden conflict buffer")
+			helpers.eq(api.nvim_buf_get_lines(0, 0, -1, false), { "unsaved resolution" })
+			assert(vim.bo.modified and vim.bo[source].modified)
+			helpers.eq(api.nvim_buf_get_lines(source, 0, -1, false), { "unsaved source" })
+			assert(helpers.read_bytes(path) == "conflicted text\n")
+			assert(helpers.read_bytes(root .. "/.git/index") == index)
+			helpers.eq(vim.fn.getqflist({ all = 1 }), quickfix)
+			helpers.git(root, "add", "-A")
+			local empty = browse(events)
+			assert(empty.message == "No conflicts" and empty.level == vim.log.levels.INFO)
+		end),
+		helpers.case("test_conflicts_cancel_missing_and_nohidden_keep_unsaved_edits", function()
+			local events = observe()
+			local fixture = helpers.make_git_fixture()
+			unmerged(fixture.root, { missing = "1", present = "23" })
+			helpers.write_file(fixture.root .. "/present", "both added\n")
+			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+			local source = api.nvim_get_current_buf()
+			local saved = helpers.read_bytes(fixture.file)
+			helpers.stub(vim.o, "hidden", false)
+			helpers.stub(vim.o, "autowriteall", true)
+			api.nvim_buf_set_lines(source, 0, -1, false, { "not saved" })
+			local request = require("lazyvcs.buffer_ops").conflicts()
+			assert(request:cancel())
+			local cancelled = browse(events)
+			cancelled.choose(nil)
+			cancelled.choose(find(cancelled, "present"))
+			assert(api.nvim_get_current_buf() == source and #events == 1)
+			local missing = browse(events)
+			missing.choose(find(missing, "missing"))
+			assert(api.nvim_get_current_buf() == source and events[3].level == vim.log.levels.WARN)
+			assert(not vim.uv.fs_stat(fixture.root .. "/missing"))
+			local present = browse(events)
+			present.choose(find(present, "present"))
+			assert(api.nvim_buf_get_name(0) == fixture.root .. "/present")
+			assert(helpers.read_bytes(fixture.file) == saved and vim.bo[source].modified)
+			helpers.eq(api.nvim_buf_get_lines(source, 0, -1, false), { "not saved" })
+			vim.cmd.tabclose()
+		end),
+		helpers.case("test_conflicts_stale_status_choice_and_failure_preserve_focus", function()
+			local events = observe()
+			local fixture = helpers.make_git_fixture()
+			unmerged(fixture.root, { conflict = "123" })
+			helpers.write_file(fixture.root .. "/conflict", "both modified\n")
+			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+			local origin, source = api.nvim_get_current_win(), api.nvim_get_current_buf()
+			local picker = browse(events)
+			local pending
+			helpers.stub(require("lazyvcs.backends"), "changed_files_async", function(_, done)
+				pending = done
+			end)
+			vim.cmd.split()
+			local other = api.nvim_get_current_win()
+			picker.choose(find(picker, "conflict"))
+			assert(api.nvim_get_current_win() == other and api.nvim_win_get_buf(origin) == source)
+			vim.cmd("LazyVCS conflicts")
+			vim.cmd.close()
+			local count = #events
+			pending(picker.items)
+			assert(api.nvim_get_current_win() == origin and #events == count)
+			vim.cmd("LazyVCS conflicts")
+			local stale = pending
+			vim.cmd("LazyVCS conflicts")
+			pending(nil, "status failed")
+			stale(picker.items)
+			assert(#events == count + 1 and events[#events].message == "status failed")
+			assert(events[#events].level == vim.log.levels.WARN and api.nvim_get_current_buf() == source)
+		end),
+		helpers.case("test_conflicts_svn_uses_cwd_without_descending_into_externals", function()
+			local events = observe()
+			local fixture, external = helpers.make_svn_fixture(), helpers.make_svn_fixture()
+			local root, peer = fixture.root, helpers.tempdir()
+			helpers.exec({ "svn", "propset", "svn:externals", helpers.file_url(external.repo) .. " ext", "." }, root)
+			helpers.exec({ "svn", "update" }, root)
+			helpers.write_file(root .. "/ext/sample.txt", "one\nlocal\nthree\n")
+			helpers.exec({ "svn", "commit", "-m", "external" }, external.root)
+			helpers.exec({ "svn", "checkout", helpers.file_url(fixture.repo), peer }, root)
+			helpers.write_file(peer .. "/sample.txt", "one\nremote\nthree\n")
+			helpers.exec({ "svn", "commit", "-m", "remote" }, peer)
+			helpers.exec({ "svn", "update", "--accept", "postpone" }, root)
+			assert(helpers.exec({ "svn", "status", "sample.txt" }, root .. "/ext"):match("^C"))
+			vim.cmd.enew()
+			in_directory(root)
+			local picker = browse(events)
+			local item = find(picker, "sample.txt")
+			assert(#picker.items == 1 and picker.options.prompt == "SVN conflicts" and item.status == "C")
+			local saved = helpers.read_bytes(fixture.file)
+			picker.choose(item)
+			assert(api.nvim_buf_get_name(0) == fixture.file and vim.bo.modifiable)
+			assert(helpers.read_bytes(fixture.file) == saved)
+			helpers.exec({ "svn", "resolve", "--accept", "working", "sample.txt" }, root)
+			assert(browse(events).message == "No conflicts")
+		end),
+	}
+end

@@ -1,6 +1,8 @@
 -- Buffer operations dispatch through lazyvcs.backends for both Git and SVN.
 local backends = require("lazyvcs.backends")
 local buffer_guard = require("lazyvcs.source_control.buffer_guard")
+local display = require("lazyvcs.source_control.display")
+local editor_target = require("lazyvcs.editor_target")
 local picker = require("lazyvcs.picker")
 local signs = require("lazyvcs.signs")
 local confirm = require("lazyvcs.source_control.confirm")
@@ -16,44 +18,90 @@ local function current_path()
 	return util.normalize_literal_path(vim.fn.getcwd())
 end
 
-function M.files()
+local latest_target
+
+local function open_file(target, item, root, conflicts_only)
+	if conflicts_only then
+		local stat = vim.uv.fs_lstat(item.absolute_path)
+		if not stat or stat.type ~= "file" or util.relpath(root, item.absolute_path) ~= item.path then
+			return util.notify("No regular working-copy file for " .. display.label(item.path), vim.log.levels.WARN)
+		end
+	end
+	local bufnr = vim.fn.bufadd(item.absolute_path)
+	if bufnr <= 0 then
+		return util.notify("Unable to open " .. display.label(item.path), vim.log.levels.WARN)
+	end
+	vim.bo[bufnr].buflisted = true
+	local source = vim.bo[target.bufnr]
+	local can_hide = source.bufhidden == "hide" or (source.bufhidden == "" and vim.o.hidden)
+	if target.fallback or (conflicts_only and source.modified and not can_hide and target.bufnr ~= bufnr) then
+		vim.cmd("tab sbuffer " .. bufnr)
+	else
+		vim.api.nvim_set_current_win(target.winid)
+		util.show_win_buffer(target.winid, bufnr)
+	end
+end
+
+local function pick_files(conflicts_only)
+	local description = conflicts_only and "conflicts" or "changed files"
 	local path = current_path()
-	local target = require("lazyvcs.editor_target").capture(vim.api.nvim_get_current_win())
-	return backends.changed_files_async(path, function(items, err)
+	local origin, source = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+	local target = editor_target.capture(origin)
+	local changedtick = vim.api.nvim_buf_get_changedtick(target.bufnr)
+	latest_target = target
+	local function current()
+		return vim.api.nvim_get_current_win() == origin
+			and vim.api.nvim_get_current_buf() == source
+			and current_path() == path
+			and editor_target.valid(target)
+			and vim.api.nvim_buf_get_changedtick(target.bufnr) == changedtick
+	end
+	local function show(items, err)
+		if latest_target ~= target or not current() then
+			return
+		end
 		if not items then
-			return util.notify(err or "Unable to list changed files", vim.log.levels.WARN)
+			return util.notify(err or ("Unable to list " .. description), vim.log.levels.WARN)
 		end
 		if #items == 0 then
-			return util.notify("No changed files", vim.log.levels.INFO)
+			return util.notify("No " .. description, vim.log.levels.INFO)
 		end
 
-		local backend = backends.resolve_cached(path)
+		local backend, root = backends.resolve_cached(path)
 		local backend_name = backend and backend.name or "vcs"
 		picker.select(
 			items,
 			{
-				prompt = string.format("%s changed files", backend_name:upper()),
+				prompt = string.format("%s %s", backend_name:upper(), description),
 				format_item = function(item)
-					return string.format("%s %s", item.status, item.path)
+					return string.format("%s %s", item.status, display.label(item.path))
 				end,
 			},
 			util.safe_callback(function(item)
+				if latest_target ~= target then
+					return
+				end
+				latest_target = nil
 				if not item then
 					return
 				end
-				local editor_target = require("lazyvcs.editor_target")
-				if not editor_target.valid(target) then
+				if not current() then
 					return util.notify("File destination changed; select the file again", vim.log.levels.WARN)
 				end
-				if target.fallback then
-					vim.cmd.tabedit(vim.fn.fnameescape(item.absolute_path))
-				else
-					vim.api.nvim_set_current_win(target.winid)
-					vim.cmd.edit(vim.fn.fnameescape(item.absolute_path))
-				end
+				open_file(target, item, root, conflicts_only)
 			end)
 		)
-	end)
+	end
+	local opts = conflicts_only and { conflicts_only = true, revalidate = true } or nil
+	return backends.changed_files_async(path, util.safe_callback(show), opts)
+end
+
+function M.files()
+	return pick_files(false)
+end
+
+function M.conflicts()
+	return pick_files(true)
 end
 
 local function request_owner()

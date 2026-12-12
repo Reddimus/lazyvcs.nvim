@@ -659,6 +659,7 @@ return function(ctx)
 			local top = complete("", "LazyVCS ")
 			for _, name in ipairs({
 				"blame",
+				"conflicts",
 				"diff",
 				"files",
 				"hunk",
@@ -671,6 +672,7 @@ return function(ctx)
 				assert(vim.tbl_contains(top, name), "missing top-level completion: " .. name)
 			end
 			eq(complete("bl", "LazyVCS bl"), { "blame" })
+			eq(complete("co", "LazyVCS co"), { "compare", "conflicts" })
 			local blame_verbs = complete("", "LazyVCS blame ")
 			for _, verb in ipairs({ "clear", "log", "split", "toggle" }) do
 				assert(vim.tbl_contains(blame_verbs, verb), "missing blame verb: " .. verb)
@@ -678,6 +680,7 @@ return function(ctx)
 			eq(complete("", "LazyVCS hunk "), { "next", "prev", "revert", "stage", "unstage" })
 			-- Leaf subcommands take no verbs, and unknown ones yield nothing rather than erroring.
 			eq(complete("", "LazyVCS files "), {})
+			eq(complete("", "LazyVCS conflicts "), {})
 			eq(complete("", "LazyVCS nope "), {})
 		end),
 		h.case("test_unknown_subcommand_reports_valid_options", function()
