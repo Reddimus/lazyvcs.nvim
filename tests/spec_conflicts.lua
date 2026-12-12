@@ -12,9 +12,9 @@ return function(ctx)
 		return events
 	end
 
-	local function browse(events)
+	local function browse(events, action)
 		local next_event = #events + 1
-		vim.cmd("LazyVCS conflicts")
+		vim.cmd("LazyVCS " .. (action or "conflicts"))
 		ctx.wait_for(function()
 			return events[next_event]
 		end, "conflict picker did not respond", ctx.async_timeout_ms)
@@ -71,6 +71,14 @@ return function(ctx)
 			api.nvim_buf_set_lines(source, 0, -1, false, { "unsaved source" })
 			local index = helpers.read_bytes(root .. "/.git/index")
 			local quickfix = vim.fn.getqflist({ all = 1 })
+			local backends = require("lazyvcs.backends")
+			local list = backends.changed_files_async
+			helpers.stub(backends, "changed_files_async", function(path, done, opts)
+				return list(path, function(...)
+					backends.invalidate(path)
+					done(...)
+				end, opts)
+			end)
 			local picker = browse(events)
 			assert(picker.items, picker.message)
 			assert(picker.options.prompt == "GIT conflicts")
@@ -127,6 +135,29 @@ return function(ctx)
 			assert(helpers.read_bytes(fixture.file) == saved and vim.bo[source].modified)
 			helpers.eq(api.nvim_buf_get_lines(source, 0, -1, false), { "not saved" })
 			vim.cmd.tabclose()
+			helpers.stub(vim.o, "autowriteall", false)
+			helpers.stub(vim.o, "autowrite", true)
+			local files = browse(events, "files")
+			files.choose(find(files, "present"))
+			assert(helpers.read_bytes(fixture.file) == saved and vim.bo[source].modified, "files saved the source")
+			vim.cmd.tabclose()
+		end),
+		helpers.case("test_conflicts_refreshes_current_file_unless_modified", function()
+			local events, fixture = observe(), helpers.make_git_fixture()
+			local path = fixture.root .. "/present"
+			helpers.write_file(path, "before merge")
+			vim.cmd.edit(vim.fn.fnameescape(path))
+			vim.bo.autoread = false
+			unmerged(fixture.root, { present = "23" })
+			helpers.write_file(path, "after merge")
+			for _, expected in ipairs({ "after merge", "unsaved" }) do
+				if expected == "unsaved" then
+					api.nvim_set_current_line(expected)
+				end
+				local picker = browse(events)
+				picker.choose(find(picker, "present"))
+				helpers.eq(api.nvim_get_current_line(), expected)
+			end
 		end),
 		helpers.case("test_conflicts_stale_status_choice_and_failure_preserve_focus", function()
 			local events = observe()

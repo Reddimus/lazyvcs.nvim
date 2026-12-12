@@ -34,11 +34,15 @@ local function open_file(target, item, root, conflicts_only)
 	vim.bo[bufnr].buflisted = true
 	local source = vim.bo[target.bufnr]
 	local can_hide = source.bufhidden == "hide" or (source.bufhidden == "" and vim.o.hidden)
-	if target.fallback or (conflicts_only and source.modified and not can_hide and target.bufnr ~= bufnr) then
+	if target.fallback or (source.modified and not can_hide and target.bufnr ~= bufnr) then
 		vim.cmd("tab sbuffer " .. bufnr)
 	else
 		vim.api.nvim_set_current_win(target.winid)
-		util.show_win_buffer(target.winid, bufnr)
+		if vim.api.nvim_get_current_buf() == bufnr and not vim.bo[bufnr].modified then
+			vim.cmd.edit()
+		else
+			util.show_win_buffer(target.winid, bufnr)
+		end
 	end
 end
 
@@ -56,7 +60,7 @@ local function pick_files(conflicts_only)
 			and editor_target.valid(target)
 			and vim.api.nvim_buf_get_changedtick(target.bufnr) == changedtick
 	end
-	local function show(items, err)
+	local function show(items, err, owner)
 		if latest_target ~= target or not current() then
 			return
 		end
@@ -67,12 +71,10 @@ local function pick_files(conflicts_only)
 			return util.notify("No " .. description, vim.log.levels.INFO)
 		end
 
-		local backend, root = backends.resolve_cached(path)
-		local backend_name = backend and backend.name or "vcs"
 		picker.select(
 			items,
 			{
-				prompt = string.format("%s %s", backend_name:upper(), description),
+				prompt = string.format("%s %s", owner.vcs:upper(), description),
 				format_item = function(item)
 					return string.format("%s %s", item.status, display.label(item.path))
 				end,
@@ -88,7 +90,7 @@ local function pick_files(conflicts_only)
 				if not current() then
 					return util.notify("File destination changed; select the file again", vim.log.levels.WARN)
 				end
-				open_file(target, item, root, conflicts_only)
+				open_file(target, item, owner.root, conflicts_only)
 			end)
 		)
 	end
