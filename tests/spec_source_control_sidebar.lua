@@ -55,6 +55,71 @@ return function(ctx)
 		native.render(s)
 	end
 	local cases = {
+		h.case("test_source_control_sidebar_summary_progress", function()
+			local root, editor = h.tempdir(), api.nvim_get_current_win()
+			local specs = {}
+			for _, name in ipairs({ "one", "two", "three" }) do
+				specs[#specs + 1] = { root = root .. "/" .. name, name = name, vcs = "git" }
+			end
+			local discover, batch
+			h.stub(model, "discover_async", function(_, _, done)
+				discover, batch = done, {}
+			end)
+			h.stub(model, "load_repo_summary_async", function(repo, _, _, done)
+				assert(not batch[repo.name], "duplicate status request")
+				local status = model.make_placeholder(repo)
+				status.summary_loaded = true
+				batch[repo.name] = function(err)
+					done(not err and status or nil, err)
+				end
+			end)
+			local state = native.open({ path = root, focus = false })
+			h.stub(vim, "defer_fn", function(callback)
+				assert(not batch.reveal, "progress must not poll")
+				batch.reveal = callback
+			end)
+			local function check(count)
+				ctx.wait_for(function()
+					return not state.lazyvcs_render_pending
+				end)
+				local header = api.nvim_buf_get_lines(state.bufnr, 0, 1, false)[1]
+				h.eq(header:match("%s(%d+/%d+)$"), count, header)
+				assert(api.nvim_strwidth(header) <= api.nvim_win_get_width(state.winid))
+				return header
+			end
+			discover(specs)
+			check(nil)
+			batch.one()
+			check(nil)
+			local stale = batch
+			native.refresh(false)
+			check(nil)
+			discover(specs)
+			stale.two()
+			assert(stale.reveal, "missing delay for multi-root status")()
+			check(nil)
+			api.nvim_win_set_cursor(state.winid, { 3, 0 })
+			local selected = state.lazyvcs_line_nodes[3].id
+			batch.reveal()
+			check("0/3")
+			batch.two("offline")
+			assert(check("1/3"):find("█", 1, true))
+			api.nvim_win_set_width(state.winid, 20)
+			batch.one()
+			check("2/3")
+			assert(api.nvim_get_current_win() == editor)
+			h.eq(state.lazyvcs_line_nodes[api.nvim_win_get_cursor(state.winid)[1]].id, selected)
+			native.cancel()
+			batch.three()
+			check(nil)
+			native.refresh(false)
+			discover(specs)
+			batch.one()
+			batch.two()
+			batch.three()
+			batch.reveal()
+			check(nil)
+		end),
 		h.case("test_source_control_git_details_skip_porcelain_headers", function()
 			local root = h.tempdir()
 			local modified = "1 .M N... 100644 100644 100644 "

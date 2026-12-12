@@ -8,6 +8,7 @@ local persist = require("lazyvcs.source_control.persist")
 local remote_admission = require("lazyvcs.source_control.remote_refresh")
 local render = require("lazyvcs.source_control.render")
 local sidebar_state = require("lazyvcs.source_control.sidebar_state")
+local util = require("lazyvcs.util")
 local window = require("lazyvcs.source_control.window")
 
 local M = {}
@@ -141,13 +142,32 @@ end
 
 local function update_hydration_counts(state)
 	local pending = 0
-	for _, repo in pairs(state.lazyvcs_repo_cache or {}) do
+	local progress = state.lazyvcs_hydration_progress or { roots = {}, total = 0 }
+	for root, repo in pairs(state.lazyvcs_repo_cache or {}) do
 		if repo.loading_summary then
 			pending = pending + 1
+			if not progress.roots[root] then
+				progress.roots[root] = true
+				progress.total = progress.total + 1
+			end
 		end
 	end
 	state.lazyvcs_hydration_pending = pending
 	state.lazyvcs_hydration_active = pending > 0
+	if pending == 0 then
+		state.lazyvcs_hydration_progress = nil
+	elseif pending > 1 and not state.lazyvcs_hydration_progress then
+		state.lazyvcs_hydration_progress = progress
+		vim.defer_fn(
+			util.safe_callback(function()
+				if state.lazyvcs_hydration_progress == progress then
+					progress.visible = true
+					render.schedule_render(state)
+				end
+			end),
+			200
+		)
+	end
 end
 
 local function resume_details(state)

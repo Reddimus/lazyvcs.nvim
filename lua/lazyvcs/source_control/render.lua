@@ -145,14 +145,24 @@ local function icon(node)
 	return ICONS[node.type] or "󰈙"
 end
 
-local function right_meta(node, max_width)
-	local extra = node.extra or {}
-	if node.type == "root" then
-		if extra.hydration_active and (extra.hydration_pending or 0) > 0 then
-			return "󰑓"
-		end
+local function root_meta(extra, max_width)
+	local total = extra.hydration_total
+	if not total then
+		return extra.hydration_active and "󰑓" or ""
+	end
+	if not extra.hydration_visible then
 		return ""
 	end
+	local settled = total - extra.hydration_pending
+	local count = string.format("%d/%d", settled, total)
+	local bar_width = 6
+	local filled = math.floor(bar_width * settled / total)
+	local bar = string.rep("█", filled) .. string.rep("░", bar_width - filled) .. " " .. count
+	return strwidth(bar) <= max_width and bar or count
+end
+
+local function right_meta(node, max_width)
+	local extra = node.extra or {}
 	if node.type == "repo_selector" then
 		return compose_right_meta(display.label(extra.path_label), extra.sync, extra.counts, max_width)
 	end
@@ -213,7 +223,7 @@ local function desired_line_width(node, depth)
 	local left = string.rep("  ", depth) .. marker .. icon(node) .. " " .. display_name(node)
 	local extra = node.extra or {}
 	local meta = ""
-	if node.type == "root" and extra.hydration_active and (extra.hydration_pending or 0) > 0 then
+	if node.type == "root" and extra.hydration_active and not extra.hydration_total then
 		meta = "󰑓"
 	elseif node.type == "repo_selector" then
 		local primary = display.label(extra.path_label)
@@ -238,18 +248,25 @@ local function line_for_node(node, depth, width)
 	local expanded = node.is_expanded and node:is_expanded() or false
 	local has_children = #(node.children or {}) > 0
 	local marker = has_children and (expanded and "▾ " or "▸ ") or "  "
-	local left = string.rep("  ", depth) .. marker .. icon(node) .. " " .. display_name(node)
+	local prefix = string.rep("  ", depth) .. marker .. icon(node) .. " "
+	local left = prefix .. display_name(node)
 	local left_width = strwidth(left)
-	if left_width >= width then
-		if node.type == "root" then
-			local prefix = string.rep("  ", depth) .. marker .. icon(node) .. " SC: "
-			return prefix .. truncate_left(display.label(node.path), math.max(0, width - strwidth(prefix)))
+	local meta
+	if node.type == "root" then
+		prefix = prefix .. "SC: "
+		local min_path_width = 8
+		meta = root_meta(node.extra, width - strwidth(prefix) - min_path_width - 1)
+		local budget = width - (node.extra.hydration_visible and strwidth(meta) + 1 or 0)
+		if left_width >= budget then
+			left = prefix .. truncate_left(display.label(node.path), budget - strwidth(prefix))
+			left_width = strwidth(left)
 		end
+	elseif left_width >= width then
 		return util.truncate_display(left, width)
+	else
+		meta = right_meta(node, width - left_width - 1)
 	end
 
-	local meta_budget = width - left_width - 1
-	local meta = right_meta(node, meta_budget)
 	if meta == "" then
 		return left
 	end
@@ -365,7 +382,8 @@ local function add_line(state, lines, marks, node, depth, width)
 		node = node,
 		highlight = highlight_for(node),
 		meta_start = meta_start,
-		meta_highlight = node.extra and node.extra.sync and node.extra.sync.highlight,
+		meta_highlight = node.type == "root" and "LazyVcsBusy"
+			or node.extra and node.extra.sync and node.extra.sync.highlight,
 	}
 	if not has_children or not expanded then
 		return

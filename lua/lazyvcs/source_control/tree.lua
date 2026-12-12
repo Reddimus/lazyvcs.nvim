@@ -722,9 +722,12 @@ function M.collect(state, opts)
 	end
 
 	local children = {}
+	local progress = state.lazyvcs_hydration_progress
 	local hydration_extra = {
 		hydration_active = state.lazyvcs_hydration_active == true,
 		hydration_pending = state.lazyvcs_hydration_pending or 0,
+		hydration_total = progress and progress.total,
+		hydration_visible = progress and progress.visible,
 	}
 	if state.lazyvcs_discovery_error then
 		children[#children + 1] = {
