@@ -190,9 +190,10 @@ return function(ctx)
 			local openings = {}
 			for _, width in ipairs({ 1, 5, 7, 8 }) do
 				openings[#openings + 1] = #lines + 1
-				for _, kind in ipairs({ "<", "|", "=", ">" }) do
-					lines[#lines + 1] = kind:rep(width) .. (kind == "<" and " ours" or "")
-				end
+				vim.list_extend(
+					lines,
+					{ ("<"):rep(width) .. " ours", ("|"):rep(width), ("="):rep(width) .. "\r", (">"):rep(width) }
+				)
 			end
 			api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 			local tick = api.nvim_buf_get_changedtick(buf)

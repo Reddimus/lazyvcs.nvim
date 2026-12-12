@@ -45,7 +45,7 @@ end
 
 local function complete_markers(bufnr, action, line)
 	local pending, matches, found = {}, {}, 0
-	local pattern = [[\%#=1\m^\%([<|>]\+\%(\s\|$\).\{0,80}\|=\+\s*$\)]]
+	local pattern = [[\%#=1\m^\%([<|>]\+.\{0,81}\|=.*\)]]
 	local count = api.nvim_buf_line_count(bufnr)
 	for first = 1, count, 8192 do
 		for _, hit in ipairs(vim.fn.matchbufline(bufnr, pattern, first, math.min(first + 8191, count))) do
