@@ -140,24 +140,13 @@ local function bump_summary_generation(state, repo_root)
 	return generation
 end
 
-local function update_hydration_counts(state)
-	local pending = 0
-	local progress = state.lazyvcs_hydration_progress or { roots = {}, total = 0 }
-	for root, repo in pairs(state.lazyvcs_repo_cache or {}) do
-		if repo.loading_summary then
-			pending = pending + 1
-			if not progress.roots[root] then
-				progress.roots[root] = true
-				progress.total = progress.total + 1
-			end
-		end
-	end
+local function update_hydration_counts(state, settled)
+	local previous = state.lazyvcs_hydration_progress
+	local pending, progress = sidebar_state.summary_progress(state, settled)
 	state.lazyvcs_hydration_pending = pending
 	state.lazyvcs_hydration_active = pending > 0
-	if pending == 0 then
-		state.lazyvcs_hydration_progress = nil
-	elseif pending > 1 and not state.lazyvcs_hydration_progress then
-		state.lazyvcs_hydration_progress = progress
+	state.lazyvcs_hydration_progress = progress
+	if progress and progress ~= previous then
 		vim.defer_fn(
 			util.safe_callback(function()
 				if state.lazyvcs_hydration_progress == progress then
@@ -171,20 +160,21 @@ local function update_hydration_counts(state)
 end
 
 local function resume_details(state)
-	if state.lazyvcs_discovering or not owns_window(state) then
+	local restore = state.lazyvcs_restore_details
+	if not restore or not next(restore) or state.lazyvcs_discovering or not owns_window(state) then
 		return
 	end
 	local known, ready = {}, {}
 	for _, spec in ipairs(state.lazyvcs_repo_specs or {}) do
 		known[spec.root] = true
 	end
-	for root in pairs(state.lazyvcs_restore_details or {}) do
+	for root in pairs(restore) do
 		local repo = state.lazyvcs_repo_cache[root]
 		local job = require("lazyvcs.state").get_repo_job(root)
 		if not known[root] then
-			state.lazyvcs_restore_details[root] = nil
+			restore[root] = nil
 		elseif repo and repo.summary_loaded and not repo.loading_summary and not (job and job.status == "running") then
-			state.lazyvcs_restore_details[root] = nil
+			restore[root] = nil
 			if
 				not repo.error
 				and state.lazyvcs_repo_visibility[root]
@@ -407,7 +397,7 @@ local function start_summary_hydration(state, remote_refresh, remote_refresh_roo
 						return
 					end
 				end
-				update_hydration_counts(state)
+				update_hydration_counts(state, cached and cached.loading_summary)
 				resume_details(state)
 				render.schedule_render(state)
 			end)
