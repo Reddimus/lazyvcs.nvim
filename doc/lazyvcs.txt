@@ -977,7 +977,7 @@ Minimal lazy.nvim or AstroNvim spec, matching the README:
 >lua
   {
     "Reddimus/lazyvcs.nvim",
-    version = "^0.17",
+    version = "*",
     main = "lazyvcs",
     cmd = "LazyVCS",
     event = { "BufReadPost", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
@@ -992,8 +992,8 @@ Minimal lazy.nvim or AstroNvim spec, matching the README:
   }
 <
 
-This install has no required plugin dependencies. LazyVCS detects installed
-integrations and AI CLIs at runtime.
+`version = "*"` selects the latest stable release. After replacing an older
+pin, run `:Lazy update lazyvcs.nvim`. No other plugins are required.
 
 Native package users can follow |packages|, then call require("lazyvcs").setup().
 For an optional package, run :packadd lazyvcs.nvim before setup().

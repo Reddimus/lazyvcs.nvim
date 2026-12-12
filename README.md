@@ -21,7 +21,7 @@ inner spec to your plugin list:
 return {
   {
     "Reddimus/lazyvcs.nvim",
-    version = "^0.17",
+    version = "*",
     main = "lazyvcs",
     cmd = "LazyVCS",
     event = { "BufReadPost", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
@@ -37,11 +37,10 @@ return {
 }
 ```
 
-Keep the events: they attach signs when files open and reload Compare buffers.
-Upgrading? Change `version` to the range above, then run
-`:Lazy update lazyvcs.nvim`. With native packages, call
-`require("lazyvcs").setup()` from your config. Restart Neovim and run
-`:checkhealth lazyvcs`.
+`"*"` selects the latest stable release. Upgrading from an older pin? Change
+`version` to `"*"` and run `:Lazy update lazyvcs.nvim`. Keep the events for
+gutter signs and Compare reloads. With native packages, call
+`require("lazyvcs").setup()`. Restart Neovim and run `:checkhealth lazyvcs`.
 
 ## Start here
 

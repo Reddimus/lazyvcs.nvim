@@ -21,7 +21,7 @@ and this project adheres to
 ### Fixed
 
 - The install examples selected 0.14.x, which lacks hunk staging. Change
-  `version` to `"^0.17"` and run `:Lazy update lazyvcs.nvim` to upgrade.
+  `version` to `"*"` and run `:Lazy update lazyvcs.nvim` to follow stable tags.
 
 ## [0.16.1] - 2026-12-10
 
