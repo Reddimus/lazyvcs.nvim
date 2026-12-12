@@ -128,10 +128,11 @@ against BASE. Every Git and SVN buffer also gets gutter signs.
 | `:LazyVCS files`        | Pick a changed file                                |
 | `:LazyVCS conflicts`    | Edit a conflicted file without marking it resolved |
 
-In 0.17+, use `:LazyVCS conflicts next` or `prev` to jump between opening
-markers, or `:LazyVCS conflicts list` to see them in the window's location list.
-On `main`, `:LazyVCS conflicts preview` shows both sides under the cursor and
-the base, if present. Press `q` to return to your edits.
+In 0.17+, `:LazyVCS conflicts next`, `prev`, and `list` find opening markers at
+least seven characters wide. On `main`, add `complete` (for example,
+`:LazyVCS conflicts list complete`) to find whole conflicts of any marker width.
+`:LazyVCS conflicts preview` shows both sides under the cursor and the base, if
+present. Press `q` to return to your edits.
 
 More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 

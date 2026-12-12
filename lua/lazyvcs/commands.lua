@@ -14,9 +14,16 @@ local function call(module, name)
 end
 
 local function marker(action)
-	return function()
-		return require("lazyvcs.conflict_markers").navigate(action)
-	end
+	return {
+		complete = { "complete" },
+		run = function(args)
+			if #args > 1 or (args[1] and args[1] ~= "complete") then
+				local usage = "Expected: conflicts " .. action .. " [complete]"
+				return require("lazyvcs.util").notify(usage, vim.log.levels.ERROR)
+			end
+			return require("lazyvcs.conflict_markers").navigate(action, args[1] == "complete")
+		end,
+	}
 end
 
 -- Paths passed to `:LazyVCS sidebar` or `:LazyVCS patch` expand `~` and
@@ -182,9 +189,9 @@ local spec = {
 		default = "files",
 		verbs = {
 			files = { run = call("lazyvcs.buffer_ops", "conflicts") },
-			list = { run = marker("list") },
-			next = { run = marker("next") },
-			prev = { run = marker("prev") },
+			list = marker("list"),
+			next = marker("next"),
+			prev = marker("prev"),
 			preview = { run = call("lazyvcs.conflict_markers", "preview") },
 		},
 	},
@@ -421,11 +428,12 @@ local function complete(arg_lead, cmd_line, cursor_pos)
 		return candidates
 	end
 
-	-- Third token: only directory-taking verbs accept one path argument.
 	if depth == 3 then
 		local action = entry.verbs[typed[2]]
 		if action and action.complete == "dir" then
 			return require("lazyvcs.command_path").complete(arg_lead)
+		elseif action and type(action.complete) == "table" then
+			return matching(action.complete)
 		end
 	end
 	return {}

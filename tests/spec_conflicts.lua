@@ -182,6 +182,38 @@ return function(ctx)
 				vim.fn.getreg("/") == pattern and vim.bo[source].modified and helpers.read_bytes(fixture.file) == saved
 			)
 		end),
+		helpers.case("test_conflicts_complete_navigation_matches_preview_across_widths", function()
+			local events = observe()
+			scratch_tab()
+			local buf = api.nvim_get_current_buf()
+			local lines = { "< 2", "> 1", "<<<<<<< incomplete", "======= text", ">>>>>>>", "<<<bad", "===", ">>>" }
+			local openings = {}
+			for _, width in ipairs({ 1, 5, 7, 8 }) do
+				openings[#openings + 1] = #lines + 1
+				for _, kind in ipairs({ "<", "|", "=", ">" }) do
+					lines[#lines + 1] = kind:rep(width) .. (kind == "<" and " ours" or "")
+				end
+			end
+			api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+			local tick = api.nvim_buf_get_changedtick(buf)
+			api.nvim_win_set_cursor(0, { 1, 0 })
+			for _, row in ipairs(openings) do
+				vim.cmd("LazyVCS conflicts next complete")
+				helpers.eq(api.nvim_win_get_cursor(0), { row, 0 })
+				vim.cmd("LazyVCS conflicts preview")
+				helpers.eq(api.nvim_get_current_line(), "Ours: ours")
+				helpers.feed("q")
+			end
+			vim.cmd("LazyVCS conflicts prev complete")
+			helpers.eq(api.nvim_win_get_cursor(0), { openings[3], 0 })
+			vim.cmd("LazyVCS conflicts list complete")
+			vim.cmd.lclose()
+			local rows = vim.tbl_map(function(item)
+				return item.lnum
+			end, vim.fn.getloclist(0))
+			helpers.eq(rows, openings)
+			assert(#events == 0 and api.nvim_buf_get_changedtick(buf) == tick)
+		end),
 		helpers.case("test_conflicts_git_picker_opens_literal_worktree_file_without_stage_zero", function()
 			local events = observe()
 			local fixture, other = helpers.make_git_fixture(), helpers.make_git_fixture()

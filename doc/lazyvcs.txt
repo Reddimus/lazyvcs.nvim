@@ -158,13 +158,18 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       to edit it. Missing paths, directories and symlinks
                       show a warning. Selection never stages or resolves.
 
-:LazyVCS conflicts {next, prev, list}
+:LazyVCS conflicts {next, prev, list} [complete]
                       Find opening markers in the current buffer, including
                       unsaved edits. Looks for at least seven < characters at
                       the start of a line followed by whitespace or end of
                       line. next and prev stop at the ends. list opens a new
                       window-local location list; :lolder restores the last
                       one. A conflict can exist without any text markers.
+
+                      Add complete to scan for whole conflicts of any marker
+                      width, including short Git markers. The opening, optional
+                      base, separator and closing markers must match in width.
+                      This can scan the entire buffer, even for next or prev.
 
 :LazyVCS conflicts preview
                       Show both sides and any diff3 base of the conflict at
