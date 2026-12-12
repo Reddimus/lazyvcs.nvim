@@ -15,7 +15,7 @@ end
 
 local function marker(action)
 	return function()
-		return require("lazyvcs.buffer_ops").conflict_markers(action)
+		return require("lazyvcs.conflict_markers").navigate(action)
 	end
 end
 
@@ -185,6 +185,7 @@ local spec = {
 			list = { run = marker("list") },
 			next = { run = marker("next") },
 			prev = { run = marker("prev") },
+			preview = { run = call("lazyvcs.conflict_markers", "preview") },
 		},
 	},
 	preview = {

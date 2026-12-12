@@ -166,6 +166,12 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       window-local location list; :lolder restores the last
                       one. A conflict can exist without any text markers.
 
+:LazyVCS conflicts preview
+                      Show both sides and any diff3 base of the conflict at
+                      the cursor, including unsaved edits. Markers must have
+                      matching widths. Limit: 1,000 lines and 1 MiB per block.
+                      Press q or <Esc> to close. Nothing is written or staged.
+
 :LazyVCS preview      Preview the current buffer diff in a floating window.
 
 :LazyVCS revert       Discard saved working-tree changes in the current file,

@@ -522,50 +522,7 @@ local function show_preview(text)
 		lines = { "No changes" }
 	end
 
-	local width = math.min(math.max(60, math.floor(vim.o.columns * 0.7)), vim.o.columns - 4)
-	local height = math.min(math.max(10, #lines), vim.o.lines - 6)
-	if width < 1 or height < 1 then
-		return util.notify("Editor is too small for a diff preview", vim.log.levels.INFO)
-	end
-	local buf, win
-	local ok, err = pcall(function()
-		buf = vim.api.nvim_create_buf(false, true)
-		vim.bo[buf].buftype = "nofile"
-		vim.bo[buf].bufhidden = "wipe"
-		vim.bo[buf].swapfile = false
-		vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-		vim.bo[buf].filetype = "diff"
-		vim.bo[buf].modifiable = false
-		vim.bo[buf].readonly = true
-		win = vim.api.nvim_open_win(buf, true, {
-			relative = "editor",
-			width = width,
-			height = height,
-			row = math.max(1, math.floor((vim.o.lines - height) / 2)),
-			col = math.max(1, math.floor((vim.o.columns - width) / 2)),
-			style = "minimal",
-			border = "rounded",
-			title = " LazyVCS Diff ",
-		})
-		util.unbind_window(win)
-		util.set_win_option(win, "foldenable", false)
-		local close_preview = util.safe_callback(function()
-			if util.win_is_valid(win) then
-				vim.api.nvim_win_close(win, true)
-			end
-		end)
-		compat.keymap_set("n", "q", close_preview, { buffer = buf, silent = true, nowait = true })
-		compat.keymap_set("n", "<Esc>", close_preview, { buffer = buf, silent = true, nowait = true })
-	end)
-	if not ok then
-		if win and util.win_is_valid(win) then
-			pcall(vim.api.nvim_win_close, win, true)
-		end
-		if buf and util.buf_is_valid(buf) then
-			pcall(vim.api.nvim_buf_delete, buf, { force = true })
-		end
-		util.notify("Unable to open diff preview: " .. tostring(err), vim.log.levels.WARN)
-	end
+	return require("lazyvcs.preview")("Diff", lines, "diff")
 end
 
 local function preview_request(context, loaded, release)

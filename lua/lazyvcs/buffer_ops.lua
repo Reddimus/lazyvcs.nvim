@@ -111,31 +111,6 @@ function M.conflicts()
 	return pick_files(true)
 end
 
-function M.conflict_markers(action)
-	local marker = [[\m^<\{7,}\%(\s\|$\)]]
-	if action == "list" then
-		local bufnr = vim.api.nvim_get_current_buf()
-		local function location(match)
-			return { bufnr = bufnr, lnum = match.lnum, col = 1, text = match.text }
-		end
-		local items = vim.tbl_map(location, vim.fn.matchbufline(bufnr, marker .. [[.\{0,80}]], 1, "$"))
-		if #items == 0 then
-			return util.notify("No conflict markers", vim.log.levels.INFO)
-		end
-		vim.fn.setloclist(0, {}, " ", { title = "Conflict markers", items = items })
-		return vim.cmd.lopen()
-	end
-
-	local line = vim.fn.line(".")
-	local found = vim.fn.search(marker, action == "prev" and "bW" or "W", 0, 0, function()
-		return vim.fn.line(".") == line
-	end)
-	if found == 0 then
-		return util.notify("No more conflict markers in this direction", vim.log.levels.INFO)
-	end
-	vim.cmd("normal! zv")
-end
-
 local function request_owner()
 	local owner = { active = true }
 	function owner:set(handle)

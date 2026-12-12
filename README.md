@@ -130,6 +130,8 @@ against BASE. Every Git and SVN buffer also gets gutter signs.
 
 In 0.17+, use `:LazyVCS conflicts next` or `prev` to jump between opening
 markers, or `:LazyVCS conflicts list` to see them in the window's location list.
+On `main`, `:LazyVCS conflicts preview` shows both sides under the cursor and
+the base, if present. Press `q` to return to your edits.
 
 More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 
