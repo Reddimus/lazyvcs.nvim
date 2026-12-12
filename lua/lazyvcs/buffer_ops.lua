@@ -20,7 +20,7 @@ end
 
 local latest_target
 
-local function open_file(target, item, root, conflicts_only)
+local function open_file(target, origin_bufnr, item, root, conflicts_only)
 	if conflicts_only then
 		local stat = vim.uv.fs_lstat(item.absolute_path)
 		if not stat or stat.type ~= "file" or util.relpath(root, item.absolute_path) ~= item.path then
@@ -35,7 +35,8 @@ local function open_file(target, item, root, conflicts_only)
 	local source = vim.bo[target.bufnr]
 	local can_hide = source.bufhidden == "hide" or (source.bufhidden == "" and vim.o.hidden)
 	if target.fallback or (source.modified and not can_hide and target.bufnr ~= bufnr) then
-		vim.cmd("tab sbuffer " .. bufnr)
+		vim.cmd.tabnew()
+		vim.cmd.buffer(bufnr)
 	else
 		vim.api.nvim_set_current_win(target.winid)
 		if require("lazyvcs.state").for_window(target.winid) then
@@ -44,7 +45,8 @@ local function open_file(target, item, root, conflicts_only)
 			vim.cmd.buffer(bufnr)
 		end
 	end
-	if target.bufnr == bufnr and vim.api.nvim_get_current_buf() == bufnr and not vim.bo[bufnr].modified then
+	local reselect = bufnr == origin_bufnr or bufnr == target.bufnr
+	if reselect and vim.api.nvim_get_current_buf() == bufnr and not vim.bo[bufnr].modified then
 		vim.cmd.edit()
 	end
 end
@@ -61,7 +63,7 @@ local function pick_files(conflicts_only)
 			and vim.api.nvim_get_current_buf() == source
 			and current_path() == path
 			and editor_target.valid(target)
-			and vim.api.nvim_buf_get_changedtick(target.bufnr) == changedtick
+			and (target.fallback or vim.api.nvim_buf_get_changedtick(target.bufnr) == changedtick)
 	end
 	local function show(items, err, owner)
 		if latest_target ~= target or not current() then
@@ -93,7 +95,7 @@ local function pick_files(conflicts_only)
 				if not current() then
 					return util.notify("File destination changed; select the file again", vim.log.levels.WARN)
 				end
-				open_file(target, item, owner.root, conflicts_only)
+				open_file(target, source, item, owner.root, conflicts_only)
 			end)
 		)
 	end
