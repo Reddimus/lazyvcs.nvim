@@ -196,8 +196,8 @@ return function(ctx)
 		ctx.wait_for(incoming_row, "sibling revert removed rendered incoming row", 1000)
 		assert(b.lazyvcs_repo_cache[f.root].sync.status == "incoming")
 		-- A real base mutation must still clear the preserved private result before spawning.
-		local invalidated, start = false, nil
-		start = h.stub(util, "system_start", function(args, opts, done)
+		local start, invalidated = util.system_start, false
+		h.stub(util, "system_start", function(args, opts, done)
 			if args[1] == "svn" and args[2] == "update" then
 				local current = b.lazyvcs_repo_cache[f.root]
 				assert(not current.remote_local and not current.remote_snapshot, "mutation retained private incoming")
@@ -266,8 +266,8 @@ return function(ctx)
 		delayed.wait("old local summary not ready")
 		delayed.restore()
 		h.write_file(f.file, "changed after summary\n")
-		local cancel, remote_checks, start = nil, 0, nil
-		start = h.stub(util, "system_start", function(args, opts, done)
+		local start, remote_checks, cancel = util.system_start, 0, nil
+		h.stub(util, "system_start", function(args, opts, done)
 			if args[1] == "svn" and args[2] == "update" then
 				cancel = function()
 					done(nil, "cancelled", { code = 130, cancelled = true })
