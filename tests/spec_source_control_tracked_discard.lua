@@ -79,12 +79,29 @@ return function(ctx)
 			}), 0)
 		end
 	end
+	local function observe_discard(root, state, node, target)
+		local matches = type(target) == "function" and target
+			or function(args)
+				return args[2] == (target or "restore")
+			end
+		return h.scoped(function()
+			local start, ran = util.system_start, false
+			h.stub(util, "system_start", function(args, ...)
+				if matches(args) then
+					ran = true
+				end
+				return start(args, ...)
+			end)
+			ops.revert_file(state, node)
+			finished(root)
+			return ran
+		end)()
+	end
 	local function refusal_names(root, prefix)
 		local message
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.notify = function(text)
+		h.stub(util, "notify", function(text)
 			message = text
-		end
+		end)
 		return function()
 			assert(message and vim.fn.strdisplaywidth(message) < vim.o.columns, "refusal summary exceeds one row")
 			local failure = assert(session.get_repo_job(root)).error
@@ -118,19 +135,10 @@ return function(ctx)
 			return f, target
 		end
 		local function discard(f, state, node)
-			local start, spawned = util.system_start, false
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, ...)
-				if vim.tbl_contains(args, "restore") or vim.tbl_contains(args, "revert") then
-					spawned = true
-				end
-				return start(args, ...)
-			end
 			jobs.clear_history()
-			ops.revert_file(state, node)
-			finished(f.root)
-			util.system_start = start
-			return spawned
+			return observe_discard(f.root, state, node, function(args)
+				return vim.tbl_contains(args, "restore") or vim.tbl_contains(args, "revert")
+			end)
 		end
 		-- Replace a deleted tracked file with a link and discard it.
 		local function replaced(link)
@@ -374,18 +382,7 @@ return function(ctx)
 			h.exec({ "git", "add", "sub" }, f.root)
 		end
 		local state, node = row(f, "git", f.root .. "/sub", staged and "staged" or "changes")
-		local start, ran = util.system_start, false
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.system_start = function(args, ...)
-			if args[2] == "restore" then
-				ran = true
-			end
-			return start(args, ...)
-		end
-		ops.revert_file(state, node)
-		finished(f.root)
-		util.system_start = start
-		assert(ran, "submodule discard did not run restore")
+		assert(observe_discard(f.root, state, node), "submodule discard did not run restore")
 		assert(not session.get_repo_job(f.root), "tracked submodule discard was refused")
 		assert(
 			vim.fn.readfile(f.root .. "/sub/sample.txt")[1] == "dirty submodule work",
@@ -424,18 +421,7 @@ return function(ctx)
 			assert(util.relpath(f.root, selected) == "sample.txt/sample.txt", "entry guard rejected nested path")
 			assert(not require("lazyvcs.source_control.buffer_guard").error(f.root, { selected }))
 		end
-		local start, ran = util.system_start, false
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.system_start = function(args, ...)
-			if args[2] == "restore" then
-				ran = true
-			end
-			return start(args, ...)
-		end
-		ops.revert_file(state, node)
-		finished(f.root)
-		util.system_start = start
-		assert(not ran, kind .. ": tree/blob replacement reached restore")
+		assert(not observe_discard(f.root, state, node), kind .. ": tree/blob replacement reached restore")
 		assert(vim.uv.fs_stat(target .. "/.git"), "staged Discard deleted embedded .git")
 		assert(h.exec({ "git", "rev-parse", "HEAD" }, target) == commit, "embedded commit lost")
 		assert(vim.fn.readfile(target .. "/sample.txt")[2] == "changed", "embedded tracked file overwritten")
@@ -470,17 +456,7 @@ return function(ctx)
 		end
 		local before = h.exec({ "git", "ls-files", "--stage" }, f.root)
 		local named = refusal_names(f.root, parent)
-		local start, ran = util.system_start, false
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.system_start = function(args, ...)
-			if args[2] == "restore" then
-				ran = true
-			end
-			return start(args, ...)
-		end
-		ops.revert_file(state, node)
-		finished(f.root)
-		assert(not ran, kind .. ": ancestor obstruction reached restore")
+		assert(not observe_discard(f.root, state, node), kind .. ": ancestor obstruction reached restore")
 		named()
 		assert(vim.fn.readfile(path)[1] == "private work", "nested file overwritten")
 		assert(h.exec({ "git", "ls-files", "--stage" }, f.root) == before, "ancestor index changed")
@@ -501,17 +477,7 @@ return function(ctx)
 		local marker = f.root .. (source and "/outer/.git" or "/destination/.git")
 		h.write_file(marker, "gitdir: private metadata\n")
 		local named = refusal_names(f.root, source and "outer" or "destination")
-		local start, ran = util.system_start, false
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.system_start = function(args, ...)
-			if args[2] == "restore" then
-				ran = true
-			end
-			return start(args, ...)
-		end
-		ops.revert_file(state, node)
-		finished(f.root)
-		assert(not ran, "rename ancestor obstruction reached restore")
+		assert(not observe_discard(f.root, state, node), "rename ancestor obstruction reached restore")
 		named()
 		assert(vim.uv.fs_lstat(marker), "rename ancestor marker removed")
 		assert(vim.uv.fs_stat(f.root .. "/destination/renamed.txt"), "rename destination removed")
@@ -743,42 +709,36 @@ return function(ctx)
 					vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved child" })
 				end
 				local before = h.exec({ "git", "status", "--porcelain" }, f.root)
-				local start, lstat, spawned = util.system_start, vim.uv.fs_lstat, false
-				---@diagnostic disable-next-line: duplicate-set-field
-				util.system_start = function(args, ...)
-					if vim.tbl_contains(args, "restore") then
-						spawned = true
-					end
-					return start(args, ...)
-				end
-				vim.uv.fs_lstat = function(path, callback)
-					if
-						path == f.file
-						and callback
-						and mode ~= "directory"
-						and mode ~= "modified"
-						and mode ~= "nested"
-					then
-						vim.schedule(function()
-							if mode:sub(1, 1) == "E" then
-								callback(mode .. ": denied")
-							else
-								callback(nil, { type = mode })
-							end
-						end)
-						return {}
-					end
-					return lstat(path, callback)
-				end
+				local lstat = vim.uv.fs_lstat
 				require("lazyvcs.config").get().source_control.confirm_mutations = true
-				---@diagnostic disable-next-line: duplicate-set-field
-				require("lazyvcs.source_control.confirm").open = function(_, done)
+				h.stub(require("lazyvcs.source_control.confirm"), "open", function(_, done)
 					done("confirm")
 					return {}
-				end
-				ops.revert_file(state, node)
-				finished(f.root)
-				util.system_start, vim.uv.fs_lstat = start, lstat
+				end)
+				local spawned = h.scoped(function()
+					h.stub(vim.uv, "fs_lstat", function(path, callback)
+						if
+							path == f.file
+							and callback
+							and mode ~= "directory"
+							and mode ~= "modified"
+							and mode ~= "nested"
+						then
+							vim.schedule(function()
+								if mode:sub(1, 1) == "E" then
+									callback(mode .. ": denied")
+								else
+									callback(nil, { type = mode })
+								end
+							end)
+							return {}
+						end
+						return lstat(path, callback)
+					end)
+					return observe_discard(f.root, state, node, function(args)
+						return vim.tbl_contains(args, "restore")
+					end)
+				end)()
 				assert(vim.uv.fs_stat(f.file .. "/child"), mode .. ": tracked discard deleted directory child")
 				assert(not spawned, mode .. ": obstruction reached git restore")
 				assert(vim.fn.readfile(f.file .. "/child")[1] == "precious")
@@ -833,19 +793,8 @@ return function(ctx)
 			local state, node = row(f, "svn", f.file)
 			assert(vim.uv.fs_unlink(f.file))
 			directory(f.file)
-			local start, spawned = util.system_start, false
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, ...)
-				if args[2] == "revert" then
-					spawned = true
-				end
-				return start(args, ...)
-			end
-			ops.revert_file(state, node)
-			finished(f.root)
-			assert(not spawned, "SVN file obstruction reached svn revert")
+			assert(not observe_discard(f.root, state, node, "revert"), "SVN file obstruction reached svn revert")
 			assert(vim.fn.readfile(f.file .. "/child")[1] == "precious")
-			util.system_start = start
 			for _, missing in ipairs({ false, true }) do
 				f = h.make_svn_fixture()
 				state, node = row(f, "svn", f.file)
@@ -860,28 +809,24 @@ return function(ctx)
 			f = h.make_svn_fixture()
 			state, node = row(f, "svn", f.file)
 			local infos = 0
-			spawned = false
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, cb)
-				if args[2] == "info" then
-					infos = infos + 1
-					return start(args, opts, function(result, err, raw)
-						if result and infos == 2 then
-							result.stdout = result.stdout:gsub('kind="file"', 'kind="dir"')
-						end
-						cb(result, err, raw)
-					end)
-				end
-				if args[2] == "revert" then
-					spawned = true
-				end
-				return start(args, opts, cb)
-			end
-			ops.revert_file(state, node)
-			finished(f.root)
+			local spawned = h.scoped(function()
+				local start = util.system_start
+				h.stub(util, "system_start", function(args, opts, cb)
+					if args[2] == "info" then
+						infos = infos + 1
+						return start(args, opts, function(result, err, raw)
+							if result and infos == 2 then
+								result.stdout = result.stdout:gsub('kind="file"', 'kind="dir"')
+							end
+							cb(result, err, raw)
+						end)
+					end
+					return start(args, opts, cb)
+				end)
+				return observe_discard(f.root, state, node, "revert")
+			end)()
 			assert(infos == 2 and not spawned, "SVN changed file kind was accepted")
 			assert(vim.fn.readfile(f.file)[2] == "changed")
-			util.system_start = start
 			symlinks("svn")
 		end),
 	}

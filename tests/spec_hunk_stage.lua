@@ -61,17 +61,7 @@ return function(ctx)
 		return vim.fn.maparg("1", "n", false, true).callback
 	end
 	local function gitsigns_stub(stage_hunk)
-		package.loaded.gitsigns = {
-			get_hunks = function()
-				return {
-					{
-						removed = { start = 2, count = 1, lines = { "two" } },
-						added = { start = 2, count = 1, lines = { "changed" } },
-					},
-				}
-			end,
-			stage_hunk = stage_hunk,
-		}
+		package.loaded.gitsigns = { get_hunks = s.gitsigns_hunks, stage_hunk = stage_hunk }
 	end
 	-- A committed ten-line file whose buffer changes lines 2 and 9, unsaved.
 	local function two_hunks(options)
@@ -253,20 +243,10 @@ return function(ctx)
 		case("test_signs_stage_hunk_delegates_to_gitsigns", function()
 			local f, buf = s.fixture(false, { use_gitsigns = true })
 			local calls = {}
-			package.loaded.gitsigns = {
-				get_hunks = function()
-					return {
-						{
-							removed = { start = 2, count = 1, lines = { "two" } },
-							added = { start = 2, count = 1, lines = { "changed" } },
-						},
-					}
-				end,
-				stage_hunk = function(range, _, callback)
-					calls[#calls + 1] = range or "cursor"
-					callback()
-				end,
-			}
+			gitsigns_stub(function(range, _, callback)
+				calls[#calls + 1] = range or "cursor"
+				callback()
+			end)
 			s.signs.refresh(buf, false)
 			api.nvim_win_set_cursor(0, { 2, 0 })
 			vim.cmd("LazyVCS hunk stage")

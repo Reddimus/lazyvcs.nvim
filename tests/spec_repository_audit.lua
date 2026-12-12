@@ -94,6 +94,7 @@ return function()
 				return value
 			end
 			local installed = evaluate(readme_spec, "README")
+			assert(installed.version == "*", "install spec must select the latest stable release")
 			assert(
 				vim.deep_equal(installed, evaluate(doc_spec, "lazyvcs.txt")),
 				"README.md and doc/lazyvcs.txt install specs differ"

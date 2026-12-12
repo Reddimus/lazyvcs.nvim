@@ -17,6 +17,50 @@ function M.load(kind, repo, opts)
 	end, "async repository load did not finish")
 end
 
+function M.delay_load(kind, opts)
+	opts = opts or {}
+	local model = require("lazyvcs.source_control.model")
+	local helpers = require("helpers")
+	local field = "load_repo_" .. kind .. "_async"
+	local pending = {}
+	local gate = { calls = 0 }
+	local original
+	original = helpers.stub(model, field, function(repo, load_opts, run, done)
+		if opts.on_call then
+			opts.on_call(repo, load_opts)
+		end
+		if opts.when and not opts.when(repo, load_opts) then
+			return original(repo, load_opts, run, done)
+		end
+		gate.calls = gate.calls + 1
+		if opts.stage == "start" then
+			pending[#pending + 1] = function()
+				return original(repo, load_opts, run, done)
+			end
+			return
+		end
+		return original(repo, load_opts, run, function(value, err)
+			pending[#pending + 1] = function()
+				done(value, err)
+			end
+		end)
+	end)
+	function gate.ready()
+		return #pending > 0
+	end
+	function gate.wait(message)
+		assert(vim.wait(15000, gate.ready, 10), message)
+		return gate
+	end
+	function gate.release()
+		return assert(table.remove(pending, 1), kind .. " load not ready")()
+	end
+	function gate.restore()
+		model[field] = original
+	end
+	return gate
+end
+
 -- A sidebar state over discovered `specs` rooted at `root`, plus `fields`.
 function M.state(root, specs, fields)
 	return vim.tbl_extend(

@@ -17,6 +17,7 @@
 ---@class lazyvcs.BackendOptions
 ---@field root? string
 ---@field timeout_ms? integer
+---@field conflicts_only? boolean
 
 ---The base an editable hunk is diffed against.
 ---@class lazyvcs.BackendPayload
@@ -72,7 +73,7 @@
 ---@field validate_editable_base_async fun(path: string, identity: table, callback: (fun(valid: boolean, err: string?): any), opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Check that a hunk's base is unchanged since it was loaded.
 ---@field resolve_diff_target fun(target: table): comparison: table?, err: string? Turn a sidebar item into a typed comparison.
 ---@field load_diff_target_async fun(target: table, on_done: (fun(comparison: table?, err: string?): any), opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Load the snapshot sides of a comparison.
----@field parse_status fun(raw: string, root?: string): changes: lazyvcs.BackendChange[]?, err: string? Parse raw status output.
+---@field parse_status fun(raw: string, root?: string, conflicts_only?: boolean): changes: lazyvcs.BackendChange[]?, err: string? Parse raw status output.
 ---@field changed_files fun(root: string): changes: lazyvcs.BackendChange[]?, err: string? List changed files under `root`, blocking.
 ---@field changed_files_async fun(path: string, on_done: lazyvcs.ChangesDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask List changed files in the working copy owning `path`.
 ---@field revert_file fun(path: string): result: table?, err: string? Discard working-tree changes to a file, blocking.
@@ -88,4 +89,4 @@
 
 ---SVN status parsing cannot fail, so its result is never nil.
 ---@class lazyvcs.SvnBackend : lazyvcs.Backend
----@field parse_status fun(raw: string, root?: string): changes: lazyvcs.BackendChange[]
+---@field parse_status fun(raw: string, root?: string, conflicts_only?: boolean): changes: lazyvcs.BackendChange[]

@@ -5,19 +5,50 @@ return function(ctx)
 	local function attach(buf, reset)
 		package.loaded.gitsigns = {
 			get_hunks = function(target)
-				return target == buf
-						and {
-							{
-								removed = { start = 2, count = 1, lines = { "two" } },
-								added = { start = 2, count = 1, lines = { "changed" } },
-							},
-						}
-					or nil
+				return target == buf and s.gitsigns_hunks() or nil
 			end,
 			reset_hunk = reset,
 		}
 		s.signs.refresh(buf, false)
 		s.api.nvim_win_set_cursor(0, { 2, 0 })
+	end
+	local function change_index(fixture, action)
+		local root = fixture.root
+		local repo = { root = root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
+		require("lazyvcs.source_control.ops")[action]({
+			path = root,
+			lazyvcs_repo_cache = { [root] = repo },
+			lazyvcs_render = function() end,
+		}, {
+			type = "file",
+			path = fixture.file,
+			extra = { repo_root = root, relpath = "sample.txt", section = "unstaged", status = " M" },
+		})
+	end
+	local function revert_during_stage(fixture, buf)
+		local util = require("lazyvcs.util")
+		local start, exit, options = util.system_start, nil, nil
+		h.stub(util, "system_start", function(args, opts, callback)
+			if args[1] == "git" and args[2] == "add" then
+				exit, options = callback, opts
+				return {
+					cancel = function()
+						return true
+					end,
+				}
+			end
+			return start(args, opts, callback)
+		end)
+		change_index(fixture, "stage_file")
+		s.wait(function()
+			return exit ~= nil
+		end, "stage process did not start", 15000)
+		vim.cmd("LazyVCS hunk revert")
+		s.wait(function()
+			local state = s.signs.current_state(buf)
+			return state and (state.native_holds or 0) == 1 and #(state.base_waiters or {}) == 1
+		end, "revert did not wait for staging", 15000)
+		return assert(exit), options
 	end
 	local function wait_for_refresh(no_refresh_api, second_revert)
 		local f, buf = s.fixture(false, {
@@ -69,6 +100,33 @@ return function(ctx)
 		return pending
 	end
 	return {
+		case("test_signs_gitsigns_attachment_uses_only_loaded_cache", function()
+			local _, buf = s.fixture(false, { use_gitsigns = true })
+			s.refresh(buf, true)
+			local probes, loads = 0, 0
+			h.stub(package.loaded, "gitsigns.cache", nil)
+			h.stub(package.preload, "gitsigns.cache", function()
+				loads = loads + 1
+				return { cache = {} }
+			end)
+			package.loaded.gitsigns = {
+				get_hunks = function(target)
+					probes = probes + 1
+					return target == buf and {} or nil
+				end,
+			}
+			s.signs.refresh(buf, false)
+			assert(loads == 0, "attachment probe loaded private gitsigns modules")
+			assert(s.signs.current_state(buf).delegated and probes > 0, "public hunk API was ignored")
+			local cache = { [buf] = {} }
+			package.loaded["gitsigns.cache"] = { cache = cache }
+			probes = 0
+			s.signs.refresh(buf, false)
+			assert(s.signs.current_state(buf).delegated and probes == 0, "cached attach rebuilt hunks")
+			cache[buf] = nil
+			s.refresh(buf, true)
+			assert(#s.marks(buf) > 0 and probes == 0, "cached detach suppressed native signs")
+		end),
 		case("test_signs_oversized_cleanup_preserves_delegated_freshness", function()
 			local f, buf = s.fixture(false, { use_gitsigns = true, signs = { max_file_bytes = 64 } })
 			s.refresh(buf, true)
@@ -356,42 +414,7 @@ return function(ctx)
 					s.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = buf } })
 				end, 80)
 			end
-			local util = require("lazyvcs.util")
-			local start, exit = util.system_start, nil
-			h.keep(util, "system_start")
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, cb)
-				if args[1] == "git" and args[2] == "add" then
-					exit = cb
-					return {
-						cancel = function()
-							return true
-						end,
-					}
-				end
-				return start(args, opts, cb)
-			end
-			local repo = { root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
-			require("lazyvcs.source_control.ops").stage_file({
-				path = f.root,
-				lazyvcs_repo_cache = { [f.root] = repo },
-				lazyvcs_render = function() end,
-			}, {
-				type = "file",
-				path = f.file,
-				extra = { repo_root = f.root, relpath = "sample.txt", section = "unstaged", status = " M" },
-			})
-			-- Stage runs an asynchronous obstruction preflight before spawning.
-			vim.wait(1000, function()
-				return exit ~= nil
-			end, 5)
-			assert(exit, "stage process did not start")
-			vim.cmd("LazyVCS hunk revert")
-			-- Backend discovery can outlast a fixed wait; a refresh before the revert holds would cancel it.
-			s.wait(function()
-				local state = s.signs.current_state(buf)
-				return state and (state.native_holds or 0) == 1 and #(state.base_waiters or {}) == 1
-			end, "large-file revert did not wait for staging", 15000)
+			local exit = revert_during_stage(f, buf)
 			assert(
 				resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed",
 				"large-file delegated revert consumed unsettled index"
@@ -664,38 +687,7 @@ return function(ctx)
 				resets = resets + 1
 				s.api.nvim_buf_set_lines(buf, 1, 2, false, { "two" })
 			end)
-			local util = require("lazyvcs.util")
-			local start, exit, options = util.system_start, nil, nil
-			h.keep(util, "system_start")
-			---@diagnostic disable-next-line: duplicate-set-field
-			util.system_start = function(args, opts, cb)
-				if args[1] == "git" and args[2] == "add" then
-					exit, options = cb, opts
-					return {
-						cancel = function()
-							return true
-						end,
-					}
-				end
-				return start(args, opts, cb)
-			end
-			local repo = { root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
-			require("lazyvcs.source_control.ops").stage_file({
-				path = f.root,
-				lazyvcs_repo_cache = { [f.root] = repo },
-				lazyvcs_render = function() end,
-			}, {
-				type = "file",
-				path = f.file,
-				extra = { repo_root = f.root, relpath = "sample.txt", section = "unstaged", status = " M" },
-			})
-			-- Stage runs an asynchronous obstruction preflight before spawning.
-			vim.wait(1000, function()
-				return exit ~= nil
-			end, 5)
-			assert(exit, "stage process did not start")
-			vim.cmd("LazyVCS hunk revert")
-			vim.wait(30)
+			local exit, options = revert_during_stage(f, buf)
 			assert(
 				resets == 0 and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "changed",
 				"delegated revert consumed unsettled base"
@@ -730,17 +722,7 @@ return function(ctx)
 				local base = vim.deepcopy(state.base_text)
 				local config = require("lazyvcs.config").get()
 				config.source_control.confirm_mutations = false
-				local repo =
-					{ root = f.root, name = "fixture", vcs = "git", counts = { staged = 0, local_changes = 1 } }
-				require("lazyvcs.source_control.ops")[stage and "stage_file" or "unstage_file"]({
-					path = f.root,
-					lazyvcs_repo_cache = { [f.root] = repo },
-					lazyvcs_render = function() end,
-				}, {
-					type = "file",
-					path = f.file,
-					extra = { repo_root = f.root, relpath = "sample.txt", section = "unstaged", status = " M" },
-				})
+				change_index(f, stage and "stage_file" or "unstage_file")
 				s.wait(function()
 					return state.base_generation >= generation + 2
 				end, "real index operation did not settle", 15000)

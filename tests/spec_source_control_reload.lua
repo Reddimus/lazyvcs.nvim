@@ -1,9 +1,10 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
-	local native, model, ops =
+	local native, model, ops, sidebar =
 		require("lazyvcs.source_control.native"),
 		require("lazyvcs.source_control.model"),
-		require("lazyvcs.source_control.ops")
+		require("lazyvcs.source_control.ops"),
+		require("sidebar_helpers")
 	local function settled(s)
 		ctx.wait_for(function()
 			return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
@@ -47,25 +48,7 @@ return function(ctx)
 		details(s, f.root)
 		s.lazyvcs_expanded[f.root .. "::section::untracked"] = false
 		local expanded = vim.deepcopy(s.lazyvcs_expanded)
-		local summary, detail = model.load_repo_summary_async, model.load_repo_details_async
-		local old_summary, old_detail
-		h.keep(model, "load_repo_summary_async", "load_repo_details_async")
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_summary_async = function(repo, opts, run, done)
-			return summary(repo, opts, run, function(value, err)
-				old_summary = function()
-					done(value, err)
-				end
-			end)
-		end
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_details_async = function(repo, opts, run, done)
-			return detail(repo, opts, run, function(value, err)
-				old_detail = function()
-					done(value, err)
-				end
-			end)
-		end
+		local old_summary, old_detail = sidebar.delay_load("summary"), sidebar.delay_load("details")
 		s.lazyvcs_repo_cache[f.root].summary_loaded = false
 		s.lazyvcs_repo_cache[f.root].details_loaded = false
 		native.navigate(s)
@@ -78,9 +61,10 @@ return function(ctx)
 			end,
 		}, function() end)
 		ctx.wait_for(function()
-			return old_summary and old_detail
+			return old_summary.ready() and old_detail.ready()
 		end, "obsolete reads not ready", 15000)
-		model.load_repo_summary_async, model.load_repo_details_async = summary, detail
+		old_summary.restore()
+		old_detail.restore()
 		s.lazyvcs_expanded = vim.deepcopy(expanded)
 		h.write_file(f.file, "refreshed contents\n")
 		key(s, "R")
@@ -89,8 +73,8 @@ return function(ctx)
 			return s.lazyvcs_repo_cache[f.root].details_loaded
 		end, "refresh did not restore expanded details", 15000)
 		local current = s.lazyvcs_repo_cache[f.root]
-		old_summary()
-		old_detail()
+		old_summary.release()
+		old_detail.release()
 		assert(s.lazyvcs_repo_cache[f.root] == current, "obsolete callback replaced refreshed cache")
 		assert(vim.deep_equal(expanded, s.lazyvcs_expanded), "refresh changed section expansion")
 		select(s, function(node)
@@ -104,59 +88,38 @@ return function(ctx)
 		select(s, function(node)
 			return node.name == "Press <CR> to load changes"
 		end)
-		local loader, calls = model.load_repo_details_async, 0
-		local deliver
-		h.keep(model, "load_repo_details_async")
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_details_async = function(repo, opts, run, done)
-			calls = calls + 1
-			return loader(repo, opts, run, function(value, err)
-				deliver = function()
-					done(value, err)
-				end
-			end)
-		end
+		local details_gate = sidebar.delay_load("details")
 		key(s, "<CR>")
-		assert(calls == 1, "Enter on load prompt did not request details")
+		assert(details_gate.calls == 1, "Enter on load prompt did not request details")
 		assert(s.lazyvcs_expanded[model.repo_changes_id(f.root)], "load prompt collapsed repository")
 		ops.open_repo(s, { type = "repo_changes", path = f.root, extra = { repo_root = f.root } }, function() end)
 		assert(
-			calls == 1 and not s.lazyvcs_expanded[model.repo_changes_id(f.root)],
+			details_gate.calls == 1 and not s.lazyvcs_expanded[model.repo_changes_id(f.root)],
 			"pending load was duplicated or could not be collapsed"
 		)
 		s.lazyvcs_expanded[model.repo_changes_id(f.root)] = true
-		ctx.wait_for(function()
-			return deliver
-		end, "details not delivered", 15000)
-		deliver()
+		details_gate.wait("details not delivered").release()
 		assert(s.lazyvcs_repo_cache[f.root].details_loaded)
 		local node = s.lazyvcs_line_nodes[1]
 		s.lazyvcs_line_nodes[1] = { type = "message", name = "Informational", extra = { repo_root = f.root } }
 		api.nvim_win_set_cursor(s.winid, { 1, 0 })
 		key(s, "<CR>")
 		s.lazyvcs_line_nodes[1] = node
-		assert(calls == 1, "informational message requested details")
+		assert(details_gate.calls == 1, "informational message requested details")
 		-- Enter on the repository also loads missing details without collapsing it.
 		s.lazyvcs_repo_cache[f.root].details_loaded = false
-		deliver = nil
 		ops.open_repo(s, { type = "repo_changes", path = f.root, extra = { repo_root = f.root } }, function() end)
 		assert(
-			calls == 2 and s.lazyvcs_expanded[model.repo_changes_id(f.root)],
+			details_gate.calls == 2 and s.lazyvcs_expanded[model.repo_changes_id(f.root)],
 			"repository Enter collapsed missing details"
 		)
-		ctx.wait_for(function()
-			return deliver
-		end, "second details not delivered", 15000)
+		details_gate.wait("second details not delivered")
 		api.nvim_win_set_buf(s.winid, api.nvim_create_buf(false, true))
-		assert(deliver)()
+		details_gate.release()
 		assert(not s.lazyvcs_repo_cache[f.root].loading_details, "displaced sidebar retained pending details")
-		deliver = nil
 		native.open({ path = f.root })
-		assert(calls == 3, "reopened sidebar did not resume displaced details")
-		ctx.wait_for(function()
-			return deliver
-		end, "resumed details not delivered", 15000)
-		assert(deliver)()
+		assert(details_gate.calls == 3, "reopened sidebar did not resume displaced details")
+		details_gate.wait("resumed details not delivered").release()
 		assert(s.lazyvcs_repo_cache[f.root].details_loaded)
 	end
 	local function failed_details(svn)
@@ -165,20 +128,16 @@ return function(ctx)
 		s.lazyvcs_expanded[id] = true
 		native.render(s)
 		local calls, warnings = 0, 0
-		h.keep(model, "load_repo_details_async")
-		h.keep(require("lazyvcs.util"), "notify")
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_details_async = function(_, _, _, done)
+		h.stub(model, "load_repo_details_async", function(_, _, _, done)
 			calls = calls + 1
 			vim.schedule(function()
 				done(nil, "Status output was truncated")
 			end)
-		end
-		---@diagnostic disable-next-line: duplicate-set-field
-		require("lazyvcs.util").notify = function(message)
+		end)
+		h.stub(require("lazyvcs.util"), "notify", function(message)
 			assert(message == "Status output was truncated")
 			warnings = warnings + 1
-		end
+		end)
 		local function enter()
 			select(s, function(node)
 				return node.type == "repo_changes" and node.extra.repo_root == f.root
@@ -240,34 +199,18 @@ return function(ctx)
 		local s, f = open(svn)
 		s.lazyvcs_expanded[model.repo_changes_id(f.root)] = true
 		native.render(s)
-		local loader, deliver, calls = model.load_repo_details_async, nil, 0
-		h.keep(model, "load_repo_details_async")
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_details_async = function(repo, opts, run, done)
-			calls = calls + 1
-			return loader(repo, opts, run, function(value, err)
-				deliver = function()
-					done(value, err)
-				end
-			end)
-		end
+		local details_gate = sidebar.delay_load("details")
 		ops.load_repo_details(s, f.root)
-		ctx.wait_for(function()
-			return deliver
-		end, "initial details not ready", 15000)
+		details_gate.wait("initial details not ready")
 		api.nvim_win_set_buf(s.winid, api.nvim_create_buf(false, true))
-		assert(deliver)()
-		deliver = nil
+		details_gate.release()
 		native.open({ path = f.root })
-		assert(calls == 2 and s.lazyvcs_repo_cache[f.root].loading_details, "details were not resumed")
+		assert(details_gate.calls == 2 and s.lazyvcs_repo_cache[f.root].loading_details, "details were not resumed")
 		ctx.wait_for(function()
 			local lines = table.concat(api.nvim_buf_get_lines(s.bufnr, 0, -1, false), "\n")
 			return lines:find("Loading changes...", 1, true) and not lines:find("Press <CR> to load changes", 1, true)
 		end, "resumed request did not render loading text", 1000)
-		ctx.wait_for(function()
-			return deliver
-		end, "resumed details not ready", 15000)
-		assert(deliver)()
+		details_gate.wait("resumed details not ready").release()
 	end
 	local cases = {}
 	for _, svn in ipairs({ false, true }) do

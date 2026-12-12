@@ -21,7 +21,7 @@ inner spec to your plugin list:
 return {
   {
     "Reddimus/lazyvcs.nvim",
-    version = "^0.14",
+    version = "*",
     main = "lazyvcs",
     cmd = "LazyVCS",
     event = { "BufReadPost", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
@@ -37,13 +37,16 @@ return {
 }
 ```
 
-Keep the events: they attach signs when files open and reload Compare buffers.
-With native packages, call `require("lazyvcs").setup()` from your config.
-Restart Neovim and run `:checkhealth lazyvcs`.
+`"*"` selects the latest stable release. Upgrading from an older pin? Change
+`version` to `"*"` and run `:Lazy update lazyvcs.nvim`. Keep the events for
+gutter signs and Compare reloads. With native packages, call
+`require("lazyvcs").setup()`. Restart Neovim and run `:checkhealth lazyvcs`.
 
 ## Start here
 
-Start Neovim in your project's working directory and open a file:
+Open a tracked file with a saved, unstaged change. Run `:LazyVCS diff open`.
+Your file is on the right. Press `]v` to jump to the next change, then `q` to
+close the diff. This leaves your changes in place.
 
 | Command                 | Use it to                                  |
 | ----------------------- | ------------------------------------------ |
@@ -75,33 +78,12 @@ flowchart LR
 
 ## Default keys
 
-The `<leader>v` keys come from the install spec above. Everything else is mapped
-only inside LazyVCS windows.
+The install example sets five global shortcuts. The keys below are local to
+LazyVCS. Press `?` in the sidebar or Compare file list for help, `R` to refresh,
+and `q` to close. In a Compare pane, press `<leader>v?` for help.
 
-| Key                         | Sidebar                 | Live diff                   | Compare                      | Patch      |
-| --------------------------- | ----------------------- | --------------------------- | ---------------------------- | ---------- |
-| `<CR>`                      | open diff or expand     |                             | review file                  | open file  |
-| `]v` / `[v`                 |                         | hunk                        | hunk                         | hunk       |
-| `]b` / `[b`                 |                         |                             | file                         |            |
-| `<leader>vr` / `va` / `vu`  |                         | revert, stage, unstage hunk |                              |            |
-| `ga` / `gu` / `gr`          | stage, unstage, discard |                             |                              |            |
-| `c` / `e`                   | commit, edit message    |                             | `e`: fit width               |            |
-| `gm`                        | generate message        |                             |                              |            |
-| `b`                         | switch branch or target |                             | choose base                  |            |
-| `s` / `.`                   | sync, repo actions      |                             |                              |            |
-| `C`                         | compare repository      |                             |                              |            |
-| `P` / `o` / `p`             |                         |                             | preview, edit, metadata      |            |
-| `<leader>vf` / `<leader>ve` |                         |                             | file list, edit (panes)      |            |
-| `Y`                         |                         |                             |                              | copy patch |
-| `R`                         | refresh                 |                             | refresh                      | rerun      |
-| `?`                         | help                    |                             | help (`<leader>v?` in panes) |            |
-| `q`                         | close                   | close                       | close (file list)            | close      |
-
-In the commit message input, `gm` (normal mode) or `<C-g>` (insert mode)
-generates a message; change them with `ai.commit_message.generate_key` and
-`insert_generate_key`. The hunk, file, revert, close, and Compare pane keys can
-be changed or disabled in `keymaps` and `compare.keymaps`. The sidebar keys,
-including `gm`, are fixed.
+Customize `keymaps` and `compare.keymaps` for diff and Compare actions. Sidebar
+keys are fixed. See `:help lazyvcs-mappings` for the full list.
 
 ## Sidebar
 
@@ -115,6 +97,7 @@ syncs or commits.
 | Key                | Action                                            |
 | ------------------ | ------------------------------------------------- |
 | `<CR>` / `l`       | Open the file's live diff, or expand a row        |
+| `C`                | Compare the selected repository against a base    |
 | `ga` / `gu` / `gr` | Stage / unstage (Git) or discard a file           |
 | `c`                | Commit the repository                             |
 | `b`                | Switch branch, tag, or SVN target                 |
@@ -133,15 +116,20 @@ against BASE. Every Git and SVN buffer also gets gutter signs.
 
 ![Animation in a Python file with gutter signs: :LazyVCS preview shows the file's diff in a float, then :LazyVCS hunk revert removes an added function after a confirmation](.github/images/hunks.webp)
 
-| Key or command         | Action                                             |
-| ---------------------- | -------------------------------------------------- |
-| `]v` / `[v`            | Next / previous hunk                               |
-| `<leader>vr`           | Revert the hunk under the cursor                   |
-| `q`                    | Close the live diff (`<leader>q` from the base)    |
-| `:LazyVCS preview`     | Show the current file's changes in a float         |
-| `:LazyVCS hunk revert` | Revert a hunk in any Git or SVN buffer             |
-| `:LazyVCS hunk stage`  | Stage a hunk in Git; `<leader>va` in the live diff |
-| `:LazyVCS files`       | Pick a changed file                                |
+| Key or command          | Action                                             |
+| ----------------------- | -------------------------------------------------- |
+| `]v` / `[v`             | Next / previous hunk                               |
+| `<leader>vr`            | Revert the hunk under the cursor                   |
+| `q`                     | Close the live diff (`<leader>q` from the base)    |
+| `:LazyVCS preview`      | Show the current file's changes in a float         |
+| `:LazyVCS hunk revert`  | Revert a hunk in any Git or SVN buffer             |
+| `:LazyVCS hunk stage`   | Stage a hunk in Git; `<leader>va` in the live diff |
+| `:LazyVCS hunk unstage` | Unstage a Git hunk; `<leader>vu` in the live diff  |
+| `:LazyVCS files`        | Pick a changed file                                |
+| `:LazyVCS conflicts`    | Edit a conflicted file without marking it resolved |
+
+In 0.17+, use `:LazyVCS conflicts next` or `prev` to jump between opening
+markers, or `:LazyVCS conflicts list` to see them in the window's location list.
 
 More: `:help lazyvcs-mappings` and `:help lazyvcs-inline-signs`.
 
@@ -167,9 +155,12 @@ flowchart LR
 | Key          | Action                                             |
 | ------------ | -------------------------------------------------- |
 | `<CR>`       | Review the file under the cursor (file list)       |
+| `P` / `p`    | Preview without leaving the list / show metadata   |
+| `e` / `o`    | Fit the list width / open in the original window   |
 | `]v` / `[v`  | Next / previous hunk                               |
 | `]b` / `[b`  | Next / previous file, keeping your position        |
 | `<leader>vf` | Return to the file list                            |
+| `<leader>ve` | Edit at the current review position                |
 | `b`          | Choose another base (file list)                    |
 | `q`          | Close (file list; panes: `:LazyVCS compare close`) |
 
@@ -207,6 +198,7 @@ repositories gets one section per repository.
 | `<CR>` / `gf`   | Open the file at the line under the cursor     |
 | `]v` / `[v`     | Next / previous hunk                           |
 | `R`             | Rerun                                          |
+| `q`             | Close the patch                                |
 | `:w file.patch` | Save the patch                                 |
 
 Apply a saved patch with your VCS tools. More: `:help lazyvcs-patch`.
@@ -258,33 +250,21 @@ CLIs. LazyVCS asks once per session before it sends a diff.
 | `gm` / `<C-g>` (input) | Generate in normal / insert mode      |
 | `c` (sidebar)          | Commit                                |
 
-Set `ai.commit_message.provider = "off"` to turn generation off.
+In `ai.commit_message`, set `generate_key` and `insert_generate_key` to change
+the input shortcuts, or set `provider = "off"` to turn generation off.
 
 ## Configuration
 
-`setup()` with no options uses the defaults. Pass only what you change:
-
-```lua
-require("lazyvcs").setup({})
-```
-
-A fuller example, with lazy.nvim's `opts` taking the same table:
+Pass only what you change to `setup()` or lazy.nvim's `opts`:
 
 ```lua
 require("lazyvcs").setup({
   base_window = { width = 0.4 }, -- live diff base pane: ratio or columns
-  compare = { editable = true }, -- false keeps both Compare panes read-only
-  keymaps = { next_hunk = "]v", prev_hunk = "[v", revert_hunk = "<leader>vr" },
-  signs = { enabled = true },
-  blame = { mode = "inline", format = "{author}, {date} - {revision_label}" },
+  compare = { editable = false }, -- keep both Compare panes read-only
   source_control = {
-    width = 38,
-    scan_depth = 3, -- how deep to look for nested repositories
     changes_view_mode = "tree", -- or "list"
     remote_refresh = "on_open", -- check remotes when the sidebar opens
   },
-  patch = { include_untracked = true },
-  ai = { commit_message = { provider = "auto" } },
 })
 ```
 

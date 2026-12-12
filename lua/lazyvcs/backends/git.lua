@@ -315,22 +315,25 @@ M.resolve_diff_target = forward("lazyvcs.backends.git_diff", "resolve_diff_targe
 M.load_diff_target_async = forward("lazyvcs.backends.git_diff", "load_diff_target_async")
 
 -- Porcelain NUL records retain literal destination and source path bytes.
-function M.parse_status(raw, root)
-	local records, err = require("lazyvcs.backends.git_status").parse(raw)
+function M.parse_status(raw, root, conflicts_only)
+	local status = require("lazyvcs.backends.git_status")
+	local records, err = status.parse(raw)
 	if not records then
 		return nil, err
 	end
 	local items = {}
 	for _, item in ipairs(records) do
-		local index, worktree = item.status:sub(1, 1), item.status:sub(2, 2)
-		local code = require("lazyvcs.backends.git_status").is_unmerged(item.status) and "U"
-			or (worktree ~= " " and worktree or index)
-		items[#items + 1] = {
-			status = code,
-			label = status_label(code),
-			path = item.path,
-			absolute_path = root and util.normalize_literal_path(root .. "/" .. item.path) or item.path,
-		}
+		local unmerged = status.is_unmerged(item.status)
+		if unmerged or not conflicts_only then
+			local index, worktree = item.status:sub(1, 1), item.status:sub(2, 2)
+			local code = unmerged and "U" or (worktree ~= " " and worktree or index)
+			items[#items + 1] = {
+				status = code,
+				label = status_label(code),
+				path = item.path,
+				absolute_path = root and util.normalize_literal_path(root .. "/" .. item.path) or item.path,
+			}
+		end
 	end
 	return items
 end
@@ -356,14 +359,15 @@ function M.changed_files_async(path, on_done, opts)
 		if not info then
 			return task:finish(nil, err or "Not a Git working tree", extra)
 		end
-		task:add(process.bytes({ "git", "status", "--porcelain=v1", "-z", "--untracked-files=all" }, {
+		local untracked = opts.conflicts_only and "--untracked-files=no" or "--untracked-files=all"
+		task:add(process.bytes({ "git", "status", "--porcelain=v1", "-z", untracked }, {
 			cwd = info.root,
 			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
 		}, function(raw, status_err)
 			if not raw then
 				return task:finish(nil, status_err)
 			end
-			task:finish(M.parse_status(raw, info.root))
+			task:finish(M.parse_status(raw, info.root, opts.conflicts_only))
 		end))
 	end, opts))
 	return task

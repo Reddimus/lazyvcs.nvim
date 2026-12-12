@@ -38,18 +38,10 @@ return function(ctx)
 			end
 		)
 	end
-	cases[#cases + 1] = case("test_signs_cold_cache_dispatches_original_command", function()
-		local _, buf = s.fixture(false, { use_gitsigns = true })
+	local function record_gitsigns_commands()
 		local calls = {}
 		package.loaded.gitsigns = {
-			get_hunks = function()
-				return {
-					{
-						removed = { start = 2, count = 1, lines = { "two" } },
-						added = { start = 2, count = 1, lines = { "changed" } },
-					},
-				}
-			end,
+			get_hunks = s.gitsigns_hunks,
 			nav_hunk = function(direction)
 				calls[#calls + 1] = direction
 			end,
@@ -60,6 +52,11 @@ return function(ctx)
 				calls[#calls + 1] = "revert"
 			end,
 		}
+		return calls
+	end
+	cases[#cases + 1] = case("test_signs_cold_cache_dispatches_original_command", function()
+		local _, buf = s.fixture(false, { use_gitsigns = true })
+		local calls = record_gitsigns_commands()
 		local backends = require("lazyvcs.backends")
 		for i, operation in ipairs({ "next", "prev", "preview", "revert" }) do
 			backends.invalidate()
@@ -482,26 +479,7 @@ return function(ctx)
 	end)
 	cases[#cases + 1] = case("test_signs_oversized_gitsigns_commands_do_not_load_native_base", function()
 		local _, buf = s.fixture(false, { use_gitsigns = true, signs = { enabled = false, max_file_bytes = 1 } })
-		local calls = {}
-		package.loaded.gitsigns = {
-			get_hunks = function()
-				return {
-					{
-						removed = { start = 2, count = 1, lines = { "two" } },
-						added = { start = 2, count = 1, lines = { "changed" } },
-					},
-				}
-			end,
-			nav_hunk = function(direction)
-				calls[#calls + 1] = direction
-			end,
-			preview_hunk = function()
-				calls[#calls + 1] = "preview"
-			end,
-			reset_hunk = function()
-				calls[#calls + 1] = "revert"
-			end,
-		}
+		local calls = record_gitsigns_commands()
 		local backends = require("lazyvcs.backends")
 		local load, loads = backends.load_base_async, 0
 		---@diagnostic disable-next-line: duplicate-set-field

@@ -369,6 +369,9 @@ local function read_async(method, path, on_done, opts, arguments)
 						return attempt(true)
 					end
 				end
+				if result and method == "changed_files_async" then
+					extra = { root = root, vcs = backend.name }
+				end
 				task:finish(result, load_err, extra)
 			end
 			args[#args + 1] = vim.tbl_extend("force", opts, { root = root })

@@ -146,9 +146,25 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       current buffer.
 
 :LazyVCS files        Pick individual changed and nonignored untracked files.
-                     All seven unresolved Git status pairs show as U/conflicted.
-                     SVN property changes are included; clean external markers
-                     are excluded.
+                      All seven unresolved Git status pairs show as U/conflicted.
+                      SVN property changes are included; clean external markers
+                      are excluded.
+
+:LazyVCS conflicts [files]
+                      List unresolved Git (U) or SVN (C) conflicts in the
+                      current file's working copy, or the current directory
+                      if no file is open. Includes SVN property and tree
+                      conflicts, but skips externals. Select a regular file
+                      to edit it. Missing paths, directories and symlinks
+                      show a warning. Selection never stages or resolves.
+
+:LazyVCS conflicts {next, prev, list}
+                      Find opening markers in the current buffer, including
+                      unsaved edits. Looks for at least seven < characters at
+                      the start of a line followed by whitespace or end of
+                      line. next and prev stop at the ends. list opens a new
+                      window-local location list; :lolder restores the last
+                      one. A conflict can exist without any text markers.
 
 :LazyVCS preview      Preview the current buffer diff in a floating window.
 
@@ -803,6 +819,10 @@ The input grows to show multiple lines and scrolls through longer messages.
 Failed or cancelled commits preserve the draft. Sidebar Git commits store
 UTF-8 messages without changing repository configuration.
 
+When several repositories take longer than 200 ms to refresh, the header shows
+how many status checks have finished, including failures. The count disappears
+when the last check finishes or you cancel the refresh.
+
 Refresh restores previously loaded or loading expanded changes and preserves
 section and folder expansion. It also restores the selected file unless you
 move during loading. Failed local status reads show an error and a retry action.
@@ -957,7 +977,7 @@ Minimal lazy.nvim or AstroNvim spec, matching the README:
 >lua
   {
     "Reddimus/lazyvcs.nvim",
-    version = "^0.14",
+    version = "*",
     main = "lazyvcs",
     cmd = "LazyVCS",
     event = { "BufReadPost", "BufNewFile", "BufReadCmd lazyvcs://compare/*" },
@@ -972,8 +992,8 @@ Minimal lazy.nvim or AstroNvim spec, matching the README:
   }
 <
 
-This install has no required plugin dependencies. LazyVCS detects installed
-integrations and AI CLIs at runtime.
+`version = "*"` selects the latest stable release. After replacing an older
+pin, run `:Lazy update lazyvcs.nvim`. No other plugins are required.
 
 Native package users can follow |packages|, then call require("lazyvcs").setup().
 For an optional package, run :packadd lazyvcs.nvim before setup().

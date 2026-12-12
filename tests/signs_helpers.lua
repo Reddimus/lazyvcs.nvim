@@ -24,6 +24,14 @@ return function(ctx)
 	function S.marks(buf)
 		return api.nvim_buf_get_extmarks(buf, S.signs._test_state().namespace, 0, -1, { details = true })
 	end
+	function S.gitsigns_hunks()
+		return {
+			{
+				removed = { start = 2, count = 1, lines = { "two" } },
+				added = { start = 2, count = 1, lines = { "changed" } },
+			},
+		}
+	end
 	function S.edit(buf, lines)
 		api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 		api.nvim_exec_autocmds("TextChanged", { buffer = buf })

@@ -56,6 +56,37 @@ local function repo_generation(state, repo_root)
 	return state.lazyvcs_repo_generations[repo_root] or 0
 end
 
+local function summary_progress(state, settled)
+	local progress = state.lazyvcs_hydration_progress
+	if settled and state.lazyvcs_hydration_active then
+		local remaining = state.lazyvcs_hydration_pending - 1
+		return remaining, remaining > 0 and progress or nil
+	end
+	local pending = 0
+	progress = progress or { roots = {}, total = 0 }
+	for root, repo in pairs(state.lazyvcs_repo_cache or {}) do
+		if repo.loading_summary then
+			pending = pending + 1
+			if not progress.roots[root] then
+				progress.roots[root] = true
+				progress.total = progress.total + 1
+			end
+		end
+	end
+	return pending, pending > 0 and progress.total > 1 and progress or nil
+end
+
+function M.update_summary_progress(state, settled)
+	local previous = state.lazyvcs_hydration_progress
+	local pending, progress = summary_progress(state, settled)
+	state.lazyvcs_hydration_pending = pending
+	state.lazyvcs_hydration_active = pending > 0
+	state.lazyvcs_hydration_progress = progress
+	if progress ~= previous then
+		return progress
+	end
+end
+
 -- The repositories a hydration reset covers: `repo_root`, or every known one.
 local function hydration_roots(state, repo_root)
 	if repo_root then

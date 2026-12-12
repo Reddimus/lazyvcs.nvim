@@ -5,7 +5,7 @@ return function(ctx)
 		require("lazyvcs.source_control.model"),
 		require("lazyvcs.source_control.ops"),
 		require("lazyvcs.util")
-	local runtime = require("lazyvcs.state")
+	local runtime, sidebar = require("lazyvcs.state"), require("sidebar_helpers")
 	local function settled(s)
 		ctx.wait_for(function()
 			return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
@@ -30,6 +30,9 @@ return function(ctx)
 		cached.error = "local read error"
 		cached.sync = { text = "!", status = "error", highlight = "DiagnosticError" }
 		local before = vim.deepcopy(cached)
+		h.defer(function()
+			runtime.clear_repo_job(f.root)
+		end)
 		runtime.set_repo_job(f.root, { status = "running", label = "Stage", sync_text = "Stage" })
 		native.render(s)
 		assert(vim.deep_equal(cached, before), "job overlay mutated cached repository status")
@@ -53,7 +56,6 @@ return function(ctx)
 		runtime.set_repo_job(f.root, { status = "error", error = "mutation failed" })
 		native.render(s)
 		assert(vim.deep_equal(cached, before), "failed job changed cached error")
-		runtime.clear_repo_job(f.root)
 	end
 	local function mutation()
 		local f, other = h.make_git_fixture(), h.make_git_fixture()
@@ -65,26 +67,7 @@ return function(ctx)
 		local unrelated = open(other.root)
 		local retained = unrelated.lazyvcs_repo_cache[other.root]
 		api.nvim_set_current_tabpage(b.tabid)
-		local summary, detail, start = model.load_repo_summary_async, model.load_repo_details_async, util.system_start
-		h.keep(model, "load_repo_summary_async", "load_repo_details_async")
-		h.keep(util, "system_start")
-		local old_summary, old_detail, complete
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_summary_async = function(repo, opts, run, done)
-			return summary(repo, opts, run, function(value, err)
-				old_summary = function()
-					done(value, err)
-				end
-			end)
-		end
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_details_async = function(repo, opts, run, done)
-			return detail(repo, opts, run, function(value, err)
-				old_detail = function()
-					done(value, err)
-				end
-			end)
-		end
+		local old_summary, old_detail = sidebar.delay_load("summary"), sidebar.delay_load("details")
 		b.lazyvcs_repo_cache[f.root].summary_loaded = false
 		b.lazyvcs_repo_cache[f.root].details_loaded = false
 		native.navigate(b)
@@ -96,11 +79,12 @@ return function(ctx)
 			end,
 		}, function() end)
 		ctx.wait_for(function()
-			return old_summary and old_detail
+			return old_summary.ready() and old_detail.ready()
 		end, "old reads not ready", 15000)
-		model.load_repo_summary_async, model.load_repo_details_async = summary, detail
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.system_start = function(args, opts, done)
+		old_summary.restore()
+		old_detail.restore()
+		local complete, start
+		start = h.stub(util, "system_start", function(args, opts, done)
 			return start(args, opts, function(value, load_err, raw)
 				if args[1] == "git" and args[2] == "add" then
 					complete = function()
@@ -110,7 +94,7 @@ return function(ctx)
 					done(value, load_err, raw)
 				end
 			end)
-		end
+		end)
 		api.nvim_set_current_tabpage(a.tabid)
 		ops.stage_file(a, {
 			type = "file",
@@ -130,8 +114,8 @@ return function(ctx)
 		settled(a)
 		settled(b)
 		local current = b.lazyvcs_repo_cache[f.root]
-		old_summary()
-		old_detail()
+		old_summary.release()
+		old_detail.release()
 		assert(b.lazyvcs_repo_cache[f.root] == current, "old callback restored sibling rows")
 		assert(a.lazyvcs_repo_cache[f.root].counts.staged == 1)
 		assert(current.sync.status ~= "busy" and not current.job, "sibling retained completed job")
@@ -160,9 +144,6 @@ return function(ctx)
 		vim.cmd.tabnew()
 		local b = open(f.root)
 		local cache = require("lazyvcs.source_control.remote_refresh")
-		local loader, start = model.load_repo_summary_async, util.system_start
-		h.keep(model, "load_repo_summary_async")
-		h.keep(util, "system_start")
 		local items = {
 			{
 				id = f.root .. "::incoming",
@@ -173,15 +154,15 @@ return function(ctx)
 				padding = string.rep("x", 4 * 1024 * 1024),
 			},
 		}
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_summary_async = function(repo, opts, run, done)
+		local loader
+		loader = h.stub(model, "load_repo_summary_async", function(repo, opts, run, done)
 			return loader(repo, opts, run, function(value, err)
 				if value and opts.remote_refresh then
 					value = model.with_remote_snapshot(value, { items = items, version = 1 })
 				end
 				done(value, err)
 			end)
-		end
+		end)
 		native.refresh(true)
 		settled(b)
 		ctx.wait_for(function()
@@ -215,9 +196,8 @@ return function(ctx)
 		ctx.wait_for(incoming_row, "sibling revert removed rendered incoming row", 1000)
 		assert(b.lazyvcs_repo_cache[f.root].sync.status == "incoming")
 		-- A real base mutation must still clear the preserved private result before spawning.
-		local invalidated = false
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.system_start = function(args, opts, done)
+		local start, invalidated = util.system_start, false
+		h.stub(util, "system_start", function(args, opts, done)
 			if args[1] == "svn" and args[2] == "update" then
 				local current = b.lazyvcs_repo_cache[f.root]
 				assert(not current.remote_local and not current.remote_snapshot, "mutation retained private incoming")
@@ -225,7 +205,7 @@ return function(ctx)
 				invalidated = true
 			end
 			return start(args, opts, done)
-		end
+		end)
 		ops.run_primary_action(a, { extra = { repo_root = f.root, action = "update" } })
 		ctx.wait_for(function()
 			local job = runtime.get_repo_job(f.root)
@@ -242,23 +222,15 @@ return function(ctx)
 		vim.cmd.tabnew()
 		local b = open(f.root)
 		api.nvim_set_current_tabpage(a.tabid)
-		local loader, remote_check = model.load_repo_summary_async, nil
-		h.keep(model, "load_repo_summary_async")
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_summary_async = function(repo, opts, run, done)
-			if opts.remote_refresh then
-				remote_check = function()
-					loader(repo, opts, run, done)
-				end
-				return
-			end
-			return loader(repo, opts, run, done)
-		end
+		local remote_check = sidebar.delay_load("summary", {
+			stage = "start",
+			when = function(_, opts)
+				return opts.remote_refresh
+			end,
+		})
 		a.lazyvcs_commit_drafts[f.root] = "coherence commit"
 		ops.commit_repo(a, { extra = { repo_root = f.root } })
-		ctx.wait_for(function()
-			return remote_check
-		end, "commit did not settle", 15000)
+		remote_check.wait("commit did not settle")
 		ctx.wait_for(function()
 			local status = b.lazyvcs_repo_cache[f.root]
 			return status and status.details_loaded and status.counts.local_changes == 0
@@ -269,7 +241,7 @@ return function(ctx)
 			status.remote_unknown and status.sync.status == "unknown",
 			"SVN sibling reported synced before remote check"
 		)
-		assert(remote_check)()
+		remote_check.release()
 		settled(a)
 		assert(
 			not b.lazyvcs_repo_cache[f.root].remote_unknown and b.lazyvcs_repo_cache[f.root].sync.status == "synced",
@@ -284,28 +256,18 @@ return function(ctx)
 		cache.publish(cache.begin(f.root), {})
 		vim.cmd.tabnew()
 		local b = open(f.root)
-		local loader, start = model.load_repo_summary_async, util.system_start
-		local delayed, cancel, remote_checks = nil, nil, 0
-		h.keep(model, "load_repo_summary_async")
-		h.keep(util, "system_start")
-		---@diagnostic disable-next-line: duplicate-set-field
-		model.load_repo_summary_async = function(repo, opts, run, done)
-			assert(not opts.remote_refresh)
-			return loader(repo, opts, run, function(value, err)
-				delayed = function()
-					done(value, err)
-				end
-			end)
-		end
+		local delayed = sidebar.delay_load("summary", {
+			on_call = function(_, opts)
+				assert(not opts.remote_refresh)
+			end,
+		})
 		b.lazyvcs_repo_cache[f.root].summary_loaded = false
 		native.navigate(b)
-		ctx.wait_for(function()
-			return delayed
-		end, "old local summary not ready", 15000)
-		model.load_repo_summary_async = loader
+		delayed.wait("old local summary not ready")
+		delayed.restore()
 		h.write_file(f.file, "changed after summary\n")
-		---@diagnostic disable-next-line: duplicate-set-field
-		util.system_start = function(args, opts, done)
+		local start, remote_checks, cancel = util.system_start, 0, nil
+		h.stub(util, "system_start", function(args, opts, done)
 			if args[1] == "svn" and args[2] == "update" then
 				cancel = function()
 					done(nil, "cancelled", { code = 130, cancelled = true })
@@ -316,7 +278,7 @@ return function(ctx)
 				remote_checks = remote_checks + 1
 			end
 			return start(args, opts, done)
-		end
+		end)
 		api.nvim_set_current_tabpage(a.tabid)
 		ops.run_primary_action(a, { extra = { repo_root = f.root, action = "update" } })
 		ctx.wait_for(function()
@@ -326,7 +288,7 @@ return function(ctx)
 		ctx.wait_for(function()
 			return not runtime.get_repo_job(f.root)
 		end, "cancellation not settled", 15000)
-		assert(delayed)()
+		delayed.release()
 		ctx.wait_for(function()
 			local current = b.lazyvcs_repo_cache[f.root]
 			return current.details_loaded and not current.loading_summary and current.counts.local_changes == 1

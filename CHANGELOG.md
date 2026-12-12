@@ -8,6 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-11
+
+### Added
+
+- `:LazyVCS conflicts` lists unresolved Git or SVN conflicts. Select a file to
+  edit it without staging it or marking it resolved. Use `next`, `prev` or
+  `list` to find opening markers in the current buffer.
+- During slow multi-repository refreshes, the sidebar shows how many status
+  checks have finished.
+
+### Fixed
+
+- The install examples selected 0.14.x, which lacks hunk staging. Change
+  `version` to `"*"` and run `:Lazy update lazyvcs.nvim` to follow stable tags.
+
 ## [0.16.1] - 2026-12-10
 
 ### Fixed
@@ -1211,7 +1226,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.14.3...v0.15.0

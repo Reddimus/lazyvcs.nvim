@@ -8,6 +8,7 @@ local persist = require("lazyvcs.source_control.persist")
 local remote_admission = require("lazyvcs.source_control.remote_refresh")
 local render = require("lazyvcs.source_control.render")
 local sidebar_state = require("lazyvcs.source_control.sidebar_state")
+local util = require("lazyvcs.util")
 local window = require("lazyvcs.source_control.window")
 
 local M = {}
@@ -71,8 +72,7 @@ local function reset_for_path(state, path)
 	state.lazyvcs_repo_cache = {}
 	state.lazyvcs_loading_details = {}
 	state.lazyvcs_hydration_generation = (state.lazyvcs_hydration_generation or 0) + 1
-	state.lazyvcs_hydration_active = false
-	state.lazyvcs_hydration_pending = 0
+	sidebar_state.update_summary_progress(state)
 	state.lazyvcs_expanded = {}
 	persist.apply_state(state, path)
 	state.lazyvcs_repo_root = path
@@ -139,32 +139,37 @@ local function bump_summary_generation(state, repo_root)
 	return generation
 end
 
-local function update_hydration_counts(state)
-	local pending = 0
-	for _, repo in pairs(state.lazyvcs_repo_cache or {}) do
-		if repo.loading_summary then
-			pending = pending + 1
-		end
+local function update_hydration_counts(state, settled)
+	local progress = sidebar_state.update_summary_progress(state, settled)
+	if progress then
+		vim.defer_fn(
+			util.safe_callback(function()
+				if state.lazyvcs_hydration_progress == progress then
+					progress.visible = true
+					render.schedule_render(state)
+				end
+			end),
+			200
+		)
 	end
-	state.lazyvcs_hydration_pending = pending
-	state.lazyvcs_hydration_active = pending > 0
 end
 
 local function resume_details(state)
-	if state.lazyvcs_discovering or not owns_window(state) then
+	local restore = state.lazyvcs_restore_details
+	if not restore or not next(restore) or state.lazyvcs_discovering or not owns_window(state) then
 		return
 	end
 	local known, ready = {}, {}
 	for _, spec in ipairs(state.lazyvcs_repo_specs or {}) do
 		known[spec.root] = true
 	end
-	for root in pairs(state.lazyvcs_restore_details or {}) do
+	for root in pairs(restore) do
 		local repo = state.lazyvcs_repo_cache[root]
 		local job = require("lazyvcs.state").get_repo_job(root)
 		if not known[root] then
-			state.lazyvcs_restore_details[root] = nil
+			restore[root] = nil
 		elseif repo and repo.summary_loaded and not repo.loading_summary and not (job and job.status == "running") then
-			state.lazyvcs_restore_details[root] = nil
+			restore[root] = nil
 			if
 				not repo.error
 				and state.lazyvcs_repo_visibility[root]
@@ -234,10 +239,10 @@ invalidate_hydration = function(state, repo_root, reason, defer_cancel)
 		-- Detail requests survive summary refreshes, but not repository invalidation.
 		sidebar_state.retire_repo_loads(state, root)
 	end
-	update_hydration_counts(state)
 	if defer_cancel then
 		return 0
 	end
+	update_hydration_counts(state)
 	return jobs.cancel(function(job)
 		return job.owner == state
 			and (job.scope == "hydration" or job.scope == "details:" .. job.root)
@@ -387,7 +392,7 @@ local function start_summary_hydration(state, remote_refresh, remote_refresh_roo
 						return
 					end
 				end
-				update_hydration_counts(state)
+				update_hydration_counts(state, cached and cached.loading_summary)
 				resume_details(state)
 				render.schedule_render(state)
 			end)
@@ -448,6 +453,7 @@ function M.repository_changed(origin, root, remote_refresh, cancelled)
 						loading_summary = preserve or false,
 					})
 				or nil
+			update_hydration_counts(state)
 			state.lazyvcs_loading_details = state.lazyvcs_loading_details or {}
 			state.lazyvcs_loading_details[root] = nil
 		end

@@ -154,7 +154,8 @@ stateDiagram-v2
 ## Releasing
 
 1. Move `## [Unreleased]` changes under `## [x.y.z] - YYYY-MM-DD` in
-   `CHANGELOG.md` and update reference links at the bottom of the file.
+   `CHANGELOG.md` and update reference links at the bottom of the file. For a
+   new minor, update `SECURITY.md`.
 2. Confirm CI passes on `main`.
 3. Create and push an SSH-signed annotated tag using a key trusted by
    `.github/allowed_signers`:
@@ -166,4 +167,6 @@ git push origin vx.y.z
 ```
 
 `.github/workflows/release.yml` re-verifies the release commit, extracts the
-matching `CHANGELOG.md` section, and publishes the GitHub release.
+matching `CHANGELOG.md` section, and publishes the GitHub release. Check both
+install examples in fresh profiles. Confirm the loaded commit matches the tag,
+then stage and unstage a hunk in a throwaway Git checkout.
