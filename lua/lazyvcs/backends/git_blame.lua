@@ -49,27 +49,12 @@ function M.blame_lines_async(path, on_done, opts)
 		return task
 	end
 
-	task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
-		cwd = cwd,
-		root = opts.root,
-		timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-	}, function(result, err, extra)
-		if not task:is_active() then
-			return
-		end
-		if err then
-			return task:finish(nil, err, extra)
-		end
-
-		local root = result
-		local relpath, path_err = util.relpath(root, path)
-		if not relpath then
-			return task:finish(nil, path_err)
-		end
+	local timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS
+	local on_root = process.with_relpath(task, path, function(root, relpath)
 		task:add(
 			process.start(
 				{ "git", "ls-files", "--error-unmatch", "--", relpath },
-				{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
+				{ cwd = root, timeout = timeout },
 				task:guard(function(_, tracked_err, raw)
 					if tracked_err then
 						if raw and raw.code == 1 then
@@ -100,7 +85,7 @@ function M.blame_lines_async(path, on_done, opts)
 									local blame_opts = {
 										output_limit_bytes = 32 * 1024 * 1024,
 										cwd = root,
-										timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
+										timeout = timeout,
 									}
 									if opts.contents ~= nil then
 										vim.list_extend(blame_args, { "--contents", "-" })
@@ -197,8 +182,13 @@ function M.blame_lines_async(path, on_done, opts)
 				end)
 			)
 		)
-	end))
+	end)
 
+	task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
+		cwd = cwd,
+		root = opts.root,
+		timeout = timeout,
+	}, on_root))
 	return task
 end
 

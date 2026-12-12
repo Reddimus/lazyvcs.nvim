@@ -45,6 +45,49 @@ function M.root(args, opts, callback)
 	return task
 end
 
+function M.probe_directory(task, path, opts, probe)
+	if opts.root then
+		vim.schedule(util.safe_callback(function()
+			probe(opts.root)
+		end))
+	else
+		task:add(util.existing_directory_async(path, probe))
+	end
+	return task
+end
+
+function M.root_probe(name, discover, empty_error)
+	return function(path, on_done, opts)
+		local task = Task.new(on_done)
+		if executable.missing(task, name) then
+			return task
+		end
+		task:add(discover(path, opts or {}, function(root, err, extra)
+			if not root then
+				return task:finish(nil, err, extra)
+			end
+			if root == "" then
+				return task:finish(nil, empty_error)
+			end
+			task:finish({ root = root })
+		end))
+		return task
+	end
+end
+
+function M.with_relpath(task, path, fn)
+	return task:guard(function(root, err, extra)
+		if err then
+			return task:finish(nil, err, extra)
+		end
+		local relpath, path_err = util.relpath(root, path)
+		if not relpath then
+			return task:finish(nil, path_err)
+		end
+		fn(root, relpath)
+	end)
+end
+
 ---Root and repository-relative path for `path`, or nil and an error.
 ---@param get_root fun(path: string): string?, string?
 ---@param absent string? error when `get_root` fails without one
@@ -110,6 +153,23 @@ function M.start(args, opts, callback)
 		task:finish(result, err, raw)
 	end))
 	return task
+end
+
+function M.tracking_probe(backend, command, is_unversioned)
+	local function check(task, root, relpath, timeout)
+		task:add(M.start(command(relpath), { cwd = root, timeout = timeout }, function(result, err, raw)
+			if result then
+				return task:finish(true)
+			end
+			if is_unversioned(err, raw) then
+				return task:finish(false)
+			end
+			task:finish(false, err)
+		end))
+	end
+	return function(path, on_done, opts)
+		return M.locate_async(backend, path, on_done, opts, nil, check, false)
+	end
 end
 
 local function truncation_error(args, opts)

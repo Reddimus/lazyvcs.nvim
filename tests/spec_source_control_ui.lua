@@ -10,35 +10,10 @@ return function(ctx)
 	local model = require("lazyvcs.source_control.model")
 	local input = require("lazyvcs.source_control.input")
 	local confirm = require("lazyvcs.source_control.confirm")
-	local function key(bufnr, lhs)
-		for _, mapping in ipairs(api.nvim_buf_get_keymap(bufnr, "n")) do
-			if mapping.lhs == lhs or (lhs:sub(1, 1) == "<" and mapping.lhs:lower() == lhs:lower()) then
-				return mapping.callback()
-			end
-		end
-		error("mapping missing: " .. lhs)
-	end
-	local function select_node(s, predicate)
-		for line, node in ipairs(s.lazyvcs_line_nodes) do
-			if predicate(node) then
-				api.nvim_win_set_cursor(s.winid, { line, 0 })
-				return node
-			end
-		end
-		error("sidebar node missing")
-	end
+	local sidebar = require("sidebar_helpers")
+	local key, select_node, settled, open = sidebar.press, sidebar.select_node, sidebar.settled, sidebar.open
 	local function selected(s)
 		return s.lazyvcs_line_nodes[api.nvim_win_get_cursor(s.winid)[1]]
-	end
-	local function settled(s)
-		ctx.wait_for(function()
-			return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
-		end, "sidebar did not settle", 15000)
-	end
-	local function open(root)
-		local s = native.open({ path = root })
-		settled(s)
-		return s
 	end
 	local function details(s, root)
 		select_node(s, function(n)
@@ -52,10 +27,7 @@ return function(ctx)
 	end
 	local function guarded(fn)
 		return function()
-			h.setup({
-				blame = { persist = false },
-				source_control = { remote_refresh = "manual", auto_expand_width = false },
-			})
+			sidebar.setup()
 			local summary, discover = model.load_repo_summary_async, model.discover_async
 			local ok, err = xpcall(fn, debug.traceback)
 			model.load_repo_summary_async, model.discover_async = summary, discover

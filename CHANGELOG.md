@@ -8,6 +8,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `:LazyVCS conflicts preview` shows both sides of the conflict under the
+  cursor, including unsaved edits and the common base when present. Add
+  `complete` to `conflicts next`, `prev`, or `list` to find complete conflicts
+  with custom marker widths.
+
 ## [0.17.0] - 2026-12-11
 
 ### Added

@@ -240,6 +240,21 @@ return function(ctx)
 			eq(util.relpath("", root .. "/a.txt"), nil)
 			eq(util.relpath(root .. "/missing-root", root .. "/a.txt"), nil)
 		end),
+		h.case("test_svn_and_git_reads_distinguish_stale_roots_from_outside_entries", function()
+			h.require_svn()
+			local root, path = h.tempdir(), h.tempdir() .. "/sample.txt"
+			for _, read in ipairs({ git.load_base_async, svn.load_base_async, git.blame_lines_async }) do
+				local function load(cached)
+					return h.await(function(done)
+						read(path, done, { root = cached })
+					end)
+				end
+				local value, err, extra = load(root .. "/missing")
+				assert(not value and err and extra and extra.code == "stale_root")
+				value, err, extra = load(root)
+				assert(not value and err:find("outside root", 1, true) and not extra)
+			end
+		end),
 		h.case("test_backend_resolves_directory_arguments", function()
 			local fixture = h.make_git_fixture()
 			local backends = require("lazyvcs.backends")

@@ -32,6 +32,23 @@ return function(ctx)
 			return out.done
 		end, "Git boundary collection did not finish", 15000)
 	end
+	local function collect_git_root(root)
+		local out, chunks = {}, {}
+		require("lazyvcs.backends.patch").collect({ root = root, vcs = "git" }, root, {
+			include_untracked = true,
+			remaining = function()
+				return 16 * 1024 * 1024
+			end,
+			append = function(text)
+				chunks[#chunks + 1] = text
+				return true
+			end,
+		}, function(ok, err)
+			out.ok, out.err, out.done = ok, err, true
+		end)
+		wait(out)
+		return out, table.concat(chunks)
+	end
 	local function fixture()
 		local f = h.make_git_fixture()
 		h.exec({ "git", "config", "core.autocrlf", "false" }, f.root)
@@ -120,42 +137,14 @@ return function(ctx)
 		local f = fixture()
 		local inner = h.make_svn_fixture()
 		h.exec({ "svn", "checkout", "--force", h.file_url(inner.repo), f.root }, f.root)
-		local out, chunks = {}, {}
-		require("lazyvcs.backends.patch").collect({ root = f.root, vcs = "git" }, f.root, {
-			include_untracked = true,
-			remaining = function()
-				return 16 * 1024 * 1024
-			end,
-			append = function(text)
-				chunks[#chunks + 1] = text
-				return true
-			end,
-		}, function(ok, err)
-			out.ok, out.err, out.done = ok, err, true
-		end)
-		wait(out)
-		local text = table.concat(chunks)
+		local out, text = collect_git_root(f.root)
 		assert(out.ok and text:find("OUTER_ORDINARY", 1, true), out.err)
 		assert(not text:find(".svn/", 1, true), "root SVN administration was exported")
 	end)
 	add("explicit_git_root_linked_admin_leaf_is_excluded", function()
 		local f, inner = fixture(), h.make_svn_fixture()
 		link(inner.root .. "/.svn", f.root .. "/.svn", true)
-		local out, chunks = {}, {}
-		require("lazyvcs.backends.patch").collect({ root = f.root, vcs = "git" }, f.root, {
-			include_untracked = true,
-			remaining = function()
-				return 16 * 1024 * 1024
-			end,
-			append = function(text)
-				chunks[#chunks + 1] = text
-				return true
-			end,
-		}, function(ok, err)
-			out.ok, out.err, out.done = ok, err, true
-		end)
-		wait(out)
-		local text = table.concat(chunks)
+		local out, text = collect_git_root(f.root)
 		assert(out.ok and text:find("OUTER_ORDINARY", 1, true), out.err)
 		assert(not text:find(".svn", 1, true), "root linked administration was exported")
 	end)

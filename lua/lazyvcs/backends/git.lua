@@ -72,33 +72,10 @@ local function discover_root_async(path, opts, callback)
 			task:finish(root, err, extra)
 		end))
 	end)
-	if opts.root then
-		vim.schedule(util.safe_callback(function()
-			probe(opts.root)
-		end))
-	else
-		task:add(util.existing_directory_async(path, probe))
-	end
-	return task
+	return process.probe_directory(task, path, opts, probe)
 end
 
-function M.probe_async(path, on_done, opts)
-	opts = opts or {}
-	local task = Task.new(on_done)
-	if executable.missing(task, "git") then
-		return task
-	end
-	task:add(discover_root_async(path, opts, function(root, err, extra)
-		if not root then
-			return task:finish(nil, err, extra)
-		end
-		if root == "" then
-			return task:finish(nil, "Git returned an empty working-tree root")
-		end
-		task:finish({ root = root })
-	end))
-	return task
-end
+M.probe_async = process.root_probe(M.name, discover_root_async, "Git returned an empty working-tree root")
 
 function M.load(path)
 	local payload, err = M.load_base(path)
@@ -114,25 +91,11 @@ function M.root(path)
 	return get_root(path)
 end
 
-function M.is_versioned_async(path, on_done, opts)
-	return process.locate_async(M, path, on_done, opts, nil, function(task, root, relpath, timeout)
-		task:add(
-			process.start(
-				{ "git", "ls-files", "--error-unmatch", "--", relpath },
-				{ cwd = root, timeout = timeout },
-				function(result, tracked_err, raw)
-					if result then
-						return task:finish(true)
-					end
-					if raw and raw.code == 1 then
-						return task:finish(false)
-					end
-					task:finish(false, tracked_err)
-				end
-			)
-		)
-	end, false)
-end
+M.is_versioned_async = process.tracking_probe(M, function(relpath)
+	return { "git", "ls-files", "--error-unmatch", "--", relpath }
+end, function(_, raw)
+	return raw and raw.code == 1
+end)
 
 -- Base content for gutter signs and previews: the index, matching what the live
 -- diff compares against. Untracked files have an empty base, the Git counterpart
@@ -190,19 +153,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 		return task
 	end
 
-	task:add(discover_root_async(path, opts, function(result, err, extra)
-		if not task:is_active() then
-			return
-		end
-		if err then
-			return task:finish(nil, err, extra)
-		end
-		local root = result
-		local relpath, path_err = util.relpath(root, path)
-		if not relpath then
-			return task:finish(nil, path_err)
-		end
-
+	local on_root = process.with_relpath(task, path, function(root, relpath)
 		task:add(entry.classify_async(path, function(kind, kind_err)
 			local valid, eligibility_err, rejection = entry.editable(kind, kind_err)
 			if not valid then
@@ -281,7 +232,8 @@ local function load_payload_async(path, on_done, opts, base_only)
 				)
 			)
 		end))
-	end))
+	end)
+	task:add(discover_root_async(path, opts, on_root))
 	return task
 end
 

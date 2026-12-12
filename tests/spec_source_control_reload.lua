@@ -5,43 +5,17 @@ return function(ctx)
 		require("lazyvcs.source_control.model"),
 		require("lazyvcs.source_control.ops"),
 		require("sidebar_helpers")
-	local function settled(s)
-		ctx.wait_for(function()
-			return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
-		end, "summary not ready", 15000)
-	end
+	local settled, select, key = sidebar.settled, sidebar.select_node, sidebar.key
 	local function open(svn)
 		h.setup({ source_control = { remote_refresh = "manual", auto_expand_width = false } })
 		local f = svn and h.make_svn_fixture() or h.make_git_fixture()
 		h.write_file(f.root .. "/new.txt", "new\n")
-		local s = native.open({ path = f.root })
-		settled(s)
-		return s, f
+		return sidebar.open(f.root), f
 	end
 	local function details(s, root)
-		ops.open_repo(s, { type = "repo_changes", path = root, extra = { repo_root = root } }, function() end)
-		ctx.wait_for(function()
-			return s.lazyvcs_repo_cache[root].details_loaded
-		end, "details not ready", 15000)
+		sidebar.load_details(s, root)
 		s.lazyvcs_expanded[root .. "::section::changes"] = true
 		native.render(s)
-	end
-	local function key(s, lhs)
-		for _, map in ipairs(api.nvim_buf_get_keymap(s.bufnr, "n")) do
-			if map.lhs:lower() == lhs:lower() then
-				return map.callback()
-			end
-		end
-		error("missing mapping " .. lhs)
-	end
-	local function select(s, predicate)
-		for i, node in ipairs(s.lazyvcs_line_nodes) do
-			if predicate(node) then
-				api.nvim_win_set_cursor(s.winid, { i, 0 })
-				return
-			end
-		end
-		error("node missing")
 	end
 	local function refresh(svn)
 		local s, f = open(svn)

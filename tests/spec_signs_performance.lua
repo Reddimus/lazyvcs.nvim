@@ -152,7 +152,14 @@ return function(ctx)
 			s.edit(buf, changed)
 			s.signs.refresh(buf, false)
 			assert(#work == 2)
+			local util, probed = require("lazyvcs.util"), false
+			local canonical = util.canonical_entry_path
+			h.stub(util, "canonical_entry_path", function(path, ...)
+				probed = probed or path == f.file
+				return canonical(path, ...)
+			end)
 			local change = s.signs.begin_base_change(f.root)
+			assert(not probed, "whole-root change resolved individual files")
 			work[2].done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
 			vim.wait(30)
 			assert(not s.signs.current_state(buf).loaded and #s.marks(buf) == 0, "obsolete base diff was published")

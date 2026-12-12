@@ -61,6 +61,86 @@ return function(ctx)
 	end
 
 	return {
+		helpers.case("test_conflicts_preview_unsaved_sides_without_resolving", function()
+			local events, fixture = observe(), helpers.make_git_fixture()
+			scratch_tab()
+			unmerged(fixture.root, { ["sample.txt"] = "123" })
+			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+			local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+			local index = fixture.root .. "/.git/index"
+			local saved, stages = helpers.read_bytes(fixture.file), helpers.read_bytes(index)
+			local pattern = vim.fn.getreg("/")
+			vim.wo.winfixbuf = true
+			local simple = "<<<<<<<\n=======\nother\n>>>>>>>\nbetween\n"
+			local diff3 = "<<<<<<<< HEAD\n  edited\n\n|||||||| base\nold\n========\ntheirs\n>>>>>>>> topic %s"
+			local wide = "\n<<<<<<<< ours\nTitle\n=======\n>>>>>>> literal\n========\nbody\n>>>>>>>> theirs"
+			local short = "\n<<<<< local\nleft\n=====\nright\n>>>>> remote"
+			api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(simple .. diff3 .. wide .. short, "\n"))
+			local tick = api.nvim_buf_get_changedtick(buf)
+			local function check(row, expected, key)
+				api.nvim_win_set_cursor(win, { row, 2 })
+				vim.cmd("LazyVCS conflicts preview")
+				local preview = api.nvim_get_current_buf()
+				assert(preview ~= buf and vim.bo.readonly and not vim.bo.modifiable and vim.bo.buftype == "nofile")
+				helpers.eq(api.nvim_buf_get_lines(preview, 0, -1, false), expected)
+				helpers.feed(key)
+				assert(not api.nvim_buf_is_valid(preview) and api.nvim_get_current_win() == win and vim.wo.winfixbuf)
+				helpers.eq(api.nvim_win_get_cursor(win), { row, 2 })
+			end
+			check(1, { "Ours", "Theirs", "other" }, "q")
+			local expected = { "Ours: HEAD", "  edited", "", "Base: base", "old", "Theirs: topic %s", "theirs" }
+			check(10, expected, "<Esc>")
+			check(13, expected, "q")
+			local literal = { "Ours: ours", "Title", "=======", ">>>>>>> literal", "Theirs: theirs", "body" }
+			check(15, literal, "q")
+			check(19, literal, "q")
+			check(23, { "Ours: local", "left", "Theirs: remote", "right" }, "q")
+			assert(#events == 0 and vim.fn.getreg("/") == pattern and api.nvim_buf_get_changedtick(buf) == tick)
+			assert(
+				vim.bo.modified and helpers.read_bytes(fixture.file) == saved and helpers.read_bytes(index) == stages
+			)
+		end),
+		helpers.case("test_conflicts_preview_closes_only_the_invoking_copy", function()
+			observe()
+			scratch_tab()
+			local source = api.nvim_get_current_buf()
+			api.nvim_buf_set_lines(source, 0, -1, false, { "<<<<<<<", "=======", ">>>>>>>" })
+			vim.cmd("LazyVCS conflicts preview")
+			local original, preview = api.nvim_get_current_win(), api.nvim_get_current_buf()
+			local copy =
+				api.nvim_open_win(preview, true, { relative = "editor", width = 20, height = 2, row = 1, col = 1 })
+			api.nvim_win_set_buf(original, source)
+			helpers.feed("q")
+			assert(not api.nvim_win_is_valid(copy) and not api.nvim_buf_is_valid(preview))
+			assert(api.nvim_win_get_buf(original) == source)
+		end),
+		helpers.case("test_conflicts_preview_refuses_incomplete_or_ambiguous_blocks", function()
+			local events = observe()
+			scratch_tab()
+			local buf = api.nvim_get_current_buf()
+			local nested = "<<<<<<<\n<<<<<<<<\n========\n>>>>>>>>\n=======\n>>>>>>>"
+			for index, text in ipairs({
+				"ordinary",
+				("<"):rep(1000000),
+				"<<<<<<<\n=======",
+				"<<<<<<<\n========\n>>>>>>>",
+				"<<<<<<<\n======= extra\n>>>>>>>",
+				"<<<<<<<\n=======\n|||||||\n>>>>>>>",
+				"<<<<<<<\n<<<<<<<\n=======\n>>>>>>>\n=======\n>>>>>>>",
+				nested,
+				"before\n<<<<<<<\n=======\n>>>>>>>",
+			}) do
+				api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, "\n"))
+				api.nvim_win_set_cursor(0, { text == nested and 2 or 1, 0 })
+				vim.cmd("LazyVCS conflicts preview")
+				assert(api.nvim_get_current_buf() == buf and events[index].message:match("^No complete conflict"))
+			end
+			for _, body in ipairs({ ("x"):rep(1024 * 1024), ("line\n"):rep(998) }) do
+				api.nvim_buf_set_lines(buf, 0, -1, false, vim.split("<<<<<<<\n" .. body .. "\n=======\n>>>>>>>", "\n"))
+				vim.cmd("LazyVCS conflicts preview")
+				assert(api.nvim_get_current_buf() == buf and events[#events].message:find("1 MiB", 1, true))
+			end
+		end),
 		helpers.case("test_conflicts_navigate_unsaved_markers_and_keep_list_history", function()
 			local events, fixture = observe(), helpers.make_git_fixture()
 			scratch_tab()
@@ -101,6 +181,39 @@ return function(ctx)
 			assert(
 				vim.fn.getreg("/") == pattern and vim.bo[source].modified and helpers.read_bytes(fixture.file) == saved
 			)
+		end),
+		helpers.case("test_conflicts_complete_navigation_matches_preview_across_widths", function()
+			local events = observe()
+			scratch_tab()
+			local buf = api.nvim_get_current_buf()
+			local lines = { "< 2", "> 1", "<<<<<<< incomplete", "======= text", ">>>>>>>", "<<<bad", "===", ">>>" }
+			local openings = {}
+			for _, width in ipairs({ 1, 5, 7, 8 }) do
+				openings[#openings + 1] = #lines + 1
+				vim.list_extend(
+					lines,
+					{ ("<"):rep(width) .. " ours", ("|"):rep(width), ("="):rep(width) .. "\r", (">"):rep(width) }
+				)
+			end
+			api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+			local tick = api.nvim_buf_get_changedtick(buf)
+			api.nvim_win_set_cursor(0, { 1, 0 })
+			for _, row in ipairs(openings) do
+				vim.cmd("LazyVCS conflicts next complete")
+				helpers.eq(api.nvim_win_get_cursor(0), { row, 0 })
+				vim.cmd("LazyVCS conflicts preview")
+				helpers.eq(api.nvim_get_current_line(), "Ours: ours")
+				helpers.feed("q")
+			end
+			vim.cmd("LazyVCS conflicts prev complete")
+			helpers.eq(api.nvim_win_get_cursor(0), { openings[3], 0 })
+			vim.cmd("LazyVCS conflicts list complete")
+			vim.cmd.lclose()
+			local rows = vim.tbl_map(function(item)
+				return item.lnum
+			end, vim.fn.getloclist(0))
+			helpers.eq(rows, openings)
+			assert(#events == 0 and api.nvim_buf_get_changedtick(buf) == tick)
 		end),
 		helpers.case("test_conflicts_git_picker_opens_literal_worktree_file_without_stage_zero", function()
 			local events = observe()

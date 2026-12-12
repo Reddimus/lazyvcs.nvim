@@ -125,6 +125,42 @@ function M.diff_window_count()
 	return count
 end
 
+function M.open_nested_winnew_floating_copies(origin, buf)
+	local api = vim.api
+	local clones, armed = {}, true
+	local hook = api.nvim_create_autocmd("WinNew", {
+		callback = function()
+			if armed then
+				armed = false
+				api.nvim_win_call(origin, function()
+					for row = 1, 2 do
+						clones[row] = api.nvim_open_win(
+							buf,
+							false,
+							{ relative = "editor", row = row, col = 1, width = 12, height = 2 }
+						)
+					end
+				end)
+			end
+		end,
+	})
+	local ok, err =
+		pcall(api.nvim_open_win, buf, false, { relative = "editor", row = 4, col = 1, width = 12, height = 2 })
+	pcall(api.nvim_del_autocmd, hook)
+	assert(ok, err)
+	assert(#clones == 2)
+	local order = {}
+	for index, win in ipairs(api.nvim_list_wins()) do
+		order[win] = index
+	end
+	local first, later = clones[1], clones[2]
+	assert(order[first] and order[later])
+	if order[first] > order[later] then
+		first, later = later, first
+	end
+	return first, later
+end
+
 -- Sets lazyvcs up without gitsigns or the sign column, plus `opts`.
 function M.setup(opts)
 	return require("lazyvcs").setup(

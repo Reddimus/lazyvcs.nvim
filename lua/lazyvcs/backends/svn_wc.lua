@@ -141,14 +141,7 @@ function M.discover_root_async(path, opts, callback)
 			end))
 		end
 	end
-	if opts.root then
-		vim.schedule(util.safe_callback(function()
-			probe(opts.root)
-		end))
-	else
-		task:add(util.existing_directory_async(path, probe))
-	end
-	return task
+	return process.probe_directory(task, path, opts, probe)
 end
 
 function M.no_pristine(info)

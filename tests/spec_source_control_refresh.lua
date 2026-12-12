@@ -1,71 +1,20 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
-	local native, model, ops =
+	local native, model, ops, sidebar =
 		require("lazyvcs.source_control.native"),
 		require("lazyvcs.source_control.model"),
-		require("lazyvcs.source_control.ops")
-	local function setup(source)
-		h.setup({
-			blame = { persist = false },
-			source_control = vim.tbl_extend(
-				"force",
-				{ remote_refresh = "manual", auto_expand_width = false },
-				source or {}
-			),
-		})
-	end
-	local function guarded(fn)
-		return function()
-			setup()
-			local ok, err = xpcall(fn, debug.traceback)
-			pcall(native.close)
-			vim.cmd("silent! tabonly!")
-			vim.cmd("silent! only!")
-			if not ok then
-				error(err, 0)
-			end
-		end
-	end
-	local function settled(s)
-		ctx.wait_for(function()
-			return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
-		end, "summary did not finish", 15000)
-	end
-	local function open(root)
-		local s = native.open({ path = root })
-		settled(s)
-		return s
-	end
-	local function key(s, lhs)
-		for _, map in ipairs(api.nvim_buf_get_keymap(s.bufnr, "n")) do
-			if map.lhs == lhs then
-				return map.callback()
-			end
-		end
-		error("mapping missing: " .. lhs)
-	end
+		require("lazyvcs.source_control.ops"),
+		require("sidebar_helpers")
+	local case = h.case_with(sidebar.guarded)
+	local setup, settled, open, key = sidebar.setup, sidebar.settled, sidebar.open, sidebar.key
 	local function details(s, root)
 		s.lazyvcs_expanded[model.repo_changes_id(root)] = false
-		ops.open_repo(s, { type = "repo_changes", path = root, extra = { repo_root = root } }, function() end)
-		ctx.wait_for(function()
-			return s.lazyvcs_repo_cache[root].details_loaded
-		end, "details did not finish", 15000)
+		sidebar.load_details(s, root)
 	end
 	local function load(loader, repo, opts)
-		local done, result, err
-		loader(repo, opts or {}, function(args, command_opts, callback)
-			return require("lazyvcs.util").system_start(
-				args,
-				{ cwd = repo.root, timeout = command_opts.timeout_ms },
-				callback
-			)
-		end, function(value, load_err)
-			result, err, done = value, load_err, true
-		end)
-		ctx.wait_for(function()
-			return done
-		end, "loader did not finish", 15000)
-		return assert(result, err)
+		return assert(h.await(function(done)
+			loader(repo, opts or {}, sidebar.runner(repo.root), done)
+		end, "loader did not finish", 15000))
 	end
 	local function remote_section(status)
 		for _, section in ipairs(status.sections) do
@@ -82,8 +31,8 @@ return function(ctx)
 		h.exec({ "svn", "commit", "-m", "incoming", other }, other)
 		return f
 	end
-	local cases = {
-		h.case("test_svn_source_control_directory_externals_own_their_changes", function()
+	return {
+		case("test_svn_source_control_directory_externals_own_their_changes", function()
 			local f, external = h.make_svn_fixture(), h.make_svn_fixture()
 			h.exec({ "svn", "revert", f.file }, f.root)
 			h.exec({ "svn", "propset", "svn:externals", h.file_url(external.repo) .. " ext", f.root }, f.root)
@@ -120,7 +69,7 @@ return function(ctx)
 				"external edit must not admit an empty parent commit"
 			)
 		end),
-		h.case("test_svn_source_control_noop_commit_preserves_draft", function()
+		case("test_svn_source_control_noop_commit_preserves_draft", function()
 			local f = h.make_svn_fixture()
 			setup({ confirm_mutations = false })
 			local repo = { root = f.root, name = "noop", vcs = "svn" }
@@ -158,7 +107,7 @@ return function(ctx)
 			)
 		end),
 
-		h.case("test_svn_source_control_translated_commit_clears_draft", function()
+		case("test_svn_source_control_translated_commit_clears_draft", function()
 			local f = h.make_svn_fixture()
 			setup({ confirm_mutations = false })
 			local repo = { root = f.root, name = "translated", vcs = "svn" }
@@ -189,7 +138,7 @@ return function(ctx)
 			assert(commits == 1, "translated SVN commit result was not exercised")
 			assert(state.lazyvcs_commit_drafts[f.root] == "", "successful translated SVN commit must clear the draft")
 		end),
-		h.case("test_source_control_gone_upstream_remains_visible", function()
+		case("test_source_control_gone_upstream_remains_visible", function()
 			local f = h.make_git_fixture()
 			h.exec({ "git", "restore", "--", "sample.txt" }, f.root)
 			local branch = vim.trim(h.exec({ "git", "branch", "--show-current" }, f.root))
@@ -263,7 +212,7 @@ return function(ctx)
 			)
 		end),
 
-		h.case("test_source_control_auto_refresh_survives_sidebar_lifetimes", function()
+		case("test_source_control_auto_refresh_survives_sidebar_lifetimes", function()
 			local f = h.make_git_fixture()
 			local bare = h.tempdir() .. "/origin.git"
 			h.exec({ "git", "init", "--bare", bare }, f.root)
@@ -302,7 +251,7 @@ return function(ctx)
 			open(f.root)
 			assert(calls == 2, "manual mode must not fetch automatically")
 		end),
-		h.case("test_svn_source_control_auto_refresh_survives_sidebar_lifetimes", function()
+		case("test_svn_source_control_auto_refresh_survives_sidebar_lifetimes", function()
 			local f = h.make_svn_fixture()
 			local util, original = require("lazyvcs.util"), require("lazyvcs.util").system_start
 			local calls = 0
@@ -335,7 +284,7 @@ return function(ctx)
 			assert(calls == 2)
 		end),
 
-		h.case("test_svn_source_control_presentation_preserves_incoming", function()
+		case("test_svn_source_control_presentation_preserves_incoming", function()
 			local f = incoming()
 			h.exec({ "svn", "revert", f.file }, f.root)
 			h.write_file(f.root .. "/z.txt", "z\n")
@@ -398,7 +347,7 @@ return function(ctx)
 			assert(calls == 0, "presentation must not start VCS commands")
 		end),
 
-		h.case("test_source_control_details_survive_later_summary_refresh", function()
+		case("test_source_control_details_survive_later_summary_refresh", function()
 			local summary_loader, detail_loader = model.load_repo_summary_async, model.load_repo_details_async
 			h.keep(model, "load_repo_summary_async", "load_repo_details_async")
 			for _, first in ipairs({ "detail", "summary" }) do
@@ -460,7 +409,7 @@ return function(ctx)
 				native.close()
 			end
 		end),
-		h.case("test_source_control_summary_preserves_completed_and_pending_details", function()
+		case("test_source_control_summary_preserves_completed_and_pending_details", function()
 			local summary_loader, detail_loader = model.load_repo_summary_async, model.load_repo_details_async
 			h.keep(model, "load_repo_summary_async", "load_repo_details_async")
 			for _, first in ipairs({ "detail", "summary" }) do
@@ -526,7 +475,7 @@ return function(ctx)
 				native.close()
 			end
 		end),
-		h.case("test_svn_source_control_remote_rows_survive_local_details", function()
+		case("test_svn_source_control_remote_rows_survive_local_details", function()
 			local f = incoming()
 			for _, mode in ipairs({ "on_open", "manual" }) do
 				setup({ remote_refresh = mode })
@@ -639,8 +588,4 @@ return function(ctx)
 			end
 		end),
 	}
-	for _, case in ipairs(cases) do
-		case[2] = guarded(h.scoped(case[2]))
-	end
-	return cases
 end

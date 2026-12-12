@@ -1,50 +1,9 @@
 return function(ctx)
 	local h, api = ctx.helpers, vim.api
-	local native, model = require("lazyvcs.source_control.native"), require("lazyvcs.source_control.model")
-	local function setup()
-		h.setup({
-			blame = { persist = false },
-			source_control = { remote_refresh = "manual", auto_expand_width = false },
-		})
-	end
-	local function guarded(fn)
-		return function()
-			setup()
-			local ok, err = xpcall(fn, debug.traceback)
-			pcall(native.close)
-			vim.cmd("silent! tabonly!")
-			vim.cmd("silent! only!")
-			if not ok then
-				error(err, 0)
-			end
-		end
-	end
-	local function open(root)
-		local s = native.open({ path = root })
-		ctx.wait_for(function()
-			return not s.lazyvcs_discovering and not s.lazyvcs_hydration_active
-		end, "sidebar status did not load", 15000)
-		return s
-	end
-	local function key(s, lhs, predicate)
-		if predicate then
-			local found = false
-			for line, node in ipairs(s.lazyvcs_line_nodes) do
-				if predicate(node) then
-					api.nvim_win_set_cursor(s.winid, { line, 0 })
-					found = true
-					break
-				end
-			end
-			assert(found, "sidebar node not found")
-		end
-		for _, mapping in ipairs(api.nvim_buf_get_keymap(s.bufnr, "n")) do
-			if mapping.lhs == lhs then
-				return mapping.callback()
-			end
-		end
-		error("sidebar mapping not found: " .. lhs)
-	end
+	local native, model, sidebar =
+		require("lazyvcs.source_control.native"), require("lazyvcs.source_control.model"), require("sidebar_helpers")
+	local case = h.case_with(sidebar.guarded)
+	local open, key = sidebar.open, sidebar.key
 	local function details(s, root)
 		key(s, "l", function(n)
 			return n.type == "repo_changes" and n.path == root
@@ -54,8 +13,8 @@ return function(ctx)
 		end, "details did not load", 15000)
 		native.render(s)
 	end
-	local cases = {
-		h.case("test_source_control_sidebar_summary_progress", function()
+	return {
+		case("test_source_control_sidebar_summary_progress", function()
 			local root, editor = h.tempdir(), api.nvim_get_current_win()
 			local specs = {}
 			for _, name in ipairs({ "one", "two", "three" }) do
@@ -145,7 +104,7 @@ return function(ctx)
 			check(nil)
 			assert(not state.lazyvcs_hydration_active)
 		end),
-		h.case("test_source_control_git_details_skip_porcelain_headers", function()
+		case("test_source_control_git_details_skip_porcelain_headers", function()
 			local root = h.tempdir()
 			local modified = "1 .M N... 100644 100644 100644 "
 				.. string.rep("0", 40)
@@ -174,7 +133,7 @@ return function(ctx)
 				end
 			end
 		end),
-		h.case("test_source_control_sidebar_loads_details_with_show_stash", function()
+		case("test_source_control_sidebar_loads_details_with_show_stash", function()
 			local f = h.make_git_fixture()
 			h.exec({ "git", "config", "status.showStash", "true" }, f.root)
 			h.exec({ "git", "stash", "push", "-m", "sidebar regression" }, f.root)
@@ -209,7 +168,7 @@ return function(ctx)
 			local text = table.concat(api.nvim_buf_get_lines(s.bufnr, 0, -1, false), "\n")
 			assert(text:find("sample.txt", 1, true), "sidebar did not display the modified file")
 		end),
-		h.case("test_source_control_submodule_rows_open_readonly_patches", function()
+		case("test_source_control_submodule_rows_open_readonly_patches", function()
 			local f, child = h.make_git_fixture(), h.make_git_fixture()
 			h.exec({ "git", "-c", "protocol.file.allow=always", "submodule", "add", child.root, "sm" }, f.root)
 			h.exec({ "git", "commit", "-m", "submodule", "--", ".gitmodules", "sm" }, f.root)
@@ -265,7 +224,7 @@ return function(ctx)
 			end
 		end),
 
-		h.case("test_source_control_sidebar_auto_width_ignores_replacement_window", function()
+		case("test_source_control_sidebar_auto_width_ignores_replacement_window", function()
 			local f = h.make_git_fixture()
 			local s = open(f.root)
 			s.lazyvcs_auto_expand_width = true
@@ -279,7 +238,7 @@ return function(ctx)
 			assert(api.nvim_win_get_width(s.winid) == width, "background render resized the replacement window")
 			assert(api.nvim_win_get_buf(s.winid) ~= s.bufnr)
 		end),
-		h.case("test_source_control_sidebar_layout_ignores_replacement_width", function()
+		case("test_source_control_sidebar_layout_ignores_replacement_width", function()
 			local f = h.make_git_fixture()
 			local s = open(f.root)
 			-- Auto-fit would resize both renders alike and hide the bug.
@@ -295,7 +254,7 @@ return function(ctx)
 				"sidebar layout used the replacement window's width"
 			)
 		end),
-		h.case("test_source_control_sidebar_reopens_after_buffer_replacement", function()
+		case("test_source_control_sidebar_reopens_after_buffer_replacement", function()
 			local f = h.make_git_fixture()
 			local s = open(f.root)
 			local replaced = s.winid
@@ -328,7 +287,7 @@ return function(ctx)
 			)
 			assert(api.nvim_win_is_valid(replaced))
 		end),
-		h.case("test_source_control_sidebar_close_cancels_target", function()
+		case("test_source_control_sidebar_close_cancels_target", function()
 			local backends = require("lazyvcs.backends")
 			local original = backends.load_diff_target_async
 			h.keep(backends, "load_diff_target_async")
@@ -391,7 +350,7 @@ return function(ctx)
 				vim.cmd("silent! tabonly!")
 			end
 		end),
-		h.case("test_source_control_pending_target_preserves_originating_tab", function()
+		case("test_source_control_pending_target_preserves_originating_tab", function()
 			local backends = require("lazyvcs.backends")
 			local original = backends.load_diff_target_async
 			h.keep(backends, "load_diff_target_async")
@@ -456,7 +415,7 @@ return function(ctx)
 			end
 		end),
 
-		h.case("test_source_control_discovery_includes_enclosing_repository", function()
+		case("test_source_control_discovery_includes_enclosing_repository", function()
 			local f, child = h.make_git_fixture(), h.make_git_fixture()
 			h.exec({ "git", "-c", "protocol.file.allow=always", "submodule", "add", child.root, "src/vendor" }, f.root)
 			h.write_file(f.root .. "/src/ordinary.txt", "enclosing\n")
@@ -489,7 +448,7 @@ return function(ctx)
 			vim.wait(20)
 			assert(not called, "cancelled discovery published results")
 		end),
-		h.case("test_svn_source_control_discovery_includes_enclosing_repository", function()
+		case("test_svn_source_control_discovery_includes_enclosing_repository", function()
 			local f = h.make_svn_fixture()
 			vim.fn.mkdir(f.root .. "/src", "p")
 			h.exec({ "svn", "add", f.root .. "/src" }, f.root)
@@ -517,7 +476,7 @@ return function(ctx)
 			check(open(f.root .. "/src").lazyvcs_repo_specs)
 		end),
 
-		h.case("test_source_control_sidebar_escapes_control_filenames", function()
+		case("test_source_control_sidebar_escapes_control_filenames", function()
 			local f = h.make_git_fixture()
 			local names = { "a\nb.txt", "a\rb.txt", "a\tb.txt", "a\\nb.txt", "utf8-é.txt", "a\1b.txt", "a\127b.txt" }
 			if vim.fn.has("win32") == 0 then
@@ -576,7 +535,7 @@ return function(ctx)
 			assert(require("lazyvcs.source_control.display").label("C:\\work\\sample.txt") == "C:\\work\\sample.txt")
 			assert(not vim.bo[s.bufnr].modifiable)
 		end),
-		h.case("test_source_control_sidebar_render_failure_preserves_rows", function()
+		case("test_source_control_sidebar_render_failure_preserves_rows", function()
 			local s = open(h.make_git_fixture().root)
 			local old_write, util = api.nvim_buf_set_lines, require("lazyvcs.util")
 			local old_notify, notices = util.notify, {}
@@ -602,7 +561,7 @@ return function(ctx)
 			assert(vim.deep_equal(text, api.nvim_buf_get_lines(s.bufnr, 0, -1, false)))
 			assert(#notices == 1 and not notices[1]:find("\n", 1, true), "render failure must notify once on one line")
 		end),
-		h.case("test_source_control_tree_leaves_show_basenames_and_keep_targets", function()
+		case("test_source_control_tree_leaves_show_basenames_and_keep_targets", function()
 			local f = h.make_git_fixture()
 			local dir = "long_directory_name/nested_directory_name"
 			vim.fn.mkdir(f.root .. "/" .. dir, "p")
@@ -668,8 +627,4 @@ return function(ctx)
 			end
 		end),
 	}
-	for _, case in ipairs(cases) do
-		case[2] = guarded(h.scoped(case[2]))
-	end
-	return cases
 end

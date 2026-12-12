@@ -235,33 +235,8 @@ return function(ctx)
 			api.nvim_buf_set_lines(buf, 0, -1, false, { "origin" })
 			vim.cmd.vsplit()
 			apply(origin)
-			local clones, armed = {}, true
-			hooks[#hooks + 1] = api.nvim_create_autocmd("WinNew", {
-				callback = function()
-					if armed then
-						armed = false
-						api.nvim_win_call(origin, function()
-							for i = 1, 2 do
-								clones[i] = api.nvim_open_win(
-									buf,
-									false,
-									{ relative = "editor", row = i, col = 1, width = 12, height = 2 }
-								)
-							end
-						end)
-					end
-				end,
-			})
-			api.nvim_open_win(buf, false, { relative = "editor", row = 4, col = 1, width = 12, height = 2 })
-			assert(#clones == 2 and raw(clones[1]) == raw(origin) and raw(clones[2]) == raw(origin))
-			local order = {}
-			for i, win in ipairs(api.nvim_list_wins()) do
-				order[win] = i
-			end
-			local first, later = clones[1], clones[2]
-			if order[first] > order[later] then
-				first, later = later, first
-			end
+			local first, later = h.open_nested_winnew_floating_copies(origin, buf)
+			assert(raw(first) == raw(origin) and raw(later) == raw(origin))
 			local fired = 0
 			hooks[#hooks + 1] = api.nvim_create_autocmd("OptionSet", {
 				pattern = "fillchars",

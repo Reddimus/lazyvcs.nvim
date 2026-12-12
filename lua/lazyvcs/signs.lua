@@ -421,14 +421,8 @@ local function build_reads()
 end
 
 local function matches_change(change, state)
-	local _, cached_root = backends.resolve_cached(state.path)
-	local root = state.root or cached_root
-	local path_identity = build_reads().path_identity
-	local path = path_identity(state.path, true, change.ignorecase)
-	return (
-		root and path_identity(root, false, change.ignorecase) == change.root
-		or (not root and util.relative_literal_path(change.root, path, change.ignorecase) ~= nil)
-	) and (not change.paths or change.paths[path] == true)
+	local root = state.root or select(2, backends.resolve_cached(state.path))
+	return build_reads().matches(change, root, state.path)
 end
 
 local function changing_base(state)
