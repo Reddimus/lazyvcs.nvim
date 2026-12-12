@@ -167,6 +167,6 @@ git push origin vx.y.z
 ```
 
 `.github/workflows/release.yml` re-verifies the release commit, extracts the
-matching `CHANGELOG.md` section, and publishes the GitHub release.
-Check both install examples in fresh profiles. Confirm the loaded commit
-matches the tag, then stage and unstage a hunk in a throwaway Git checkout.
+matching `CHANGELOG.md` section, and publishes the GitHub release. Check both
+install examples in fresh profiles. Confirm the loaded commit matches the tag,
+then stage and unstage a hunk in a throwaway Git checkout.

@@ -2,7 +2,8 @@
 
 ## Supported versions
 
-Only the latest [published minor](https://github.com/Reddimus/lazyvcs.nvim/releases/latest)
+Only the latest
+[published minor](https://github.com/Reddimus/lazyvcs.nvim/releases/latest)
 receives security fixes. A new row takes effect when its tag is published.
 
 | Version | Supported |
