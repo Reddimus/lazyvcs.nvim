@@ -183,6 +183,7 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       The base and markers are removed. q or <Esc> cancels.
                       This edits only the current buffer. Press u to undo.
                       Requires an editable file buffer with undo enabled.
+                      Edit by hand if markers may overlap another conflict.
                       Reopen if the text changes while choosing. Review and
                       save before you stage in Git or mark resolved in SVN.
 

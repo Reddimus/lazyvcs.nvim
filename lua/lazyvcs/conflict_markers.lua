@@ -150,8 +150,9 @@ local function enclosing(bufnr, row, choosing)
 	end
 	if choosing then
 		for index = start + 1, finish - 1 do
-			if marker(lines[index]) == "<" then
-				return nil, "Cannot choose sides in a nested conflict"
+			local kind = marker(lines[index])
+			if kind == "<" or (kind == ">" and first > 1) then
+				return nil, "Markers may overlap another conflict; edit this block manually"
 			end
 		end
 	end

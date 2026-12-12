@@ -92,6 +92,8 @@ return function(ctx)
 			check(block, 2, "b", "  ours\n\ntheirs\r\n")
 			check("<<<<<<<\n=======\nother\n>>>>>>>", 2, "o", "")
 			check("<<<<<<<<\n=======\n========\n>>>>>>>>", 3, "b", "=======\n")
+			local first = "<<<<<<<\nleft\n=======\nright\n>>>>>>>\n"
+			check(first .. "<<<<<<<\n> quote\n=======\nother\n>>>>>>>", 8, "o", first .. "> quote\n")
 			assert(#events == 0 and helpers.read_bytes(fixture.file) == saved and helpers.read_bytes(index) == stages)
 		end),
 		helpers.case("test_conflicts_choose_refuses_unsafe_or_stale_edits", function()
@@ -119,6 +121,9 @@ return function(ctx)
 				api.nvim_win_set_cursor(win, { row, 0 })
 				refuse()
 			end
+			api.nvim_buf_set_lines(buf, 3, 3, true, vim.fn["repeat"]({ "padding" }, 992))
+			api.nvim_win_set_cursor(win, { 1001, 0 })
+			refuse()
 			api.nvim_buf_set_lines(buf, 0, -1, true, { "<<<<<<<", "local", "=======", "other", ">>>>>>>" })
 			refuse(nil, " theirs")
 			vim.bo.readonly = true
