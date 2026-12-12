@@ -38,11 +38,14 @@ local function open_file(target, item, root, conflicts_only)
 		vim.cmd("tab sbuffer " .. bufnr)
 	else
 		vim.api.nvim_set_current_win(target.winid)
-		if vim.api.nvim_get_current_buf() == bufnr and not vim.bo[bufnr].modified then
-			vim.cmd.edit()
-		else
+		if require("lazyvcs.state").for_window(target.winid) then
 			util.show_win_buffer(target.winid, bufnr)
+		elseif target.bufnr ~= bufnr then
+			vim.cmd.buffer(bufnr)
 		end
+	end
+	if target.bufnr == bufnr and vim.api.nvim_get_current_buf() == bufnr and not vim.bo[bufnr].modified then
+		vim.cmd.edit()
 	end
 end
 

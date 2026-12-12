@@ -29,6 +29,13 @@ return function(ctx)
 		vim.fn.chdir(path)
 	end
 
+	local function scratch_tab()
+		vim.cmd.tabnew()
+		helpers.defer(function()
+			vim.cmd("tabclose!")
+		end)
+	end
+
 	local function find(picker, path)
 		for _, item in ipairs(assert(picker.items, picker.message)) do
 			if item.path == path then
@@ -56,10 +63,7 @@ return function(ctx)
 	return {
 		helpers.case("test_conflicts_navigate_unsaved_markers_and_keep_list_history", function()
 			local events, fixture = observe(), helpers.make_git_fixture()
-			vim.cmd.tabnew()
-			helpers.defer(function()
-				vim.cmd("tabclose!")
-			end)
+			scratch_tab()
 			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
 			local source, saved = api.nvim_get_current_buf(), helpers.read_bytes(fixture.file)
 			local quickfix, pattern = vim.fn.getqflist({ all = 1 }), vim.fn.getreg("/")
@@ -188,20 +192,43 @@ return function(ctx)
 		end),
 		helpers.case("test_conflicts_refreshes_current_file_unless_modified", function()
 			local events, fixture = observe(), helpers.make_git_fixture()
+			scratch_tab()
 			local path = fixture.root .. "/present"
 			helpers.write_file(path, "before merge")
 			vim.cmd.edit(vim.fn.fnameescape(path))
 			vim.bo.autoread = false
 			unmerged(fixture.root, { present = "23" })
-			helpers.write_file(path, "after merge")
-			for _, expected in ipairs({ "after merge", "unsaved" }) do
-				if expected == "unsaved" then
-					api.nvim_set_current_line(expected)
-				end
+			local origin = api.nvim_get_current_win()
+			local function select_current(expected)
 				local picker = browse(events)
 				picker.choose(find(picker, "present"))
-				helpers.eq(api.nvim_get_current_line(), expected)
+				local actual = api.nvim_get_current_line()
+				if vim.wo[origin].winfixbuf then
+					assert(api.nvim_get_current_win() ~= origin, "fixed window was reused")
+					vim.cmd.tabclose()
+				end
+				helpers.eq(actual, expected)
 			end
+			helpers.write_file(path, "after merge")
+			select_current("after merge")
+			vim.wo.winfixbuf = true
+			helpers.write_file(path, "second merge")
+			select_current("second merge")
+			api.nvim_set_current_line("unsaved")
+			select_current("unsaved")
+		end),
+		helpers.case("test_files_preserves_native_diff_on_return", function()
+			local events, fixture = observe(), helpers.make_git_fixture()
+			scratch_tab()
+			helpers.write_file(fixture.root .. "/other", "changed\n")
+			vim.cmd.edit(vim.fn.fnameescape(fixture.file))
+			local source = api.nvim_get_current_buf()
+			vim.cmd("vnew | diffthis | wincmd p | diffthis")
+			local picker = browse(events, "files")
+			picker.choose(find(picker, "other"))
+			helpers.eq(api.nvim_buf_get_name(0), fixture.root .. "/other")
+			vim.cmd.buffer(source)
+			assert(vim.wo.diff, "returning to the original buffer lost diff mode")
 		end),
 		helpers.case("test_conflicts_stale_status_choice_and_failure_preserve_focus", function()
 			local events = observe()
