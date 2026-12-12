@@ -61,6 +61,7 @@ return function(ctx)
 			for _, name in ipairs({ "one", "two", "three" }) do
 				specs[#specs + 1] = { root = root .. "/" .. name, name = name, vcs = "git" }
 			end
+			specs[3].vcs = "svn"
 			local discover, batch
 			h.stub(model, "discover_async", function(_, _, done)
 				discover, batch = done, {}
@@ -109,8 +110,14 @@ return function(ctx)
 			check("0/3")
 			batch.two()
 			check("1/3")
-			api.nvim_win_set_width(state.winid, 20)
+			require("lazyvcs.compat").win_set_width(state.winid, 20)
 			batch.one()
+			check("2/3")
+			require("lazyvcs.source_control.hydration").repository_changed(nil, specs[3].root, false, true)
+			check("2/3")
+			local recheck = batch.three
+			batch.three = nil
+			recheck()
 			check("2/3")
 			assert(api.nvim_get_current_win() == editor)
 			h.eq(state.lazyvcs_line_nodes[api.nvim_win_get_cursor(state.winid)[1]].id, selected)

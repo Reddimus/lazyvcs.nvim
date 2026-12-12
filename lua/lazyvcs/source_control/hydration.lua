@@ -72,8 +72,7 @@ local function reset_for_path(state, path)
 	state.lazyvcs_repo_cache = {}
 	state.lazyvcs_loading_details = {}
 	state.lazyvcs_hydration_generation = (state.lazyvcs_hydration_generation or 0) + 1
-	state.lazyvcs_hydration_active = false
-	state.lazyvcs_hydration_pending = 0
+	sidebar_state.update_summary_progress(state)
 	state.lazyvcs_expanded = {}
 	persist.apply_state(state, path)
 	state.lazyvcs_repo_root = path
@@ -141,12 +140,8 @@ local function bump_summary_generation(state, repo_root)
 end
 
 local function update_hydration_counts(state, settled)
-	local previous = state.lazyvcs_hydration_progress
-	local pending, progress = sidebar_state.summary_progress(state, settled)
-	state.lazyvcs_hydration_pending = pending
-	state.lazyvcs_hydration_active = pending > 0
-	state.lazyvcs_hydration_progress = progress
-	if progress and progress ~= previous then
+	local progress = sidebar_state.update_summary_progress(state, settled)
+	if progress then
 		vim.defer_fn(
 			util.safe_callback(function()
 				if state.lazyvcs_hydration_progress == progress then
@@ -244,10 +239,10 @@ invalidate_hydration = function(state, repo_root, reason, defer_cancel)
 		-- Detail requests survive summary refreshes, but not repository invalidation.
 		sidebar_state.retire_repo_loads(state, root)
 	end
-	update_hydration_counts(state)
 	if defer_cancel then
 		return 0
 	end
+	update_hydration_counts(state)
 	return jobs.cancel(function(job)
 		return job.owner == state
 			and (job.scope == "hydration" or job.scope == "details:" .. job.root)
@@ -458,6 +453,7 @@ function M.repository_changed(origin, root, remote_refresh, cancelled)
 						loading_summary = preserve or false,
 					})
 				or nil
+			update_hydration_counts(state)
 			state.lazyvcs_loading_details = state.lazyvcs_loading_details or {}
 			state.lazyvcs_loading_details[root] = nil
 		end
