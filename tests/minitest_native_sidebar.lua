@@ -309,7 +309,8 @@ end
 T["native sidebar"]["confirmation popup supports navigation and escape"] = function()
 	local workspace = make_workspace()
 	child.cmd("LazyVCS sidebar open " .. vim.fn.fnameescape(workspace))
-	child.lua([[
+	local function open_popup()
+		child.lua([[
 local state = require("lazyvcs.source_control.native")._state()
 vim.api.nvim_set_current_win(state.winid)
 vim.g.lazyvcs_confirm_test_result = nil
@@ -319,46 +320,21 @@ require("lazyvcs.source_control.confirm").open({
   vim.g.lazyvcs_confirm_test_result = choice
 end)
 ]])
+	end
 
+	open_popup()
 	child.type_keys("j<CR>")
 	eq(child.lua_get("vim.g.lazyvcs_confirm_test_result"), "confirm_session")
 
-	child.lua([[
-local state = require("lazyvcs.source_control.native")._state()
-vim.api.nvim_set_current_win(state.winid)
-vim.g.lazyvcs_confirm_test_result = nil
-require("lazyvcs.source_control.confirm").open({
-  prompt = "Sync example?",
-}, function(choice)
-  vim.g.lazyvcs_confirm_test_result = choice
-end)
-]])
+	open_popup()
 	child.type_keys("<CR>")
 	eq(child.lua_get("vim.g.lazyvcs_confirm_test_result"), "confirm")
 
-	child.lua([[
-local state = require("lazyvcs.source_control.native")._state()
-vim.api.nvim_set_current_win(state.winid)
-vim.g.lazyvcs_confirm_test_result = nil
-require("lazyvcs.source_control.confirm").open({
-  prompt = "Sync example?",
-}, function(choice)
-  vim.g.lazyvcs_confirm_test_result = choice
-end)
-]])
+	open_popup()
 	child.type_keys("q")
 	eq(child.lua_get("vim.g.lazyvcs_confirm_test_result"), "cancel")
 
-	child.lua([[
-local state = require("lazyvcs.source_control.native")._state()
-vim.api.nvim_set_current_win(state.winid)
-vim.g.lazyvcs_confirm_test_result = nil
-require("lazyvcs.source_control.confirm").open({
-  prompt = "Sync example?",
-}, function(choice)
-  vim.g.lazyvcs_confirm_test_result = choice
-end)
-]])
+	open_popup()
 	local popup = child.lua_get("vim.api.nvim_get_current_win()")
 	child.type_keys("<Esc>")
 	eq(child.lua_get("vim.g.lazyvcs_confirm_test_result"), "cancel")

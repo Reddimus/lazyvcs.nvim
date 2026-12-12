@@ -9,6 +9,23 @@ return function(ctx)
 		end)
 		h.stub(vim, "system", system)
 	end
+	local function mock_windows_handle(on_exit)
+		local closing = false
+		return {
+			pid = 12345,
+			is_closing = function()
+				return closing
+			end,
+			kill = function()
+				if not closing then
+					closing = true
+					vim.schedule(function()
+						on_exit({ code = 1, stdout = "", stderr = "" })
+					end)
+				end
+			end,
+		}
+	end
 	local function windows_cancel_commands(commands)
 		local jobs = require("lazyvcs.source_control.jobs")
 		local taskkills, exit, handle, wrapped = 0, nil, nil, false
@@ -29,21 +46,7 @@ return function(ctx)
 			end
 			wrapped = args[1] == vim.v.progpath and args[2] == require("lazyvcs.windows_process").lua_flag
 			exit = cb
-			local closing = false
-			return {
-				pid = 12345,
-				is_closing = function()
-					return closing
-				end,
-				kill = function()
-					if not closing then
-						closing = true
-						vim.schedule(function()
-							cb({ code = 1, stdout = "", stderr = "" })
-						end)
-					end
-				end,
-			}
+			return mock_windows_handle(cb)
 		end)
 		for _, command in ipairs(commands) do
 			taskkills, exit, handle, wrapped = 0, nil, nil, false
@@ -525,21 +528,7 @@ vim.cmd("qa!")
 				end
 				spawned = spawned + 1
 				exits[#exits + 1] = cb
-				local closing = false
-				return {
-					pid = 12345,
-					is_closing = function()
-						return closing
-					end,
-					kill = function()
-						if not closing then
-							closing = true
-							vim.schedule(function()
-								cb({ code = 1, stdout = "", stderr = "" })
-							end)
-						end
-					end,
-				}
+				return mock_windows_handle(cb)
 			end)
 			local reads = {
 				{ "git", "status", "--short" },

@@ -1,5 +1,5 @@
 return function(ctx)
-	local h, api = ctx.helpers, vim.api
+	local h, api, sidebar_helpers = ctx.helpers, vim.api, require("sidebar_helpers")
 	local function setup()
 		h.setup({ blame = { persist = false } })
 	end
@@ -34,38 +34,8 @@ return function(ctx)
 						or { "svn", "delete", "--force", "sample.txt" },
 					f.root
 				)
-				local public = require("lazyvcs")
-				local sidebar = public.source_control_open({ path = f.root })
-				ctx.wait_for(function()
-					return sidebar.lazyvcs_repo_cache
-						and sidebar.lazyvcs_repo_cache[f.root]
-						and not sidebar.lazyvcs_discovering
-				end, "sidebar discovery", 15000)
-				require("lazyvcs.source_control.ops").load_repo_details(sidebar, f.root)
-				sidebar.lazyvcs_force_expand = sidebar.lazyvcs_force_expand or {}
-				sidebar.lazyvcs_force_expand[require("lazyvcs.source_control.model").repo_changes_id(f.root)] = true
-				require("lazyvcs.source_control.native").navigate(sidebar)
-				local row
-				ctx.wait_for(function()
-					for n, node in pairs(sidebar.lazyvcs_line_nodes or {}) do
-						if node.type == "file" and node.path == f.file then
-							row = n
-							return true
-						end
-					end
-				end, "sidebar deleted file", 15000)
-				api.nvim_set_current_win(sidebar.winid)
-				api.nvim_win_set_cursor(sidebar.winid, { row, 0 })
-				api.nvim_feedkeys(api.nvim_replace_termcodes("<CR>", true, false, true), "xt", false)
-				local session
-				ctx.wait_for(function()
-					for _, s in ipairs(require("lazyvcs.state").list()) do
-						if s.source_path == f.file and s.phase == "active" then
-							session = s
-							return true
-						end
-					end
-				end, "sidebar diff", 15000)
+				local session =
+					sidebar_helpers.enter_file(ctx, f.root, f.file, nil, "sidebar deleted file", "sidebar diff")
 				assert((vim.uv.fs_lstat(f.file) ~= nil) == keep)
 				assert(
 					session.presence.right == (keep and "unknown" or "absent"),
@@ -76,7 +46,7 @@ return function(ctx)
 				assert(session.readonly_comparison and not vim.bo[session.editable_bufnr].modifiable)
 				assert(vim.deep_equal(api.nvim_buf_get_lines(session.editable_bufnr, 0, -1, false), { "" }))
 				require("lazyvcs.actions").close(session)
-				public.source_control_close()
+				require("lazyvcs").source_control_close()
 			end
 		end),
 		h.case("test_svn_diff_style_typed_delete_pure_resolution_and_disk_evidence", function()

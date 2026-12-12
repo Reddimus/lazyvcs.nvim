@@ -1,5 +1,5 @@
 return function(ctx)
-	local h, api = ctx.helpers, vim.api
+	local h, api, sidebar_helpers = ctx.helpers, vim.api, require("sidebar_helpers")
 	local write = h.write_bytes
 	local function load(target)
 		local value, failure = h.await(function(callback)
@@ -272,49 +272,16 @@ return function(ctx)
 			else
 				h.exec({ "git", "rm", "--cached", "sample.txt" }, f.root)
 			end
-			local public = require("lazyvcs")
-			local sidebar = public.source_control_open({ path = f.root })
-			ctx.wait_for(function()
-				return sidebar.lazyvcs_repo_cache
-					and sidebar.lazyvcs_repo_cache[f.root]
-					and not sidebar.lazyvcs_discovering
-			end, "sidebar discovery", 15000)
-			require("lazyvcs.source_control.ops").load_repo_details(sidebar, f.root)
-			sidebar.lazyvcs_force_expand = sidebar.lazyvcs_force_expand or {}
-			sidebar.lazyvcs_force_expand[require("lazyvcs.source_control.model").repo_changes_id(f.root)] = true
-			require("lazyvcs.source_control.native").navigate(sidebar)
-			local row
-			ctx.wait_for(function()
-				for n, node in pairs(sidebar.lazyvcs_line_nodes or {}) do
-					if
-						node.type == "file"
-						and node.path == f.root .. "/" .. relpath
-						and node.extra.section == "staged"
-					then
-						row = n
-						return true
-					end
-				end
-			end, "staged sidebar row", 15000)
-			api.nvim_set_current_win(sidebar.winid)
-			api.nvim_win_set_cursor(sidebar.winid, { row, 0 })
-			api.nvim_feedkeys(api.nvim_replace_termcodes("<CR>", true, false, true), "xt", false)
-			local session
-			ctx.wait_for(function()
-				for _, value in ipairs(require("lazyvcs.state").list()) do
-					if value.source_path == f.root .. "/" .. relpath and value.phase == "active" then
-						session = value
-						return true
-					end
-				end
-			end, "staged Enter view", 15000)
+			local session = sidebar_helpers.enter_file(ctx, f.root, f.root .. "/" .. relpath, function(node)
+				return node.extra.section == "staged"
+			end, "staged sidebar row", "staged Enter view")
 			ctx.wait_for(function()
 				return session.rail ~= nil
 			end, "staged Enter rail")
 			assert(session.presence[added and "left" or "right"] == "absent")
 			assert(api.nvim_get_current_win() == (added and session.editable_win or session.base_win))
 			require("lazyvcs.actions").close(session)
-			public.source_control_close()
+			require("lazyvcs").source_control_close()
 		end
 	end)
 	cases[#cases + 1] = h.case("test_core_diff_style_staged_legacy_resolved_rename", function()

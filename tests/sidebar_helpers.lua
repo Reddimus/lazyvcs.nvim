@@ -192,4 +192,37 @@ function M.key(state, lhs, predicate)
 	return M.press(state.bufnr, lhs)
 end
 
+function M.enter_file(ctx, root, path, predicate, row_message, session_message)
+	local state = require("lazyvcs").source_control_open({ path = root })
+	ctx.wait_for(function()
+		return state.lazyvcs_repo_cache and state.lazyvcs_repo_cache[root] and not state.lazyvcs_discovering
+	end, "sidebar discovery", 15000)
+	require("lazyvcs.source_control.ops").load_repo_details(state, root)
+	state.lazyvcs_force_expand = state.lazyvcs_force_expand or {}
+	state.lazyvcs_force_expand[require("lazyvcs.source_control.model").repo_changes_id(root)] = true
+	require("lazyvcs.source_control.native").navigate(state)
+	local row
+	ctx.wait_for(function()
+		for line, node in pairs(state.lazyvcs_line_nodes or {}) do
+			if node.type == "file" and node.path == path and (not predicate or predicate(node)) then
+				row = line
+				return true
+			end
+		end
+	end, row_message, 15000)
+	vim.api.nvim_set_current_win(state.winid)
+	vim.api.nvim_win_set_cursor(state.winid, { row, 0 })
+	ctx.helpers.feed("<CR>")
+	local session
+	ctx.wait_for(function()
+		for _, candidate in ipairs(require("lazyvcs.state").list()) do
+			if candidate.source_path == path and candidate.phase == "active" then
+				session = candidate
+				return true
+			end
+		end
+	end, session_message, 15000)
+	return session
+end
+
 return M
