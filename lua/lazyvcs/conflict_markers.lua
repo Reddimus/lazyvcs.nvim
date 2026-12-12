@@ -47,26 +47,31 @@ local function boundaries(lines, cursor)
 	local pending, found = {}, nil
 	for index, line in ipairs(lines) do
 		local kind, width = marker(line)
-		local block = pending[width]
-		if not block then
-			if kind == "<" and index <= cursor then
-				pending[width] = { start = index, width = width }
-			end
-		elseif kind == ">" then
-			pending[width] = nil
-			if index >= cursor and block.divider and not block.invalid then
-				if found then
-					return
+		if width then
+			local block = pending[width]
+			if not block then
+				if kind == "<" and index <= cursor then
+					pending[width] = { start = index, width = width }
 				end
-				block.finish = index
-				found = block
+			elseif kind == ">" then
+				pending[width] = nil
+				if index >= cursor and block.divider and not block.invalid then
+					if found then
+						return
+					end
+					block.finish = index
+					found = block
+				end
+			elseif kind == "|" and not block.base and not block.divider then
+				block.base = index
+			elseif kind == "=" and not block.divider then
+				block.divider = index
+			else
+				block.invalid = true
 			end
-		elseif kind == "|" and not block.base and not block.divider then
-			block.base = index
-		elseif kind == "=" and not block.divider then
-			block.divider = index
-		else
-			block.invalid = true
+		end
+		if index >= cursor and not next(pending) then
+			break
 		end
 	end
 	return found
