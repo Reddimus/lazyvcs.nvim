@@ -110,12 +110,12 @@ function M.conflict_markers(action)
 	local marker = [[\m^<\{7,}\%(\s\|$\)]]
 	if action == "list" then
 		local bufnr = vim.api.nvim_get_current_buf()
-		local items = vim.fn.matchbufline(bufnr, marker .. [[.\{0,80}]], 1, "$")
+		local function location(match)
+			return { bufnr = bufnr, lnum = match.lnum, col = 1, text = match.text }
+		end
+		local items = vim.tbl_map(location, vim.fn.matchbufline(bufnr, marker .. [[.\{0,80}]], 1, "$"))
 		if #items == 0 then
 			return util.notify("No conflict markers", vim.log.levels.INFO)
-		end
-		for _, item in ipairs(items) do
-			item.bufnr, item.col = bufnr, 1
 		end
 		vim.fn.setloclist(0, {}, " ", { title = "Conflict markers", items = items })
 		return vim.cmd.lopen()
