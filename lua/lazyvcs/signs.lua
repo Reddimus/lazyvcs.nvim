@@ -51,6 +51,7 @@ local function retire_signs(bufnr, state)
 	remove()
 end
 
+local all_waiters = { "load_waiters", "compute_waiters", "base_waiters" }
 local notify_waiters
 
 local function clear(bufnr, reason)
@@ -74,7 +75,7 @@ local function clear(bufnr, reason)
 		pcall(state.job.kill, state.job, 15)
 	end
 	if state then
-		notify_waiters(bufnr, state, { "load_waiters", "compute_waiters", "base_waiters" }, nil, reason)
+		notify_waiters(bufnr, state, all_waiters, nil, reason)
 	end
 end
 
@@ -83,16 +84,8 @@ local function defers_to_gitsigns(backend_name, bufnr)
 	if backend_name ~= "git" or not config.get().use_gitsigns then
 		return false
 	end
-	local gs = package.loaded.gitsigns
-	if type(gs) ~= "table" or type(gs.get_hunks) ~= "function" then
-		return false
-	end
-	local ok, cache = pcall(require, "gitsigns.cache")
-	if ok and type(cache) == "table" and type(cache.cache) == "table" then
-		return cache.cache[bufnr] ~= nil
-	end
-	local usable, hunks = pcall(gs.get_hunks, bufnr)
-	return usable and type(hunks) == "table"
+	local gitsigns = package.loaded.gitsigns
+	return type(gitsigns) == "table" and require("lazyvcs.integrations.optional").gitsigns_attached(gitsigns, bufnr)
 end
 
 local function supported_buffer(bufnr)
@@ -236,12 +229,17 @@ local function delegate_after_command(bufnr, state)
 	end
 end
 
-notify_waiters = function(bufnr, state, keys, loaded, err)
+local function take_waiters(state, keys)
 	local waiters = {}
 	for _, key in ipairs(keys) do
 		vim.list_extend(waiters, state[key] or {})
 		state[key] = nil
 	end
+	return waiters
+end
+
+notify_waiters = function(bufnr, state, keys, loaded, err)
+	local waiters = take_waiters(state, keys)
 	state.notifying_waiters = (state.notifying_waiters or 0) + 1
 	for _, waiter in ipairs(waiters) do
 		util.safe_callback(waiter)(loaded, err)
@@ -494,18 +492,14 @@ delegate_to_gitsigns = function(bufnr, state, on_ready)
 	end
 	state.delegate_after_command = nil
 	state.delegated, state.native = true, nil
-	local waiters = {}
-	for _, key in ipairs({ "load_waiters", "compute_waiters", "base_waiters" }) do
-		vim.list_extend(waiters, state[key] or {})
-		state[key] = nil
+	local waiters = take_waiters(state, all_waiters)
+	if on_ready then
+		waiters[#waiters + 1] = on_ready
 	end
 	state.computing = nil
 	invalidate_base(bufnr, state)
 	for _, waiter in ipairs(waiters) do
 		util.safe_callback(waiter)(nil, "Git signs are delegated to gitsigns.nvim")
-	end
-	if on_ready then
-		util.safe_callback(on_ready)(nil, "Git signs are delegated to gitsigns.nvim")
 	end
 	return true
 end

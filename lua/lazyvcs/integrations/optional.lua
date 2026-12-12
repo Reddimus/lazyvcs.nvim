@@ -63,6 +63,18 @@ local function has_module(name)
 	return package.loaded[name] ~= nil or pcall(require, name)
 end
 
+function M.gitsigns_attached(gitsigns, bufnr)
+	if type(gitsigns.get_hunks) ~= "function" then
+		return false
+	end
+	local loaded = package.loaded["gitsigns.cache"]
+	if type(loaded) == "table" and type(loaded.cache) == "table" then
+		return loaded.cache[bufnr] ~= nil
+	end
+	local ok, hunks = pcall(gitsigns.get_hunks, bufnr)
+	return ok and type(hunks) == "table"
+end
+
 function M.status(checker)
 	checker = checker or has_module
 	local items = {}
