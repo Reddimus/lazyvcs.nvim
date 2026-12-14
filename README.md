@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/Reddimus/lazyvcs.nvim/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Reddimus/lazyvcs.nvim/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Reddimus/lazyvcs.nvim)](https://github.com/Reddimus/lazyvcs.nvim/releases/latest)
+[![Sponsor](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Reddimus)
 
 Git and Subversion workflows in Neovim. Browse changes, edit diffs, compare
 branches, stage files, commit, and follow blame. Works in vanilla Neovim and
