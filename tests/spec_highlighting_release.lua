@@ -147,5 +147,138 @@ return function(ctx)
 		end
 	end)
 
+	add("test_core_highlighting_apply_after_noautocmd_buffer_switch_reapplies", function()
+		local guard = require("lazyvcs.highlighting")
+		vim.o.hidden = true
+		local win = api.nvim_get_current_win()
+		local global = theme("lazyvcs-test-reapply-global")
+		api.nvim_set_hl_ns(global)
+		api.nvim_win_set_hl_ns(win, -1)
+		local first, second = scratch("first"), scratch("second")
+		api.nvim_win_set_buf(win, first)
+		guard.apply(win, "syntax", "old")
+		assert(pool_name(win), "pooled apply did not install a pooled namespace")
+		vim.cmd("noautocmd buffer " .. second)
+		guard.apply(win, "syntax", "new")
+		assert(pool_name(win), "reapply after :noautocmd buffer dropped pooled namespace")
+		guard.release(win)
+		assert(api.nvim_get_hl_ns({ winid = win }) == -1, "release did not restore namespace after pooled reapply")
+
+		vim.cmd("tabnew")
+		local native_win = api.nvim_get_current_win()
+		api.nvim_set_hl_ns(0)
+		local third, fourth = scratch("third"), scratch("fourth")
+		api.nvim_win_set_buf(native_win, third)
+		guard.apply(native_win, "syntax", "old")
+		assert(
+			tostring(vim.wo[native_win].winhighlight):find("LazyVcsOverlayRemoved", 1, true),
+			"native apply did not install old-pane overlay"
+		)
+		vim.cmd("noautocmd buffer " .. fourth)
+		guard.apply(native_win, "syntax", "new")
+		local live = tostring(vim.wo[native_win].winhighlight)
+		assert(
+			live:find("LazyVcsOverlayFiller", 1, true) and not live:find("LazyVcsOverlayRemoved", 1, true),
+			"native reapply after :noautocmd buffer did not apply new-pane overlay: " .. live
+		)
+		guard.release(native_win)
+		assert(
+			not tostring(vim.wo[native_win].winhighlight):find("LazyVcs", 1, true),
+			"release left private winhighlight after native reapply: " .. tostring(vim.wo[native_win].winhighlight)
+		)
+	end)
+
+	add("test_core_highlighting_optionset_buffer_switch_during_apply_releases_state", function()
+		local guard = require("lazyvcs.highlighting")
+		vim.o.hidden = true
+		local win = api.nvim_get_current_win()
+		api.nvim_set_hl_ns(0)
+		local first, second = scratch("first"), scratch("second")
+		api.nvim_win_set_buf(win, first)
+		local switched = false
+		local group = api.nvim_create_augroup("lazyvcs_test_optionset_switch", { clear = true })
+		h.defer(function()
+			pcall(api.nvim_del_augroup_by_id, group)
+		end)
+		api.nvim_create_autocmd("OptionSet", {
+			group = group,
+			pattern = "winhighlight",
+			nested = true,
+			callback = function()
+				if not switched and tostring(vim.v.option_new):find("LazyVcsOverlayFiller", 1, true) then
+					switched = true
+					pcall(api.nvim_del_augroup_by_id, group)
+					api.nvim_win_set_buf(win, second)
+				end
+			end,
+		})
+		guard.apply(win, "syntax", "old")
+		assert(switched, "OptionSet winhighlight did not fire during initial overlay apply")
+		assert(api.nvim_win_get_buf(win) == second, "OptionSet autocmd did not switch window buffer")
+		assert(
+			not tostring(vim.wo[win].winhighlight):find("LazyVcs", 1, true),
+			"aborted apply leaked private winhighlight onto switched buffer: " .. tostring(vim.wo[win].winhighlight)
+		)
+		-- Returning to the first buffer must not revive leaked highlighting or filler state.
+		api.nvim_win_set_buf(win, first)
+		vim.wait(30, function()
+			return false
+		end)
+		assert(
+			not tostring(vim.wo[win].winhighlight):find("LazyVcs", 1, true),
+			"returning to first buffer revived leaked winhighlight: " .. tostring(vim.wo[win].winhighlight)
+		)
+		assert(
+			not api.nvim_get_option_value("fillchars", { win = win, scope = "local" }):find("diff:╱", 1, true),
+			"returning to first buffer revived leaked fillchars"
+		)
+		-- Reapplying cleanly after the aborted initial apply succeeds and releases cleanly.
+		guard.apply(win, "syntax", "new")
+		assert(
+			tostring(vim.wo[win].winhighlight):find("LazyVcsOverlayFiller", 1, true),
+			"subsequent apply after aborted initial apply failed"
+		)
+		guard.release(win)
+		assert(
+			not tostring(vim.wo[win].winhighlight):find("LazyVcs", 1, true),
+			"release after subsequent apply left private winhighlight"
+		)
+
+		-- Native-to-pooled transition: OptionSet switching buffer via :noautocmd must release state.
+		vim.cmd("tabnew")
+		local transition_win = api.nvim_get_current_win()
+		api.nvim_set_hl_ns(0)
+		local third, fourth = scratch("third"), scratch("fourth")
+		api.nvim_win_set_buf(transition_win, third)
+		guard.apply(transition_win, "syntax", "old")
+		local global = theme("lazyvcs-test-optionset-transition")
+		api.nvim_set_hl_ns(global)
+		local transition_switched = false
+		local transition_group = api.nvim_create_augroup("lazyvcs_test_optionset_transition", { clear = true })
+		h.defer(function()
+			pcall(api.nvim_del_augroup_by_id, transition_group)
+		end)
+		api.nvim_create_autocmd("OptionSet", {
+			group = transition_group,
+			pattern = "winhighlight",
+			callback = function()
+				if not transition_switched then
+					transition_switched = true
+					pcall(api.nvim_del_augroup_by_id, transition_group)
+					vim.cmd("noautocmd buffer " .. fourth)
+				end
+			end,
+		})
+		guard.refresh(transition_win)
+		assert(transition_switched, "OptionSet winhighlight did not fire during native-to-pooled transition")
+		assert(api.nvim_win_get_buf(transition_win) == fourth, "transition OptionSet did not switch window buffer")
+		assert(not pool_name(transition_win), "aborted transition installed pooled namespace on switched buffer")
+		api.nvim_win_set_buf(transition_win, third)
+		vim.wait(30, function()
+			return false
+		end)
+		assert(not pool_name(transition_win), "returning to third buffer revived leaked transition state")
+	end)
+
 	return cases
 end

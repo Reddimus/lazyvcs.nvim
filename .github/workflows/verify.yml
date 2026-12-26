@@ -291,6 +291,8 @@ jobs:
         if: matrix.group == 'core'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $miniPath = Join-Path $env:RUNNER_TEMP "mini.nvim-v0.18.0"
           New-Item -ItemType Directory -Force -Path $miniPath | Out-Null
           git -C $miniPath init
@@ -300,6 +302,9 @@ jobs:
           # The pin may name an annotated tag object rather than a commit, so
           # dereference it before comparing against the detached HEAD.
           $expectedCommit = git -C $miniPath rev-parse "$($env:MINI_TEST_COMMIT)^{commit}"
+          if ($expectedCommit -isnot [string] -or $expectedCommit -notmatch '^[0-9a-f]{40}$') {
+            throw "Mini.nvim pin did not resolve to a commit hash: $expectedCommit"
+          }
           if ((git -C $miniPath rev-parse HEAD) -ne $expectedCommit) {
             throw "Mini.nvim checkout did not resolve to the pinned commit $expectedCommit"
           }

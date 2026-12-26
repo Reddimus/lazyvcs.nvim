@@ -472,5 +472,136 @@ return function(ctx)
 		local cursor = api.nvim_win_get_cursor(win)
 		assert(cursor[1] == 40, "returning moved the cursor to the retry's start: " .. vim.inspect(cursor))
 	end)
+	cases[#cases + 1] = h.case("test_live_diff_transfer_preserves_original_winbar_on_close", function()
+		local util = require("lazyvcs.util")
+		local layout = require("lazyvcs.layout")
+		setup()
+		for _, initial_bar in ipairs({ "", "USER_BAR" }) do
+			local f = h.make_git_transfer_fixture()
+			vim.cmd.edit(vim.fn.fnameescape(f.file1))
+			local win, first_buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+			local tab = api.nvim_get_current_tabpage()
+			util.set_win_option(win, "winbar", initial_bar)
+			h.defer(function()
+				if api.nvim_win_is_valid(win) then
+					util.set_win_option(win, "winbar", "")
+				end
+			end)
+			actions.open()
+			ctx.wait_for(function()
+				local s = state.get(first_buf)
+				return s and s.phase == "active"
+			end, "live diff did not open", 15000)
+			local first = assert(state.get(first_buf))
+			assert(
+				util.get_win_option(win, "winbar") == first.editable_label,
+				"initial live diff did not set winbar label"
+			)
+			-- Keep file1 visible in another tab so BufWinLeave does not fire before
+			-- an in-flight layout.refresh stamps old.editable_label onto file2.
+			vim.cmd("tabnew " .. vim.fn.fnameescape(f.file1))
+			local extra_tab = api.nvim_get_current_tabpage()
+			h.defer(function()
+				if api.nvim_tabpage_is_valid(extra_tab) and #api.nvim_list_tabpages() > 1 then
+					api.nvim_set_current_tabpage(extra_tab)
+					vim.cmd("tabclose!")
+				end
+			end)
+			api.nvim_set_current_tabpage(tab)
+			api.nvim_set_current_win(win)
+			vim.cmd.edit(vim.fn.fnameescape(f.file2))
+			local second_buf = api.nvim_get_current_buf()
+			layout.refresh(first)
+			assert(
+				util.get_win_option(win, "winbar") == first.editable_label,
+				"fixture did not carry old editable_label into M.rebind"
+			)
+			ctx.wait_for(function()
+				local s = state.for_window(win)
+				return s and s ~= first and not s.paused and s.phase == "active" and s.editable_bufnr == second_buf
+			end, "live diff did not transfer to file2", 15000)
+			local transferred = assert(state.for_window(win))
+			assert(
+				transferred.editable_prev_winbar == initial_bar,
+				"transfer captured leaked winbar: " .. vim.inspect(transferred.editable_prev_winbar)
+			)
+			assert(
+				util.get_win_option(win, "winbar") == transferred.editable_label,
+				"transferred live diff did not set winbar label"
+			)
+			actions.close(transferred)
+			assert(
+				util.get_win_option(win, "winbar") == initial_bar,
+				"close after transfer leaked winbar: " .. vim.inspect(util.get_win_option(win, "winbar"))
+			)
+			if api.nvim_tabpage_is_valid(extra_tab) then
+				api.nvim_set_current_tabpage(extra_tab)
+				vim.cmd("tabclose!")
+				api.nvim_set_current_tabpage(tab)
+			end
+			util.set_win_option(win, "winbar", "")
+		end
+	end)
+	cases[#cases + 1] = h.case("test_live_diff_pause_restores_winbar_during_pause_and_on_close", function()
+		local util = require("lazyvcs.util")
+		local layout = require("lazyvcs.layout")
+		setup()
+		for _, initial_bar in ipairs({ "", "USER_BAR" }) do
+			local f = h.make_git_transfer_fixture()
+			local outside = h.tempdir() .. "/outside.txt"
+			h.write_file(outside, "outside\n")
+			vim.cmd.edit(vim.fn.fnameescape(f.file1))
+			local win, first_buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+			local tab = api.nvim_get_current_tabpage()
+			util.set_win_option(win, "winbar", initial_bar)
+			h.defer(function()
+				if api.nvim_win_is_valid(win) then
+					util.set_win_option(win, "winbar", "")
+				end
+			end)
+			actions.open()
+			ctx.wait_for(function()
+				local s = state.get(first_buf)
+				return s and s.phase == "active"
+			end, "live diff did not open", 15000)
+			local first = assert(state.get(first_buf))
+			assert(
+				util.get_win_option(win, "winbar") == first.editable_label,
+				"initial live diff did not set winbar label"
+			)
+			vim.cmd("tabnew " .. vim.fn.fnameescape(f.file1))
+			local extra_tab = api.nvim_get_current_tabpage()
+			h.defer(function()
+				if api.nvim_tabpage_is_valid(extra_tab) and #api.nvim_list_tabpages() > 1 then
+					api.nvim_set_current_tabpage(extra_tab)
+					vim.cmd("tabclose!")
+				end
+			end)
+			api.nvim_set_current_tabpage(tab)
+			api.nvim_set_current_win(win)
+			vim.cmd.edit(vim.fn.fnameescape(outside))
+			layout.refresh(first)
+			assert(
+				util.get_win_option(win, "winbar") == first.editable_label,
+				"fixture did not carry old editable_label into pause M.rebind"
+			)
+			local paused = wait_paused(win)
+			assert(
+				util.get_win_option(win, "winbar") == initial_bar,
+				"paused view leaked lazyvcs winbar: " .. vim.inspect(util.get_win_option(win, "winbar"))
+			)
+			actions.close(paused)
+			assert(
+				util.get_win_option(win, "winbar") == initial_bar,
+				"closing paused view leaked winbar: " .. vim.inspect(util.get_win_option(win, "winbar"))
+			)
+			if api.nvim_tabpage_is_valid(extra_tab) then
+				api.nvim_set_current_tabpage(extra_tab)
+				vim.cmd("tabclose!")
+				api.nvim_set_current_tabpage(tab)
+			end
+			util.set_win_option(win, "winbar", "")
+		end
+	end)
 	return cases
 end

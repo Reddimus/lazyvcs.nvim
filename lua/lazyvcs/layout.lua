@@ -459,6 +459,13 @@ function M.rebind(old, replacement)
 	util.diff_off(replacement.editable_win)
 	M.forget_departed(replacement.editable_bufnr, replacement.editable_win)
 	replacement.editable_window_options = capture_window_options(replacement.editable_win)
+	if
+		old.opts.set_winbar
+		and old.editable_label
+		and util.get_win_option(replacement.editable_win, "winbar") == old.editable_label
+	then
+		restore_winbar(replacement.editable_win, old.editable_prev_winbar)
+	end
 	replacement.editable_prev_winbar = util.get_win_option(replacement.editable_win, "winbar")
 	replacement.editable_had_diff = util.get_win_option(replacement.editable_win, "diff")
 	util.diff_off(replacement.base_win)

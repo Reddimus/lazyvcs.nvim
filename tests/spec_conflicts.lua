@@ -124,6 +124,76 @@ return function(ctx)
 			api.nvim_buf_set_lines(buf, 3, 3, true, vim.fn["repeat"]({ "padding" }, 992))
 			api.nvim_win_set_cursor(win, { 1001, 0 })
 			refuse()
+			local overlap = "Markers may overlap another conflict; edit this block manually"
+			local pad = vim.fn["repeat"]({ "padding" }, 998)
+			for _, case in ipairs({
+				{
+					row = 3,
+					lines = vim.list_extend(
+						{ "<<<<<<< A", "<<<<<<<< B", "ours", "=======", "========", "theirs", ">>>>>>>> B" },
+						vim.list_extend(vim.deepcopy(pad), { ">>>>>>> A" })
+					),
+				},
+				{
+					row = 3,
+					lines = vim.list_extend({
+						"<<<<<<< A",
+						"<<<<<<<< B",
+						"ours",
+						"||||||| base",
+						"========",
+						"theirs",
+						">>>>>>>> B",
+						"=======",
+					}, vim.list_extend(vim.deepcopy(pad), { ">>>>>>> A" })),
+				},
+				{
+					row = 1002,
+					lines = vim.list_extend(
+						vim.list_extend({ "<<<<<<< A" }, vim.fn["repeat"]({ "padding" }, 997)),
+						{ "<<<<<<<< B", "ours", "=======", "========", "theirs", ">>>>>>>> B", ">>>>>>> A" }
+					),
+				},
+				{
+					row = 1002,
+					lines = vim.list_extend(vim.list_extend({ "<<<<<<< A" }, vim.fn["repeat"]({ "padding" }, 997)), {
+						"<<<<<<<< B",
+						"ours",
+						"||||||| base",
+						"========",
+						"theirs",
+						">>>>>>>> B",
+						"=======",
+						">>>>>>> A",
+					}),
+				},
+			}) do
+				api.nvim_buf_set_lines(buf, 0, -1, true, case.lines)
+				api.nvim_win_set_cursor(win, { case.row, 0 })
+				refuse()
+				helpers.eq(events[#events].message, overlap)
+			end
+			-- Literal RST underline of a different width past the 1,000-line boundary
+			-- with no matching closing marker after the block (or followed by a
+			-- separate complete conflict of that width) remains selectable.
+			for _, extra in ipairs({
+				{},
+				{ "<<<<<<< C", "c-ours", "=======", "c-theirs", ">>>>>>> C" },
+			}) do
+				local rst = vim.list_extend(
+					vim.fn["repeat"]({ "padding" }, 1000),
+					{ "<<<<<<<< B", "Title", "=======", "========", "body", ">>>>>>>> B" }
+				)
+				vim.list_extend(rst, extra)
+				api.nvim_buf_set_lines(buf, 0, -1, true, rst)
+				api.nvim_win_set_cursor(win, { 1002, 0 })
+				local before_rst = #events
+				vim.cmd("LazyVCS conflicts choose")
+				assert(api.nvim_get_current_buf() ~= buf and #events == before_rst)
+				helpers.feed("o")
+				local expected = vim.list_extend({ "Title", "=======" }, extra)
+				helpers.eq(api.nvim_buf_get_lines(buf, 1000, -1, true), expected)
+			end
 			api.nvim_buf_set_lines(buf, 0, -1, true, { "<<<<<<<", "local", "=======", "other", ">>>>>>>" })
 			refuse(nil, " theirs")
 			vim.bo.readonly = true
@@ -271,6 +341,46 @@ return function(ctx)
 			assert(
 				vim.fn.getreg("/") == pattern and vim.bo[source].modified and helpers.read_bytes(fixture.file) == saved
 			)
+		end),
+		helpers.case("test_conflicts_navigate_finds_labelless_crlf_marker_in_unix_buffer", function()
+			local events = observe()
+			scratch_tab()
+			local buf = api.nvim_get_current_buf()
+			vim.bo[buf].fileformat = "unix"
+			local lines = {
+				"top",
+				"<<<<<<<\r",
+				"ours\r",
+				"=======\r",
+				"theirs\r",
+				">>>>>>>\r",
+				"<<<<<<<not\r",
+				"<<<<<<<<\r",
+				"a\r",
+				"========\r",
+				"b\r",
+				">>>>>>>>\r",
+				"bottom",
+			}
+			api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+			api.nvim_win_set_cursor(0, { 1, 0 })
+			vim.cmd("LazyVCS conflicts next")
+			helpers.eq(api.nvim_win_get_cursor(0)[1], 2)
+			vim.cmd("LazyVCS conflicts next")
+			helpers.eq(api.nvim_win_get_cursor(0)[1], 8)
+			api.nvim_win_set_cursor(0, { #lines, 0 })
+			vim.cmd("LazyVCS conflicts prev")
+			helpers.eq(api.nvim_win_get_cursor(0)[1], 8)
+			vim.cmd("LazyVCS conflicts prev")
+			helpers.eq(api.nvim_win_get_cursor(0)[1], 2)
+			vim.cmd("LazyVCS conflicts list")
+			assert(vim.bo.buftype == "quickfix")
+			vim.cmd.lclose()
+			local rows = vim.tbl_map(function(item)
+				return item.lnum
+			end, vim.fn.getloclist(0))
+			helpers.eq(rows, { 2, 8 })
+			assert(#events == 0)
 		end),
 		helpers.case("test_conflicts_complete_navigation_matches_preview_across_widths", function()
 			local events = observe()

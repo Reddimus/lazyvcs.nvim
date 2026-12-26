@@ -55,8 +55,14 @@ local function index_encoding(records)
 	local attrs = attributes.parse(records) or {}
 	local attribute = attributes.encoding(attrs)
 	local filter = attrs.filter
+	local active_filter = filter and filter ~= "unspecified" and filter ~= "unset" and filter or nil
 	local checkout = attrs.ident == "set" and (filter == "unspecified" or filter == "unset")
-	return { encoding = not checkout and attribute and "utf-8" or nil, attribute = attribute, checkout = checkout }
+	return {
+		encoding = not checkout and attribute and "utf-8" or nil,
+		attribute = attribute,
+		checkout = checkout,
+		filter = active_filter,
+	}
 end
 
 function M.index_command(relpath, oid, encoding)
@@ -134,6 +140,7 @@ function M.finish_index_payload(task, root, relpath, payload, opts, oid, attribu
 			end
 			payload.base_encoding = encoding.encoding
 			payload.base_identity.working_tree_encoding = encoding.attribute
+			payload.base_identity.filter = encoding.filter
 			if not encoding.checkout then
 				return task:finish(M.finalize_payload(payload, true))
 			end

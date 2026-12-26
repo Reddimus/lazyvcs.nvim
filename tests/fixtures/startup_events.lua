@@ -35,6 +35,13 @@ if scenario == "earlier_callback" then
 		end,
 	})
 end
+local split_buf
+if scenario == "delayed_setup_split" then
+	vim.cmd.edit(vim.fn.fnameescape(file))
+	split_buf = vim.api.nvim_get_current_buf()
+	vim.cmd("vnew")
+	vim.bo.buftype = "nofile"
+end
 if scenario == "resession_loaded" then
 	package.loaded.resession = resession
 end
@@ -65,6 +72,8 @@ elseif scenario == "lazy_load" then
 	package.loaded.resession = resession
 	vim.api.nvim_exec_autocmds("User", { pattern = "LazyLoad", data = "resession.nvim" })
 	report.ok = idle and hooks == 2
+elseif scenario == "delayed_setup_split" then
+	report.ok = signs(split_buf)
 elseif scenario == "resession_loaded" then
 	report.ok = hooks == 2
 end

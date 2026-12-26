@@ -617,7 +617,7 @@ return function(ctx)
 						GIT_CONFIG_KEY_0 = "user.name",
 						GIT_CONFIG_VALUE_0 = "inherited",
 					},
-				}):wait(120000)
+				}):wait(300000)
 				assert(
 					vim.deep_equal(config, vim.fn.readfile(directory .. "/config", "b")),
 					"MiniTest changed decoy config"

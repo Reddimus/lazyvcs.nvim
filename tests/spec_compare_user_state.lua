@@ -695,6 +695,53 @@ return function(ctx)
 			"session kept hidden pane state: " .. vim.inspect(values)
 		)
 	end)
+	-- Bouncing the sidebar back to s.sidebar leaves a foreign buffer previewed in
+	-- an unfocused pane untouched: no diff mode, folds and winbar stay.
+	cases[#cases + 1] = h.case("test_core_compare_sidebar_bounce_keeps_foreign_pane_preview", function()
+		local f = fixture()
+		local other = h.tempdir() .. "/other.txt"
+		h.write_file(other, lines(20))
+		vim.cmd.edit(vim.fn.fnameescape(other))
+		make_folds()
+		util.set_win_option(0, "winbar", "MINE")
+		local expected = folds(api.nvim_get_current_win())
+		local other_buf = api.nvim_get_current_buf()
+		vim.cmd.edit(vim.fn.fnameescape(f.file))
+		util.set_win_option(0, "winbar", "")
+		local s = open(f)
+		assert(s.mode == "text", "Compare is not in text mode")
+		api.nvim_set_current_win(s.sidewin)
+		api.nvim_win_set_buf(s.rightwin, other_buf)
+		assert(not vim.wo[s.rightwin].diff, "preview started in diff mode")
+		assert(folds(s.rightwin) == expected, "preview did not inherit manual folds")
+		assert(util.get_win_option(s.rightwin, "winbar") == "MINE", "preview did not inherit custom winbar")
+		local bounce = api.nvim_create_buf(false, true)
+		api.nvim_win_set_buf(s.sidewin, bounce)
+		api.nvim_win_set_buf(s.sidewin, s.sidebar)
+		vim.wait(30, function()
+			return false
+		end)
+		assert(not vim.wo[s.rightwin].diff, "sidebar bounce enabled diff on foreign right pane buffer")
+		assert(folds(s.rightwin) == expected, "sidebar bounce corrupted foreign pane folds: " .. folds(s.rightwin))
+		assert(
+			util.get_win_option(s.rightwin, "winbar") == "MINE",
+			"sidebar bounce changed foreign pane winbar: " .. tostring(util.get_win_option(s.rightwin, "winbar"))
+		)
+		compare.close(s)
+		if api.nvim_buf_is_valid(bounce) then
+			pcall(api.nvim_buf_delete, bounce, { force = true })
+		end
+		vim.cmd("tabnew")
+		vim.cmd.buffer(other_buf)
+		local win = api.nvim_get_current_win()
+		assert(not vim.wo[win].diff, "closing Compare left foreign preview buffer in diff mode")
+		assert(folds(win) == expected, "closing Compare corrupted foreign preview folds: " .. folds(win))
+		assert(
+			util.get_win_option(win, "winbar") == "MINE",
+			"closing Compare cleared foreign preview winbar: " .. tostring(util.get_win_option(win, "winbar"))
+		)
+		vim.cmd("tabclose")
+	end)
 	-- Window options set through vim.wo also change the global values later windows inherit.
 	for _, case in ipairs(cases) do
 		local body = case[2]

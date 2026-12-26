@@ -139,6 +139,7 @@ function M.load_base(path)
 			mode = item.mode,
 			oid = item.oid,
 			working_tree_encoding = encoding.attribute,
+			filter = encoding.filter,
 		},
 	}, not encoding.checkout)
 end

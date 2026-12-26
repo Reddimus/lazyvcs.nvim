@@ -305,27 +305,66 @@ local function dispatch(opts)
 end
 
 local ex_modifiers = {
-	silent = true,
-	keepalt = true,
-	keepjumps = true,
-	keepmarks = true,
-	keeppatterns = true,
-	lockmarks = true,
-	noautocmd = true,
-	noswapfile = true,
-	aboveleft = true,
-	belowright = true,
-	botright = true,
-	topleft = true,
-	leftabove = true,
-	rightbelow = true,
-	vertical = true,
-	horizontal = true,
-	browse = true,
-	confirm = true,
-	hide = true,
-	sandbox = true,
+	aboveleft = 3,
+	belowright = 3,
+	botright = 2,
+	browse = 3,
+	confirm = 4,
+	hide = 3,
+	horizontal = 3,
+	keepalt = 5,
+	keepjumps = 5,
+	keepmarks = 5,
+	keeppatterns = 5,
+	leftabove = 5,
+	lockmarks = 3,
+	noautocmd = 3,
+	noswapfile = 3,
+	rightbelow = 6,
+	sandbox = 3,
+	silent = 3,
+	tab = 3,
+	topleft = 2,
+	unsilent = 3,
+	verbose = 4,
+	vertical = 4,
 }
+
+local function is_ex_modifier(word)
+	for name, minimum in pairs(ex_modifiers) do
+		if #word >= minimum and vim.startswith(name, word) then
+			return true
+		end
+	end
+	return false
+end
+
+local function strip_ex_prefix(prefix)
+	while true do
+		local rest = prefix:gsub("^[%s%d.,;$%%+%-:]+", "")
+		rest = rest:gsub("^'[%w<>%[%]'.^\"{}()]", "")
+		if rest == prefix then
+			local modifier, after = rest:match("^(%a+)!?%s+()")
+			if not modifier or not is_ex_modifier(modifier) then
+				return rest
+			end
+			rest = rest:sub(after)
+		end
+		prefix = rest
+	end
+end
+
+local function invokes_lazyvcs(prefix)
+	local command = strip_ex_prefix(prefix):match("^(L[%w_]*)%f[^%w_]")
+	if not command or not vim.startswith("LazyVCS", command) then
+		return false
+	end
+	if command == "LazyVCS" then
+		return true
+	end
+	local exists = vim.fn.exists(":" .. command)
+	return exists == 1 or (exists == 0 and vim.fn.exists(":LazyVCS") ~= 2)
+end
 
 local function split_command_tokens(text)
 	local tokens, current, escaped = {}, {}, false
@@ -362,7 +401,7 @@ local function complete(arg_lead, cmd_line, cursor_pos)
 	end
 	cmd_line = cmd_line:sub(1, cursor_pos)
 	-- Mask delimited search addresses and earlier commands without evaluating ranges.
-	local masked, delimiter, escaped, segment = {}, nil, false, 1
+	local masked, delimiter, escaped, segment, locked = {}, nil, false, 1, false
 	for index = 1, #cmd_line do
 		local char = cmd_line:sub(index, index)
 		masked[index] = char
@@ -379,20 +418,20 @@ local function complete(arg_lead, cmd_line, cursor_pos)
 			delimiter = char
 			masked[index] = " "
 		elseif char == "/" or char == "?" then
-			local prefix = table.concat(masked, "", segment, index - 1):gsub("'[a-z<>]", "")
-			while true do
-				local modifier, after = prefix:match("^%s*(%a+)!?%s+()")
-				if not modifier or not ex_modifiers[modifier] then
-					break
+			local prefix = strip_ex_prefix(table.concat(masked, "", segment, index - 1))
+			if prefix == "" or prefix:match("^[gv]!?$") then
+				for blank = index - #prefix, index - 1 do
+					masked[blank] = " "
 				end
-				prefix = prefix:sub(after)
-			end
-			if prefix:match("^[%s%d.,;$%%+%-:]*[gv]?!?$") then
 				delimiter = char
 				masked[index] = " "
 			end
-		elseif char == "|" and cmd_line:sub(index - 1, index - 1) ~= "\\" then
-			segment = index + 1
+		elseif char == "|" and not locked and cmd_line:sub(index - 1, index - 1) ~= "\\" then
+			if invokes_lazyvcs(table.concat(masked, "", segment, index - 1)) then
+				locked = true
+			else
+				segment = index + 1
+			end
 		end
 	end
 	local searchable = table.concat(masked)

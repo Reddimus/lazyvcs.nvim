@@ -173,5 +173,57 @@ return function(ctx)
 			vim.wait(30)
 			assert(s.signs.current_state(buf) == nil, "worker resurrected unloaded state")
 		end),
+		case("test_signs_stale_diff_worker_does_not_render_during_base_reload", function()
+			local f, buf, _, changed = fixture(4000)
+			local work = {}
+			h.stub(vim.uv, "new_work", function(_, done)
+				local worker = {
+					done = done,
+					queue = function()
+						return true
+					end,
+				}
+				work[#work + 1] = worker
+				return worker
+			end)
+			s.edit(buf, changed)
+			local compute_calls, compute_state = 0, nil
+			s.signs.refresh(buf, false, function(loaded)
+				compute_calls, compute_state = compute_calls + 1, loaded
+			end)
+			assert(#work == 1, "large refresh did not queue a diff worker")
+			local state = s.signs.current_state(buf)
+			local old_base = state.base_text
+			local backends = require("lazyvcs.backends")
+			local original_load = backends.load_base_async
+			local held
+			h.stub(backends, "load_base_async", function(path, cb, opts)
+				held = function()
+					return original_load(path, cb, opts)
+				end
+				return { kill = function() end }
+			end)
+			s.h.write_file(f.file, table.concat(changed, "\n") .. "\n")
+			s.h.exec({ "git", "add", "sample.txt" }, f.root)
+			local reload_calls, reload_state = 0, nil
+			s.signs.refresh(buf, true, function(loaded)
+				reload_calls, reload_state = reload_calls + 1, loaded
+			end)
+			s.wait(function()
+				return held ~= nil
+			end, "reload did not start base load", 15000)
+			assert(state.base_text == old_base and not state.loaded and state.loading)
+			work[1].done(true, vim.mpack.encode({ { 10, 1, 10, 1 } }))
+			vim.wait(30)
+			assert(#work == 1, "stale diff worker triggered a render against the obsolete base")
+			assert(compute_calls == 0, "stale diff worker woke compute waiters mid-reload")
+			assert(#state.hunks == 0 and #s.marks(buf) == 0, "stale diff worker published signs mid-reload")
+			held()
+			s.wait(function()
+				return reload_calls == 1 and compute_calls == 1
+			end, "reloaded base did not finish settling waiters", 15000)
+			assert(reload_state == state and compute_state == state and state.loaded and state.base_text ~= old_base)
+			assert(#state.hunks == 0 and #s.marks(buf) == 0)
+		end),
 	}
 end

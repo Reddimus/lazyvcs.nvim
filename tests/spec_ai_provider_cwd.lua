@@ -296,5 +296,81 @@ return function(ctx)
 			)
 			assert(#observed.entries == 0, "provider process saw files in its working directory")
 		end),
+		case("test_source_control_ai_copilot_attachment_removed_after_cancel_and_cwd_failure", function()
+			h.keep(vim.env, "XDG_CACHE_HOME")
+			local repo = hostile_repo()
+			local attachment, cwd, held
+			---@diagnostic disable-next-line: duplicate-set-field
+			util.system_start = function(args, opts, done)
+				if args[1] == "git" then
+					done(diff, nil, diff)
+					return {}
+				end
+				cwd = opts.cwd
+				for i, value in ipairs(args) do
+					if value == "--attachment" then
+						attachment = args[i + 1]
+					end
+				end
+				held = done
+				return { kill = function() end }
+			end
+
+			setup("copilot_cli")
+			local request, outcome = generate(repo)
+			wait(function()
+				return held ~= nil
+			end, "copilot_cli did not start before cancellation")
+			assert(attachment and vim.uv.fs_lstat(attachment), "copilot_cli attachment missing before cancellation")
+
+			-- Simulate Windows holding the attachment open when cancel() unlinks it.
+			local real_unlink, unlink_attempts = vim.uv.fs_unlink, 0
+			h.scoped(function()
+				h.stub(vim.uv, "fs_unlink", function(path, ...)
+					if path == attachment then
+						unlink_attempts = unlink_attempts + 1
+						return nil, "EACCES: resource busy", "EACCES"
+					end
+					---@diagnostic disable-next-line: return-type-mismatch
+					return real_unlink(path, ...)
+				end)
+				request:cancel("test")
+			end)()
+			assert(unlink_attempts >= 1, "cancel did not attempt attachment cleanup")
+			assert(vim.uv.fs_lstat(attachment), "locked attachment disappeared while EACCES was active")
+
+			-- Once the child exits and releases the handle, the exit callback unlinks it.
+			held(nil, "cancelled", { code = 130, cancelled = true })
+			assert(not outcome.done, "cancelled copilot_cli delivered a result")
+			assert(not vim.uv.fs_lstat(attachment), "copilot_cli attachment leaked after child exit: " .. attachment)
+			assert(not vim.uv.fs_lstat(cwd), "copilot_cli working directory leaked after child exit")
+
+			-- If create_private_cwd fails after creating the attachment, clean it up before returning.
+			local created_attachment
+			local real_open = vim.uv.fs_open
+			h.scoped(function()
+				h.stub(vim.uv, "fs_open", function(path, ...)
+					if type(path) == "string" and path:match("%-lazyvcs%-ai%.txt$") then
+						created_attachment = path
+					end
+					---@diagnostic disable-next-line: return-type-mismatch
+					return real_open(path, ...)
+				end)
+				vim.env.XDG_CACHE_HOME = repo.root .. "/.cache"
+				local _, cwd_outcome = generate(repo)
+				wait(function()
+					return cwd_outcome.done
+				end, "copilot_cli cwd failure did not finish")
+				assert(
+					not cwd_outcome.message and tostring(cwd_outcome.err):find("working directory", 1, true),
+					"expected working directory error: " .. vim.inspect(cwd_outcome)
+				)
+			end)()
+			assert(created_attachment, "copilot_cli did not create an attachment before cwd check")
+			assert(
+				not vim.uv.fs_lstat(created_attachment),
+				"copilot_cli attachment leaked when private cwd failed: " .. created_attachment
+			)
+		end),
 	}
 end

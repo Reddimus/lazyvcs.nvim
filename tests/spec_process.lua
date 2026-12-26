@@ -215,7 +215,7 @@ return function(ctx)
 			end
 			ctx.wait_for(function()
 				return p.pid(dir .. "/helper.pid") ~= nil
-			end, "escaped pipe holder not ready")
+			end, "escaped pipe holder not ready", ctx.async_timeout_ms)
 			h.skip_if(
 				not kill(-assert(p.pid(dir .. "/helper.pid")), 0),
 				"Pipe holder did not lead its own process group"
@@ -224,20 +224,20 @@ return function(ctx)
 				handle:cancel("test")
 				ctx.wait_for(function()
 					return vim.tbl_contains(signals, 9)
-				end, "force signal missing")
+				end, "force signal missing", ctx.async_timeout_ms)
 			else
 				ctx.wait_for(function()
 					return handle.process:is_closing() and not kill(-pid, 0)
-				end, "leader or original group still alive")
+				end, "leader or original group still alive", ctx.async_timeout_ms)
 				ctx.wait_for(function()
 					return calls == 1
-				end, "exited process did not settle at its deadline")
+				end, "exited process did not settle at its deadline", ctx.async_timeout_ms)
 				assert(not timed_out, "exited process reported a timeout")
 				assert(#signals == 0, "timeout signalled an empty group")
 			end
 			ctx.wait_for(function()
 				return calls == 1
-			end, "held pipes retained the worker")
+			end, "held pipes retained the worker", ctx.async_timeout_ms)
 			assert(p.alive(p.pid(dir .. "/helper.pid")), "escaped helper was killed")
 			local count = #signals
 			-- Pretend the now-free group id has been reused after the first observation.

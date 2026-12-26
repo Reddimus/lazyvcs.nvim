@@ -418,5 +418,241 @@ return function(ctx)
 			wait_staged(f.root, { "-two", "+changed" })
 			actions.close(session)
 		end),
+
+		case("test_signs_stage_hunk_topdelete_stages_top_line_deletion", function()
+			local f, buf = s.fixture(false)
+			s.edit(buf, { "two", "three" })
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 1, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_staged(f.root, { "-one" })
+			assert(
+				vim.system({ "git", "cat-file", "blob", ":sample.txt" }, { cwd = f.root }):wait().stdout
+					== "two\nthree\n"
+			)
+			s.wait(function()
+				local state = s.signs.current_state(buf)
+				return state and state.loaded and #state.hunks == 0
+			end, "signs kept the staged topdelete hunk", 15000)
+		end),
+
+		case("test_signs_stage_hunk_noeol_trailing_blank_and_surviving_base_lines", function()
+			local function blob(root)
+				return vim.system({ "git", "cat-file", "blob", ":sample.txt" }, { cwd = root }):wait().stdout
+			end
+			local f, buf = s.fixture(false)
+			h.write_bytes(f.file, "one\nold\n")
+			h.exec({ "git", "commit", "-qam", "two lines" }, f.root)
+			vim.cmd("edit!")
+			s.edit(buf, { "one", "two", "" })
+			vim.bo[buf].endofline = false
+			vim.bo[buf].fixendofline = false
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			s.wait(function()
+				return blob(f.root) == "one\ntwo\n"
+			end, "noeol trailing empty line lost its newline: " .. vim.inspect(blob(f.root)), 15000)
+			settle()
+
+			local f2, buf2 = s.fixture(false)
+			h.write_bytes(f2.file, "one\ntwo\n")
+			h.exec({ "git", "commit", "-qam", "surviving base line" }, f2.root)
+			vim.cmd("edit!")
+			h.stub(vim.o, "diffopt", "internal,filler,closeoff,linematch:40")
+			s.edit(buf2, { "one_x" })
+			vim.bo[buf2].endofline = false
+			vim.bo[buf2].fixendofline = false
+			s.refresh(buf2, true)
+			api.nvim_win_set_cursor(0, { 1, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			s.wait(function()
+				return blob(f2.root) == "one_x\ntwo\n"
+			end, "terminal noeol hunk merged surviving base line: " .. vim.inspect(blob(f2.root)), 15000)
+			settle()
+
+			-- Range staging both the changed line and the trailing deletion must not
+			-- leave a trailing newline on the resulting noeol index blob.
+			h.exec({ "git", "reset", "-q", "HEAD", "--", "sample.txt" }, f2.root)
+			s.refresh(buf2, true)
+			vim.cmd("%LazyVCS hunk stage")
+			s.wait(function()
+				return blob(f2.root) == "one_x"
+			end, "range staging with trailing deletion added a newline: " .. vim.inspect(blob(f2.root)), 15000)
+			settle()
+		end),
+
+		case("test_signs_stage_hunk_refuses_filtered_files_and_stages_empty_base", function()
+			local f, buf = s.fixture(false)
+			local seen = messages()
+			h.write_file(f.root .. "/.gitattributes", "sample.txt filter=redact\nnew.txt filter=redact\n")
+			h.exec({ "git", "add", ".gitattributes" }, f.root)
+			h.exec({ "git", "commit", "-qm", "filter attr" }, f.root)
+			local git = require("lazyvcs.backends.git")
+			local sync_payload = assert(git.load_base(f.file))
+			local async_payload = assert(h.await(function(done)
+				git.load_base_async(f.file, done)
+			end, "filtered async base load failed", 15000))
+			assert(sync_payload.base_identity.filter == "redact", vim.inspect(sync_payload.base_identity))
+			assert(vim.deep_equal(sync_payload.base_identity, async_payload.base_identity))
+
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_message(seen, "Git filters this file; stage or unstage it from the sidebar")
+			settle()
+			assert(#staged(f.root) == 0, "filtered file was staged by hunk patch")
+
+			vim.cmd.write()
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			s.refresh(buf, true)
+			seen = messages()
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			wait_message(seen, "Git filters this file; stage or unstage it from the sidebar")
+			settle()
+			assert(vim.deep_equal(staged(f.root), { "-two", "+changed" }), "filtered file was unstaged by hunk patch")
+
+			local new_path = f.root .. "/new.txt"
+			h.write_file(new_path, "fresh\n")
+			vim.cmd.edit(vim.fn.fnameescape(new_path))
+			s.refresh(api.nvim_get_current_buf(), true)
+			vim.cmd("LazyVCS hunk stage")
+			s.wait(function()
+				return h.exec({ "git", "diff", "--cached", "--name-status", "--", "new.txt" }, f.root) == "A\tnew.txt\n"
+			end, "empty-base git add for filtered file did not stage", 15000)
+			settle()
+		end),
+
+		case("test_signs_stage_hunk_rejects_concurrent_run_during_async_base_load", function()
+			local f, buf = s.fixture(false)
+			local seen = messages()
+			s.refresh(buf, true)
+			local backends = require("lazyvcs.backends")
+			local original_load = backends.load_base_async
+			local pending = {}
+			h.stub(backends, "load_base_async", function(path, cb, opts)
+				if #pending < 2 then
+					pending[#pending + 1] = { path = path, cb = cb, opts = opts }
+					return { kill = function() end }
+				end
+				return original_load(path, cb, opts)
+			end)
+			s.signs.current_state(buf).loaded = false
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			s.wait(function()
+				return #pending == 1
+			end, "first stage call did not reach async base load", 15000)
+			vim.cmd("LazyVCS hunk stage")
+			s.wait(function()
+				return #pending == 2
+			end, "concurrent stage call did not trigger async base load", 15000)
+			local latest = pending[#pending]
+			original_load(latest.path, latest.cb, latest.opts)
+			wait_message(seen, "Hunk staging is already running for this buffer")
+			wait_staged(f.root, { "-two", "+changed" })
+		end),
+
+		case("test_signs_unstage_hunk_aborts_if_window_changes_before_prompt", function()
+			local f, buf = two_hunks({ source_control = { confirm_mutations = true } })
+			local seen = messages()
+			vim.cmd.write()
+			h.exec({ "git", "add", "sample.txt" }, f.root)
+			s.refresh(buf, true)
+			local backends = require("lazyvcs.backends")
+			local original_validate = backends.validate_editable_base_async
+			local held
+			h.stub(backends, "validate_editable_base_async", function(path, identity, cb, opts)
+				held = function()
+					return original_validate(path, identity, cb, opts)
+				end
+				return { kill = function() end }
+			end)
+			api.nvim_win_set_cursor(0, { 9, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			s.wait(function()
+				return held ~= nil
+			end, "unstage did not start index validation", 15000)
+			vim.cmd("vnew")
+			held()
+			wait_message(seen, "The buffer or its index base changed; nothing was unstaged")
+			assert(vim.fn.maparg("1", "n", false, true).callback == nil, "confirmation opened after window change")
+			s.wait(function()
+				local state = s.signs.current_state(buf)
+				return state and (state.native_holds or 0) == 0
+			end, "aborted unstage leaked native hold", 15000)
+			assert(vim.deep_equal(staged(f.root), { "-2", "+two", "-9", "+nine" }), vim.inspect(staged(f.root)))
+		end),
+
+		case("test_signs_stage_hunk_aborts_apply_if_state_changes_after_confirm", function()
+			local backends = require("lazyvcs.backends")
+			local original_validate = backends.validate_editable_base_async
+
+			-- 1. Non-empty stage: base_generation changes during post-confirm read_index.
+			local f, buf = s.fixture(false, { source_control = { confirm_mutations = true } })
+			local seen = messages()
+			local held
+			h.stub(backends, "validate_editable_base_async", function(_, _, cb)
+				held = cb
+				return { kill = function() end }
+			end)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_confirm()()
+			s.wait(function()
+				return held ~= nil
+			end, "stage did not reach post-confirm validation", 15000)
+			s.signs.current_state(buf).base_generation = s.signs.current_state(buf).base_generation + 1
+			assert(held)(true)
+			wait_message(seen, "The buffer or its index base changed; nothing was staged")
+			settle()
+			assert(#staged(f.root) == 0, "stale stage applied after base_generation changed")
+
+			-- 2. Empty-base stage: buffer changes during post-confirm validation.
+			local new_path = f.root .. "/new.txt"
+			h.write_file(new_path, "fresh\n")
+			vim.cmd.edit(vim.fn.fnameescape(new_path))
+			local new_buf = api.nvim_get_current_buf()
+			s.refresh(new_buf, true)
+			seen, held = messages(), nil
+			vim.cmd("LazyVCS hunk stage")
+			wait_confirm()()
+			s.wait(function()
+				return held ~= nil
+			end, "empty-base stage did not reach post-confirm validation", 15000)
+			s.edit(new_buf, { "fresh", "edited" })
+			assert(held)(true)
+			wait_message(seen, "The buffer or its index base changed; nothing was staged")
+			settle()
+			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, f.root) == "", "stale git add ran")
+
+			-- 3. Unstage: base_generation changes during post-confirm recheck.
+			local f3, buf3 = two_hunks({ source_control = { confirm_mutations = true } })
+			vim.cmd.write()
+			h.exec({ "git", "add", "sample.txt" }, f3.root)
+			s.refresh(buf3, true)
+			seen, held = messages(), nil
+			local calls = 0
+			h.stub(backends, "validate_editable_base_async", function(path, identity, cb, opts)
+				calls = calls + 1
+				if calls == 1 then
+					return original_validate(path, identity, cb, opts)
+				end
+				held = cb
+				return { kill = function() end }
+			end)
+			api.nvim_win_set_cursor(0, { 9, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			wait_confirm()()
+			s.wait(function()
+				return held ~= nil
+			end, "unstage did not reach post-confirm validation", 15000)
+			s.signs.current_state(buf3).base_generation = s.signs.current_state(buf3).base_generation + 1
+			assert(held)(true)
+			wait_message(seen, "The buffer or its index base changed; nothing was unstaged")
+			settle()
+			assert(vim.deep_equal(staged(f3.root), { "-2", "+two", "-9", "+nine" }), vim.inspect(staged(f3.root)))
+		end),
 	}
 end

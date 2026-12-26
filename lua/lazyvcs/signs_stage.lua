@@ -97,8 +97,8 @@ local function patch_text(relpath, old, new)
 	return string.format("diff --git %s %s\n--- %s\n+++ %s\n", a, b, a, b) .. hunks
 end
 
--- Index blob bytes for the base the signs were computed from. Bases read in
--- checkout form (ident expansion) differ from the blob and cannot be patched.
+-- Index blob bytes for the base the signs were computed from. Filtered bases
+-- and checkout-expanded ident blobs differ from raw index bytes and cannot be patched.
 local function read_index(path, identity, callback)
 	backends.validate_editable_base_async(
 		path,
@@ -106,6 +106,9 @@ local function read_index(path, identity, callback)
 		util.safe_callback(function(valid, err)
 			if not valid then
 				return callback(nil, err)
+			end
+			if identity.filter then
+				return callback(nil, "Git filters this file; stage or unstage it from the sidebar")
 			end
 			git(
 				identity.root,
@@ -190,6 +193,7 @@ local function staged_text(bytes, snapshot, selected, profile)
 	local encoding = snapshot.base_identity.base_encoding or profile.fileencoding
 	local line_profile = { fileencoding = encoding, fileformat = "unix", bomb = false, binary = false }
 	local records = #current.lines - ((not current.eol and current.lines[#current.lines] == "") and 1 or 0)
+	local current_eol = current.eol or records < #current.lines
 	local out, expected, eol, next_line = {}, {}, base.eol, 1
 	local function keep(last)
 		for i = next_line, last do
@@ -197,20 +201,34 @@ local function staged_text(bytes, snapshot, selected, profile)
 			eol = i < #lines or base.eol
 		end
 	end
-	for _, hunk in ipairs(selected) do
+	local function has_lines_after(index, pos)
+		for j = index + 1, #selected do
+			local item = selected[j]
+			local item_first = item.base_count > 0 and item.base_start or item.base_start + 1
+			if item_first > pos or item.current_count > 0 then
+				return true
+			end
+			pos = item_first + item.base_count
+		end
+		return pos <= #lines
+	end
+	for hunk_index, hunk in ipairs(selected) do
 		local first = hunk.base_count > 0 and hunk.base_start or hunk.base_start + 1
 		keep(first - 1)
-		local last = hunk.current_count > 0 and math.min(hunk.current_start + hunk.current_count - 1, records) or 0
-		for i = hunk.current_start, last do
-			local line = { lines = { current.lines[i] }, eol = false, empty = false }
-			local encoded, err = compare_text.encode_file(line, line_profile, math.huge)
-			if not encoded then
-				return nil, err
-			end
-			eol = i < records or current.eol
-			out[#out + 1], expected[#expected + 1] = encoded .. (eol and separator or ""), current.lines[i]
-		end
 		next_line = first + hunk.base_count
+		if hunk.current_count > 0 then
+			local last = math.min(hunk.current_start + hunk.current_count - 1, records)
+			local tail_follows = has_lines_after(hunk_index, next_line)
+			for i = hunk.current_start, last do
+				local line = { lines = { current.lines[i] }, eol = false, empty = false }
+				local encoded, err = compare_text.encode_file(line, line_profile, math.huge)
+				if not encoded then
+					return nil, err
+				end
+				eol = i < records or tail_follows or current_eol
+				out[#out + 1], expected[#expected + 1] = encoded .. (eol and separator or ""), current.lines[i]
+			end
+		end
 	end
 	keep(#lines)
 	local text = bom .. table.concat(out)
@@ -398,6 +416,9 @@ local function stage(job, state, first, last)
 					if not valid then
 						return job.finish(err, "Nothing was staged: ")
 					end
+					if not job.unchanged(false) then
+						return
+					end
 					job.apply(nil, { "git", "add", "--", snapshot.base_identity.relpath })
 				end)
 			)
@@ -410,6 +431,9 @@ local function stage(job, state, first, last)
 			job.guard(function(bytes, err)
 				if not bytes then
 					return job.finish(err, "Nothing was staged: ")
+				end
+				if not job.unchanged(false) then
+					return
 				end
 				local text, build_err = staged_text(bytes, snapshot, selected, snapshot.profile)
 				local patch = text and patch_text(snapshot.base_identity.relpath, bytes, text)
@@ -468,6 +492,9 @@ local function unstage(job, state, first, last)
 					if #selected == 0 then
 						return job.finish("No staged hunk " .. job.where)
 					end
+					if not job.unchanged(true) then
+						return
+					end
 					local patch = assert(patch_text(identity.relpath, bytes, unstaged_text(bytes, head, selected)))
 					job.ask(prompt("Unstage", #selected, job.range), function()
 						-- A commit during the prompt would turn this patch into a staged revert.
@@ -478,6 +505,9 @@ local function unstage(job, state, first, last)
 								if not again then
 									return job.finish(index_err, "Nothing was unstaged: ")
 								end
+								if not job.unchanged(false) then
+									return
+								end
 								read_head(
 									identity.root,
 									identity.relpath,
@@ -487,6 +517,9 @@ local function unstage(job, state, first, last)
 												recheck_err or "HEAD changed while confirmation was open",
 												"Nothing was unstaged: "
 											)
+										end
+										if not job.unchanged(false) then
+											return
 										end
 										job.apply(patch, APPLY)
 									end)
@@ -514,6 +547,11 @@ function M.run(context, operation, range, deps)
 		first, last = math.min(range[1], range[2]), math.max(range[1], range[2])
 	end
 	return deps.with_current_state(context, function(state, release)
+		if running[bufnr] then
+			release()
+			util.notify("Hunk staging is already running for this buffer", vim.log.levels.WARN)
+			return false
+		end
 		local token = {}
 		running[bufnr] = token
 		local job = { bufnr = bufnr, range = range, where = range and "in the selection" or "at the cursor" }
@@ -541,10 +579,11 @@ function M.run(context, operation, range, deps)
 			end
 		end
 		local generation = state.base_generation
-		local function unchanged()
+		local function unchanged(focused)
 			if
 				deps.buffers[bufnr] ~= state
 				or state.base_generation ~= generation
+				or (focused and vim.api.nvim_get_current_win() ~= context.winid)
 				or not util.buffer_context_is_unchanged(context)
 			then
 				job.finish("The buffer or its index base changed; nothing was " .. operation .. "d")
@@ -552,14 +591,23 @@ function M.run(context, operation, range, deps)
 			end
 			return true
 		end
+		job.unchanged = unchanged
 		function job.ask(text, on_confirm)
-			confirm.mutation({ prompt = text, before_confirm = unchanged }, function()
-				if unchanged() then
+			confirm.mutation({
+				prompt = text,
+				before_confirm = function()
+					return unchanged(false)
+				end,
+			}, function()
+				if unchanged(true) then
 					job.guard(on_confirm)()
 				end
 			end, job.finish)
 		end
 		function job.apply(stdin, args)
+			if not unchanged(false) then
+				return
+			end
 			mutate(
 				job.snapshot.base_identity.root,
 				state.path,

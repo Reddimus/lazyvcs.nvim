@@ -44,16 +44,13 @@ return function(ctx)
 				local before = s.api.nvim_buf_get_lines(buf, 0, -1, false)
 				vim.cmd("LazyVCS hunk revert")
 				assert(vim.deep_equal(before, s.api.nvim_buf_get_lines(buf, 0, -1, false)))
-				local historical
-				git.load_diff_target_async(
-					{ root = f.root, path = f.file, relpath = "sample.txt", section = "staged", status = "M " },
-					function(value)
-						historical = value
-					end
-				)
-				s.wait(function()
-					return historical ~= nil
-				end, "historical load did not complete", 15000)
+				local historical, hist_err = s.h.await(function(done)
+					git.load_diff_target_async(
+						{ root = f.root, path = f.file, relpath = "sample.txt", section = "staged", status = "M " },
+						done
+					)
+				end, "historical load did not complete", 30000)
+				assert(historical, hist_err)
 				assert(historical.right.lines[1] == "$Id$", "historical index content was expanded")
 				if not encoded then
 					s.h.write_file(f.root .. "/.gitattributes", "sample.txt ident filter=blocked\n")

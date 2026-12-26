@@ -24,6 +24,7 @@ return function(ctx)
 	for name, title in pairs({
 		earlier_callback = "test_core_startup_signs_reach_read_when_earlier_callback_loads_them",
 		buf_enter = "test_core_startup_signs_reach_targeted_buf_enter",
+		delayed_setup_split = "test_core_startup_delayed_setup_attaches_signs_to_visible_splits",
 		noautocmd_edit = "test_core_startup_cursor_move_sets_up_after_noautocmd_edit",
 		snapshot_order = "test_core_startup_compare_keeps_snapshot_reader_order",
 		lazy_load = "test_core_startup_resession_attaches_on_lazy_load",

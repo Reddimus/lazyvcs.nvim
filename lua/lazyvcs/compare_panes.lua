@@ -707,8 +707,12 @@ local function router(s)
 					-- restore. Its window record holds the labels from before the picker.
 					vim.schedule(restoring(function()
 						if usable() then
-							preview_options(s, s.leftwin)
-							preview_options(s, s.rightwin)
+							if vim.api.nvim_win_get_buf(s.leftwin) == s.left then
+								preview_options(s, s.leftwin)
+							end
+							if vim.api.nvim_win_get_buf(s.rightwin) == s.right then
+								preview_options(s, s.rightwin)
+							end
 							set_label(s, s.leftwin, s.left_label, s.left)
 							set_label(s, s.rightwin, s.right_label, s.right)
 							view.labels(s)
