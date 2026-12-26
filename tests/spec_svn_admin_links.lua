@@ -343,5 +343,33 @@ return function(ctx)
 			assert(not completed and not task:is_active(), "canceled SVN alias lookup delivered late result")
 		end)()
 	end)
+	cases[#cases + 1] = h.case("test_svn_admin_alias_dangling_and_loop_symlinks_do_not_fail", function()
+		local f = h.make_svn_fixture()
+		h.skip_if(uv.fs_stat(f.root .. "/.SVN"), "dangling/loop .SVN links require a case-sensitive filesystem")
+		h.write_file(f.root .. "/ordinary.txt", "OUTER_ORDINARY\n")
+		local linked, err = uv.fs_symlink(f.root .. "/missing-target", f.root .. "/.SVN")
+		h.skip_if(not linked, "symlink creation unavailable: " .. tostring(err))
+		local patch_text = finish_patch(collect_patch(f.root))
+		assert(patch_text:find("+OUTER_ORDINARY", 1, true), "ordinary file lost with dangling .SVN link")
+		assert(not patch_text:find(".SVN", 1, true), "dangling .SVN link was exported as file content")
+
+		assert(uv.fs_unlink(f.root .. "/.SVN"))
+		assert(uv.fs_symlink(".SVN", f.root .. "/.SVN"))
+		local task = require("lazyvcs.backends.comparison").task()
+		h.defer(function()
+			task:kill()
+		end)
+		local found, expand_err = h.await(function(done)
+			require("lazyvcs.backends.svn_untracked").expand(task, { root = f.root, vcs = "svn" }, {
+				{ path = ".SVN", wc_item = "unversioned" },
+				{ path = "ordinary.txt", wc_item = "unversioned" },
+			}, done)
+		end, "SVN expand with .SVN symlink loop did not settle", 15000)
+		assert(found and not expand_err, tostring(expand_err))
+		assert(vim.tbl_contains(found, "ordinary.txt"))
+		assert(vim.tbl_contains(found, ".SVN"))
+		local loop_patch = finish_patch(collect_patch(f.root))
+		assert(loop_patch:find("+OUTER_ORDINARY", 1, true), "ordinary file lost with .SVN symlink loop")
+	end)
 	return cases
 end

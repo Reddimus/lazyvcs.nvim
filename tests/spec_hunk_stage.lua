@@ -470,6 +470,16 @@ return function(ctx)
 				return blob(f2.root) == "one_x\ntwo\n"
 			end, "terminal noeol hunk merged surviving base line: " .. vim.inspect(blob(f2.root)), 15000)
 			settle()
+
+			-- Range staging both the changed line and the trailing deletion must not
+			-- leave a trailing newline on the resulting noeol index blob.
+			h.exec({ "git", "reset", "-q", "HEAD", "--", "sample.txt" }, f2.root)
+			s.refresh(buf2, true)
+			vim.cmd("%LazyVCS hunk stage")
+			s.wait(function()
+				return blob(f2.root) == "one_x"
+			end, "range staging with trailing deletion added a newline: " .. vim.inspect(blob(f2.root)), 15000)
+			settle()
 		end),
 
 		case("test_signs_stage_hunk_refuses_filtered_files_and_stages_empty_base", function()

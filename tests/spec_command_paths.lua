@@ -211,6 +211,13 @@ return function(ctx)
 				"multiple pipes in path"
 			)
 			assert(vim.tbl_contains(cmd_complete("bl", "edit LazyVCS | LazyVCS bl"), "blame"))
+			-- A distinct `:Lazy` command with `-bar` must not swallow the pipe.
+			vim.api.nvim_create_user_command("Lazy", function() end, { bar = true })
+			h.defer(function()
+				pcall(vim.api.nvim_del_user_command, "Lazy")
+			end)
+			assert(vim.tbl_contains(cmd_complete("bl", "Lazy | LazyVCS bl"), "blame"))
+			assert(vim.tbl_contains(cmd_complete("bl", "Lazy | LazyV bl"), "blame"))
 		end),
 		h.case("test_core_home_expansion_preserves_filesystem_root", function()
 			local expand = require("lazyvcs.command_path").expand

@@ -170,8 +170,12 @@ local function enclosing(bufnr, row, choosing)
 		if next(widths) then
 			for index = finish + 1, #lines do
 				local kind, width = marker(lines[index])
-				if kind == ">" and width and widths[width] then
-					return nil, overlap
+				if width and widths[width] then
+					if kind == "<" then
+						widths[width] = nil
+					elseif kind == ">" then
+						return nil, overlap
+					end
 				end
 			end
 		end

@@ -174,18 +174,26 @@ return function(ctx)
 				helpers.eq(events[#events].message, overlap)
 			end
 			-- Literal RST underline of a different width past the 1,000-line boundary
-			-- with no matching closing marker after the block remains selectable.
-			local rst = vim.list_extend(
-				vim.fn["repeat"]({ "padding" }, 1000),
-				{ "<<<<<<<< B", "Title", "=======", "========", "body", ">>>>>>>> B" }
-			)
-			api.nvim_buf_set_lines(buf, 0, -1, true, rst)
-			api.nvim_win_set_cursor(win, { 1002, 0 })
-			local before_rst = #events
-			vim.cmd("LazyVCS conflicts choose")
-			assert(api.nvim_get_current_buf() ~= buf and #events == before_rst)
-			helpers.feed("o")
-			helpers.eq(api.nvim_buf_get_lines(buf, 1000, -1, true), { "Title", "=======" })
+			-- with no matching closing marker after the block (or followed by a
+			-- separate complete conflict of that width) remains selectable.
+			for _, extra in ipairs({
+				{},
+				{ "<<<<<<< C", "c-ours", "=======", "c-theirs", ">>>>>>> C" },
+			}) do
+				local rst = vim.list_extend(
+					vim.fn["repeat"]({ "padding" }, 1000),
+					{ "<<<<<<<< B", "Title", "=======", "========", "body", ">>>>>>>> B" }
+				)
+				vim.list_extend(rst, extra)
+				api.nvim_buf_set_lines(buf, 0, -1, true, rst)
+				api.nvim_win_set_cursor(win, { 1002, 0 })
+				local before_rst = #events
+				vim.cmd("LazyVCS conflicts choose")
+				assert(api.nvim_get_current_buf() ~= buf and #events == before_rst)
+				helpers.feed("o")
+				local expected = vim.list_extend({ "Title", "=======" }, extra)
+				helpers.eq(api.nvim_buf_get_lines(buf, 1000, -1, true), expected)
+			end
 			api.nvim_buf_set_lines(buf, 0, -1, true, { "<<<<<<<", "local", "=======", "other", ">>>>>>>" })
 			refuse(nil, " theirs")
 			vim.bo.readonly = true

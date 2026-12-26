@@ -16,6 +16,10 @@ local function is_enoent(err)
 	return err == "ENOENT" or tostring(err):match("^ENOENT[: ]") ~= nil
 end
 
+local function is_unresolvable_link_error(err)
+	return is_enoent(err) or err == "ELOOP" or tostring(err):match("^ELOOP[: ]") ~= nil
+end
+
 ---Return whether `candidate` is a mixed/uppercase spelling of `.git` or `.svn`
 ---that physically resolves to the same administrative marker as its lowercase name.
 ---`done(alias, err)` receives `(boolean?, string?)`; on verification error `alias` is `nil`.
@@ -69,6 +73,18 @@ function M.administration_alias(candidate, cache, later, done)
 			return done(nil, "Patch administration marker has no verifiable identity")
 		end
 		resolved(candidate, function(entry, entry_err)
+			if entry_err and is_unresolvable_link_error(entry_err) then
+				-- A dangling symlink or symlink loop cannot resolve to the live
+				-- administrative marker; check lstat so callers can classify it.
+				return fs.fs_lstat(candidate, function(lstat_err, link_entry)
+					later(function()
+						if not lstat_err and link_entry and link_entry.type == "link" then
+							return finish(false)
+						end
+						done(nil, entry_err)
+					end)
+				end)
+			end
 			if entry_err or not M.identity(entry) then
 				return done(nil, entry_err or "Patch administration alias has no verifiable identity")
 			end

@@ -576,6 +576,94 @@ return function(ctx)
 				assert(ok, check_err)
 			end
 		end
+
+		-- Relative path from a working-copy subdirectory must probe the exact
+		-- normalized literal repository entry in both fs_lstat and PowerShell.
+		local sub = f.root .. "/sub"
+		vim.fn.mkdir(sub, "p")
+		local sub_file = util.normalize_literal_path(sub .. "/nested.txt")
+		h.write_file(sub_file, "base\n")
+		h.exec({ "svn", "add", sub }, f.root)
+		h.exec({ "svn", "commit", "-m", "nested", sub }, f.root)
+		local old_cwd = vim.fn.getcwd()
+		for _, async in ipairs({ false, true }) do
+			local has, lstat, system, start = vim.fn.has, vim.uv.fs_lstat, util.system, util.system_start
+			local seen_lstat, seen_ps, mutated = nil, nil, false
+			local ok, check_err = xpcall(function()
+				vim.fn.chdir(sub)
+				vim.fn.has = function(name)
+					return name == "win32" and 1 or has(name)
+				end
+				vim.uv.fs_lstat = function(path, cb)
+					if path == sub_file then
+						seen_lstat = path
+						if cb then
+							vim.schedule(function()
+								cb(nil, { type = "link" })
+							end)
+							return {}
+						end
+						return { type = "link" }
+					end
+					return lstat(path, cb)
+				end
+				---@diagnostic disable-next-line: duplicate-set-field
+				util.system = function(args, opts)
+					if args[1] == "powershell.exe" then
+						seen_ps = opts and opts.env and opts.env.LAZYVCS_LINK
+						return { code = 0, stdout = "SymbolicLink|False\r\n", stderr = "" }
+					end
+					if args[1] == "svn" and args[2] == "revert" then
+						mutated = true
+						return { code = 0, stdout = "", stderr = "" }
+					end
+					vim.fn.has = has
+					local res, err = system(args, opts)
+					vim.fn.has = function(name)
+						return name == "win32" and 1 or has(name)
+					end
+					return res, err
+				end
+				---@diagnostic disable-next-line: duplicate-set-field
+				util.system_start = function(args, opts, cb)
+					if args[1] == "powershell.exe" then
+						seen_ps = opts and opts.env and opts.env.LAZYVCS_LINK
+						vim.schedule(function()
+							cb({ code = 0, stdout = "SymbolicLink|False\r\n", stderr = "" })
+						end)
+						return {}
+					end
+					if args[1] == "svn" and args[2] == "revert" then
+						mutated = true
+						vim.schedule(function()
+							cb({ code = 0, stdout = "", stderr = "" })
+						end)
+						return {}
+					end
+					vim.fn.has = has
+					local handle = start(args, opts, cb)
+					vim.fn.has = function(name)
+						return name == "win32" and 1 or has(name)
+					end
+					return handle
+				end
+				local res, err
+				if async then
+					res, err = h.await(function(cb)
+						svn.revert_file_async("nested.txt", cb, { root = f.root })
+					end, "relative win32 svn revert_file_async did not settle", 15000)
+				else
+					res, err = svn.revert_file("nested.txt")
+				end
+				assert(res and not err, tostring(err))
+				assert(seen_lstat == sub_file, "lstat probed wrong path: " .. tostring(seen_lstat))
+				assert(seen_ps == sub_file, "PowerShell probed wrong path: " .. tostring(seen_ps))
+				assert(mutated, "expected revert to proceed for verified file symlink")
+			end, debug.traceback)
+			vim.fn.chdir(old_cwd)
+			vim.fn.has, vim.uv.fs_lstat, util.system, util.system_start = has, lstat, system, start
+			assert(ok, check_err)
+		end
 	end)
 	return cases
 end

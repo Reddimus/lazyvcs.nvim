@@ -201,19 +201,31 @@ local function staged_text(bytes, snapshot, selected, profile)
 			eol = i < #lines or base.eol
 		end
 	end
-	for _, hunk in ipairs(selected) do
+	local function has_lines_after(index, pos)
+		for j = index + 1, #selected do
+			local item = selected[j]
+			local item_first = item.base_count > 0 and item.base_start or item.base_start + 1
+			if item_first > pos or item.current_count > 0 then
+				return true
+			end
+			pos = item_first + item.base_count
+		end
+		return pos <= #lines
+	end
+	for hunk_index, hunk in ipairs(selected) do
 		local first = hunk.base_count > 0 and hunk.base_start or hunk.base_start + 1
 		keep(first - 1)
 		next_line = first + hunk.base_count
 		if hunk.current_count > 0 then
 			local last = math.min(hunk.current_start + hunk.current_count - 1, records)
+			local tail_follows = has_lines_after(hunk_index, next_line)
 			for i = hunk.current_start, last do
 				local line = { lines = { current.lines[i] }, eol = false, empty = false }
 				local encoded, err = compare_text.encode_file(line, line_profile, math.huge)
 				if not encoded then
 					return nil, err
 				end
-				eol = i < records or next_line <= #lines or current_eol
+				eol = i < records or tail_follows or current_eol
 				out[#out + 1], expected[#expected + 1] = encoded .. (eol and separator or ""), current.lines[i]
 			end
 		end

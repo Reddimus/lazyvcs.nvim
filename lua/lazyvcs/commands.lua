@@ -356,7 +356,14 @@ end
 
 local function invokes_lazyvcs(prefix)
 	local command = strip_ex_prefix(prefix):match("^(L[%w_]*)%f[^%w_]")
-	return command ~= nil and vim.startswith("LazyVCS", command)
+	if not command or not vim.startswith("LazyVCS", command) then
+		return false
+	end
+	if command == "LazyVCS" then
+		return true
+	end
+	local exists = vim.fn.exists(":" .. command)
+	return exists == 1 or (exists == 0 and vim.fn.exists(":LazyVCS") ~= 2)
 end
 
 local function split_command_tokens(text)

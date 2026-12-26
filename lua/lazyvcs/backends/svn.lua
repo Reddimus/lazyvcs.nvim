@@ -287,14 +287,15 @@ function M.revert_file(path)
 	if not root then
 		return nil, relpath
 	end
-	local stat, stat_err = vim.uv.fs_lstat(path)
+	local target = util.normalize_literal_path(root .. "/" .. relpath)
+	local stat, stat_err = vim.uv.fs_lstat(target)
 	local refusal = revert_stat_error(stat, stat_err)
 	if refusal then
 		return nil, refusal
 	end
 	-- libuv reports junctions and file and directory symbolic links as links on Windows.
 	if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
-		local command, env = util.windows_link_command(path)
+		local command, env = util.windows_link_command(target)
 		local link_err = revert_windows_link_error(util.system(command, { cwd = root, env = env }))
 		if link_err then
 			return nil, link_err
@@ -344,14 +345,15 @@ function M.revert_file_async(path, on_done, opts)
 						end
 						return task:finish(nil, tracked_err)
 					end
-					local request, submit_err = vim.uv.fs_lstat(path, function(stat_err, stat)
+					local target = util.normalize_literal_path(root .. "/" .. relpath)
+					local request, submit_err = vim.uv.fs_lstat(target, function(stat_err, stat)
 						vim.schedule(util.safe_callback(task:guard(function()
 							local refusal = revert_stat_error(stat, stat_err)
 							if refusal then
 								return task:finish(nil, refusal)
 							end
 							if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
-								local command, env = util.windows_link_command(path)
+								local command, env = util.windows_link_command(target)
 								return task:add(process.start(
 									command,
 									{
