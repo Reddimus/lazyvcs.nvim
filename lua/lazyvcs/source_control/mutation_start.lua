@@ -87,7 +87,7 @@ function M.start(repo, args, opts, guards, on_exit)
 		return self:cancel("cancelled")
 	end
 
-	local function spawn(command, continuation, mutation, environment, allowed_code, output_budget)
+	local function spawn(command, continuation, mutation, environment, allowed_code, extra_opts)
 		if done or terminal then
 			return
 		end
@@ -106,8 +106,8 @@ function M.start(repo, args, opts, guards, on_exit)
 			on_terminate = terminate,
 			preserve_on_shutdown = opts.preserve_on_shutdown and mutation == true,
 		})
-		if output_budget then
-			process_opts.output_limit_bytes = output_budget
+		if extra_opts then
+			process_opts = vim.tbl_extend("force", process_opts, extra_opts)
 		end
 		if environment then
 			process_opts.env = vim.tbl_extend("force", opts.env or {}, environment)
@@ -592,7 +592,8 @@ function M.start(repo, args, opts, guards, on_exit)
 					intent_paths = nil
 					return git_preflight()
 				end
-				local commands, budget = index.intent_commands(path), index.intent_output_limit(path)
+				local commands = index.intent_commands(path)
+				local intent_opts = { output_limit_bytes = index.intent_output_limit(path), raw_pathspecs = true }
 				return spawn(commands[1], function(visible)
 					if visible.stdout_truncated or visible.stderr_truncated then
 						return reject("Cannot verify complete Git index intent; refusing Discard.")
@@ -609,8 +610,8 @@ function M.start(repo, args, opts, guards, on_exit)
 							)
 						end
 						check_next()
-					end, nil, nil, nil, budget)
-				end, nil, nil, nil, budget)
+					end, nil, nil, nil, intent_opts)
+				end, nil, nil, nil, intent_opts)
 			end
 			return check_next()
 		elseif guards.git_head_restore then

@@ -75,6 +75,10 @@ local function clear(bufnr, reason)
 		pcall(state.job.kill, state.job, 15)
 	end
 	if state then
+		state.base_text, state.base_lines, state.base_identity = nil, nil, nil
+		state.current_text, state.rendered_identity, state.rendered_base = nil, nil, nil
+		state.hunks, state.computing, state.command, state.job = nil, nil, nil, nil
+		state.preview_work = nil
 		notify_waiters(bufnr, state, all_waiters, nil, reason)
 	end
 end
@@ -349,7 +353,7 @@ render = function(bufnr, on_ready)
 				or not vim.deep_equal(compare_text.identity(bufnr), identity)
 				or vim.o.diffopt ~= diffopt
 			then
-				if not state.base_text and not state.unavailable_reason then
+				if (not state.base_text or not state.loaded or state.loading) and not state.unavailable_reason then
 					return
 				end
 				return render(bufnr)
@@ -911,10 +915,20 @@ function M.setup()
 	})
 
 	if opts().enabled then
-		local current = vim.api.nvim_get_current_buf()
-		if not vim.tbl_contains(attached, current) then
-			attached[#attached + 1] = current
+		local seen = {}
+		for _, bufnr in ipairs(attached) do
+			seen[bufnr] = true
 		end
+		local function add(bufnr)
+			if not seen[bufnr] then
+				seen[bufnr] = true
+				attached[#attached + 1] = bufnr
+			end
+		end
+		for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+			add(vim.api.nvim_win_get_buf(win))
+		end
+		add(vim.api.nvim_get_current_buf())
 		for _, bufnr in ipairs(attached) do
 			if vim.api.nvim_buf_is_loaded(bufnr) then
 				M.refresh(bufnr, true)

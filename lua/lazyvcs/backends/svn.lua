@@ -258,10 +258,51 @@ function M.validate_editable_base_async(path, identity, callback, opts)
 	end, opts)
 end
 
+local function revert_stat_error(stat, err)
+	if err and err ~= "ENOENT" and not tostring(err):match("^ENOENT[: ]") then
+		return "Cannot verify whole-file Discard target: " .. tostring(err)
+	end
+	if not stat and not err then
+		return "Cannot verify whole-file Discard target"
+	end
+	if stat and stat.type ~= "file" and stat.type ~= "link" then
+		return "Whole-file Discard refuses " .. stat.type .. " obstruction; refresh and retry"
+	end
+end
+
+local function revert_windows_link_error(result)
+	local is_symlink, is_directory = util.parse_windows_symlink(result)
+	if not is_symlink then
+		return "Whole-file Discard refuses junction or unknown link obstruction"
+	end
+	if is_directory then
+		-- Subversion cannot replace a directory link on Windows; revert fails
+		-- and leaves the working copy locked.
+		return "Whole-file Discard refuses directory link obstruction; Subversion cannot replace it on Windows"
+	end
+end
+
 function M.revert_file(path)
-	local root, relpath = process.locate(wc.get_root, path)
+	local root, relpath = process.locate(wc.get_root, path, "Not an SVN working copy")
 	if not root then
 		return nil, relpath
+	end
+	local stat, stat_err = vim.uv.fs_lstat(path)
+	local refusal = revert_stat_error(stat, stat_err)
+	if refusal then
+		return nil, refusal
+	end
+	-- libuv reports junctions and file and directory symbolic links as links on Windows.
+	if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
+		local command, env = util.windows_link_command(path)
+		local link_err = revert_windows_link_error(util.system(command, { cwd = root, env = env }))
+		if link_err then
+			return nil, link_err
+		end
+	end
+	local current, current_err = util.relpath(root, path)
+	if current ~= relpath or util.canonical_path(root) ~= root then
+		return nil, current_err or "Repository entry changed before discard; retry the action"
 	end
 	return util.system({ "svn", "revert", "--", util.svn_wc_target(relpath) }, { cwd = root })
 end
@@ -275,19 +316,7 @@ function M.revert_file_async(path, on_done, opts)
 		opts,
 		"Not an SVN working copy",
 		function(task, root, relpath, timeout)
-			task:add(process.start({ "svn", "info", "--", util.svn_wc_target(relpath) }, {
-				cwd = root,
-				timeout = timeout,
-			}, function(_, tracked_err, raw)
-				if not task:is_active() then
-					return
-				end
-				if tracked_err then
-					if wc.is_unversioned_error(tracked_err, raw) then
-						return task:finish(nil, "File is untracked; nothing to revert")
-					end
-					return task:finish(nil, tracked_err)
-				end
+			local perform_revert = task:guard(function()
 				local current, current_err = util.relpath(root, path)
 				if current ~= relpath or util.canonical_path(root) ~= root then
 					return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
@@ -301,7 +330,52 @@ function M.revert_file_async(path, on_done, opts)
 				}, function(result, revert_err)
 					task:finish(result, revert_err)
 				end))
-			end))
+			end)
+			task:add(process.start(
+				{ "svn", "info", "--", util.svn_wc_target(relpath) },
+				{
+					cwd = root,
+					timeout = timeout,
+				},
+				task:guard(function(_, tracked_err, raw)
+					if tracked_err then
+						if wc.is_unversioned_error(tracked_err, raw) then
+							return task:finish(nil, "File is untracked; nothing to revert")
+						end
+						return task:finish(nil, tracked_err)
+					end
+					local request, submit_err = vim.uv.fs_lstat(path, function(stat_err, stat)
+						vim.schedule(util.safe_callback(task:guard(function()
+							local refusal = revert_stat_error(stat, stat_err)
+							if refusal then
+								return task:finish(nil, refusal)
+							end
+							if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
+								local command, env = util.windows_link_command(path)
+								return task:add(process.start(
+									command,
+									{
+										cwd = root,
+										env = env,
+										timeout = timeout,
+									},
+									task:guard(function(link)
+										local link_err = revert_windows_link_error(link)
+										if link_err then
+											return task:finish(nil, link_err)
+										end
+										perform_revert()
+									end)
+								))
+							end
+							perform_revert()
+						end)))
+					end)
+					if not request then
+						return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
+					end
+				end)
+			))
 		end
 	)
 end

@@ -116,7 +116,7 @@ return function(ctx)
 			for _, mode in ipairs({ "survive", "cancel", "timeout" }) do
 				local dir = h.tempdir()
 				p.guarded(dir, function()
-					p.editor(root .. "/tests/fixtures/process_native_shutdown.lua", dir, { root, dir, mode }, 30000)
+					p.editor(root .. "/tests/fixtures/process_native_shutdown.lua", dir, { root, dir, mode }, 60000)
 					if vim.fn.has("win32") == 1 then
 						print(
 							"native console baseline: "

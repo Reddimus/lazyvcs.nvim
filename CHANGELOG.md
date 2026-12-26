@@ -8,6 +8,34 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-26
+
+### Fixed
+
+- Stage top-of-file deletions and `noendofline` trailing-newline hunks cleanly
+  with `:LazyVCS hunk stage`, refuse hunk staging and unstaging on Git-filtered
+  files so clean filters are never bypassed, and reject concurrent or stale hunk
+  staging runs when the buffer, window, or index base changes.
+- Prevent `:LazyVCS conflicts choose` from removing dividers or base markers of
+  crossing conflicts near the 1,000-line / 1 MiB scan window boundary, and match
+  label-less CRLF conflict markers in Unix buffers during `conflicts next`,
+  `prev`, and `list`.
+- Detect intent-to-add entries recreated over committed empty files so Discard
+  does not overwrite unindexed edits, guard whole-file SVN revert against
+  obstructing directories and Windows directory symlinks or junctions, and
+  exclude case-insensitive `.GIT`/`.SVN` administration directory aliases during
+  untracked SVN traversal and patch export.
+- Restore live diff winbars across file transfers, pause transitions, and
+  Resession saves; keep Compare pane restoration from modifying foreign preview
+  buffers; preserve diff filler ownership across highlight namespace switches
+  and buffer swaps; release retired gutter sign state payloads; and attach signs
+  to visible non-current splits on delayed `setup()`.
+- Clean up private Copilot CLI context attachments after child exit on
+  cancellation or setup failure, keep directory completion working inside paths
+  containing `|`, and preserve `/` and Windows drive roots when expanding `~`.
+- Harden CI Mini.nvim checkout error handling on Windows and eliminate tight
+  test wait races (#218, #219, #220, #224).
+
 ## [0.18.0] - 2026-12-11
 
 ### Added
@@ -1239,7 +1267,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.0...v0.16.1

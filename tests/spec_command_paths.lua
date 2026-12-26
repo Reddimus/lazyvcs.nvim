@@ -188,5 +188,43 @@ return function(ctx)
 			vim.env.LAZYVCS_PATH_DEST = "$HOME"
 			assert(util.expand_user_path("$LAZYVCS_PATH_DEST") == "$HOME", "substitution was rescanned")
 		end),
+		case("test_core_directory_completion_allows_pipes_in_paths", function(dir)
+			h.skip_if(vim.fn.has("win32") == 1, "Windows filenames cannot contain |")
+			vim.fn.mkdir(dir .. "/dir|pipe/child", "p")
+			vim.fn.mkdir(dir .. "/dir|pipe/sub|two/child", "p")
+			local cmd_complete = require("lazyvcs.commands")._complete
+			local lead = dir .. "/dir|pipe/ch"
+			local expected = { dir .. "/dir|pipe/child/" }
+			for _, cmd_line in ipairs({
+				"LazyVCS sidebar open " .. lead,
+				"edit LazyVCS | LazyVCS sidebar open " .. lead,
+				"tab LazyVCS sidebar open " .. lead,
+				"silent LazyVCS sidebar open " .. lead,
+				"g/Lazy/LazyVCS sidebar open " .. lead,
+			}) do
+				h.eq(cmd_complete(lead, cmd_line), expected, cmd_line)
+			end
+			local nested = dir .. "/dir|pipe/sub|two/ch"
+			h.eq(
+				cmd_complete(nested, "LazyVCS sidebar open " .. nested),
+				{ dir .. "/dir|pipe/sub|two/child/" },
+				"multiple pipes in path"
+			)
+			assert(vim.tbl_contains(cmd_complete("bl", "edit LazyVCS | LazyVCS bl"), "blame"))
+		end),
+		h.case("test_core_home_expansion_preserves_filesystem_root", function()
+			local expand = require("lazyvcs.command_path").expand
+			local home = "/"
+			h.stub(vim.uv, "os_homedir", function()
+				return home
+			end)
+			h.eq(expand("~"), "/")
+			h.eq(expand("~/etc"), "/etc")
+			h.eq(expand("~/"), "/")
+			home = "C:\\"
+			h.eq(expand("~"), "C:\\")
+			h.eq(expand("~/etc"), "C:/etc")
+			h.eq(expand("~\\etc"), "C:\\etc")
+		end),
 	}
 end

@@ -79,5 +79,38 @@ return function(ctx)
 		deliver()
 		assert(s.signs.current_state(buf) == replacement and not replacement.loaded, "old work changed reloaded state")
 	end)
+	cases[#cases + 1] = case("test_signs_clear_releases_retired_state_payloads", function()
+		local _, buf = s.fixture(false)
+		s.refresh(buf, true)
+		local retired = assert(s.signs.current_state(buf))
+		assert(
+			retired.base_text
+				and retired.base_lines
+				and retired.base_identity
+				and retired.current_text
+				and retired.rendered_identity
+				and retired.rendered_base
+				and retired.hunks,
+			"fixture sign state was not populated"
+		)
+		require("lazyvcs.config").get().signs.enabled = false
+		s.signs.setup()
+		assert(s.signs.current_state(buf) == nil, "setup with signs disabled did not clear buffer state")
+		for _, field in ipairs({
+			"base_text",
+			"base_lines",
+			"base_identity",
+			"current_text",
+			"rendered_identity",
+			"rendered_base",
+			"hunks",
+			"computing",
+			"command",
+			"job",
+			"preview_work",
+		}) do
+			assert(retired[field] == nil, "retired sign state retained " .. field)
+		end
+	end)
 	return cases
 end

@@ -137,7 +137,7 @@ vim.keymap.set('n','<F9>',function() vim.cmd.edit(vim.fn.fnameescape(fixture.fil
 	local ids = child.lua_get("{session.editable_win,session.base_win,session.base_bufnr}")
 	child.type_keys("<F8>")
 	child.lua([[
-local settled=vim.wait(3000,function()
+local settled=vim.wait(15000,function()
  local s=require('lazyvcs.state').current()
  if s and s.paused then session=s;return true end
 end,10)

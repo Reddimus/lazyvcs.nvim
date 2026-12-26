@@ -120,6 +120,8 @@ end
 
 function M.command_options(args, opts)
 	opts = vim.tbl_extend("force", {}, opts or {})
+	local raw_pathspecs = opts.raw_pathspecs
+	opts.raw_pathspecs = nil
 	if args[1] == "git" then
 		-- Preserve a dotfiles repository only within its explicit work tree and
 		-- outside nested repositories.
@@ -190,7 +192,7 @@ function M.command_options(args, opts)
 				end
 			end
 		end
-		if subcommand then
+		if subcommand and not raw_pathspecs then
 			local literal, rewritten = false, {}
 			for _, argument in ipairs(args) do
 				if literal or argument ~= "--literal-pathspecs" then

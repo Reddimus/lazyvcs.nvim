@@ -520,6 +520,56 @@ return function(ctx)
 				return second.current_text and second.current_text.lines[1] == "edited in save hook"
 			end, "save hook edit was not refreshed")
 		end),
+		h.case("test_live_diff_resession_projects_original_winbar_after_transfer", function()
+			local layout = require("lazyvcs.layout")
+			for _, original_bar in ipairs({ "", " original ' bar | %f" }) do
+				local f = h.make_git_transfer_fixture()
+				vim.cmd.edit(vim.fn.fnameescape(f.file1))
+				local win, first_buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+				local tab = api.nvim_get_current_tabpage()
+				preserve_highlighting(win)
+				util.set_win_option(win, "winbar", original_bar)
+				require("lazyvcs").open()
+				ctx.wait_for(function()
+					local s = require("lazyvcs.state").get(first_buf)
+					return s and s.phase == "active"
+				end, "live diff did not open", 15000)
+				local first = assert(require("lazyvcs.state").get(first_buf))
+				vim.cmd("tabnew " .. vim.fn.fnameescape(f.file1))
+				local extra_tab = api.nvim_get_current_tabpage()
+				api.nvim_set_current_tabpage(tab)
+				api.nvim_set_current_win(win)
+				vim.cmd.edit(vim.fn.fnameescape(f.file2))
+				local second_buf = api.nvim_get_current_buf()
+				layout.refresh(first)
+				assert(
+					util.get_win_option(win, "winbar") == first.editable_label,
+					"fixture did not carry old editable_label into M.rebind"
+				)
+				ctx.wait_for(function()
+					local s = require("lazyvcs.state").get(second_buf)
+					return s and s ~= first and s.phase == "active" and s.editable_win == win
+				end, "live diff did not transfer", 15000)
+				if api.nvim_tabpage_is_valid(extra_tab) then
+					api.nvim_set_current_tabpage(extra_tab)
+					vim.cmd("tabclose!")
+					api.nvim_set_current_tabpage(tab)
+				end
+				local transferred = assert(require("lazyvcs.state").get(second_buf))
+				local live_bar = util.get_win_option(win, "winbar")
+				assert(live_bar == transferred.editable_label, "transferred diff missing winbar label")
+				dispatch("pre_save")
+				equal(
+					util.get_win_option(win, "winbar"),
+					original_bar,
+					"Resession pre_save leaked live-diff winbar after transfer"
+				)
+				dispatch("post_save")
+				equal(util.get_win_option(win, "winbar"), live_bar, "Resession post_save did not restore live winbar")
+				require("lazyvcs.actions").close(transferred.editable_bufnr)
+				equal(util.get_win_option(win, "winbar"), original_bar, "close did not restore original winbar")
+			end
+		end),
 	}
 	for _, case in ipairs(cases) do
 		case[2] = guarded(h.scoped(case[2]))

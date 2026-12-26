@@ -73,7 +73,7 @@ end
 
 function M.navigate(action, complete)
 	local bufnr, line = api.nvim_get_current_buf(), vim.fn.line(".")
-	local opening = [[\m^<\{7,}\%(\s\|$\)]]
+	local opening = [[\m^<\{7,}\%(\s\|\r\|\%x0b\|\%x0c\|$\)]]
 	local matches, found
 	if complete then
 		matches, found = complete_markers(bufnr, action, line)
@@ -121,7 +121,7 @@ local function boundaries(lines, cursor, choosing)
 			break
 		end
 	end
-	return found
+	return found, pending
 end
 
 local function enclosing(bufnr, row, choosing)
@@ -140,8 +140,8 @@ local function enclosing(bufnr, row, choosing)
 		last = last - 1
 	end
 	local lines = api.nvim_buf_get_lines(bufnr, first - 1, last, false)
-	local block = boundaries(lines, row - first + 1, choosing)
-	if not block then
+	local block, pending = boundaries(lines, row - first + 1, choosing)
+	if not block or not pending then
 		return nil, missing
 	end
 	local start, finish = block.start, block.finish
@@ -149,10 +149,30 @@ local function enclosing(bufnr, row, choosing)
 		return nil, oversized
 	end
 	if choosing then
+		local overlap = "Markers may overlap another conflict; edit this block manually"
+		for _, entry in pairs(pending) do
+			if
+				(entry.base and entry.base > start and entry.base < finish)
+				or (entry.divider and entry.divider > start and entry.divider < finish)
+			then
+				return nil, overlap
+			end
+		end
+		local widths = {}
 		for index = start + 1, finish - 1 do
-			local kind = marker(lines[index])
+			local kind, width = marker(lines[index])
 			if kind == "<" or (kind == ">" and first > 1) then
-				return nil, "Markers may overlap another conflict; edit this block manually"
+				return nil, overlap
+			elseif first > 1 and (kind == "=" or kind == "|") and width and width ~= block.width then
+				widths[width] = true
+			end
+		end
+		if next(widths) then
+			for index = finish + 1, #lines do
+				local kind, width = marker(lines[index])
+				if kind == ">" and width and widths[width] then
+					return nil, overlap
+				end
 			end
 		end
 	end

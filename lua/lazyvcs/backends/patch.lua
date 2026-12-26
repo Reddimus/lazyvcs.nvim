@@ -3,7 +3,6 @@ local util = require("lazyvcs.util")
 local process = require("lazyvcs.backends.process")
 local xml = require("lazyvcs.backends.xml")
 local paths = require("lazyvcs.backends.patch_path")
-local fs = require("lazyvcs.file_io")
 local M = {}
 
 -- Classify only Git's untracked additions. Tracked native diff output remains
@@ -15,56 +14,11 @@ local function git_untracked_files(task, root, files, guard, done)
 		vim.schedule(guard(fn))
 	end
 	local function administration_alias(candidate, done)
-		local name = vim.fs.basename(candidate)
-		local lower = name:lower()
-		if name == lower or (lower ~= ".svn" and lower ~= ".git") then
-			return done(false)
-		end
-		if aliases[candidate] ~= nil then
-			return done(aliases[candidate])
-		end
-		local function resolved(path, callback)
-			vim.uv.fs_realpath(path, function(err, physical)
-				later(function()
-					if not physical then
-						return callback(nil, err)
-					end
-					fs.fs_lstat(util.normalize_literal_path(physical), function(stat_err, entry)
-						later(function()
-							callback(entry, stat_err)
-						end)
-					end)
-				end)
-			end)
-		end
-		local function finish(value)
-			aliases[candidate] = value
-			done(value)
-		end
-		-- Case alone does not identify administration on case-sensitive filesystems.
-		-- Resolve only these marker names, then compare authoritative provider IDs.
-		resolved(vim.fs.dirname(candidate) .. "/" .. lower, function(marker, err)
-			if err and (marker or not tostring(err):match("^ENOENT:")) then
+		paths.administration_alias(candidate, aliases, later, function(alias, err)
+			if err then
 				return task:finish(nil, err)
 			end
-			if not marker then
-				if tostring(err):match("^ENOENT:") then
-					return finish(false)
-				end
-				return task:finish(nil, err or "Patch administration marker is unverifiable")
-			end
-			if marker.type ~= "directory" and not (lower == ".git" and marker.type == "file") then
-				return finish(false)
-			end
-			if not paths.identity(marker) then
-				return task:finish(nil, "Patch administration marker has no verifiable identity")
-			end
-			resolved(candidate, function(entry, entry_err)
-				if entry_err or not paths.identity(entry) then
-					return task:finish(nil, entry_err or "Patch administration alias has no verifiable identity")
-				end
-				finish(paths.same(marker, entry))
-			end)
+			done(alias)
 		end)
 	end
 	next_file = function()

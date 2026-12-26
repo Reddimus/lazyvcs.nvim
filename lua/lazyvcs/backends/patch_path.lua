@@ -12,6 +12,71 @@ end
 
 M.same = fs.same
 
+local function is_enoent(err)
+	return err == "ENOENT" or tostring(err):match("^ENOENT[: ]") ~= nil
+end
+
+---Return whether `candidate` is a mixed/uppercase spelling of `.git` or `.svn`
+---that physically resolves to the same administrative marker as its lowercase name.
+---`done(alias, err)` receives `(boolean?, string?)`; on verification error `alias` is `nil`.
+---@param candidate string
+---@param cache table<string, boolean>
+---@param later fun(fn: fun())
+---@param done fun(alias: boolean?, err: string?)
+function M.administration_alias(candidate, cache, later, done)
+	local name = vim.fs.basename(candidate)
+	local lower = name:lower()
+	if name == lower or (lower ~= ".svn" and lower ~= ".git") then
+		return done(false)
+	end
+	if cache[candidate] ~= nil then
+		return done(cache[candidate])
+	end
+	local function resolved(path, callback)
+		vim.uv.fs_realpath(path, function(err, physical)
+			later(function()
+				if not physical then
+					return callback(nil, err)
+				end
+				fs.fs_lstat(util.normalize_literal_path(physical), function(stat_err, entry)
+					later(function()
+						callback(entry, stat_err)
+					end)
+				end)
+			end)
+		end)
+	end
+	local function finish(value)
+		cache[candidate] = value
+		done(value)
+	end
+	-- Case alone does not identify administration on case-sensitive filesystems.
+	-- Resolve only these marker names, then compare authoritative provider IDs.
+	resolved(vim.fs.dirname(candidate) .. "/" .. lower, function(marker, err)
+		if err and (marker or not is_enoent(err)) then
+			return done(nil, err)
+		end
+		if not marker then
+			if is_enoent(err) then
+				return finish(false)
+			end
+			return done(nil, err or "Patch administration marker is unverifiable")
+		end
+		if marker.type ~= "directory" and not (lower == ".git" and marker.type == "file") then
+			return finish(false)
+		end
+		if not M.identity(marker) then
+			return done(nil, "Patch administration marker has no verifiable identity")
+		end
+		resolved(candidate, function(entry, entry_err)
+			if entry_err or not M.identity(entry) then
+				return done(nil, entry_err or "Patch administration alias has no verifiable identity")
+			end
+			finish(M.same(marker, entry))
+		end)
+	end)
+end
+
 function M.parent(task, parent, guard, done)
 	if not task:is_active() then
 		return

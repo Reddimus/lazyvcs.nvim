@@ -139,5 +139,141 @@ return function(ctx)
 			assert(held)({ code = 0, stdout = raw })
 			assert(reads == 1 and not completed, "cancelled index check started a second command")
 		end),
+		h.case("test_core_git_intent_detects_recreated_committed_empty_file", function()
+			local git = require("lazyvcs.backends.git")
+			local index = require("lazyvcs.backends.git_index")
+			local options = require("lazyvcs.process_options")
+			local util = require("lazyvcs.util")
+			local ops = require("lazyvcs.source_control.ops")
+			local jobs = require("lazyvcs.source_control.jobs")
+			local state_store = require("lazyvcs.state")
+			local config = require("lazyvcs.config")
+			local saved_config = vim.deepcopy(config.get())
+			h.defer(function()
+				config.setup(saved_config)
+			end)
+			config.setup({ source_control = { confirm_mutations = false } })
+			h.stub(util, "notify", function() end)
+
+			-- Verify raw_pathspecs leaves caller magic pathspecs untouched and does not leak to vim.system opts.
+			local raw_opts, raw_args = options.command_options(
+				{ "git", "diff", "--cached", "--", ":(literal)a*.txt", ":(exclude,literal)a*.txt/" },
+				{ cwd = h.tempdir(), raw_pathspecs = true }
+			)
+			assert(raw_opts.raw_pathspecs == nil, "raw_pathspecs leaked into process options")
+			assert(
+				raw_args[#raw_args - 1] == ":(literal)a*.txt" and raw_args[#raw_args] == ":(exclude,literal)a*.txt/",
+				"raw_pathspecs double-prefixed magic pathspecs: " .. vim.inspect(raw_args)
+			)
+
+			for _, flags in ipairs({
+				{},
+				{ "--assume-unchanged" },
+				{ "--skip-worktree" },
+				{ "--assume-unchanged", "--skip-worktree" },
+			}) do
+				local f = h.make_git_fixture()
+				local rel = vim.fn.has("win32") == 1 and "__init__-[x].py" or "__init__-[?]*.py"
+				local path = f.root .. "/" .. rel
+				local spec = ":(literal)" .. rel
+				write(path, "")
+				h.exec({ "git", "add", "--", spec }, f.root)
+				h.exec({ "git", "commit", "-m", "commit empty file" }, f.root)
+
+				if #flags == 0 then
+					-- An ordinary committed 0-byte file edited in the worktree is not ITA and remains revertible.
+					write(path, "ordinary edit to committed empty file\n")
+					local ordinary, ordinary_err = index.intent_to_add(f.root, rel)
+					assert(ordinary == false, "ordinary committed empty file misclassified: " .. tostring(ordinary_err))
+					ordinary, ordinary_err = await(function(done)
+						index.intent_to_add_async(f.root, rel, util.system_start, done)
+					end)
+					assert(
+						ordinary == false,
+						"async ordinary committed empty file misclassified: " .. tostring(ordinary_err)
+					)
+					local ok, revert_err = git.revert_file(path)
+					assert(ok, revert_err)
+					assert(bytes(path) == "", "ordinary committed empty file did not restore to empty")
+				end
+
+				-- Remove from index, write valuable worktree bytes, and mark intent-to-add.
+				local expected = "valuable unindexed bytes (" .. table.concat(flags, ",") .. ")\n"
+				h.exec({ "git", "rm", "--cached", "--", spec }, f.root)
+				write(path, expected)
+				h.exec({ "git", "add", "-N", "--", spec }, f.root)
+				for _, flag in ipairs(flags) do
+					h.exec({ "git", "update-index", flag, "--", rel }, f.root)
+				end
+
+				local detected, detect_err = index.intent_to_add(f.root, rel)
+				assert(detected == true, "sync intent_to_add missed recreated empty file: " .. tostring(detect_err))
+				detected, detect_err = await(function(done)
+					index.intent_to_add_async(f.root, rel, util.system_start, done)
+				end)
+				assert(detected == true, "async intent_to_add missed recreated empty file: " .. tostring(detect_err))
+
+				local sync_res, sync_err = git.revert_file(path)
+				assert(
+					not sync_res and sync_err and sync_err:find("Intent-to-add", 1, true),
+					"sync revert_file did not refuse recreated empty ITA: " .. tostring(sync_err)
+				)
+				assert(bytes(path) == expected, "sync revert_file wiped recreated empty ITA bytes")
+
+				local async_res, async_err = await(function(done)
+					git.revert_file_async(path, done, { root = f.root })
+				end)
+				assert(
+					not async_res and async_err and async_err:find("Intent-to-add", 1, true),
+					"async revert_file did not refuse recreated empty ITA: " .. tostring(async_err)
+				)
+				assert(bytes(path) == expected, "async revert_file wiped recreated empty ITA bytes")
+
+				for _, target in ipairs({
+					{ section = "changes", status = " M", kind = "discard_unstaged" },
+					{ section = "staged", status = "M ", kind = "discard_staged" },
+				}) do
+					jobs.clear_history()
+					state_store.clear_repo_job(f.root)
+					local repo = {
+						root = f.root,
+						name = "fixture",
+						vcs = "git",
+						counts = { local_changes = 1, staged = 1 },
+					}
+					local node = {
+						type = "file",
+						path = path,
+						extra = {
+							repo_root = f.root,
+							relpath = rel,
+							section = target.section,
+							status = target.status,
+							index_status = target.status:sub(1, 1),
+						},
+					}
+					ops.revert_file(
+						{ path = f.root, lazyvcs_repo_cache = { [f.root] = repo }, lazyvcs_render = function() end },
+						node
+					)
+					ctx.wait_for(function()
+						for _, job in ipairs(jobs.history()) do
+							if job.root == f.root and job.kind == target.kind then
+								return true
+							end
+						end
+					end, "sidebar tracked discard did not settle (" .. target.section .. ")", 15000)
+					local job = state_store.get_repo_job(f.root)
+					assert(
+						job and job.error and job.error:find("intent-to-add", 1, true),
+						"sidebar "
+							.. target.section
+							.. " discard did not refuse recreated empty ITA: "
+							.. vim.inspect(job)
+					)
+					assert(bytes(path) == expected, "sidebar " .. target.section .. " discard wiped ITA bytes")
+				end
+			end
+		end),
 	}
 end

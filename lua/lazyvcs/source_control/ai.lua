@@ -372,6 +372,7 @@ end
 local function run_cli_provider(request, provider, repo, prompt, callback)
 	local opts = config.get().ai.commit_message
 	local args
+	local remove_attachment
 	local run_opts = {
 		timeout = opts.timeout_ms,
 		stdin = prompt,
@@ -408,9 +409,10 @@ local function run_cli_provider(request, provider, repo, prompt, callback)
 		if not attachment then
 			return callback(nil, "Could not create private Copilot context attachment: " .. tostring(attachment_err))
 		end
-		request:add_cleanup(function()
+		remove_attachment = function()
 			pcall(vim.uv.fs_unlink, attachment)
-		end)
+		end
+		request:add_cleanup(remove_attachment)
 		args = {
 			"copilot",
 			"-p",
@@ -430,6 +432,9 @@ local function run_cli_provider(request, provider, repo, prompt, callback)
 
 	local cwd, cwd_err = create_private_cwd(repo.root)
 	if not cwd then
+		if remove_attachment then
+			remove_attachment()
+		end
 		return callback(nil, "Could not create private AI provider working directory: " .. tostring(cwd_err))
 	end
 	local function remove_cwd()
@@ -441,6 +446,9 @@ local function run_cli_provider(request, provider, repo, prompt, callback)
 	run_opts.cwd = cwd
 
 	local handle = util.system_start(args, run_opts, function(result, err)
+		if remove_attachment then
+			remove_attachment()
+		end
 		remove_cwd()
 		if runtime.is_shutting_down() then
 			request.active = false

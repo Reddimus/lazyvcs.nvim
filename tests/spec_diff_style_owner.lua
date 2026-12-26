@@ -184,5 +184,47 @@ return function(ctx)
 			assert(raw(win) == "eob:?,diff:z")
 			assert(vim.wo[win].winhighlight == "Normal:ErrorMsg,DiffDelete:WarningMsg")
 		end),
+		case("test_core_diff_style_native_to_pooled_transition_preserves_owner_marker", function()
+			h.defer(function()
+				api.nvim_set_hl_ns(0)
+			end)
+			api.nvim_set_hl_ns(0)
+			file()
+			local win = api.nvim_get_current_win()
+			apply(win, "")
+			assert(marker(vim.wo[win].winhighlight), "native highlighting missing owner marker")
+			local ns = api.nvim_create_namespace("lazyvcs-test-native-to-pooled")
+			api.nvim_set_hl(ns, "Comment", { fg = 0x00ff00 })
+			api.nvim_set_hl_ns(ns)
+			highlighting.refresh(win)
+			assert(
+				marker(vim.wo[win].winhighlight),
+				"native-to-pooled transition stripped LazyVcsDiffOwner: " .. tostring(vim.wo[win].winhighlight)
+			)
+			assert(
+				highlighting.user_fillchars(win) == "",
+				"native-to-pooled transition lost user_fillchars provenance: "
+					.. tostring(highlighting.user_fillchars(win))
+			)
+			vim.cmd.split()
+			local clone = api.nvim_get_current_win()
+			assert(
+				not raw(clone):find("diff:╱", 1, true),
+				"clone leaked diff filler after native-to-pooled transition: " .. tostring(raw(clone))
+			)
+			assert(not marker(vim.wo[clone].winhighlight), "clone retained owner marker")
+			highlighting.release(win)
+			assert(raw(win) == "", "release did not restore origin fillchars: " .. tostring(raw(win)))
+			assert(
+				vim.wo[win].winhighlight == "",
+				"release left owner marker on origin: " .. tostring(vim.wo[win].winhighlight)
+			)
+			assert(raw(clone) == "", "release left fillchars on clone: " .. tostring(raw(clone)))
+			assert(
+				vim.wo[clone].winhighlight == "",
+				"release left winhighlight on clone: " .. tostring(vim.wo[clone].winhighlight)
+			)
+			api.nvim_win_close(clone, true)
+		end),
 	}
 end

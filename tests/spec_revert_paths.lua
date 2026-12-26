@@ -374,5 +374,208 @@ return function(ctx)
 	cases[#cases + 1] = h.case("test_svn_sign_symlink_base_is_ineligible", function()
 		symlink_case(true, false)
 	end)
+	cases[#cases + 1] = h.case("test_svn_revert_refuses_obstruction_and_windows_links", function()
+		local svn = require("lazyvcs.backends.svn")
+		-- Obstructing directories, special files, and stat errors must be refused
+		-- before spawning `svn revert`, while missing files remain restorable.
+		for _, async in ipairs({ false, true }) do
+			local f = h.make_svn_fixture()
+			assert(vim.uv.fs_unlink(f.file))
+			vim.fn.mkdir(f.file, "p")
+			h.write_file(f.file .. "/child.txt", "precious child\n")
+			local system, start = util.system, util.system_start
+			local mutated = false
+			h.scoped(function()
+				h.stub(util, "system", function(args, opts)
+					if args[1] == "svn" and args[2] == "revert" then
+						mutated = true
+					end
+					return system(args, opts)
+				end)
+				h.stub(util, "system_start", function(args, opts, cb)
+					if args[1] == "svn" and args[2] == "revert" then
+						mutated = true
+					end
+					return start(args, opts, cb)
+				end)
+				local res, err
+				if async then
+					res, err = h.await(function(cb)
+						svn.revert_file_async(f.file, cb, { root = f.root })
+					end, "obstructed svn revert_file_async did not settle", 15000)
+				else
+					res, err = svn.revert_file(f.file)
+				end
+				assert(
+					not res and err and err:find("directory obstruction", 1, true) and not mutated,
+					"SVN revert did not refuse obstructing directory (async="
+						.. tostring(async)
+						.. "): "
+						.. tostring(err)
+				)
+			end)()
+			assert(vim.fn.readfile(f.file .. "/child.txt")[1] == "precious child")
+
+			-- Non-file types (fifo) and non-ENOENT stat errors also fail closed.
+			for _, kind in ipairs({ "fifo", "EACCES" }) do
+				local lstat = vim.uv.fs_lstat
+				mutated = false
+				h.scoped(function()
+					h.stub(vim.uv, "fs_lstat", function(path, cb)
+						if path == f.file then
+							if cb then
+								vim.schedule(function()
+									if kind == "EACCES" then
+										cb("EACCES: permission denied")
+									else
+										cb(nil, { type = kind })
+									end
+								end)
+								return {}
+							end
+							if kind == "EACCES" then
+								return nil, "EACCES: permission denied", "EACCES"
+							end
+							return { type = kind }
+						end
+						return lstat(path, cb)
+					end)
+					h.stub(util, "system", function(args, opts)
+						if args[1] == "svn" and args[2] == "revert" then
+							mutated = true
+						end
+						return system(args, opts)
+					end)
+					h.stub(util, "system_start", function(args, opts, cb)
+						if args[1] == "svn" and args[2] == "revert" then
+							mutated = true
+						end
+						return start(args, opts, cb)
+					end)
+					local res, err
+					if async then
+						res, err = h.await(function(cb)
+							svn.revert_file_async(f.file, cb, { root = f.root })
+						end, "special svn revert_file_async did not settle", 15000)
+					else
+						res, err = svn.revert_file(f.file)
+					end
+					assert(
+						not res and err and not mutated,
+						"SVN revert accepted " .. kind .. " (async=" .. tostring(async) .. ")"
+					)
+				end)()
+			end
+
+			-- Missing files (ENOENT) remain eligible and are restored from BASE.
+			vim.fn.delete(f.file, "rf")
+			local restored, restore_err
+			if async then
+				restored, restore_err = h.await(function(cb)
+					svn.revert_file_async(f.file, cb, { root = f.root })
+				end, "missing svn revert_file_async did not settle", 15000)
+			else
+				restored, restore_err = svn.revert_file(f.file)
+			end
+			assert(restored, restore_err)
+			assert(vim.uv.fs_lstat(f.file).type == "file")
+		end
+
+		-- Stubbed Windows links: junctions, unknown links, and directory symlinks
+		-- are refused; file symlinks are accepted for both sync and async revert.
+		local f = h.make_svn_fixture()
+		local has, lstat, system, start = vim.fn.has, vim.uv.fs_lstat, util.system, util.system_start
+		local link_cases = {
+			{ output = "Junction|True", accepted = false, pattern = "junction or unknown link obstruction" },
+			{ output = "", accepted = false, pattern = "junction or unknown link obstruction" },
+			{ output = "SymbolicLink|True", accepted = false, pattern = "directory link obstruction" },
+			{ output = "SymbolicLink|False", accepted = true },
+		}
+		for _, async in ipairs({ false, true }) do
+			for _, item in ipairs(link_cases) do
+				local checked, mutated = false, false
+				local ok, check_err = xpcall(function()
+					vim.fn.has = function(name)
+						return name == "win32" and 1 or has(name)
+					end
+					vim.uv.fs_lstat = function(path, cb)
+						if path == f.file then
+							if cb then
+								vim.schedule(function()
+									cb(nil, { type = "link" })
+								end)
+								return {}
+							end
+							return { type = "link" }
+						end
+						return lstat(path, cb)
+					end
+					---@diagnostic disable-next-line: duplicate-set-field
+					util.system = function(args, opts)
+						if args[1] == "powershell.exe" then
+							checked = true
+							assert(opts and opts.env and opts.env.LAZYVCS_LINK == f.file)
+							return { code = 0, stdout = item.output .. "\r\n", stderr = "" }
+						end
+						if args[1] == "svn" and args[2] == "revert" then
+							mutated = true
+							return { code = 0, stdout = "", stderr = "" }
+						end
+						vim.fn.has = has
+						local res, err = system(args, opts)
+						vim.fn.has = function(name)
+							return name == "win32" and 1 or has(name)
+						end
+						return res, err
+					end
+					---@diagnostic disable-next-line: duplicate-set-field
+					util.system_start = function(args, opts, cb)
+						if args[1] == "powershell.exe" then
+							checked = true
+							assert(opts and opts.env and opts.env.LAZYVCS_LINK == f.file)
+							vim.schedule(function()
+								cb({ code = 0, stdout = item.output .. "\r\n", stderr = "" })
+							end)
+							return {}
+						end
+						if args[1] == "svn" and args[2] == "revert" then
+							mutated = true
+							vim.schedule(function()
+								cb({ code = 0, stdout = "", stderr = "" })
+							end)
+							return {}
+						end
+						vim.fn.has = has
+						local handle = start(args, opts, cb)
+						vim.fn.has = function(name)
+							return name == "win32" and 1 or has(name)
+						end
+						return handle
+					end
+					local res, err
+					if async then
+						res, err = h.await(function(cb)
+							svn.revert_file_async(f.file, cb, { root = f.root })
+						end, "win32 svn revert_file_async did not settle", 15000)
+					else
+						res, err = svn.revert_file(f.file)
+					end
+					local label = item.output .. " (async=" .. tostring(async) .. ")"
+					assert(checked, label .. ": PowerShell link inspection did not run")
+					assert(mutated == item.accepted, label .. ": wrong mutation decision")
+					if item.accepted then
+						assert(res and not err, label .. ": " .. tostring(err))
+					else
+						assert(
+							not res and err and err:find(item.pattern, 1, true),
+							label .. ": unexpected error: " .. tostring(err)
+						)
+					end
+				end, debug.traceback)
+				vim.fn.has, vim.uv.fs_lstat, util.system, util.system_start = has, lstat, system, start
+				assert(ok, check_err)
+			end
+		end
+	end)
 	return cases
 end

@@ -9,7 +9,6 @@ function M.intent_commands(relpath)
 	for _, visibility in ipairs({ "visible", "invisible" }) do
 		commands[#commands + 1] = {
 			"git",
-			"--literal-pathspecs",
 			"diff",
 			"--cached",
 			"--raw",
@@ -18,14 +17,14 @@ function M.intent_commands(relpath)
 			"--no-color",
 			"--no-ext-diff",
 			"--no-textconv",
-			-- A file replacing a HEAD directory also deletes its old children.
-			-- Exclude those D records from both views, retaining one exact file:
-			-- ITA is visible as A/M/T and invisible as absent/deleted.
-			"--diff-filter=d",
 			"-z",
 			"--ita-" .. visibility .. "-in-index",
 			"--",
-			relpath,
+			-- Exclude children below relpath so a file replacing a HEAD directory
+			-- does not report their deletions, while keeping an exact-path D record
+			-- when an ITA entry recreates a committed empty file.
+			":(literal)" .. relpath,
+			":(exclude,literal)" .. relpath .. "/",
 		}
 	end
 	return commands
@@ -80,8 +79,12 @@ end
 function M.intent_to_add(root, relpath)
 	local views = {}
 	for index, args in ipairs(M.intent_commands(relpath)) do
-		local result, err =
-			util.system(args, { cwd = root, text = false, output_limit_bytes = M.intent_output_limit(relpath) })
+		local result, err = util.system(args, {
+			cwd = root,
+			text = false,
+			output_limit_bytes = M.intent_output_limit(relpath),
+			raw_pathspecs = true,
+		})
 		views[index], err = output(result, err, relpath)
 		if views[index] == nil then
 			return nil, err
@@ -101,6 +104,7 @@ function M.intent_to_add_async(root, relpath, start, callback, opts)
 			text = false,
 			timeout = opts and (opts.timeout_ms or opts.timeout) or 30000,
 			output_limit_bytes = M.intent_output_limit(relpath),
+			raw_pathspecs = true,
 		}, function(result, err)
 			if not task:is_active() then
 				return

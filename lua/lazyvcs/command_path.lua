@@ -11,7 +11,9 @@ function M.expand(argument)
 	if user and user:match("^[%w_.-]*$") then
 		local home = user == "" and vim.uv.os_homedir() or vim.fn.expand("~" .. user, true)
 		if home and home ~= "" and home ~= "~" .. user then
-			expanded = home:gsub("[/\\]$", "") .. expanded:sub(#user + 2)
+			local tail = expanded:sub(#user + 2)
+			local root = home:gsub("[/\\]$", "")
+			expanded = (tail == "" and (root == "" or root:match("^%a:$"))) and home or (root .. tail)
 		end
 	end
 	return expanded

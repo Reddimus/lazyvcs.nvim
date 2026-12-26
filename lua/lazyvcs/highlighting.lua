@@ -423,11 +423,18 @@ function M.refresh(win)
 	if state.native and state.previous == -1 and source > 0 then
 		state.user = user_mappings(util.get_win_option(win, "winhighlight"))
 		write_mapping(win, state.user)
-		if not current_state(win, state) or state.revision ~= revision then
+		if not current_state(win, state) then
+			if windows[win] == state then
+				M.release(win)
+			end
+			return
+		end
+		if state.revision ~= revision then
 			return
 		end
 		restore_namespace(win, state)
 		state.native, state.preserved = nil, true
+		return M.refresh(win)
 	end
 	if not state.native then
 		if requires_source_namespace(theme, global) then
@@ -527,12 +534,24 @@ function M.refresh(win)
 	end
 	if state.native then
 		overlay(win, state)
-		if not current_state(win, state) or state.revision ~= revision then
+		if not current_state(win, state) then
+			if windows[win] == state then
+				M.release(win)
+			end
+			return
+		end
+		if state.revision ~= revision then
 			return
 		end
 		if state.native_ns <= 0 and next(state.suppressed) then
 			write_mapping(win, state.user)
-			if not current_state(win, state) or state.revision ~= revision then
+			if not current_state(win, state) then
+				if windows[win] == state then
+					M.release(win)
+				end
+				return
+			end
+			if state.revision ~= revision then
 				return
 			end
 			state.native, state.preserved = nil, true
@@ -909,6 +928,12 @@ function M.apply(win, policy, role, style)
 	end
 	if not win or not api.nvim_win_is_valid(win) then
 		return
+	end
+	if windows[win] and windows[win].buf ~= api.nvim_win_get_buf(win) then
+		M.release(win)
+		if not api.nvim_win_is_valid(win) then
+			return
+		end
 	end
 	if windows[win] then
 		windows[win].policy, windows[win].role, windows[win].style = policy, role, style
