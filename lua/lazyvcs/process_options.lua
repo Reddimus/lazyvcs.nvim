@@ -90,13 +90,16 @@ local function selector_path(path, read)
 end
 
 local function git_work_tree(environment, cwd, read)
-	local git_dir, work_tree
-	for key, value in pairs(environment) do
-		local name = key:upper()
-		if name == "GIT_DIR" then
-			git_dir = environment.GIT_DIR or value
-		elseif name == "GIT_WORK_TREE" then
-			work_tree = environment.GIT_WORK_TREE or value
+	local git_dir, work_tree = environment.GIT_DIR, environment.GIT_WORK_TREE
+	-- Git treats mixed-case names as selectors only on Windows.
+	if package.config:sub(1, 1) == "\\" and not (git_dir and work_tree) then
+		for key, value in pairs(environment) do
+			local name = key:upper()
+			if name == "GIT_DIR" then
+				git_dir = git_dir or value
+			elseif name == "GIT_WORK_TREE" then
+				work_tree = work_tree or value
+			end
 		end
 	end
 	local base, cached = vim.uv.cwd(), git_work_tree_cache
