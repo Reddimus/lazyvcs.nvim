@@ -4,7 +4,7 @@ local Task = require("lazyvcs.backends.task")
 local executable = require("lazyvcs.backends.executable")
 local M = {}
 
-function M.root_output(stdout)
+function M.root_output(stdout, read)
 	if stdout:sub(-1) ~= "\n" then
 		return nil, "Repository root output has no record terminator"
 	end
@@ -14,6 +14,10 @@ function M.root_output(stdout)
 	end
 	if root == "" then
 		return nil, "Repository returned an empty root"
+	end
+	if read then
+		local resolved = read(vim.uv.fs_realpath, root)
+		return resolved and util.normalize_literal_path(resolved)
 	end
 	return util.canonical_path(root)
 end

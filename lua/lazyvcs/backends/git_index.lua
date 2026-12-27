@@ -9,6 +9,7 @@ function M.directory_async(root, relpath, timeout, done)
 	local task = Task.new(done)
 	timeout = timeout or require("lazyvcs.backends.executable").TIMEOUT_MS
 	if timeout > 0 then
+		timeout = math.min(math.ceil(timeout), 2147483646)
 		task:set_deadline(timeout, "Git directory check timed out")
 	end
 	local function verified(bytes, err)
@@ -17,17 +18,28 @@ function M.directory_async(root, relpath, timeout, done)
 		end
 		-- Match the known root first. Unix pathnames can contain newlines.
 		local stop = #root + 1
-		if bytes:sub(1, stop) ~= root .. "\n" then
-			stop = bytes:find("\n", 1, true)
-			if not stop or process.root_output(bytes:sub(1, stop)) ~= root then
+		local function checked(actual)
+			if actual ~= root then
 				return task:finish(nil, "Git worktree changed; retry the action")
 			end
+			local dir = bytes:sub(stop + 1):match("^(.+)\n$")
+			if not dir then
+				return task:finish(nil, "Cannot verify the Git directory")
+			end
+			task:finish(vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir)
 		end
-		local dir = bytes:sub(stop + 1):match("^(.+)\n$")
-		if not dir then
-			return task:finish(nil, "Cannot verify the Git directory")
+		if bytes:sub(1, stop) == root .. "\n" then
+			return checked(root)
 		end
-		task:finish(vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir)
+		-- A new nested checkout or another spelling of the root must not
+		-- block the editor while we check the physical directory.
+		stop = bytes:find("\n", 1, true)
+		if not stop then
+			return checked(nil)
+		end
+		util.walk_async(task, function(read)
+			return process.root_output(bytes:sub(1, stop), read)
+		end, checked)
 	end
 	local parent = vim.fs.dirname(vim.fs.joinpath(root, relpath))
 	task:add(util.existing_directory_async(
