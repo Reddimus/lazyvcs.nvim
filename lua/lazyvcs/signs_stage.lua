@@ -135,8 +135,17 @@ end
 -- HEAD's blob for relpath and its oid, or nil and why there is nothing to restore.
 local function read_head(snapshot, callback)
 	local selection, relpath = snapshot.git_selection, snapshot.base_identity.relpath
-	local query =
-		{ "git", "rev-parse", "--git-common-dir", "--revs-only", "HEAD^{commit}", "--symbolic-full-name", "HEAD" }
+	local query = {
+		"git",
+		"-c",
+		"core.warnAmbiguousRefs=false",
+		"rev-parse",
+		"--git-common-dir",
+		"--revs-only",
+		"HEAD^{commit}",
+		"--symbolic-full-name",
+		"HEAD",
+	}
 	git(selection, query, nil, function(result, err)
 		if not result then
 			return callback(nil, err)

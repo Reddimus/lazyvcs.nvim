@@ -174,6 +174,10 @@ return function(ctx)
 			end
 			local prev_cwd = assert(vim.uv.cwd())
 			local rel_path_saved = h.stub(vim.env, "PATH", "tools")
+			local rel_pathext_saved
+			if vim.fn.has("win32") == 1 then
+				rel_pathext_saved = h.stub(vim.env, "PATHEXT", ".CMD;.EXE")
+			end
 			h.defer(function()
 				pcall(vim.fn.chdir, prev_cwd)
 			end)
@@ -200,6 +204,9 @@ return function(ctx)
 			assert(found_b == false, "relative PATH lookup reused previous cwd")
 			vim.fn.chdir(prev_cwd)
 			vim.env.PATH = rel_path_saved
+			if vim.fn.has("win32") == 1 then
+				vim.env.PATHEXT = rel_pathext_saved
+			end
 			exec_mod.invalidate()
 		end),
 		h.case("test_core_missing_tool_retry_does_not_renew_the_parent_git_index", function()

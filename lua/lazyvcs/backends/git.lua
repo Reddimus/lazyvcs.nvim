@@ -75,6 +75,13 @@ end
 
 local function discover_root_async(path, opts, callback)
 	local task = Task.new(callback)
+	local timeout = opts.timeout_ms
+	if timeout == nil then
+		timeout = ASYNC_TIMEOUT_MS
+	end
+	if timeout > 0 then
+		task:set_deadline(math.min(math.ceil(timeout), 2147483646), "Git root discovery timed out")
+	end
 	local probe = task:guard(function(cwd, cwd_err)
 		if not cwd then
 			return task:finish(nil, cwd_err)
@@ -84,7 +91,7 @@ local function discover_root_async(path, opts, callback)
 				cwd = cwd,
 				root = opts.root,
 				git_selection = selection,
-				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
+				timeout = timeout,
 			}, function(root, err, extra)
 				if problem and not root then
 					extra = vim.tbl_extend("force", extra or {}, { problem = problem })

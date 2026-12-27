@@ -12,12 +12,11 @@ local MISSING_TTL_MS = 5000
 local builtin_executable = vim.fn.executable
 local cache = {}
 local in_flight = {}
+local generation = 0
 
 function M.invalidate()
+	generation = generation + 1
 	cache = {}
-	for _, shared in pairs(in_flight) do
-		shared.stale = true
-	end
 	in_flight = {}
 end
 
@@ -60,6 +59,9 @@ local function join_path(base, tail, is_win)
 	end
 	if base == "/" then
 		return "/" .. tail
+	end
+	if is_win and base:match("^%a:$") then
+		return base .. tail
 	end
 	if is_win and base:match("^%a:/+$") then
 		return base:sub(1, 3) .. tail
@@ -136,6 +138,21 @@ local function build_search(name, path_env, pathext_env, cwd, is_win)
 				resolved = cwd or "."
 			elseif is_absolute_path(dir, is_win) then
 				resolved = is_win and dir:gsub("\\", "/") or dir
+			elseif is_win and dir:match("^%a:") then
+				local norm = dir:gsub("\\", "/")
+				local drive = norm:sub(1, 2):lower()
+				local cwd_norm = cwd and cwd:gsub("\\", "/") or nil
+				if cwd_norm and cwd_norm:sub(1, 2):lower() == drive then
+					local rest = norm:sub(3)
+					resolved = rest == "" and cwd_norm or join_path(cwd_norm, rest, true)
+				else
+					resolved = norm
+				end
+			elseif is_win and dir:match("^[/\\]") then
+				local norm = dir:gsub("\\", "/")
+				local cwd_norm = cwd and cwd:gsub("\\", "/") or nil
+				local root = cwd_norm and (cwd_norm:match("^(%a:)") or cwd_norm:match("^(//[^/]+/[^/]+)"))
+				resolved = root and (root .. norm) or norm
 			else
 				resolved = cwd and join_path(cwd, dir, is_win) or (is_win and dir:gsub("\\", "/") or dir)
 			end
@@ -233,9 +250,14 @@ local function probe_path_async(owner, entries, exts, is_win)
 					sync_done, sync_err, sync_res = true, err, res
 					return
 				end
-				handle(err, res)
-				if active then
-					step()
+				local ok, cb_err = pcall(function()
+					handle(err, res)
+					if active then
+						step()
+					end
+				end)
+				if not ok then
+					finish(nil, tostring(cb_err))
 				end
 			end
 			local ok, req, start_err
@@ -286,9 +308,17 @@ function M.check_async(task, name, done, preliminary)
 	local shared = in_flight[name]
 	local start_probe = false
 	local entries, exts
-	if not shared or shared.stale or shared.path ~= path_env or shared.pathext ~= pathext_env or shared.cwd ~= cwd then
+	if
+		not shared
+		or shared.generation ~= generation
+		or shared.path ~= path_env
+		or shared.pathext ~= pathext_env
+		or shared.cwd ~= cwd
+	then
+		local gen = generation
 		local at = M.cached(name, true) == false and cache[name].at or nil
 		shared = {
+			generation = gen,
 			path = path_env,
 			pathext = pathext_env,
 			cwd = cwd,
@@ -296,12 +326,14 @@ function M.check_async(task, name, done, preliminary)
 			listeners = {},
 		}
 		shared.owner = Task.new(function(present, err)
-			if in_flight[name] == shared then
+			local current_slot = in_flight[name] == shared
+			if current_slot then
 				in_flight[name] = nil
 			end
 			if
 				present ~= nil
-				and not shared.stale
+				and current_slot
+				and gen == generation
 				and vim.env.PATH == path_env
 				and vim.env.PATHEXT == pathext_env
 				and (cwd == nil or vim.uv.cwd() == cwd)
