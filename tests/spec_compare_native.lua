@@ -2,9 +2,9 @@ return function(ctx)
 	local h, compare = ctx.helpers, require("lazyvcs.compare")
 	local keys = h.feed
 	local function ready(s, path)
-		ctx.wait_for(function()
+		ctx.wait_for_comparison(s, function()
 			return not s.job and not s.preview_job and s.preview_result and (not path or s.shown_item.relpath == path)
-		end, "native comparison did not load", 15000)
+		end, "native comparison did not load")
 	end
 	local function fixture(opts)
 		require("lazyvcs").setup(opts or {})
@@ -288,9 +288,7 @@ return function(ctx)
 			end
 		end),
 		h.case("test_comparison_native_empty_snapshots_remain_locked_after_filetype_plugins", function()
-			local group = vim.api.nvim_create_augroup("lazyvcs_native_readonly_test", { clear = true })
-			vim.api.nvim_create_autocmd("FileType", {
-				group = group,
+			local hook = vim.api.nvim_create_autocmd("FileType", {
 				pattern = "text",
 				callback = function(args)
 					if vim.api.nvim_buf_get_name(args.buf):find("lazyvcs://compare/", 1, true) then
@@ -299,6 +297,9 @@ return function(ctx)
 					end
 				end,
 			})
+			h.defer(function()
+				vim.api.nvim_del_autocmd(hook)
+			end)
 			local f, s = fixture()
 			h.write_file(f.root .. "/empty.txt", "")
 			require("lazyvcs").compare_refresh()
@@ -307,7 +308,6 @@ return function(ctx)
 			vim.api.nvim_win_set_cursor(s.sidewin, { s.row_by_path["empty.txt"], 0 })
 			keys("P")
 			ready(s, "empty.txt")
-			vim.api.nvim_del_augroup_by_id(group)
 			assert(not vim.bo[s.left].modifiable and vim.bo[s.left].readonly)
 			assert(not vim.bo[s.right].modifiable and vim.bo[s.right].readonly)
 			compare.close(s)
