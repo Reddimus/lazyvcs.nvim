@@ -462,12 +462,14 @@ function M.resolve_cached(path, opts)
 	return nil
 end
 
+local timeout_error = "Repository discovery timed out"
+
 -- A caller can join an unlimited lookup or move to a newer one. Its own
 -- deadline must still release it without stopping the other listeners.
 local function bound_wait(task, listener)
 	local limit = listener.shared.deadline
 	if listener.deadline and (not limit or listener.deadline < limit) then
-		task:set_deadline(math.max(1, listener.deadline - vim.uv.now()), "Repository discovery timed out")
+		task:set_deadline(math.max(1, listener.deadline - vim.uv.now()), timeout_error)
 	end
 end
 
@@ -529,7 +531,11 @@ function M.resolve_async(path, on_done, opts)
 			cache_evict(key)
 		end
 	end
+	local partial
 	local task = Task.new(on_done and function(backend, root, err)
+		if partial then
+			return on_done(partial.backend, partial.root)
+		end
 		-- Task deadlines pass their error as the second argument.
 		if backend then
 			return on_done(backend, root, err)
@@ -557,6 +563,9 @@ function M.resolve_async(path, on_done, opts)
 	shared.listeners[listener] = task
 	task:on_cancel(function(_, signal, reason)
 		local current = listener.shared
+		if task.done and reason == "deadline" and not listener.write then
+			partial = current.partial()
+		end
 		current.listeners[listener] = nil
 		if next(current.listeners) == nil then
 			if in_flight[key] == current then
@@ -580,6 +589,20 @@ probe_directory = function(key, path, shared, opts, deadline)
 	shared.started, shared.deadline = true, deadline
 	local pending = #names
 	local results, missing, admin = {}, {}, {}
+	-- A reader may expire before the shared probes. Use the usual ownership
+	-- rules and let its follow-up reads reuse the provisional result.
+	shared.partial = function()
+		local current = in_flight[key] == shared
+		local pending_result = { err = timeout_error }
+		local snapshot = { git = results.git or pending_result, svn = results.svn or pending_result }
+		local misses = vim.deepcopy(missing)
+		local best = choose_owner(key, current and probe_cache[key], snapshot, misses, admin)
+		if best and current then
+			best.problem, best.at, best.missing = best.problem or timeout_error, vim.uv.now(), misses
+			cache_put(key, best)
+		end
+		return best
+	end
 	local function completed(name, info, err)
 		if not shared.owner:is_active() then
 			return
