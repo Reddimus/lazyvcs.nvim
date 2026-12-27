@@ -76,13 +76,19 @@ return function(ctx)
 				end
 				return stat(path, cb)
 			end)
-			local refusal
+			local refusal, joined
 			local backend, dir = h.await(function(cb)
 				backends.resolve_async(root, cb, { timeout_ms = 250 })
 				backends.is_versioned_async(root, function(_, err)
 					refusal = err
-				end)
+				end, { timeout_ms = 250 })
+				backends.resolve_async(root, function(owner, location, err)
+					joined = { owner, location, err }
+				end, { require_complete = true, timeout_ms = 0 })
 			end, "stalled SVN check held the Git result", 3000)
+			ctx.wait_for(function()
+				return refusal ~= nil
+			end, "bounded write did not time out", 3000)
 			assert(held and backend and backend.name == "git" and dir == root)
 			assert(
 				refusal and refusal:find("SVN root discovery timed out", 1, true),
@@ -90,7 +96,12 @@ return function(ctx)
 			)
 			assert(not backends.resolve_cached(root), "incomplete lookup cached a potentially outer repository")
 			assert(backends.resolve_cached(root, { display_only = true }) == backend, "lost the display result")
+			assert(not joined, "unlimited writer inherited a shorter deadline")
 			held("ENOENT")
+			ctx.wait_for(function()
+				return joined ~= nil
+			end, "unlimited writer did not resume", 3000)
+			assert(joined[1] == backend and joined[2] == root, joined[3])
 			local reader = backends.resolve_async(root, nil, { revalidate = true, timeout_ms = 0 })
 			h.defer(function()
 				reader:kill()

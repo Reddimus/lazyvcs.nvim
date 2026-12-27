@@ -464,15 +464,6 @@ end
 
 local timeout_error = "Repository discovery timed out"
 
--- A caller can join an unlimited lookup or move to a newer one. Its own
--- deadline must still release it without stopping the other listeners.
-local function bound_wait(task, listener)
-	local limit = listener.shared.deadline
-	if listener.deadline and (not limit or listener.deadline < limit) then
-		task:set_deadline(math.max(1, listener.deadline - vim.uv.now()), timeout_error)
-	end
-end
-
 -- Each confirmation needs a lookup started after its prompt. Move pending
 -- writers to that lookup, keeping their original deadlines and cancellation
 -- handles. Readers can still use the earlier result.
@@ -486,7 +477,6 @@ local function start_lookup(key, previous)
 				listener.shared = shared
 				shared.listeners[listener] = task
 				shared.has_writers = true
-				bound_wait(task, listener)
 			end
 		end
 		if next(previous.listeners) == nil then
@@ -511,7 +501,7 @@ invalidate_lookup = function(key)
 			local shared = start_lookup(key, previous)
 			vim.schedule(util.safe_callback(function()
 				if in_flight[key] == shared and not shared.started then
-					probe_directory(key, key, shared, { timeout_ms = 0 })
+					probe_directory(key, key, shared, {})
 				end
 			end))
 			return
@@ -533,7 +523,7 @@ function M.resolve_async(path, on_done, opts)
 			cache_evict(key)
 		end
 	end
-	local partial
+	local partial, timeout_reason
 	local task = Task.new(on_done and function(backend, root, err)
 		if partial then
 			return on_done(partial.backend, partial.root)
@@ -542,7 +532,7 @@ function M.resolve_async(path, on_done, opts)
 		if backend then
 			return on_done(backend, root, err)
 		end
-		return on_done(nil, nil, err or root)
+		return on_done(nil, nil, timeout_reason or err or root)
 	end)
 	local hit = cache_get(key, opts)
 	-- A new working copy can appear between a read, a Discard prompt
@@ -551,24 +541,34 @@ function M.resolve_async(path, on_done, opts)
 		return task:finish_later(hit.backend, hit.root, hit.err)
 	end
 
+	-- A late joiner may have a longer deadline or none at all. Time each
+	-- listener once, even when a refresh moves it to another lookup.
+	local timeout = opts.timeout_ms or executable.TIMEOUT_MS
+	if timeout > 0 then
+		task:set_deadline(math.min(math.ceil(timeout), 2147483646), timeout_error)
+		if not task:is_active() then
+			return task
+		end
+	end
 	local shared = in_flight[key]
 	if not shared or opts.force_resolve then
 		shared = start_lookup(key, shared)
 	end
-	local timeout = opts.timeout_ms or executable.TIMEOUT_MS
 	local listener = {
 		write = opts.require_complete == true,
 		recheck = opts.require_complete and not opts.require_original_lookup,
 		shared = shared,
-		deadline = timeout > 0 and vim.uv.now() + math.min(math.ceil(timeout), 2147483646) or nil,
 	}
 	shared.listeners[listener] = task
 	task:on_cancel(function(_, signal, reason)
 		local current = listener.shared
-		if task.done and reason == "deadline" and not listener.write then
-			partial = current.partial()
-		end
 		current.listeners[listener] = nil
+		if task.done and reason == "deadline" and current.partial then
+			partial, timeout_reason = current.partial()
+			if listener.write then
+				partial = nil
+			end
+		end
 		if next(current.listeners) == nil then
 			if in_flight[key] == current then
 				in_flight[key] = nil
@@ -577,7 +577,6 @@ function M.resolve_async(path, on_done, opts)
 		end
 	end)
 	if shared.started then
-		bound_wait(task, listener)
 		if opts.require_complete and shared.check_svn then
 			shared.check_svn()
 		end
@@ -587,40 +586,25 @@ function M.resolve_async(path, on_done, opts)
 	return task
 end
 
--- A refresh can inherit writers with more time left than its caller.
--- Keep the probes alive for them and bound shorter listeners separately.
-local function shared_deadline(shared)
-	local deadline = 0
-	for listener in pairs(shared.listeners) do
-		if not listener.deadline then
-			return nil
-		end
-		deadline = math.max(deadline, listener.deadline)
-	end
-	return deadline
-end
-
 probe_directory = function(key, path, shared, opts)
-	local deadline = shared_deadline(shared)
-	shared.started, shared.deadline = true, deadline
-	for listener, task in pairs(shared.listeners) do
-		bound_wait(task, listener)
-	end
+	shared.started = true
 	local pending = #names
 	local results, missing, admin = {}, {}, {}
 	-- A reader may expire before the shared probes. Use the usual ownership
 	-- rules and let its follow-up reads reuse the provisional result.
 	shared.partial = function()
 		local current = in_flight[key] == shared
-		local pending_result = { err = timeout_error }
-		local snapshot = { git = results.git or pending_result, svn = results.svn or pending_result }
+		local snapshot = {
+			git = results.git or { err = "Git root discovery timed out" },
+			svn = results.svn or { err = "SVN root discovery timed out" },
+		}
 		local misses = vim.deepcopy(missing)
-		local best = choose_owner(key, current and probe_cache[key], snapshot, misses, admin)
-		if best and current then
-			best.problem, best.at, best.missing = best.problem or timeout_error, vim.uv.now(), misses
-			cache_put(key, best)
+		local best, errors = choose_owner(key, current and probe_cache[key], snapshot, misses, admin)
+		local failure = not best and absence_error(path, errors) or nil
+		if current and (best or not next(shared.listeners)) then
+			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = misses })
 		end
-		return best
+		return best, best and best.problem or failure
 	end
 	local function completed(name, info, err)
 		if not shared.owner:is_active() then
@@ -655,17 +639,12 @@ probe_directory = function(key, path, shared, opts)
 	end
 	local probe_opts = vim.tbl_extend("force", opts, {})
 	probe_opts.root = nil
-	probe_opts.timeout_ms = deadline and math.max(1, deadline - vim.uv.now()) or 0
+	-- The last listener to leave stops both probes, including their commands.
+	probe_opts.timeout_ms = 0
 	local function start_backend(name, require_complete)
 		local probe = shared.owner:add(Task.new(function(info, err)
 			completed(name, info, err)
 		end))
-		-- Each backend's deadline covers its directory checks and command.
-		-- A stalled check must release the other backend's result.
-		if deadline then
-			local label = name == "svn" and "SVN" or "Git"
-			probe:set_deadline(math.max(1, deadline - vim.uv.now()), label .. " root discovery timed out")
-		end
 		local function probed(info, err)
 			if name == "git" and not info and not repository_failure(err, key, true) and probe:is_active() then
 				return inside_admin_async(key, name, probe, function(found)
@@ -701,7 +680,7 @@ probe_directory = function(key, path, shared, opts)
 			-- joining that reader needs the metadata, but can share Git.
 			if name == "svn" then
 				shared.check_svn = function()
-					shared.check_svn, missing.svn = nil, nil
+					shared.check_svn, missing.svn, results.svn = nil, nil, nil
 					pending = pending + 1
 					start_backend(name, true)
 				end
