@@ -97,6 +97,10 @@ return function(ctx)
 			-- when the scan cannot reach EOF.
 			local comparison = "< 5 ms\n<<<<<<< HEAD\n| current |\n=======\n"
 			check(comparison .. "incoming\n>>>>>>> branch", 4, "t", "< 5 ms\nincoming\n")
+			-- Only the final "after" line lies beyond the scan. A divider
+			-- and a closing marker cannot both fit there.
+			local padding = ("\npadding"):rep(996)
+			check(comparison .. "incoming\n>>>>>>> branch" .. padding, 4, "t", "< 5 ms\nincoming" .. padding .. "\n")
 			local tail = ("\npadding"):rep(1000)
 			check(comparison .. "| incoming |\n>>>>>>> branch" .. tail, 4, "o", "< 5 ms\n| current |" .. tail .. "\n")
 			local first = "<<<<<<<\nleft\n=======\nright\n>>>>>>>\n"

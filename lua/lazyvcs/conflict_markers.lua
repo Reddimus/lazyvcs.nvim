@@ -124,7 +124,7 @@ local function boundaries(lines, cursor, choosing)
 	return found, pending
 end
 
-local function overlaps(lines, block, pending, clipped_start, clipped_end)
+local function overlaps(lines, block, pending, clipped_start, remaining)
 	local function inside(row)
 		return row and block.start < row and row < block.finish
 	end
@@ -148,11 +148,12 @@ local function overlaps(lines, block, pending, clipped_start, clipped_end)
 			end
 		end
 	end
-	-- Only a valid pending block with more input to come can still close.
-	if clipped_end then
+	-- A pending block needs room for its closing marker and any missing divider.
+	if remaining > 0 then
 		for _, candidates in ipairs({ pending, earlier }) do
 			for _, other in pairs(candidates) do
-				if not other.invalid and (inside(other.base) or inside(other.divider)) then
+				local needed = other.divider and 1 or 2
+				if not other.invalid and remaining >= needed and (inside(other.base) or inside(other.divider)) then
 					return true
 				end
 			end
@@ -185,7 +186,7 @@ local function enclosing(bufnr, row, choosing)
 	if finish - start >= max_lines or bytes(first + start - 1, first + finish - 1) > max_bytes then
 		return nil, oversized
 	end
-	if choosing and overlaps(lines, block, pending, first > 1, last < count) then
+	if choosing and overlaps(lines, block, pending, first > 1, count - last) then
 		return nil, "Markers may overlap another conflict; edit this block manually"
 	end
 	local function heading(name, position)
