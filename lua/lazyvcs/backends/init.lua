@@ -734,6 +734,7 @@ local function read_async(method, path, on_done, opts, arguments)
 						vcs = backend.name,
 						git_dir = extra and extra.git_dir,
 						git_metadata = extra and extra.git_metadata,
+						git_explicit = extra and extra.git_explicit,
 						git_entry = extra and extra.git_entry,
 						relpath = extra and extra.relpath,
 					}

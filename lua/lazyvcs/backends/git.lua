@@ -129,14 +129,20 @@ end, function(_, raw)
 end, function(task, relpath, options, inspect)
 	with_git_dir(task, options.cwd, relpath, options.timeout, function(dir, probe)
 		options.git_selection = { directory = dir, canonical = options.cwd }
-		inspect({ git_dir = dir, git_metadata = probe and probe.metadata })
+		inspect({ git_dir = dir, git_metadata = probe and probe.metadata, git_explicit = probe and probe.explicit })
 	end, { track_config = true })
 end, function(result, relpath, identity)
-	if relpath ~= "." and not result.stdout_truncated and not result.stderr_truncated then
-		local mode, oid, stage, indexed = result.stdout:match("^(%d+) (%x+) (%d)\t([^%z]+)%z$")
-		if stage == "0" and indexed == relpath and (mode == "100644" or mode == "100755" or mode == "120000") then
-			identity.git_entry = mode .. " " .. oid
+	if relpath ~= "." then
+		if not result.stdout_truncated and not result.stderr_truncated then
+			local mode, oid, stage, indexed = result.stdout:match("^(%d+) (%x+) (%d)\t([^%z]+)%z$")
+			if stage == "0" and indexed == relpath and (mode == "100644" or mode == "100755" or mode == "120000") then
+				identity.git_entry = mode .. " " .. oid
+				return
+			end
 		end
+		-- Mark non-stage-0 entries (such as unmerged conflicts) explicitly so
+		-- resolving them in the index during confirmation cannot authorize Discard.
+		identity.git_entry = false
 	end
 end)
 
@@ -410,7 +416,7 @@ local function revert_index_error(result, relpath, expected_entry)
 	then
 		return "Whole-file Discard requires an exact index file; refresh and retry"
 	end
-	if expected_entry and (mode .. " " .. oid) ~= expected_entry then
+	if expected_entry ~= nil and (mode .. " " .. oid) ~= expected_entry then
 		return "Git index changed since confirmation; nothing was restored"
 	end
 end
@@ -579,9 +585,10 @@ function M.revert_file_async(path, on_done, opts)
 				)
 			)
 		end
-		local function begin(dir)
+		local function begin(dir, probe)
 			selection.directory = dir
-			index.stat_async(task, selection, timeout, inspect)
+			local explicit = probe and probe.explicit or (confirmed and confirmed.git_explicit) or false
+			index.stat_async(task, selection, timeout, inspect, nil, { explicit_worktree = explicit })
 		end
 		if selection.directory then
 			return begin(selection.directory)

@@ -81,7 +81,7 @@ end
 
 function M.with_relpath(task, path, fn)
 	return task:guard(function(root, err, extra)
-		if err then
+		if not root then
 			return task:finish(nil, err, extra)
 		end
 		local relpath, path_err = util.relpath(root, path)

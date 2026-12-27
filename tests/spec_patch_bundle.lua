@@ -396,8 +396,16 @@ return function(ctx)
 		end, "SVN patch did not reach the parent lookup")
 		local resume = assert(held, failure or "SVN patch finished before checking the parent")
 		request:cancel()
+		local drained = false
 		resume()
-		vim.wait(30)
+		vim.schedule(function()
+			vim.schedule(function()
+				drained = true
+			end)
+		end)
+		wait(function()
+			return drained
+		end, "cancelled parent lookup did not drain scheduled callbacks")
 		assert(not opened and not completed, "parent lookup cancellation opened/published a late leaf")
 	end)
 	case("legacy_walk_returns_no_identity_or_parent_io", function()

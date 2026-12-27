@@ -304,6 +304,7 @@ return function(ctx)
 				)
 			end)
 			assert(not res and not launched and why and why:find("worktree changed"), tostring(why))
+			util.system_start = orig_start
 
 			-- Overlapping nested scans must report what this scan observed, not a newer cached miss.
 			local f = h.make_git_fixture()
@@ -341,6 +342,97 @@ return function(ctx)
 				return finished
 			end, "first scan did not finish", 3000)
 			assert(observed[sub .. "/.git"] ~= nil and got_nested == true, "overlapping scan hid nested .git marker")
+
+			-- Freshly initialized repositories have no index yet; unborn first-file
+			-- staging must preserve `false` rather than collapsing it to nil.
+			local unborn = h.tempdir()
+			h.exec({ "git", "init" }, unborn)
+			h.write_file(unborn .. "/first.txt", "hello\n")
+			local u_dir, u_err, u_probe = await(function(cb)
+				index.directory_async(unborn, "first.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(
+				u_dir and u_probe and u_probe.metadata and u_probe.metadata.index == false,
+				u_err or "lost false stamp"
+			)
+			local u_res, u_why = await(function(cb)
+				index.start_hunk(
+					{ "git", "add", "--", "first.txt" },
+					{ cwd = unborn, git_selection = { canonical = unborn, directory = u_dir }, timeout = 5000 },
+					u_probe,
+					cb
+				)
+			end)
+			assert(u_res, "unborn repo stage failed: " .. tostring(u_why))
+			assert(h.exec({ "git", "show", ":first.txt" }, unborn) == "hello\n")
+
+			-- Inactive core.worktree (overridden by GIT_WORK_TREE or shared config in a
+			-- linked worktree without extensions.worktreeConfig) must not fail metadata checks.
+			local linked_wt = h.tempdir() .. "/wt"
+			h.exec({ "git", "worktree", "add", linked_wt, "-b", "wt-check" }, f.root)
+			h.exec({ "git", "config", "core.worktree", "../nonexistent-worktree-target" }, f.root)
+			local l_dir, l_err, l_probe = await(function(cb)
+				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(l_dir and l_probe, "linked worktree failed on inactive core.worktree: " .. tostring(l_err))
+			h.stub(vim.env, "GIT_DIR", f.root .. "/.git")
+			h.stub(vim.env, "GIT_WORK_TREE", f.root)
+			local e_dir, e_err, e_probe = await(function(cb)
+				index.directory_async(f.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(e_dir and e_probe, "GIT_WORK_TREE override failed on missing core.worktree: " .. tostring(e_err))
+			vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = nil, nil
+			h.exec({ "git", "config", "--file", f.root .. "/.git/config", "--unset", "core.worktree" }, base)
+
+			-- includeIf target files must be watched even when initially absent or without core.worktree.
+			local cond_inc = base .. "/cond.cfg"
+			h.write_file(cond_inc, "[user]\n\tname = temp\n")
+			h.exec({ "git", "config", "includeIf.gitdir:" .. f.root .. "/.git.path", cond_inc }, f.root)
+			local c_dir, c_err, c_probe = await(function(cb)
+				index.directory_async(f.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(c_dir and c_probe, c_err)
+			h.stub(util, "system_start", function(args, opts, cb)
+				if vim.tbl_contains(args, "--absolute-git-dir") then
+					return orig_start(args, opts, function(...)
+						h.write_file(cond_inc, "[core]\n\tworktree = " .. wt2 .. "\n")
+						cb(...)
+					end)
+				end
+				return orig_start(args, opts, cb)
+			end)
+			local c_res, c_why = await(function(cb)
+				index.start_hunk(
+					{ "git", "status" },
+					{ cwd = f.root, git_selection = { canonical = f.root, directory = c_dir }, timeout = 5000 },
+					c_probe,
+					cb
+				)
+			end)
+			assert(not c_res and c_why and c_why:find("configuration changed"), tostring(c_why))
+			util.system_start = orig_start
+
+			-- Advisory selector errors (EACCES) must not blank read-only Git loads when rev-parse finds the root.
+			local blocked_wt = base .. "/blocked-wt"
+			h.stub(vim.env, "GIT_DIR", f.root .. "/.git")
+			h.stub(vim.env, "GIT_WORK_TREE", blocked_wt)
+			local orig_realpath = vim.uv.fs_realpath
+			h.stub(vim.uv, "fs_realpath", function(p, cb)
+				if cb and p == blocked_wt then
+					vim.schedule(function()
+						cb("EACCES: permission denied", nil)
+					end)
+					return {}
+				end
+				return orig_realpath(p, cb)
+			end)
+			local payload, payload_err = await(function(cb)
+				require("lazyvcs.backends.git").load_base_async(f.file, cb)
+			end)
+			assert(
+				payload and payload.root == f.root,
+				"advisory selector EACCES blanked read-only load: " .. tostring(payload_err)
+			)
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
@@ -586,6 +678,35 @@ return function(ctx)
 			end)
 			assert(not restored and why and why:find("changed"), "discard accepted replaced .git: " .. tostring(why))
 			assert(h.read_bytes(a.file) == "keep local edit\n", "discard restored replacement checkout content")
+
+			-- Unmerged files resolved in the index during confirmation must not authorize Discard.
+			local c = h.make_git_fixture()
+			local oid = vim.trim(h.exec({ "git", "rev-parse", ":sample.txt" }, c.root))
+			local staged_conflict = vim.system({ "git", "update-index", "--index-info" }, {
+				cwd = c.root,
+				stdin = string.format(
+					"0 0000000000000000000000000000000000000000\tsample.txt\n100644 %s 1\tsample.txt\n100644 %s 2\tsample.txt\n100644 %s 3\tsample.txt\n",
+					oid,
+					oid,
+					oid
+				),
+			}):wait()
+			assert(staged_conflict.code == 0, staged_conflict.stderr)
+			h.write_file(c.file, "local conflict edits\n")
+			backends.invalidate()
+			local c_tracked, c_err, c_repo = await(function(cb)
+				backends.is_versioned_async(c.file, cb)
+			end)
+			assert(c_tracked and c_repo and c_repo.git_entry == false, c_err or "unmerged entry not pinned as false")
+			h.exec({ "git", "update-index", "--cacheinfo", "100644," .. oid .. ",sample.txt" }, c.root)
+			restored, why = await(function(cb)
+				backends.revert_file_async(c.file, cb, { confirmed_repo = c_repo, force_resolve = true })
+			end)
+			assert(
+				not restored and why and why:find("changed"),
+				"discard overwrote conflict edits after index resolution: " .. tostring(why)
+			)
+			assert(h.read_bytes(c.file) == "local conflict edits\n", "discard overwrote conflict edits")
 		end),
 		h.case("test_core_discard_rechecks_ownership_after_index_preflight", function()
 			local _, path, init = nested(true)

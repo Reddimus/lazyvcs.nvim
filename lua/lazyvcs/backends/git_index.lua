@@ -10,7 +10,7 @@ local CONFIG_QUERY = {
 	"--show-origin",
 	"--null",
 	"--get-regexp",
-	"^(core\\.worktree|include(\\..+)?\\.path)$",
+	"^(core\\.worktree|extensions\\.worktreeconfig|include(if\\..+)?\\.path)$",
 }
 local CONFIG_LIMIT = 65536
 
@@ -271,7 +271,7 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 			if err or not bytes then
 				error(err or "Cannot verify Git worktree configuration", 0)
 			end
-			local pos, len, worktree_value = 1, #bytes, nil
+			local pos, len, worktree_value, worktree_config = 1, #bytes, nil, false
 			while pos <= len do
 				local z1 = bytes:find("\0", pos, true)
 				local z2 = z1 and bytes:find("\0", z1 + 1, true)
@@ -291,6 +291,9 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 				end
 				if key == "core.worktree" then
 					worktree_value = value
+				elseif key == "extensions.worktreeconfig" then
+					local lower = value:lower()
+					worktree_config = lower ~= "false" and lower ~= "no" and lower ~= "off" and lower ~= "0"
 				elseif origin_path and value ~= "" then
 					local included = resolve_include(parent_dir(origin_path), value)
 					if included then
@@ -298,16 +301,25 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 					end
 				end
 			end
-			if worktree_value and worktree_value ~= "" then
-				local wt = resolve_path(dir, worktree_value)
+			-- Explicit GIT_WORK_TREE overrides core.worktree, and without
+			-- extensions.worktreeConfig Git ignores shared core.worktree in
+			-- linked worktrees.
+			local active_worktree = not (opts and opts.explicit_worktree)
+				and not (common ~= dir and not worktree_config)
+				and worktree_value
+			if active_worktree and active_worktree ~= "" then
+				local wt = resolve_path(dir, active_worktree)
 				local real, real_err = read(vim.uv.fs_realpath, wt)
-				if not real then
+				if not real and not (real_err and (real_err:match("^ENOENT") or real_err:match("^ENOTDIR"))) then
 					error(real_err or "Cannot verify Git worktree", 0)
 				end
-				worktrees[wt] = real
+				worktrees[wt] = real or false
 			end
 		end
-		local index = not (opts and opts.skip_index) and stamp(stat(dir .. "/index")) or nil
+		local index
+		if not (opts and opts.skip_index) then
+			index = stamp(stat(dir .. "/index"))
+		end
 		return { index = index, config = config, worktrees = worktrees }
 	end, done)
 end
@@ -364,10 +376,21 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			end
 			if opts.track_index or opts.track_config then
 				probe.location = bytes
-				return initial_index(task, root, dir, function(metadata)
-					probe.metadata = metadata
-					task:finish(dir, nil, probe)
-				end, opts.refs, observe, { skip_index = not opts.track_index })
+				return initial_index(
+					task,
+					root,
+					dir,
+					function(metadata)
+						probe.metadata = metadata
+						task:finish(dir, nil, probe)
+					end,
+					opts.refs,
+					observe,
+					{
+						skip_index = not opts.track_index,
+						explicit_worktree = probe.explicit,
+					}
+				)
 			end
 			task:finish(dir, nil, probe)
 		end
@@ -400,6 +423,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 				return task:finish(nil, problem)
 			end
 			probe.pointer = pointer
+			probe.explicit = selection ~= false
 			-- Spawning checks cwd synchronously. Keep it on the checkout root
 			-- and let Git enter any nested directory asynchronously via -C.
 			probe.args = cwd == root and LOCATION
@@ -465,7 +489,11 @@ function M.start_hunk(args, opts, probe, on_exit, start)
 	-- core.worktree or a gitdir pointer can redirect either path.
 	local function verify_index()
 		verify(check, probe, opts.git_selection.directory, function(metadata)
-			if probe.metadata and not vim.deep_equal(metadata.index, probe.metadata.index) then
+			if
+				probe.metadata
+				and probe.metadata.index ~= nil
+				and not vim.deep_equal(metadata.index, probe.metadata.index)
+			then
 				return check:finish(nil, "Git index changed since confirmation")
 			end
 			check:finish(true)
@@ -502,7 +530,7 @@ end
 
 -- Git replaces the index when another command stages a change. Track that
 -- file across preflight, including a potentially slow directory check.
-function M.stat_async(task, selection, timeout, done, probe)
+function M.stat_async(task, selection, timeout, done, probe, opts)
 	local lookup = task:add(Task.new(task:guard(function(stat, err)
 		if stat == nil then
 			return task:finish(nil, err or "Cannot verify the Git index")
@@ -518,7 +546,7 @@ function M.stat_async(task, selection, timeout, done, probe)
 	if probe then
 		return verify(lookup, probe, selection.directory, finish)
 	end
-	initial_index(lookup, selection.canonical, selection.directory, finish)
+	initial_index(lookup, selection.canonical, selection.directory, finish, nil, nil, opts)
 end
 
 -- With Git unavailable, only a plain checkout can establish that its
