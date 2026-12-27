@@ -115,23 +115,37 @@ def expect_focus(kind, line=None):
     return state
 
 
-def assert_editor(name, line, timeout=5.0):
+def assert_editor(name, line, *, window, timeout=5.0):
     path = artifacts / "editor-state.json"
     deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
         path.unlink(missing_ok=True)
-        ex("lua vim.fn.writefile({vim.json.encode({name=vim.api.nvim_buf_get_name(0),line=vim.api.nvim_win_get_cursor(0)[1],editable=vim.bo.modifiable and vim.bo.buftype==''})}," + quote(path) + ")")
+        # A picker can briefly show the selected file in the review pane
+        # before Compare restores it and opens the file in the editor.
+        ex(
+            "lua local s=review_session; vim.fn.writefile({vim.json.encode({"
+            "win=vim.api.nvim_get_current_win(),editor=s.origin_edit_win,review=s.rightwin,"
+            "restored=vim.api.nvim_win_get_buf(s.rightwin)==s.right,"
+            "name=vim.api.nvim_buf_get_name(0),line=vim.api.nvim_win_get_cursor(0)[1],"
+            "editable=vim.bo.modifiable and vim.bo.buftype==''})}," + quote(path) + ")"
+        )
         wait_deadline = min(deadline, time.monotonic() + 1.0)
         while not path.exists() and time.monotonic() < wait_deadline:
             pause(0.05)
-        if path.exists():
+        if path.exists() and path.stat().st_size:
             state = json.loads(path.read_text())
             last = state
-            if state["name"].endswith("/" + name) and state["line"] == line and state["editable"]:
+            if (
+                state["win"] == state[window]
+                and state["restored"]
+                and state["name"].endswith("/" + name)
+                and state["line"] == line
+                and state["editable"]
+            ):
                 return state
         pause(0.1)
-    raise AssertionError(f"expected editor {name}:{line}, got {last}")
+    raise AssertionError(f"expected {name}:{line} in {window}, got {last}")
 
 
 with (artifacts / "compare-terminal.log").open("w") as transcript:
@@ -289,7 +303,7 @@ with (artifacts / "compare-terminal.log").open("w") as transcript:
 
                 ex("lua vim.cmd('silent cd ' .. vim.fn.fnameescape(fixture.root))")
                 snapshot()
-                ex("lua review_win=vim.api.nvim_get_current_win()")
+                ex("lua review_session=require('lazyvcs.compare').current()")
                 start_picker_watch()
                 child.send(" ff")
                 wait_picker(lambda s: s.get("open") and s.get("mode", "").startswith("i"))
@@ -300,18 +314,17 @@ with (artifacts / "compare-terminal.log").open("w") as transcript:
                     and "second.txt" in s.get("selected", "")
                 )
                 child.send("\r")
-                assert_editor("second.txt", 1)
+                assert_editor("second.txt", 1, window="editor")
                 stop_picker_watch()
-                ex("lua vim.api.nvim_set_current_win(review_win)")
+                ex("lua vim.api.nvim_set_current_win(review_session.rightwin)")
                 picked = expect_focus("saved", 8)
                 assert picked["path"] == "third.txt", picked
                 start_picker_watch()
                 ex("lua Snacks.picker.grep({cwd=fixture.root,search='changed thirty',glob='third.txt'})")
                 wait_picker(lambda s: s.get("open") and s.get("count", 0) > 0 and "third.txt" in s.get("selected", ""))
                 child.send("\r")
-                assert_editor("third.txt", 30)
+                assert_editor("third.txt", 30, window="review")
                 stop_picker_watch()
-                ex("lua vim.api.nvim_set_current_win(review_win)")
                 # The selected path is already the real right-hand buffer.
                 # Native picker jumps update its position without replacing it.
                 expect_focus("saved", 30)
