@@ -21,10 +21,16 @@ local VCS_TIMEOUT_MS = 35000
 
 local function wait_for_comparison(s, predicate, msg)
 	wait_for(function()
-		if s.message == "Comparison unavailable" then
+		-- Binary and oversized files deliberately finish without a preview.
+		if predicate() then
+			return true
+		end
+		local unavailable = s.message == "Comparison unavailable"
+			or vim.startswith(s.left_label or "", "Preview unavailable:")
+		if unavailable and not s.job and not s.preview_job then
 			error(table.concat(vim.api.nvim_buf_get_lines(s.left, 0, -1, false), "\n"))
 		end
-		return predicate()
+		return false
 	end, msg, VCS_TIMEOUT_MS)
 end
 
