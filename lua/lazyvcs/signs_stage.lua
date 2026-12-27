@@ -135,11 +135,31 @@ end
 -- HEAD's blob for relpath and its oid, or nil and why there is nothing to restore.
 local function read_head(snapshot, callback)
 	local selection, relpath = snapshot.git_selection, snapshot.base_identity.relpath
-	git(selection, { "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, nil, function(result, err, raw)
-		local revision = result and util.trim(result.stdout)
-		if not revision or revision == "" then
-			return callback(nil, raw and raw.code == 1 and "HEAD has no commit to unstage to" or err)
+	local query =
+		{ "git", "rev-parse", "--git-common-dir", "--revs-only", "HEAD^{commit}", "--symbolic-full-name", "HEAD" }
+	git(selection, query, nil, function(result, err)
+		if not result then
+			return callback(nil, err)
 		end
+		-- Only the directory may contain newlines. Detached HEAD has no branch.
+		local output = vim.fn.has("win32") == 1 and result.stdout:gsub("\r\n", "\n") or result.stdout
+		local common, revision, ref = output:match("^(.+)\n(%x+)\n([^\n]+)\n$")
+		if not revision then
+			return callback(nil, "HEAD has no commit to unstage to")
+		end
+		local dir = selection.directory
+		local refs = { dir .. "/HEAD", dir .. "/reftable/tables.list" }
+		if ref ~= "HEAD" then
+			table.insert(refs, common .. "/" .. ref)
+			table.insert(refs, common .. "/packed-refs")
+			if common ~= dir then
+				table.insert(refs, common .. "/reftable/tables.list")
+			end
+		end
+		if snapshot.refs and not vim.deep_equal(snapshot.refs, refs) then
+			return callback(nil, "HEAD changed while confirmation was open")
+		end
+		snapshot.refs = refs
 		local args = { "git", "--literal-pathspecs", "ls-tree", "-z", revision, "--", relpath }
 		git(selection, args, nil, function(listing, list_err)
 			if not listing then
@@ -654,7 +674,7 @@ function M.run(context, operation, range, deps)
 							on_confirm()
 						end
 					end),
-					{ track_index = true }
+					{ track_index = true, refs = snapshot.refs }
 				)
 			end, job.finish)
 		end

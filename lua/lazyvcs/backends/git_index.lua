@@ -68,6 +68,26 @@ local function verify(task, probe, dir, done)
 	end
 end
 
+-- Capture HEAD's storage before re-reading the blob. A soft reset
+-- can move the branch without replacing the index.
+local function initial_index(task, dir, done, refs, observe)
+	util.walk_async(task, function(read)
+		local function stat(path)
+			local value, err = read(vim.uv.fs_stat, path)
+			-- Loose references, packed references and even an unborn
+			-- repository's index can be absent.
+			if not value and not (err and (err:match("^ENOENT") or err:match("^ENOTDIR"))) then
+				error(err or "Cannot verify Git metadata", 0)
+			end
+			return value
+		end
+		for _, path in ipairs(refs or {}) do
+			observe(vim.uv.fs_stat, path, stat(path))
+		end
+		return stamp(stat(dir .. "/index"))
+	end, done)
+end
+
 -- The root alone cannot distinguish two indexes serving the same worktree.
 -- Start in the file's directory to catch a new nested repo during preflight.
 -- Reads can pass a subdirectory to skip this probe when no .git intervenes.
@@ -81,6 +101,12 @@ function M.directory_async(root, relpath, timeout, done, opts)
 	if timeout > 0 then
 		timeout = math.min(math.ceil(timeout), 2147483646)
 		task:set_deadline(timeout, "Git directory check timed out")
+	end
+	local function observe(method, path, value)
+		local name = method == vim.uv.fs_realpath and "fs_realpath" or "fs_stat"
+		local n = #probe.paths + 1
+		probe.paths[n] = { name, path }
+		probe.observed[n] = name == "fs_realpath" and value or stamp(value)
 	end
 	local function verified(bytes, err)
 		if not bytes then
@@ -98,10 +124,10 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			end
 			dir = vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir
 			if opts.track_index then
-				return M.stat_async(task, dir, timeout, function(stat)
+				return initial_index(task, dir, function(stat)
 					probe.index = stat
 					task:finish(dir, nil, probe)
-				end)
+				end, opts.refs, observe)
 			end
 			task:finish(dir, nil, probe)
 		end
@@ -125,12 +151,6 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			return task:finish(nil, err)
 		end
 		probe = { paths = {}, observed = {}, tree = vim.env.GIT_WORK_TREE, dir = vim.env.GIT_DIR, base = vim.uv.cwd() }
-		local function observe(method, path, value)
-			local name = method == vim.uv.fs_realpath and "fs_realpath" or "fs_stat"
-			local n = #probe.paths + 1
-			probe.paths[n] = { name, path }
-			probe.observed[n] = name == "fs_realpath" and value or stamp(value)
-		end
 		selectors.git_probe_async(task, cwd, function(selection, problem)
 			if problem and not subdir then
 				return task:finish(nil, problem)
@@ -209,14 +229,7 @@ function M.stat_async(task, dir, timeout, done, probe)
 	if probe then
 		return verify(lookup, probe, dir, finish)
 	end
-	util.walk_async(lookup, function(read)
-		local stat, err = read(vim.uv.fs_stat, dir .. "/index")
-		-- An unborn repository may have no index yet.
-		if not stat and not (err and err:match("^ENOENT")) then
-			error(err or "Cannot verify the Git index", 0)
-		end
-		return stamp(stat)
-	end, finish)
+	initial_index(lookup, dir, finish)
 end
 
 -- With Git unavailable, only a plain checkout can establish that its
