@@ -124,6 +124,43 @@ local function boundaries(lines, cursor, choosing)
 	return found, pending
 end
 
+local function overlaps(lines, block, pending, clipped_start, clipped_end)
+	local function inside(row)
+		return row and block.start < row and row < block.finish
+	end
+	local earlier = {}
+	for index = block.start + 1, block.finish - 1 do
+		local kind, width = marker(lines[index])
+		if kind == "<" or (kind == ">" and clipped_start) then
+			return true
+		elseif clipped_start and (kind == "=" or kind == "|") and width and width ~= block.width then
+			earlier[width] = {}
+		end
+	end
+	-- A divider or base may belong to a conflict opened before the scan.
+	-- Replay only those widths with an assumed opener. A zero cursor prevents
+	-- later, independent conflicts from starting in this pass.
+	if next(earlier) then
+		for index, line in ipairs(lines) do
+			local other = advance(earlier, index, line, 0)
+			if other and (inside(other.base) or inside(other.divider)) then
+				return true
+			end
+		end
+	end
+	-- Only a valid pending block with more input to come can still close.
+	if clipped_end then
+		for _, candidates in ipairs({ pending, earlier }) do
+			for _, other in pairs(candidates) do
+				if not other.invalid and (inside(other.base) or inside(other.divider)) then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 local function enclosing(bufnr, row, choosing)
 	local function bytes(first, last)
 		return api.nvim_buf_get_offset(bufnr, last) - api.nvim_buf_get_offset(bufnr, first - 1)
@@ -148,37 +185,8 @@ local function enclosing(bufnr, row, choosing)
 	if finish - start >= max_lines or bytes(first + start - 1, first + finish - 1) > max_bytes then
 		return nil, oversized
 	end
-	if choosing then
-		local overlap = "Markers may overlap another conflict; edit this block manually"
-		for _, entry in pairs(pending) do
-			if
-				(entry.base and entry.base > start and entry.base < finish)
-				or (entry.divider and entry.divider > start and entry.divider < finish)
-			then
-				return nil, overlap
-			end
-		end
-		local widths = {}
-		for index = start + 1, finish - 1 do
-			local kind, width = marker(lines[index])
-			if kind == "<" or (kind == ">" and first > 1) then
-				return nil, overlap
-			elseif first > 1 and (kind == "=" or kind == "|") and width and width ~= block.width then
-				widths[width] = true
-			end
-		end
-		if next(widths) then
-			for index = finish + 1, #lines do
-				local kind, width = marker(lines[index])
-				if width and widths[width] then
-					if kind == "<" then
-						widths[width] = nil
-					elseif kind == ">" then
-						return nil, overlap
-					end
-				end
-			end
-		end
+	if choosing and overlaps(lines, block, pending, first > 1, last < count) then
+		return nil, "Markers may overlap another conflict; edit this block manually"
 	end
 	local function heading(name, position)
 		local label = lines[position]:sub(block.width + 1):gsub("^%s+", "")

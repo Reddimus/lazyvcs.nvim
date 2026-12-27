@@ -92,6 +92,13 @@ return function(ctx)
 			check(block, 2, "b", "  ours\n\ntheirs\r\n")
 			check("<<<<<<<\n=======\nother\n>>>>>>>", 2, "o", "")
 			check("<<<<<<<<\n=======\n========\n>>>>>>>>", 3, "b", "=======\n")
+			-- A comparison and table rows look like width-one markers. At EOF
+			-- the opener is unmatched, and a second base makes it invalid even
+			-- when the scan cannot reach EOF.
+			local comparison = "< 5 ms\n<<<<<<< HEAD\n| current |\n=======\n"
+			check(comparison .. "incoming\n>>>>>>> branch", 4, "t", "< 5 ms\nincoming\n")
+			local tail = ("\npadding"):rep(1000)
+			check(comparison .. "| incoming |\n>>>>>>> branch" .. tail, 4, "o", "< 5 ms\n| current |" .. tail .. "\n")
 			local first = "<<<<<<<\nleft\n=======\nright\n>>>>>>>\n"
 			check(first .. "<<<<<<<\n> quote\n=======\nother\n>>>>>>>", 8, "o", first .. "> quote\n")
 			assert(#events == 0 and helpers.read_bytes(fixture.file) == saved and helpers.read_bytes(index) == stages)
@@ -126,7 +133,14 @@ return function(ctx)
 			refuse()
 			local overlap = "Markers may overlap another conflict; edit this block manually"
 			local pad = vim.fn["repeat"]({ "padding" }, 998)
+			-- Both ends of A lie outside the scan. Choosing theirs in B would
+			-- remove A's divider.
+			local clipped = vim.list_extend({ "<<<<<<< A" }, pad)
+			vim.list_extend(clipped, { "<<<<<<<< B", "ours", "=======", "========", "theirs", ">>>>>>>> B" })
+			vim.list_extend(clipped, pad)
+			table.insert(clipped, ">>>>>>> A")
 			for _, case in ipairs({
+				{ row = 1002, lines = clipped },
 				{
 					row = 3,
 					lines = vim.list_extend(
