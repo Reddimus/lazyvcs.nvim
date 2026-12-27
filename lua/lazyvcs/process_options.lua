@@ -157,15 +157,37 @@ function M.nested_git_async(task, root, relative, done)
 	end, done)
 end
 
+local function absolute(path)
+	if package.config:sub(1, 1) == "\\" then
+		return path:match("^%a:[/\\]") or path:match("^[/\\][/\\]")
+	end
+	return path:sub(1, 1) == "/"
+end
+
+-- Switching windows can change :lcd. It only affects relative selectors.
+function M.git_selectors()
+	local tree, dir = vim.env.GIT_WORK_TREE, vim.env.GIT_DIR
+	local env = { GIT_WORK_TREE = tree, GIT_DIR = dir }
+	if tree and dir and not (absolute(tree) and absolute(dir)) then
+		env.base = vim.uv.cwd()
+	end
+	return env
+end
+
 -- Probe selectors can live on a different mount. Resolve them inside the
 -- probe's deadline and pass that decision directly to its child process.
 -- A writer can capture the selector identity within the same environment check.
 function M.git_probe_async(task, cwd, done, observe)
-	local tree, dir = vim.env.GIT_WORK_TREE, vim.env.GIT_DIR
-	if not observe and (not tree or not dir) then
+	local env = M.git_selectors()
+	local explicit = env.GIT_WORK_TREE and env.GIT_DIR
+	if not observe and not explicit then
 		return done(false)
 	end
-	local base = vim.uv.cwd()
+	local function check_environment()
+		if not vim.deep_equal(env, M.git_selectors()) then
+			error("Git environment changed during repository discovery", 0)
+		end
+	end
 	local problem
 	util().walk_async(task, function(read)
 		local function checked_read(method, path)
@@ -181,8 +203,10 @@ function M.git_probe_async(task, cwd, done, observe)
 			end
 			return value
 		end
-		local selection = tree and dir and git_work_tree({ GIT_WORK_TREE = tree, GIT_DIR = dir }, cwd, checked_read)
-			or false
+		-- The walk starts on a later turn. Resolve paths from the original
+		-- directory even if the user switches away and back during the read.
+		check_environment()
+		local selection = explicit and git_work_tree(env, cwd, checked_read) or false
 		if observe and not problem then
 			-- Record the selector Git will follow and any missing nearer
 			-- markers. A linked checkout can change its .git pointer in place.
@@ -199,9 +223,7 @@ function M.git_probe_async(task, cwd, done, observe)
 				problem = "Cannot verify the Git directory"
 			end
 		end
-		if tree ~= vim.env.GIT_WORK_TREE or dir ~= vim.env.GIT_DIR or (tree and dir and base ~= vim.uv.cwd()) then
-			error("Git environment changed during repository discovery", 0)
-		end
+		check_environment()
 		return selection
 	end, function(selection)
 		done(selection, problem)

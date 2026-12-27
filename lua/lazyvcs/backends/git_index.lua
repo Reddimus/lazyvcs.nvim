@@ -1,5 +1,6 @@
 local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
+local selectors = require("lazyvcs.process_options")
 local M = {}
 
 -- Changes to a directory's timestamps are normal. A worktree pointer
@@ -41,11 +42,7 @@ local function verify(task, probe, dir, done)
 		if not packed then
 			return task:finish(nil, err or "Cannot verify the Git directory")
 		end
-		if
-			probe.tree ~= vim.env.GIT_WORK_TREE
-			or probe.dir ~= vim.env.GIT_DIR
-			or (probe.tree and probe.dir and probe.base ~= vim.uv.cwd())
-		then
+		if not vim.deep_equal(probe.environment, selectors.git_selectors()) then
 			return task:finish(nil, "Git repository changed since confirmation")
 		end
 		local ok, values = pcall(vim.mpack.decode, packed)
@@ -200,12 +197,11 @@ function M.directory_async(root, relpath, timeout, done, opts)
 		end, checked)
 	end
 	local parent = vim.fs.dirname(vim.fs.joinpath(root, relpath))
-	local selectors = require("lazyvcs.process_options")
 	local function check(cwd, err)
 		if not cwd then
 			return task:finish(nil, err)
 		end
-		probe = { paths = {}, observed = {}, tree = vim.env.GIT_WORK_TREE, dir = vim.env.GIT_DIR, base = vim.uv.cwd() }
+		probe = { paths = {}, observed = {}, environment = selectors.git_selectors() }
 		if opts.saved then
 			probe.paths[1] = { "fs_lstat", opts.saved.path }
 			probe.observed[1] = opts.saved.stamp

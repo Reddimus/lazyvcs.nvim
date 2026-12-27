@@ -461,9 +461,10 @@ function M.revert_file_async(path, on_done, opts)
 		local selection = { canonical = root, directory = opts.confirmed_repo and opts.confirmed_repo.git_dir }
 		local index = require("lazyvcs.backends.git_index")
 		local inspect, before, retried
-		local git_dir, work_tree = vim.env.GIT_DIR, vim.env.GIT_WORK_TREE
+		local selectors = require("lazyvcs.process_options")
+		local environment = selectors.git_selectors()
 		local function perform_restore(after)
-			if git_dir ~= vim.env.GIT_DIR or work_tree ~= vim.env.GIT_WORK_TREE then
+			if not vim.deep_equal(environment, selectors.git_selectors()) then
 				return task:finish(nil, "Git environment changed during Discard; nothing was restored")
 			end
 			-- Another client can replace a staged file with an intent entry
