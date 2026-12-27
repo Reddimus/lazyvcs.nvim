@@ -42,8 +42,8 @@ end
 -- Changes to a directory's timestamps are normal. A worktree pointer
 -- file or the index can also change in place, so compare its metadata.
 local function stamp(stat)
-	if not stat then
-		return false
+	if not stat or type(stat) == "string" then
+		return stat or false
 	end
 	local id = { stat.dev, stat.ino }
 	if stat.type == "file" then
@@ -59,9 +59,15 @@ local function snapshot(requests, index)
 	local paths = vim.mpack.decode(requests)
 	paths[#paths + 1] = { "fs_stat", index }
 	for n, request in ipairs(paths) do
-		local value, err, code = vim.uv[request[1]](request[2])
+		local method = request[1]
+		local optional = method == "fs_stat_optional"
+		local value, err, code = vim.uv[optional and "fs_stat" or method](request[2])
 		if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
-			return nil, err or "Git metadata unavailable"
+			if optional then
+				value = "error:" .. tostring(code or err)
+			else
+				return nil, err or "Git metadata unavailable"
+			end
 		end
 		values[n] = value or false
 	end
@@ -71,9 +77,10 @@ end
 local function verify(task, probe, dir, done)
 	local paths = vim.list_extend({}, probe.paths)
 	local config = probe.metadata and probe.metadata.config or {}
+	local optional = probe.metadata and probe.metadata.optional or {}
 	local worktrees = probe.metadata and probe.metadata.worktrees or {}
 	for path in pairs(config) do
-		paths[#paths + 1] = { "fs_stat", path }
+		paths[#paths + 1] = { optional[path] and "fs_stat_optional" or "fs_stat", path }
 	end
 	local last_config = #paths
 	for path in pairs(worktrees) do
@@ -119,7 +126,7 @@ local function verify(task, probe, dir, done)
 				return task:finish(nil, "Git directory changed since confirmation")
 			end
 		end
-		done({ index = stamp(values[#values]), config = config, worktrees = worktrees })
+		done({ index = stamp(values[#values]), config = config, worktrees = worktrees, optional = optional })
 	end
 	local notify = vim.schedule_wrap(util.safe_callback(task:guard(checked)))
 	local function submit()
@@ -215,14 +222,31 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 		end
 		-- Watch the Git directory itself so replacing .git at the same path
 		-- cannot match a pre-confirmation snapshot.
-		local config, worktrees = {}, {}
+		local config, worktrees, optional = {}, {}, {}
 		local function watch(path)
+			optional[path] = nil
 			if config[path] ~= nil then
 				return nil
 			end
 			local value = stat(path)
 			config[path] = stamp(value)
 			return value
+		end
+		local function watch_optional(path)
+			if config[path] ~= nil then
+				return
+			end
+			local value, err = read(vim.uv.fs_stat, path)
+			if not value then
+				if err and (err:match("^ENOENT") or err:match("^ENOTDIR")) then
+					config[path], optional[path] = false, true
+				else
+					local code = err and err:match("^([^: ]+)")
+					config[path], optional[path] = "error:" .. tostring(code or err), true
+				end
+				return
+			end
+			config[path], optional[path] = stamp(value), true
 		end
 		local dir_stat = watch(dir)
 		if not dir_stat or dir_stat.type ~= "directory" then
@@ -271,7 +295,8 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 			if err or not bytes then
 				error(err or "Cannot verify Git worktree configuration", 0)
 			end
-			local pos, len, worktree_value, worktree_config = 1, #bytes, nil, false
+			local pos, len, worktree_value, worktree_config, in_worktree_config = 1, #bytes, nil, false, false
+			local worktree_config_file = dir .. "/config.worktree"
 			while pos <= len do
 				local z1 = bytes:find("\0", pos, true)
 				local z2 = z1 and bytes:find("\0", z1 + 1, true)
@@ -288,16 +313,24 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 				if origin_path then
 					origin_path = resolve_path(root, origin_path)
 					watch(origin_path)
+					if origin_path == worktree_config_file then
+						in_worktree_config = true
+						worktree_config = true
+					end
 				end
 				if key == "core.worktree" then
 					worktree_value = value
-				elseif key == "extensions.worktreeconfig" then
+				elseif key == "extensions.worktreeconfig" and not in_worktree_config then
 					local lower = value:lower()
 					worktree_config = lower ~= "false" and lower ~= "no" and lower ~= "off" and lower ~= "0"
 				elseif origin_path and value ~= "" then
 					local included = resolve_include(parent_dir(origin_path), value)
 					if included then
-						watch(included)
+						if key:sub(1, 10) == "includeif." then
+							watch_optional(included)
+						else
+							watch(included)
+						end
 					end
 				end
 			end
@@ -320,7 +353,7 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 		if not (opts and opts.skip_index) then
 			index = stamp(stat(dir .. "/index"))
 		end
-		return { index = index, config = config, worktrees = worktrees }
+		return { index = index, config = config, worktrees = worktrees, optional = optional }
 	end, done)
 end
 
@@ -360,17 +393,29 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			end
 			dir = vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir
 			probe.directory = dir
-			-- Whole-file staging reads from disk. Keep the file the user
-			-- confirmed even if an external edit leaves changedtick alone.
-			if opts.capture_file then
+			-- Whole-file staging reads from disk, and confirmation pins the
+			-- Git directory identity so replacing .git at the same path fails.
+			if opts.capture_file or opts.capture_dir then
 				return util.walk_async(task, function(read)
-					local stat, err = read(vim.uv.fs_lstat, opts.capture_file)
-					if not stat or stat.type ~= "file" then
-						error(err or "Whole-file staging requires a regular file", 0)
+					local captured = {}
+					if opts.capture_dir then
+						local dir_stat, dir_err = read(vim.uv.fs_stat, dir)
+						if not dir_stat or dir_stat.type ~= "directory" then
+							error(dir_err or "Cannot verify the Git directory", 0)
+						end
+						captured.dir_stamp = stamp(dir_stat)
 					end
-					return { path = opts.capture_file, stamp = stamp(stat) }
-				end, function(saved)
-					probe.saved = saved
+					if opts.capture_file then
+						local file_stat, file_err = read(vim.uv.fs_lstat, opts.capture_file)
+						if not file_stat or file_stat.type ~= "file" then
+							error(file_err or "Whole-file staging requires a regular file", 0)
+						end
+						captured.saved = { path = opts.capture_file, stamp = stamp(file_stat) }
+					end
+					return captured
+				end, function(captured)
+					probe.dir_stamp = captured.dir_stamp
+					probe.saved = captured.saved
 					task:finish(dir, nil, probe)
 				end)
 			end
@@ -419,7 +464,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 		end
 		local watch = opts.at_root and opts.track_index and relpath:match("^(.+)/")
 		selectors.git_probe_async(task, cwd, function(selection, problem, pointer, nested)
-			if problem and not subdir then
+			if problem and not subdir and not opts.display_only then
 				return task:finish(nil, problem)
 			end
 			probe.pointer = pointer
@@ -443,8 +488,9 @@ function M.directory_async(root, relpath, timeout, done, opts)
 					return task:finish(nil, err)
 				end
 				probe.owner = owner
+				local owner_optional = owner.metadata.optional or {}
 				for path, value in pairs(owner.metadata.config) do
-					probe.paths[#probe.paths + 1] = { "fs_stat", path }
+					probe.paths[#probe.paths + 1] = { owner_optional[path] and "fs_stat_optional" or "fs_stat", path }
 					probe.observed[#probe.observed + 1] = value
 				end
 				for path, value in pairs(owner.metadata.worktrees or {}) do
@@ -454,7 +500,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 				locate()
 			end
 			task:add(M.directory_async(root, relpath, timeout, task:guard(owned), { track_config = true }))
-		end, not subdir and observe or nil, watch)
+		end, not subdir and not opts.display_only and observe or nil, watch)
 	end
 	local function start(needed)
 		if not needed then

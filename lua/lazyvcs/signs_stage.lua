@@ -678,7 +678,13 @@ function M.run(context, operation, range, deps)
 					snapshot.base_identity.relpath,
 					nil,
 					job.guard(function(dir, err, probe)
-						if dir ~= snapshot.git_selection.directory then
+						if
+							dir ~= snapshot.git_selection.directory
+							or not vim.deep_equal(
+								probe and probe.metadata and probe.metadata.config and probe.metadata.config[dir],
+								snapshot.git_dir_stamp
+							)
+						then
 							return job.finish(
 								err or "Git repository changed since confirmation",
 								"Nothing was " .. operation .. "d: "
@@ -706,17 +712,34 @@ function M.run(context, operation, range, deps)
 			snapshot.base_identity.relpath,
 			nil,
 			job.guard(function(dir, err, probe)
-				if not dir or (deps.git_dir and dir ~= deps.git_dir) then
+				if
+					not dir
+					or (
+						deps.git_dir
+						and (
+							dir ~= deps.git_dir
+							or (
+								deps.git_dir_stamp
+								and not vim.deep_equal(probe and probe.dir_stamp, deps.git_dir_stamp)
+							)
+						)
+					)
+				then
 					return job.finish(err or "Git repository changed; reopen the comparison")
 				end
 				if unchanged(true) then
 					snapshot.saved = probe.saved
+					snapshot.git_dir_stamp = probe.dir_stamp
 					snapshot.git_selection = { directory = dir, canonical = root }
 					local prepare = operation == "stage" and stage or unstage
 					prepare(job, state, first, last)
 				end
 			end),
-			{ at_root = deps.git_dir ~= nil, capture_file = from_disk and context.path or nil }
+			{
+				at_root = deps.git_dir ~= nil,
+				capture_dir = true,
+				capture_file = from_disk and context.path or nil,
+			}
 		)
 		return true
 	end, true)

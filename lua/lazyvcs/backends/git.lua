@@ -108,11 +108,11 @@ local function with_git_dir(task, root, relpath, timeout, done, opts)
 			root,
 			relpath,
 			timeout,
-			task:guard(function(dir, err, probe)
+			task:guard(function(dir, err, extra)
 				if not dir then
-					return task:finish(nil, err)
+					return task:finish(nil, err, extra)
 				end
-				done(dir, probe)
+				done(dir, extra)
 			end),
 			opts
 		)

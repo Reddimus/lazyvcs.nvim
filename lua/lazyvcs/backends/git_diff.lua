@@ -313,11 +313,24 @@ local function load_sides_for_target(task, comparison, opts)
 				-- Bind the displayed base and subsequent hunk writes to the
 				-- selected sidebar index. Two indexes can hold the same blob.
 				local root = comparison.root
-				local function selected(dir, err)
-					if not dir or (comparison.git_dir and dir ~= comparison.git_dir) then
+				local function selected(dir, err, probe)
+					if
+						not dir
+						or (
+							comparison.git_dir
+							and (
+								dir ~= comparison.git_dir
+								or (
+									comparison.git_dir_stamp
+									and not vim.deep_equal(probe and probe.dir_stamp, comparison.git_dir_stamp)
+								)
+							)
+						)
+					then
 						return task:finish(nil, err or "Git repository changed; reopen the comparison")
 					end
 					comparison.git_dir = dir
+					comparison.git_dir_stamp = probe and probe.dir_stamp
 					task:add(git().load_base_async(comparison.path, loaded, {
 						root = root,
 						timeout_ms = opts.timeout_ms,
@@ -325,15 +338,11 @@ local function load_sides_for_target(task, comparison, opts)
 					}))
 				end
 				local index = require("lazyvcs.backends.git_index")
-				task:add(
-					index.directory_async(
-						root,
-						comparison.relpath,
-						opts.timeout_ms,
-						task:guard(selected),
-						{ at_root = true }
-					)
-				)
+				task:add(index.directory_async(root, comparison.relpath, opts.timeout_ms, task:guard(selected), {
+					at_root = true,
+					display_only = true,
+					capture_dir = true,
+				}))
 			end
 		elseif
 			comparison.kind == "git_staged"

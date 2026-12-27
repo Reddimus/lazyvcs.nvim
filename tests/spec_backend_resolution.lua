@@ -374,24 +374,63 @@ return function(ctx)
 			local l_dir, l_err, l_probe = await(function(cb)
 				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
-			assert(l_dir and l_probe, "linked worktree failed on inactive core.worktree: " .. tostring(l_err))
+			assert(
+				l_dir and l_probe and vim.tbl_isempty(l_probe.metadata.worktrees),
+				"linked worktree failed on inactive core.worktree: " .. tostring(l_err)
+			)
 			h.stub(vim.env, "GIT_DIR", f.root .. "/.git")
 			h.stub(vim.env, "GIT_WORK_TREE", f.root)
 			local e_dir, e_err, e_probe = await(function(cb)
 				index.directory_async(f.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
-			assert(e_dir and e_probe, "GIT_WORK_TREE override failed on missing core.worktree: " .. tostring(e_err))
+			assert(
+				e_dir and e_probe and vim.tbl_isempty(e_probe.metadata.worktrees),
+				"GIT_WORK_TREE override failed on missing core.worktree: " .. tostring(e_err)
+			)
 			vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = nil, nil
 			h.exec({ "git", "config", "--file", f.root .. "/.git/config", "--unset", "core.worktree" }, base)
 
-			-- includeIf target files must be watched even when initially absent or without core.worktree.
+			-- includeIf targets are watched even when initially without core.worktree,
+			-- and an inactive includeIf pointing to an inaccessible file does not block writes.
 			local cond_inc = base .. "/cond.cfg"
+			local secret_dir = base .. "/secret-dir"
+			local secret_inc = secret_dir .. "/secret.cfg"
+			vim.fn.mkdir(secret_dir, "p")
 			h.write_file(cond_inc, "[user]\n\tname = temp\n")
 			h.exec({ "git", "config", "includeIf.gitdir:" .. f.root .. "/.git.path", cond_inc }, f.root)
+			h.exec({ "git", "config", "includeIf.gitdir:/nonexistent-condition/.path", secret_inc }, f.root)
+			local real_chmod = vim.fn.has("win32") == 0 and (not vim.uv.getuid or vim.uv.getuid() ~= 0)
+			if real_chmod then
+				assert(vim.uv.fs_chmod(secret_dir, 0))
+				h.defer(function()
+					pcall(vim.uv.fs_chmod, secret_dir, 493)
+				end)
+			else
+				h.stub(vim.uv, "fs_stat", function(p, cb)
+					if cb and p == secret_inc then
+						vim.schedule(function()
+							cb("EACCES: permission denied", nil)
+						end)
+						return {}
+					end
+					return orig_stat(p, cb)
+				end)
+			end
 			local c_dir, c_err, c_probe = await(function(cb)
 				index.directory_async(f.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
-			assert(c_dir and c_probe, c_err)
+			assert(c_dir and c_probe and c_probe.metadata.config[secret_inc] == "error:EACCES", c_err)
+			if real_chmod then
+				local ok_res, ok_why = await(function(cb)
+					index.start_hunk(
+						{ "git", "status" },
+						{ cwd = f.root, git_selection = { canonical = f.root, directory = c_dir }, timeout = 5000 },
+						c_probe,
+						cb
+					)
+				end)
+				assert(ok_res, "inactive inaccessible includeIf blocked write: " .. tostring(ok_why))
+			end
 			h.stub(util, "system_start", function(args, opts, cb)
 				if vim.tbl_contains(args, "--absolute-git-dir") then
 					return orig_start(args, opts, function(...)
@@ -411,8 +450,13 @@ return function(ctx)
 			end)
 			assert(not c_res and c_why and c_why:find("configuration changed"), tostring(c_why))
 			util.system_start = orig_start
+			if real_chmod then
+				assert(vim.uv.fs_chmod(secret_dir, 493))
+			else
+				vim.uv.fs_stat = orig_stat
+			end
 
-			-- Advisory selector errors (EACCES) must not blank read-only Git loads when rev-parse finds the root.
+			-- Advisory selector errors (EACCES) must not blank read-only Git or sidebar diff loads.
 			local blocked_wt = base .. "/blocked-wt"
 			h.stub(vim.env, "GIT_DIR", f.root .. "/.git")
 			h.stub(vim.env, "GIT_WORK_TREE", blocked_wt)
@@ -432,6 +476,70 @@ return function(ctx)
 			assert(
 				payload and payload.root == f.root,
 				"advisory selector EACCES blanked read-only load: " .. tostring(payload_err)
+			)
+			local diff_target, diff_err = await(function(cb)
+				backends.load_diff_target_async(
+					{ vcs = "git", root = f.root, relpath = "sample.txt", section = "changes" },
+					cb
+				)
+			end)
+			assert(
+				diff_target and diff_target.git_dir == f.root .. "/.git",
+				"advisory selector EACCES blocked sidebar diff: " .. tostring(diff_err)
+			)
+			vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = nil, nil
+			vim.uv.fs_realpath = orig_realpath
+
+			-- Replacing .git at the same path during Stage confirmation must refuse even with identical blobs.
+			h.setup({ use_gitsigns = false, source_control = { confirm_mutations = true } })
+			local s1, s2 = h.make_git_fixture(), h.make_git_fixture()
+			vim.cmd.edit(vim.fn.fnameescape(s1.file))
+			local s_buf = vim.api.nvim_get_current_buf()
+			local signs = require("lazyvcs.signs")
+			signs.refresh(s_buf, true)
+			ctx.wait_for(function()
+				local st = signs.current_state(s_buf)
+				return st and st.loaded and #st.hunks > 0
+			end, "signs did not load for Stage swap test", 15000)
+			local seen_warn = nil
+			h.stub(vim, "notify", function(msg, level)
+				if level and level >= vim.log.levels.WARN then
+					seen_warn = seen_warn or tostring(msg)
+				end
+			end)
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			ctx.wait_for(function()
+				return vim.fn.maparg("1", "n", false, true).callback ~= nil
+			end, "Stage confirmation did not open", 15000)
+			assert(vim.uv.fs_rename(s1.root .. "/.git", s1.root .. "/.git.orig"))
+			assert(vim.uv.fs_rename(s2.root .. "/.git", s1.root .. "/.git"))
+			vim.fn.maparg("1", "n", false, true).callback()
+			ctx.wait_for(function()
+				return seen_warn ~= nil
+			end, "Stage did not reject replaced .git", 15000)
+			assert(seen_warn and seen_warn:find("changed", 1, true), tostring(seen_warn))
+			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, s1.root) == "", "staged into replacement .git")
+
+			-- Common config owns extensions.worktreeConfig; a false setting inside
+			-- config.worktree must not disable tracking of an active core.worktree symlink.
+			local wt_cfg_link = base .. "/wt-cfg-link"
+			assert(vim.uv.fs_symlink(linked_wt, wt_cfg_link, flags))
+			h.defer(function()
+				pcall(vim.uv.fs_unlink, wt_cfg_link)
+			end)
+			h.exec({ "git", "config", "extensions.worktreeConfig", "true" }, f.root)
+			local linked_gitdir = vim.trim(h.exec({ "git", "rev-parse", "--absolute-git-dir" }, linked_wt))
+			h.write_file(
+				linked_gitdir .. "/config.worktree",
+				"[extensions]\n\tworktreeConfig = false\n[core]\n\tworktree = " .. wt_cfg_link .. "\n"
+			)
+			local w_dir, w_err, w_probe = await(function(cb)
+				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(
+				w_dir and w_probe and w_probe.metadata.worktrees[wt_cfg_link] ~= nil,
+				w_err or "config.worktree false dropped active core.worktree"
 			)
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
