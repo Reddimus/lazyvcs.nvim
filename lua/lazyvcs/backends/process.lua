@@ -69,7 +69,7 @@ function M.root_probe(name, discover, empty_error)
 			if root == "" then
 				return task:finish(nil, empty_error)
 			end
-			task:finish({ root = root })
+			task:finish({ root = root, problem = err })
 		end))
 		return task
 	end

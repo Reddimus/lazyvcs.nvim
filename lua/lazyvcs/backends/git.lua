@@ -68,14 +68,14 @@ local function discover_root_async(path, opts, callback)
 		if not cwd then
 			return task:finish(nil, cwd_err)
 		end
-		local function discover(selection)
+		local function discover(selection, problem)
 			task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
 				cwd = cwd,
 				root = opts.root,
 				git_selection = selection,
 				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
 			}, function(root, err, extra)
-				task:finish(root, err, extra)
+				task:finish(root, problem or err, extra)
 			end))
 		end
 		if opts.root then

@@ -14,7 +14,14 @@ end
 local GIT_ENTRY_TTL_MS = 5000
 local GIT_ENTRY_LIMIT = 512
 local git_entries, git_entry_count = {}, 0
-local git_work_tree_cache, latest_selection = {}, nil
+local git_work_tree_cache, sequence = { order = 0 }, 0
+
+-- Async reads can finish out of order. Only completed reads supersede a
+-- snapshot, so a stalled or cancelled probe cannot block a fresh result.
+local function next_order()
+	sequence = sequence + 1
+	return sequence
+end
 
 local function has_git_entry(directory, read)
 	local now = vim.uv.now()
@@ -22,11 +29,14 @@ local function has_git_entry(directory, read)
 	if not read and cached and now - cached.at < GIT_ENTRY_TTL_MS then
 		return cached.found
 	end
-	local entries = git_entries
+	local entries, order = git_entries, next_order()
 	local path = directory .. "/.git"
-	local stat
+	local stat, problem
 	if read then
-		stat = read(vim.uv.fs_stat, path)
+		stat, problem = read(vim.uv.fs_stat, path)
+		if problem then
+			order = 0
+		end
 	else
 		stat = vim.uv.fs_stat(path)
 	end
@@ -34,20 +44,24 @@ local function has_git_entry(directory, read)
 	if entries ~= git_entries then
 		return found
 	end
-	if not entries[directory] then
+	local latest = entries[directory]
+	if latest and latest.order > order then
+		return latest.found
+	end
+	if not latest then
 		if git_entry_count >= GIT_ENTRY_LIMIT then
 			git_entries, git_entry_count = {}, 0
 		end
 		git_entry_count = git_entry_count + 1
 	end
-	git_entries[directory] = { found = found, at = now }
+	git_entries[directory] = { found = found, at = now, order = order }
 	return found
 end
 
 ---A refresh must also follow a retargeted GIT_WORK_TREE link.
 function M.invalidate_git_entries()
 	git_entries, git_entry_count = {}, 0
-	git_work_tree_cache, latest_selection = {}, nil
+	git_work_tree_cache = { order = next_order() }
 end
 
 -- A .git file or directory between cwd and the work tree root marks a nested
@@ -71,7 +85,8 @@ local function selector_path(path, read)
 		return util().canonical_path(path)
 	end
 	local absolute = assert(util().absolute_literal_path(path))
-	return util().normalize_literal_path(read(vim.uv.fs_realpath, absolute) or absolute)
+	local resolved, problem = read(vim.uv.fs_realpath, absolute)
+	return util().normalize_literal_path(resolved or absolute), problem
 end
 
 local function git_work_tree(environment, cwd, read)
@@ -79,24 +94,34 @@ local function git_work_tree(environment, cwd, read)
 	for key, value in pairs(environment) do
 		local name = key:upper()
 		if name == "GIT_DIR" then
-			git_dir = value
+			git_dir = environment.GIT_DIR or value
 		elseif name == "GIT_WORK_TREE" then
-			work_tree = value
+			work_tree = environment.GIT_WORK_TREE or value
 		end
 	end
 	local base, cached = vim.uv.cwd(), git_work_tree_cache
+	local function matches(item)
+		return item.git_dir == git_dir and item.work_tree == work_tree and item.base == base
+	end
 	local selection = cached
-	if read or cached.git_dir ~= git_dir or cached.work_tree ~= work_tree or cached.base ~= base then
-		selection = { git_dir = git_dir, work_tree = work_tree, base = base }
-		latest_selection = selection
+	if read or not matches(cached) then
+		selection = { git_dir = git_dir, work_tree = work_tree, base = base, order = next_order() }
 		if type(git_dir) == "string" and git_dir ~= "" and type(work_tree) == "string" and work_tree ~= "" then
 			local resolved_work_tree = util().absolute_literal_path(work_tree)
 			local resolved_git_dir = util().absolute_literal_path(git_dir)
-			selection.canonical = resolved_work_tree and selector_path(resolved_work_tree, read) or nil
+			if resolved_work_tree then
+				local canonical, problem = selector_path(resolved_work_tree, read)
+				selection.canonical = canonical
+				if problem then
+					selection.order = cached.order
+				end
+			end
 			selection.directory = resolved_git_dir and util().normalize_literal_path(resolved_git_dir) or nil
 		end
-		if latest_selection == selection then
+		if selection.order > git_work_tree_cache.order or (cached == git_work_tree_cache and not matches(cached)) then
 			git_work_tree_cache = selection
+		elseif matches(git_work_tree_cache) then
+			selection = git_work_tree_cache
 		end
 	end
 	local root = selection.canonical
@@ -114,12 +139,15 @@ function M.git_probe_async(task, cwd, done)
 	if not tree or not dir then
 		return done()
 	end
-	local base = vim.uv.cwd()
+	local base, problem = vim.uv.cwd(), nil
 	util().walk_async(task, function(read)
 		local function checked_read(method, path)
 			local value, err = read(method, path)
 			if err and not (err:match("^ENOENT") or err:match("^ENOTDIR")) then
-				error(err, 0)
+				-- Keep the same fallback as a synchronous read. The result
+				-- may be displayed, but cannot authorize a write.
+				problem = problem or err
+				return nil, err
 			end
 			return value
 		end
@@ -128,7 +156,9 @@ function M.git_probe_async(task, cwd, done)
 			error("Git environment changed during repository discovery", 0)
 		end
 		return selection
-	end, done)
+	end, function(selection)
+		done(selection, problem)
+	end)
 end
 
 local function apply_c_messages_locale(opts, extra)
@@ -180,8 +210,8 @@ function M.command_options(args, opts)
 			GIT_GLOB_PATHSPECS = true,
 			GIT_NOGLOB_PATHSPECS = true,
 			GIT_ICASE_PATHSPECS = true,
-			GIT_DIR = not selection,
-			GIT_WORK_TREE = not selection,
+			GIT_DIR = true,
+			GIT_WORK_TREE = true,
 			GIT_COMMON_DIR = true,
 			GIT_INDEX_FILE = true,
 			GIT_OBJECT_DIRECTORY = true,
@@ -195,11 +225,12 @@ function M.command_options(args, opts)
 		for key in pairs(environment) do
 			if selectors[key:upper()] then
 				environment[key] = nil
-			elseif selection and key:upper() == "GIT_DIR" then
-				environment[key] = selection.directory
-			elseif selection and key:upper() == "GIT_WORK_TREE" then
-				environment[key] = selection.canonical
 			end
+		end
+		-- Windows can preserve a different spelling of either inherited key.
+		if selection then
+			environment.GIT_DIR = selection.directory
+			environment.GIT_WORK_TREE = selection.canonical
 		end
 		-- Git's global literal flag exports GIT_LITERAL_PATHSPECS to hooks.
 		-- Use pathspec magic only for commands that accept pathspecs. Other

@@ -316,6 +316,9 @@ local function choose_owner(key, previous, results, missing, admin)
 	end
 	if best then
 		check_owner(best, errors, missing, admin)
+		if results.git.problem then
+			best.problem, best.at, best.missing = results.git.problem, vim.uv.now(), missing
+		end
 	end
 	if previous and previous.backend and (not best or (best.problem and #best.root <= #previous.root)) then
 		local name = previous.backend.name
@@ -600,7 +603,7 @@ probe_directory = function(key, path, shared, opts)
 		if not shared.owner:is_active() then
 			return
 		end
-		results[name] = { root = info and info.root, err = err }
+		results[name] = { root = info and info.root, err = err, problem = info and info.problem }
 		pending = pending - 1
 		if pending > 0 then
 			return
