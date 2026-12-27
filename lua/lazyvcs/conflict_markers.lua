@@ -189,7 +189,7 @@ local function check_overlap(bufnr, lines, block, first, count)
 		for _, hit in ipairs(vim.fn.matchbufline(bufnr, pattern, from, to)) do
 			local kind, width = marker(hit.text)
 			local row, other = hit.lnum, open[width]
-			if kind == "<" and row < start then
+			if width and kind == "<" and row < start then
 				open[width] = candidates[width]
 			elseif other and kind == "=" then
 				if #hit.text == width or divider_tail(bufnr, row, width, deadline) then
