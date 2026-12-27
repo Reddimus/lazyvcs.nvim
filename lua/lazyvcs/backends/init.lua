@@ -36,13 +36,29 @@ local function inconclusive(err)
 	return code and code ~= "ENOENT" and code ~= "ENOTDIR"
 end
 
+-- With no SVN command, an empty leftover directory must not block Git.
+-- Keep both modern and pre-1.7 working copies, including unreadable ones.
+local function svn_metadata(dir, read)
+	if executable.available("svn") then
+		return true
+	end
+	for _, file in ipairs({ "wc.db", "entries", "format" }) do
+		local stat, err = read(vim.uv.fs_stat, dir .. "/" .. file)
+		if stat or inconclusive(err) then
+			return true
+		end
+	end
+	return false
+end
+
 local function find_admin(path, name, read)
 	return ancestors(path, function(current)
 		for _, admin in ipairs(markers[name]) do
-			local stat, err = read(vim.uv.fs_stat, current .. "/" .. admin)
+			local entry = current .. "/" .. admin
+			local stat, err = read(vim.uv.fs_stat, entry)
 			if inconclusive(err) then
 				return true
-			elseif stat and (name == "git" or stat.type == "directory") then
+			elseif stat and (name == "git" or (stat.type == "directory" and svn_metadata(entry, read))) then
 				return current
 			end
 		end
@@ -622,6 +638,10 @@ probe_directory = function(key, path, shared, opts, deadline)
 		end
 		shared.owner:finish()
 		for subscription, waiting in pairs(shared.listeners) do
+			-- The previous callback may have invalidated or replaced this result.
+			if subscription.write and best and (in_flight[key] or probe_cache[key] ~= best) then
+				stale = true
+			end
 			local ok, callback_err =
 				pcall(waiting.finish, waiting, resolution(best, failure, subscription.write, stale))
 			if not ok then
@@ -715,7 +735,7 @@ local function read_async(method, path, on_done, opts, arguments)
 					end
 				end
 				if result and (method == "changed_files_async" or method == "is_versioned_async") then
-					extra = { root = root, vcs = backend.name }
+					extra = { root = root, vcs = backend.name, git_dir = extra and extra.git_dir }
 				end
 				task:finish(result, load_err, extra)
 			end
@@ -831,7 +851,7 @@ function M.revert_file_async(path, on_done, opts)
 		end
 		task:add(backend.revert_file_async(path, function(result, revert_err)
 			task:finish(result, revert_err)
-		end, opts))
+		end, vim.tbl_extend("force", opts, { root = root })))
 	end, lookup))
 	return task
 end

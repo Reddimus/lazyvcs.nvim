@@ -155,10 +155,13 @@ function M.start(args, opts, callback)
 	return task
 end
 
-function M.tracking_probe(backend, command, is_unversioned)
+function M.tracking_probe(backend, command, is_unversioned, on_tracked)
 	local function check(task, root, relpath, timeout)
 		task:add(M.start(command(relpath), { cwd = root, timeout = timeout }, function(result, err, raw)
 			if result then
+				if on_tracked then
+					return on_tracked(task, root, timeout)
+				end
 				return task:finish(true)
 			end
 			if is_unversioned(err, raw) then

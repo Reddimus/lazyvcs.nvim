@@ -91,10 +91,32 @@ function M.root(path)
 	return get_root(path)
 end
 
+-- An explicit worktree and the checkout inside it can have the same
+-- top-level path but different indexes. Ask Git which one it selected.
+local function with_git_dir(task, root, timeout, done)
+	task:add(
+		process.bytes(
+			{ "git", "rev-parse", "--absolute-git-dir" },
+			{ cwd = root, timeout = timeout },
+			task:guard(function(bytes, err)
+				local dir = bytes and bytes:match("^(.+)\n$")
+				if not dir then
+					return task:finish(nil, err or "Cannot verify the Git directory")
+				end
+				done(vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir)
+			end)
+		)
+	)
+end
+
 M.is_versioned_async = process.tracking_probe(M, function(relpath)
 	return { "git", "ls-files", "--error-unmatch", "--", relpath }
 end, function(_, raw)
 	return raw and raw.code == 1
+end, function(task, root, timeout)
+	with_git_dir(task, root, timeout, function(dir)
+		task:finish(true, nil, { git_dir = dir })
+	end)
 end)
 
 -- Base content for gutter signs and previews: the index, matching what the live
@@ -397,7 +419,10 @@ end
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
 	return process.locate_async(M, path, on_done, opts, "Not a Git working tree", function(task, root, relpath, timeout)
-		local perform_restore = task:guard(function()
+		local perform_restore = task:guard(function(dir)
+			if dir and dir ~= opts.confirmed_repo.git_dir then
+				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
+			end
 			local current, current_err = util.relpath(root, path)
 			if current ~= relpath or util.canonical_path(root) ~= root then
 				return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
@@ -405,6 +430,7 @@ function M.revert_file_async(path, on_done, opts)
 			local start = opts.start or util.system_start
 			task:add(start({ "git", "restore", "--worktree", "--no-recurse-submodules", "--", relpath }, {
 				cwd = root,
+				env = dir and { GIT_DIR = dir, GIT_WORK_TREE = root } or nil,
 				timeout = timeout,
 				preserve_on_shutdown = true,
 				scope = "mutation",
@@ -424,6 +450,9 @@ function M.revert_file_async(path, on_done, opts)
 						end
 						if intent then
 							return task:finish(nil, "Intent-to-add file has no saved index content; nothing to revert")
+						end
+						if opts.confirmed_repo and opts.confirmed_repo.git_dir then
+							return with_git_dir(task, root, timeout, perform_restore)
 						end
 						perform_restore()
 					end,
