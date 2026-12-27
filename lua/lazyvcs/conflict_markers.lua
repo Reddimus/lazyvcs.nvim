@@ -124,54 +124,90 @@ local function boundaries(lines, cursor, choosing)
 	return found
 end
 
-local function overlaps(bufnr, lines, block, first, count)
-	local candidates, widest = {}, 0
+-- Charge the scan for CPU work, excluding time the editor was descheduled.
+local function cpu_ms()
+	local usage = vim.uv.getrusage_thread and vim.uv.getrusage_thread()
+	if not usage then
+		return os.clock() * 1000
+	end
+	return (usage.utime.sec + usage.stime.sec) * 1000 + (usage.utime.usec + usage.stime.usec) / 1000
+end
+
+local overlap = "Markers may overlap another conflict; edit this block manually"
+local timeout = "Conflict marker check timed out; edit this block manually"
+
+-- Only dividers require checking the rest of the line. Read from the end
+-- in chunks so a long run of spaces cannot stall the editor in one regex.
+local function divider_tail(bufnr, row, width, deadline)
+	local size = api.nvim_buf_get_offset(bufnr, row) - api.nvim_buf_get_offset(bufnr, row - 1)
+	for last = size, width + 1, -max_bytes do
+		local col = math.max(width, last - max_bytes)
+		local stop = last == size and -1 or last
+		if cpu_ms() > deadline or api.nvim_buf_get_text(bufnr, row - 1, col, row - 1, stop, {})[1]:find("%S") then
+			return false
+		end
+	end
+	return true
+end
+
+local function check_overlap(bufnr, lines, block, first, count)
+	local start, finish = first + block.start - 1, first + block.finish - 1
+	local candidates, shortest, widest = {}, max_bytes, 0
+	local closer, last = false, finish
 	for index = block.start + 1, block.finish - 1 do
 		local kind, width = marker(lines[index])
 		if kind == "<" then
-			return true
+			return overlap
 		elseif width and width ~= block.width then
-			candidates[width] = candidates[width] or first + index - 1
-			widest = math.max(widest, width)
+			shortest, widest = math.min(shortest, width), math.max(widest, width)
+			candidates[width] = candidates[width] or {}
+			if kind == ">" then
+				closer = true
+			else
+				-- A base or divider can belong to a conflict that ends later.
+				candidates[width].middle, last = true, count
+			end
 		end
 	end
-	if widest == 0 then
-		return false
+	if widest == 0 or start == 1 then
+		return
+	end
+	-- Near EOF, rule out a closer before searching a large prefix.
+	local batch = math.min(4096, math.floor(max_bytes / (widest + 1)))
+	if not closer and count - finish < batch then
+		if finish == count or #vim.fn.matchbufline(bufnr, "^>", finish + 1, count) == 0 then
+			return
+		end
 	end
 
-	-- Check marker prefixes beyond the preview. Lookalikes can invalidate
-	-- a strict parse without making the outer conflict safe to edit.
-	local start, finish = first + block.start - 1, first + block.finish - 1
-	local pattern = [[\%#=1\m^\%([<>]\{1,W}.\?\|=\{1,W}\ze[ \t\r\x0b\x0c]*$\)]]
-	pattern = pattern:gsub("W", tostring(widest))
-	local open, deadline = {}, vim.uv.hrtime() + 50e6
-	for from = 1, count, 4096 do
-		if vim.uv.hrtime() > deadline then
-			return true -- Leave the edit to the user if we cannot rule out overlap quickly.
-		end
-		for _, hit in ipairs(vim.fn.matchbufline(bufnr, pattern, from, math.min(from + 4095, count))) do
+	-- Look for an opener, divider and closer in order. Even a complete
+	-- marker sequence can be literal text inside a real Git conflict.
+	local pattern = ([[\%%#=1\m^[<=>]\{%d,%d}.\?]]):format(shortest, widest)
+	local open, deadline = {}, cpu_ms() + 50
+	for from = 1, last, batch do
+		local to = math.min(from + batch - 1, last)
+		for _, hit in ipairs(vim.fn.matchbufline(bufnr, pattern, from, to)) do
 			local kind, width = marker(hit.text)
-			if width and candidates[width] then
-				local other, candidate = open[width], candidates[width]
-				if kind == "<" and hit.lnum < start then
-					open[width] = {}
-				elseif other and kind == "=" then
-					other.divider = hit.lnum
-				elseif other and kind == ">" and other.divider then
-					-- A closer inside the selection, or a divider at or after
-					-- a possible base inside it, makes the edit ambiguous.
-					if hit.lnum >= candidate and (hit.lnum < finish or other.divider >= candidate) then
-						return true
-					end
-					open[width] = nil
+			local row, other = hit.lnum, open[width]
+			if kind == "<" and row < start then
+				open[width] = candidates[width]
+			elseif other and kind == "=" then
+				if #hit.text == width or divider_tail(bufnr, row, width, deadline) then
+					other.divider = row
+				end
+			elseif other and kind == ">" and row > start and other.divider then
+				if row < finish or (other.middle and other.divider > start) then
+					return overlap
 				end
 			end
 		end
-		if from + 4095 >= start and not next(open) then
-			break
+		if cpu_ms() > deadline then
+			return timeout
+		end
+		if to >= start and not next(open) then
+			return
 		end
 	end
-	return false
 end
 
 local function enclosing(bufnr, row, choosing)
@@ -198,8 +234,11 @@ local function enclosing(bufnr, row, choosing)
 	if finish - start >= max_lines or bytes(first + start - 1, first + finish - 1) > max_bytes then
 		return nil, oversized
 	end
-	if choosing and overlaps(bufnr, lines, block, first, count) then
-		return nil, "Markers may overlap another conflict; edit this block manually"
+	if choosing then
+		local reason = check_overlap(bufnr, lines, block, first, count)
+		if reason then
+			return nil, reason
+		end
 	end
 	local function heading(name, position)
 		local label = lines[position]:sub(block.width + 1):gsub("^%s+", "")

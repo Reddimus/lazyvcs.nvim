@@ -184,8 +184,10 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       This edits only the current buffer. Press u to undo.
                       Requires an editable file buffer with undo enabled.
                       For mixed marker widths, choose checks marker prefixes
-                      beyond the preview. Edit by hand if markers may overlap
-                      or the check cannot finish quickly.
+                      beyond the preview. Quoted markers or headings can
+                      look like part of another conflict. If markers may
+                      overlap, resolve a neighboring conflict first or edit
+                      by hand. A timeout leaves the buffer unchanged.
                       Reopen if the text changes while choosing. Review and
                       save before you stage in Git or mark resolved in SVN.
 
