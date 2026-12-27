@@ -572,6 +572,7 @@ function M.revert_file_async(path, on_done, opts)
 				and (
 					not vim.deep_equal(stat.config, confirmed.git_metadata.config)
 					or not vim.deep_equal(stat.worktrees, confirmed.git_metadata.worktrees)
+					or not vim.deep_equal(stat.markers, confirmed.git_metadata.markers)
 				)
 			then
 				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
@@ -588,7 +589,14 @@ function M.revert_file_async(path, on_done, opts)
 		local function begin(dir, probe)
 			selection.directory = dir
 			local explicit = probe and probe.explicit or (confirmed and confirmed.git_explicit) or false
-			index.stat_async(task, selection, timeout, inspect, nil, { explicit_worktree = explicit })
+			index.stat_async(
+				task,
+				selection,
+				timeout,
+				inspect,
+				nil,
+				{ explicit_worktree = explicit, relpath = relpath }
+			)
 		end
 		if selection.directory then
 			return begin(selection.directory)

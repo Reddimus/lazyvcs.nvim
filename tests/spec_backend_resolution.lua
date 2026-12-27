@@ -624,6 +624,16 @@ return function(ctx)
 			local empty_git_cfg = base .. "/empty-git-config"
 			h.write_file(empty_git_cfg, "")
 			local prev_git_cfg = h.stub(vim.env, "GIT_CONFIG", empty_git_cfg)
+			local process_opts = require("lazyvcs.process_options")
+			local commit_opts = process_opts.command_options({ "git", "commit", "-m", "ok" }, { cwd = f.root })
+			local config_opts = process_opts.command_options(
+				{ "git", "config", "--get", "core.worktree" },
+				{ cwd = f.root }
+			)
+			assert(
+				commit_opts.env.GIT_CONFIG == empty_git_cfg and config_opts.env.GIT_CONFIG == nil,
+				"GIT_CONFIG must stay set for git commit hooks and be stripped for git config"
+			)
 			local w_dir, w_err, w_probe = await(function(cb)
 				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
@@ -727,6 +737,162 @@ return function(ctx)
 			util.system_start = orig_start
 			assert(dl_probes == 3 and seen_warn and seen_warn:find("changed", 1, true), tostring(seen_warn))
 			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, dl_a.root) == "", "staged into moved dir_link")
+
+			-- When the immediate parent directory is absent, capture_path must still pin
+			-- the nearest existing ancestor so retargeting that ancestor fails verify().
+			local anc_a, anc_b = h.make_git_fixture(), h.make_git_fixture()
+			local anc_link = base .. "/missing-parent-link"
+			assert(vim.uv.fs_symlink(anc_a.root, anc_link, flags))
+			h.defer(function()
+				pcall(vim.uv.fs_unlink, anc_link)
+			end)
+			local missing_path = anc_link .. "/removed-sub/sample.txt"
+			local ap_dir, ap_err, ap_probe = await(function(cb)
+				index.directory_async(
+					anc_a.root,
+					"sample.txt",
+					10000,
+					cb,
+					{ at_root = true, capture_dir = true, capture_path = missing_path }
+				)
+			end)
+			assert(
+				ap_dir and ap_probe and ap_probe.watched_paths and #ap_probe.watched_paths >= 3,
+				"capture_path did not walk up to nearest existing ancestor: " .. tostring(ap_err)
+			)
+			local ap2_dir, ap2_err, ap2_probe = await(function(cb)
+				index.directory_async(
+					anc_a.root,
+					"sample.txt",
+					10000,
+					cb,
+					{ at_root = true, track_index = true, watched_paths = ap_probe.watched_paths }
+				)
+			end)
+			assert(ap2_dir and ap2_probe, ap2_err)
+			assert(vim.uv.fs_unlink(anc_link))
+			assert(vim.uv.fs_symlink(anc_b.root, anc_link, flags))
+			local ap_res, ap_why = await(function(cb)
+				index.start_hunk({ "git", "status" }, {
+					cwd = anc_a.root,
+					git_selection = { canonical = anc_a.root, directory = ap2_dir },
+					timeout = 5000,
+				}, ap2_probe, cb)
+			end)
+			assert(not ap_res and ap_why and ap_why:find("changed", 1, true), tostring(ap_why))
+
+			-- Restoring a nested .svn directory after confirmation must abort queued Git Stage and Discard.
+			local svn_outer = h.make_git_fixture()
+			vim.fn.mkdir(svn_outer.root .. "/nested", "p")
+			local svn_nested_file = svn_outer.root .. "/nested/item.txt"
+			h.write_file(svn_nested_file, "base\n")
+			h.exec({ "git", "add", "nested/item.txt" }, svn_outer.root)
+			h.exec({ "git", "commit", "-m", "add nested item" }, svn_outer.root)
+			h.write_file(svn_nested_file, "edited\n")
+			local sn_dir, sn_err, sn_probe = await(function(cb)
+				index.directory_async(
+					svn_outer.root,
+					"nested/item.txt",
+					10000,
+					cb,
+					{ at_root = true, track_index = true }
+				)
+			end)
+			assert(sn_dir and sn_probe, sn_err)
+			local sn_tracked, sn_terr, sn_repo = await(function(cb)
+				backends.is_versioned_async(svn_nested_file, cb)
+			end)
+			assert(sn_tracked and sn_repo, sn_terr)
+			vim.fn.mkdir(svn_outer.root .. "/nested/.svn", "p")
+			local sn_res, sn_why = await(function(cb)
+				index.start_hunk({ "git", "status" }, {
+					cwd = svn_outer.root,
+					git_selection = { canonical = svn_outer.root, directory = sn_dir },
+					timeout = 5000,
+				}, sn_probe, cb)
+			end)
+			assert(
+				not sn_res and sn_why and sn_why:find("changed", 1, true),
+				"queued Git hunk ignored restored .svn: " .. tostring(sn_why)
+			)
+			local sn_disc, sn_dwhy = await(function(cb)
+				backends.revert_file_async(svn_nested_file, cb, { confirmed_repo = sn_repo, force_resolve = true })
+			end)
+			assert(
+				not sn_disc and sn_dwhy and sn_dwhy:find("changed", 1, true),
+				"Git Discard ignored restored .svn: " .. tostring(sn_dwhy)
+			)
+			assert(h.read_bytes(svn_nested_file) == "edited\n", "Git Discard overwrote nested SVN file")
+
+			-- Retargeting an intermediate symbolic ref (HEAD -> alias -> main) after confirmation
+			-- must invalidate a queued Unstage.
+			local sym = h.make_git_fixture()
+			h.exec({ "git", "branch", "alt" }, sym.root)
+			h.exec({ "git", "checkout", "-q", "alt" }, sym.root)
+			h.write_file(sym.file, "alt-line 1\nalt-line 2\nalt-line 3\n")
+			h.exec({ "git", "add", "sample.txt" }, sym.root)
+			h.exec({ "git", "commit", "-m", "alt commit" }, sym.root)
+			h.exec({ "git", "checkout", "-q", "-" }, sym.root)
+			local main_ref = vim.trim(h.exec({ "git", "symbolic-ref", "HEAD" }, sym.root))
+			h.exec({ "git", "symbolic-ref", "refs/heads/alias-chain", main_ref }, sym.root)
+			h.exec({ "git", "symbolic-ref", "HEAD", "refs/heads/alias-chain" }, sym.root)
+			h.write_file(sym.file, "line 1\nstaged-edit\nline 3\n")
+			h.exec({ "git", "add", "sample.txt" }, sym.root)
+			h.setup({ use_gitsigns = false, source_control = { confirm_mutations = false } })
+			vim.cmd.edit(vim.fn.fnameescape(sym.file))
+			local sym_buf = vim.api.nvim_get_current_buf()
+			signs.refresh(sym_buf, true)
+			ctx.wait_for(function()
+				local st = signs.current_state(sym_buf)
+				return st and st.loaded
+			end, "signs did not load for chained symref test", 15000)
+			seen_warn = nil
+			local sym_probes = 0
+			h.stub(util, "system_start", function(args, opts, cb)
+				if vim.tbl_contains(args, "--absolute-git-dir") then
+					sym_probes = sym_probes + 1
+					if sym_probes == 3 then
+						return orig_start(args, opts, function(...)
+							h.exec({ "git", "symbolic-ref", "refs/heads/alias-chain", "refs/heads/alt" }, sym.root)
+							cb(...)
+						end)
+					end
+				end
+				return orig_start(args, opts, cb)
+			end)
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk unstage")
+			ctx.wait_for(function()
+				return seen_warn ~= nil
+			end, "Unstage did not reject retargeted intermediate symref", 15000)
+			util.system_start = orig_start
+			assert(sym_probes == 3 and seen_warn and seen_warn:find("changed", 1, true), tostring(seen_warn))
+			assert(
+				h.exec({ "git", "show", ":sample.txt" }, sym.root) == "line 1\nstaged-edit\nline 3\n",
+				"Unstage modified index after intermediate symref moved"
+			)
+
+			-- util.canonical_entry_path_async resolves aliased paths without sync fs calls.
+			local sync_realpath_calls = 0
+			local orig_rp = vim.uv.fs_realpath
+			h.stub(vim.uv, "fs_realpath", function(p, cb)
+				if not cb then
+					sync_realpath_calls = sync_realpath_calls + 1
+				end
+				return orig_rp(p, cb)
+			end)
+			local Task = require("lazyvcs.backends.task")
+			local async_entry, async_err = await(function(cb)
+				local t = Task.new(cb)
+				util.canonical_entry_path_async(t, dl_a.root .. "/missing-dir/sample.txt", true, function(entry, e)
+					t:finish(entry, e)
+				end)
+			end)
+			vim.uv.fs_realpath = orig_rp
+			assert(
+				sync_realpath_calls == 0 and async_entry == dl_a.root .. "/missing-dir/sample.txt",
+				"canonical_entry_path_async used sync fs_realpath or wrong entry: " .. tostring(async_err)
+			)
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")

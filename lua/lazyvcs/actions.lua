@@ -671,8 +671,20 @@ local function open_target_impl(comparison, failure_context, opts)
 		editable_bufnr = vim.fn.bufadd(side.path)
 		buffer_path = util.buf_path(editable_bufnr)
 		if buffer_path ~= side.path then
-			local target = util.canonical_entry_path(side.path, true)
-			if not target or util.canonical_entry_path(buffer_path, true) ~= target then
+			local verified = comparison._verified_editable_buf
+			local same
+			if
+				verified
+				and verified.bufnr == editable_bufnr
+				and verified.buffer_path == buffer_path
+				and verified.side_path == side.path
+			then
+				same = verified.match
+			else
+				local target = util.canonical_entry_path(side.path, true)
+				same = target ~= nil and util.canonical_entry_path(buffer_path, true) == target
+			end
+			if not same then
 				util.notify(
 					("Buffer %d uses a different path. Save any edits, then run :bwipeout %d before comparing."):format(
 						editable_bufnr,

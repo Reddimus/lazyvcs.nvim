@@ -499,6 +499,78 @@ function M.canonical_entry_path(path, strict)
 	return normalized
 end
 
+---Asynchronous counterpart to `canonical_entry_path` for UI paths.
+---@param task table
+---@param path string?
+---@param strict? boolean
+---@param done fun(entry: string?, err: string?)
+function M.canonical_entry_path_async(task, path, strict, done)
+	if not path or path == "" then
+		if strict then
+			return done(nil, "Cannot resolve an empty repository entry path")
+		end
+		return done(path or "")
+	end
+	local absolute, absolute_err = absolute_literal_path(path)
+	if not absolute then
+		if strict then
+			return done(nil, absolute_err)
+		end
+		return done(M.normalize_literal_path(path), absolute_err)
+	end
+	local normalized = M.normalize_literal_path(absolute)
+	local parent = vim.fs.dirname(absolute)
+	local base_name = vim.fs.basename(absolute)
+	local suffix = (parent == absolute or base_name == "") and {} or { base_name }
+	if suffix[1] == "." or suffix[1] == ".." then
+		parent, suffix = absolute, {}
+	end
+	M.walk_async(task, function(read)
+		while parent do
+			local resolved, err = read(vim.uv.fs_realpath, parent)
+			if resolved then
+				local stat = read(vim.uv.fs_stat, resolved)
+				if stat and stat.type == "directory" then
+					local root_part = M.normalize_literal_path(resolved)
+					if #suffix == 0 then
+						return root_part
+					end
+					local parts = { root_part == "/" and "" or root_part:gsub("/$", "") }
+					for i = #suffix, 1, -1 do
+						parts[#parts + 1] = suffix[i]
+					end
+					return M.normalize_literal_path(table.concat(parts, "/"))
+				end
+				break
+			end
+			local component = vim.fs.basename(parent)
+			local is_enoent = err and err:match("^ENOENT") ~= nil
+			local lstat = is_enoent and read(vim.uv.fs_lstat, parent) or nil
+			if not is_enoent or lstat or component == "." or component == ".." then
+				if strict then
+					return { err = "Cannot resolve repository entry parent: " .. tostring(err):gsub("[%c]", " ") }
+				end
+				return normalized
+			end
+			suffix[#suffix + 1] = component
+			local next_parent = vim.fs.dirname(parent)
+			if next_parent == parent then
+				break
+			end
+			parent = next_parent
+		end
+		if strict then
+			return { err = "Cannot resolve repository entry parent" }
+		end
+		return normalized
+	end, function(result)
+		if type(result) == "table" then
+			return done(nil, result.err)
+		end
+		done(result)
+	end)
+end
+
 ---Verified repository entry, never a guessed basename. Resolve roots and ancestors
 ---again at mutation start; retain the final component even when it is a symlink.
 ---@param root string?

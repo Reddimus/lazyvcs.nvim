@@ -80,11 +80,16 @@ local function verify(task, probe, dir, done)
 	local paths = vim.list_extend({}, probe.paths)
 	local config = probe.metadata and probe.metadata.config or {}
 	local optional = probe.metadata and probe.metadata.optional or {}
+	local markers = probe.metadata and probe.metadata.markers or {}
 	local worktrees = probe.metadata and probe.metadata.worktrees or {}
 	for path in pairs(config) do
 		paths[#paths + 1] = { optional[path] and "fs_stat_optional" or "fs_stat", path }
 	end
 	local last_config = #paths
+	for path in pairs(markers) do
+		paths[#paths + 1] = { "fs_stat", path }
+	end
+	local last_marker = #paths
 	for path in pairs(worktrees) do
 		paths[#paths + 1] = { "fs_realpath", path }
 	end
@@ -117,7 +122,12 @@ local function verify(task, probe, dir, done)
 				return task:finish(nil, "Git worktree configuration changed since confirmation")
 			end
 		end
-		for n = last_config + 1, last_worktree do
+		for n = last_config + 1, last_marker do
+			if not vim.deep_equal(markers[paths[n][2]], stamp(values[n])) then
+				return task:finish(nil, "Git repository changed since confirmation")
+			end
+		end
+		for n = last_marker + 1, last_worktree do
 			if not vim.deep_equal(worktrees[paths[n][2]], values[n]) then
 				return task:finish(nil, "Git worktree changed since confirmation")
 			end
@@ -128,7 +138,13 @@ local function verify(task, probe, dir, done)
 				return task:finish(nil, "Git directory changed since confirmation")
 			end
 		end
-		done({ index = stamp(values[#values]), config = config, worktrees = worktrees, optional = optional })
+		done({
+			index = stamp(values[#values]),
+			config = config,
+			worktrees = worktrees,
+			optional = optional,
+			markers = markers,
+		})
 	end
 	local notify = vim.schedule_wrap(util.safe_callback(task:guard(checked)))
 	local function submit()
@@ -219,7 +235,15 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 		end
 		-- Watch the Git directory itself so replacing .git at the same path
 		-- cannot match a pre-confirmation snapshot.
-		local config, worktrees, optional = {}, {}, {}
+		local config, worktrees, optional, markers = {}, {}, {}, {}
+		local function watch_marker(path)
+			if markers[path] ~= nil then
+				return nil
+			end
+			local value = stat(path)
+			markers[path] = stamp(value)
+			return value
+		end
 		local function watch(path)
 			optional[path] = nil
 			if config[path] ~= nil and type(config[path]) ~= "string" then
@@ -368,11 +392,30 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 			end
 			worktrees[wt] = real or false
 		end
+		-- Watch strictly nested SVN markers along relpath so restoring a nested
+		-- working copy after confirmation aborts queued Git writes and Discard.
+		local nested_sub = opts and opts.relpath and opts.relpath:match("^(.+)/")
+		if nested_sub then
+			local parts = vim.split(nested_sub, "/", { plain = true })
+			local prefix = root == "/" and "" or root:gsub("/+$", "")
+			for _, part in ipairs(parts) do
+				prefix = prefix .. "/" .. part
+				for _, admin in ipairs({ ".svn", "_svn" }) do
+					local admin_path = prefix .. "/" .. admin
+					local admin_stat = watch_marker(admin_path)
+					if admin_stat and admin_stat.type == "directory" then
+						watch_marker(admin_path .. "/wc.db")
+						watch_marker(admin_path .. "/entries")
+						watch_marker(admin_path .. "/format")
+					end
+				end
+			end
+		end
 		local index
 		if not (opts and opts.skip_index) then
 			index = stamp(stat(dir .. "/index"))
 		end
-		return { index = index, config = config, worktrees = worktrees, optional = optional }
+		return { index = index, config = config, worktrees = worktrees, optional = optional, markers = markers }
 	end, done)
 end
 
@@ -456,10 +499,30 @@ function M.directory_async(root, relpath, timeout, done, opts)
 							then
 								error(target_err or "Cannot verify the buffer path", 0)
 							end
-							captured.watched_paths = {
+							local watched = {
 								{ path = parent_path, real = parent_real or false },
 								{ path = opts.capture_path, real = target_real or false },
 							}
+							local ancestor = parent_path
+							while not parent_real do
+								local next_ancestor = vim.fs.dirname(ancestor)
+								if not next_ancestor or next_ancestor == ancestor then
+									break
+								end
+								ancestor = next_ancestor
+								local anc_real, anc_err = read(vim.uv.fs_realpath, ancestor)
+								if
+									not anc_real
+									and not (anc_err and (anc_err:match("^ENOENT") or anc_err:match("^ENOTDIR")))
+								then
+									error(anc_err or "Cannot verify the buffer path", 0)
+								end
+								watched[#watched + 1] = { path = ancestor, real = anc_real or false }
+								if anc_real then
+									break
+								end
+							end
+							captured.watched_paths = watched
 						end
 						return captured
 					end, function(captured)
@@ -484,6 +547,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 						{
 							skip_index = not opts.track_index,
 							explicit_worktree = probe.explicit,
+							relpath = relpath,
 						}
 					)
 				end

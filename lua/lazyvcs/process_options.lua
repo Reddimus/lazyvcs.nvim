@@ -280,7 +280,6 @@ function M.command_options(args, opts)
 			selection = git_work_tree(environment, opts.cwd)
 		end
 		local selectors = {
-			GIT_CONFIG = true,
 			GIT_LITERAL_PATHSPECS = true,
 			GIT_GLOB_PATHSPECS = true,
 			GIT_NOGLOB_PATHSPECS = true,
@@ -322,7 +321,7 @@ function M.command_options(args, opts)
 			log = true,
 			show = true,
 		}
-		local subcommand
+		local command, subcommand
 		local position = 2
 		while position <= #args do
 			local argument = args[position]
@@ -331,8 +330,29 @@ function M.command_options(args, opts)
 			elseif argument:sub(1, 1) == "-" then
 				position = position + 1
 			else
+				command = argument
 				subcommand = pathspec_commands[argument] and argument
 				break
+			end
+		end
+		if command == "config" then
+			local explicit_file = false
+			for index = position + 1, #args do
+				local argument = args[index]
+				if argument == "--" then
+					break
+				end
+				if argument == "-f" or argument == "--file" or argument:sub(1, 7) == "--file=" then
+					explicit_file = true
+					break
+				end
+			end
+			if not explicit_file then
+				for key in pairs(environment) do
+					if key:upper() == "GIT_CONFIG" then
+						environment[key] = nil
+					end
+				end
 			end
 		end
 		if subcommand == "diff" then

@@ -147,46 +147,101 @@ local function read_head(snapshot, callback)
 		if not revision then
 			return callback(nil, "HEAD has no commit to unstage to")
 		end
+		if vim.fn.has("win32") == 1 then
+			common = common:gsub("\\", "/")
+		end
+		if common:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and common:match("^%a:/")) then
+			local base = selection.canonical == "/" and "" or selection.canonical:gsub("/+$", "")
+			common = base .. "/" .. common
+		end
 		local dir = selection.directory
-		local refs = { dir .. "/HEAD", dir .. "/reftable/tables.list" }
-		if ref ~= "HEAD" then
-			table.insert(refs, common .. "/" .. ref)
-			table.insert(refs, common .. "/packed-refs")
-			if common ~= dir then
-				table.insert(refs, common .. "/reftable/tables.list")
+		local seen_refs, refs = {}, {}
+		local function add_ref(path)
+			if not seen_refs[path] then
+				seen_refs[path] = true
+				refs[#refs + 1] = path
 			end
 		end
-		if snapshot.refs and not vim.deep_equal(snapshot.refs, refs) then
-			return callback(nil, "HEAD changed while confirmation was open")
+		local function ref_path(name)
+			if name:match("^refs/bisect/") or name:match("^refs/worktree/") or name:match("^refs/rewritten/") then
+				return dir .. "/" .. name
+			end
+			return common .. "/" .. name
 		end
-		snapshot.refs = refs
-		local args = { "git", "--literal-pathspecs", "ls-tree", "-z", revision, "--", relpath }
-		git(selection, args, nil, function(listing, list_err)
-			if not listing then
-				return callback(nil, list_err)
+		add_ref(dir .. "/HEAD")
+		add_ref(dir .. "/reftable/tables.list")
+		if common ~= dir then
+			add_ref(common .. "/reftable/tables.list")
+		end
+		local function load_blob()
+			if ref ~= "HEAD" then
+				add_ref(ref_path(ref))
+				add_ref(common .. "/packed-refs")
 			end
-			if listing.stdout == "" then
-				return callback(nil, "This file is new in the index; unstage it with gu in the sidebar")
+			if snapshot.refs and not vim.deep_equal(snapshot.refs, refs) then
+				return callback(nil, "HEAD changed while confirmation was open")
 			end
-			local mode, kind, oid, name = listing.stdout:match("^(%d+) (%S+) (%x+)\t([^%z]+)%z$")
-			if name ~= relpath or kind ~= "blob" or (mode ~= "100644" and mode ~= "100755") then
-				return callback(nil, "HEAD has no regular file at this path; unstage it from the sidebar")
-			end
-			git(
-				selection,
-				{ "git", "cat-file", "blob", oid },
-				{ output_limit_bytes = blob_limit() },
-				function(blob, read_err)
-					if not blob or blob.stdout_truncated then
-						return callback(nil, read_err or "HEAD blob is too large")
-					end
-					if blob.stdout:find("\0", 1, true) then
-						return callback(nil, "Git stores this file as binary; unstage it from the sidebar")
-					end
-					callback(blob.stdout, nil, oid)
+			snapshot.refs = refs
+			local args = { "git", "--literal-pathspecs", "ls-tree", "-z", revision, "--", relpath }
+			git(selection, args, nil, function(listing, list_err)
+				if not listing then
+					return callback(nil, list_err)
 				end
-			)
-		end)
+				if listing.stdout == "" then
+					return callback(nil, "This file is new in the index; unstage it with gu in the sidebar")
+				end
+				local mode, kind, oid, name = listing.stdout:match("^(%d+) (%S+) (%x+)\t([^%z]+)%z$")
+				if name ~= relpath or kind ~= "blob" or (mode ~= "100644" and mode ~= "100755") then
+					return callback(nil, "HEAD has no regular file at this path; unstage it from the sidebar")
+				end
+				git(
+					selection,
+					{ "git", "cat-file", "blob", oid },
+					{ output_limit_bytes = blob_limit() },
+					function(blob, read_err)
+						if not blob or blob.stdout_truncated then
+							return callback(nil, read_err or "HEAD blob is too large")
+						end
+						if blob.stdout:find("\0", 1, true) then
+							return callback(nil, "Git stores this file as binary; unstage it from the sidebar")
+						end
+						callback(blob.stdout, nil, oid)
+					end
+				)
+			end)
+		end
+		-- Watch every intermediate loose symbolic ref (e.g. HEAD -> alias -> main)
+		-- asynchronously so retargeting any hop invalidates a queued Unstage.
+		local hops, visited = 0, {}
+		local active = {
+			is_active = function()
+				return true
+			end,
+		}
+		local function follow_symref(path)
+			hops = hops + 1
+			if hops > 16 then
+				return load_blob()
+			end
+			require("lazyvcs.fs").read_file_async(active, path, 4096, function(bytes)
+				local target = bytes and bytes:match("^ref:%s*([^\r\n]+)")
+				target = target and vim.trim(target)
+				if
+					not target
+					or target == ""
+					or target == "refs/heads/.invalid"
+					or target:find("%z")
+					or visited[target]
+				then
+					return load_blob()
+				end
+				visited[target] = true
+				local next_path = ref_path(target)
+				add_ref(next_path)
+				follow_symref(next_path)
+			end)
+		end
+		follow_symref(dir .. "/HEAD")
 	end)
 end
 

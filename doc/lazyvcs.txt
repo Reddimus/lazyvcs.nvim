@@ -88,7 +88,7 @@ REQUIREMENTS                                           *lazyvcs-requirements*
 
 - Neovim 0.11 or newer. Windows command-tree ownership requires LuaJIT FFI
   (included in standard Neovim Windows builds).
-- `git` for Git repositories.
+- `git` (2.23 or newer) for Git repositories.
 - `svn` for SVN working copies.
 - A Nerd Font is recommended for sidebar icons.
 

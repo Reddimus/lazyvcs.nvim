@@ -89,12 +89,64 @@ function M.open_change(state, node)
 			util.notify(load_err or "Unable to load the selected diff target", vim.log.levels.ERROR)
 			return
 		end
-		local actions = require("lazyvcs.actions")
-		destination.preserve_focus = vim.api.nvim_get_current_win() ~= origin_win
-		local ok, open_err = pcall(actions.open_target, loaded, destination)
-		if not ok then
-			util.notify(tostring(open_err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
+		local function open_loaded(comparison)
+			local actions = require("lazyvcs.actions")
+			destination.preserve_focus = vim.api.nvim_get_current_win() ~= origin_win
+			local ok, open_err = pcall(actions.open_target, comparison, destination)
+			if not ok then
+				util.notify(tostring(open_err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
+			end
 		end
+		local side = loaded.editable_side == "right" and loaded.right or nil
+		if side and side.modifiable and side.path then
+			local editable_bufnr = vim.fn.bufadd(side.path)
+			local buffer_path = util.buf_path(editable_bufnr)
+			if buffer_path ~= side.path then
+				local Task = require("lazyvcs.backends.task")
+				local verify_task = Task.new(function(match, verify_err)
+					if state.lazyvcs_diff_target_generation ~= generation then
+						return
+					end
+					local still_owner = not state.lazyvcs_target_owner_valid or state.lazyvcs_target_owner_valid(state)
+					if not still_owner or state.path ~= origin_path or not editor_target.valid(destination) then
+						M.cancel_diff_target(state, "target owner changed")
+						return
+					end
+					state.lazyvcs_diff_target_task = nil
+					state.lazyvcs_diff_target_root = nil
+					navigate_if_visible(state)
+					if verify_err then
+						util.notify(tostring(verify_err):gsub("[\r\n]+", " "), vim.log.levels.WARN)
+						return
+					end
+					loaded._verified_editable_buf = {
+						bufnr = editable_bufnr,
+						buffer_path = buffer_path,
+						side_path = side.path,
+						match = match == true,
+					}
+					open_loaded(loaded)
+				end)
+				verify_task:set_deadline(
+					config.get().source_control.background.status_timeout_ms,
+					"Buffer path verification timed out"
+				)
+				state.lazyvcs_diff_target_task = verify_task
+				state.lazyvcs_diff_target_root = repo.root
+				navigate_if_visible(state)
+				util.canonical_entry_path_async(verify_task, side.path, true, function(target)
+					if not target then
+						verify_task:finish(false)
+						return
+					end
+					util.canonical_entry_path_async(verify_task, buffer_path, true, function(buf_target)
+						verify_task:finish(buf_target == target)
+					end)
+				end)
+				return
+			end
+		end
+		open_loaded(loaded)
 	end, {
 		timeout_ms = config.get().source_control.background.status_timeout_ms,
 	})
