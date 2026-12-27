@@ -97,7 +97,10 @@ function M.open_change(state, node)
 				util.notify(tostring(open_err):gsub("[\r\n]+", " "), vim.log.levels.ERROR)
 			end
 		end
-		local side = loaded.editable_side == "right" and loaded.right or nil
+		local side = not (loaded.property_only and loaded.property_patch)
+				and loaded.editable_side == "right"
+				and loaded.right
+			or nil
 		if side and side.modifiable and side.path then
 			local editable_bufnr = vim.fn.bufadd(side.path)
 			local buffer_path = util.buf_path(editable_bufnr)
@@ -127,10 +130,13 @@ function M.open_change(state, node)
 					}
 					open_loaded(loaded)
 				end)
-				verify_task:set_deadline(
-					config.get().source_control.background.status_timeout_ms,
-					"Buffer path verification timed out"
-				)
+				local verify_timeout = config.get().source_control.background.status_timeout_ms
+				if verify_timeout and verify_timeout > 0 then
+					verify_task:set_deadline(
+						math.min(math.ceil(verify_timeout), 2147483646),
+						"Buffer path verification timed out"
+					)
+				end
 				state.lazyvcs_diff_target_task = verify_task
 				state.lazyvcs_diff_target_root = repo.root
 				navigate_if_visible(state)

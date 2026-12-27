@@ -211,19 +211,28 @@ local function read_head(snapshot, callback)
 			end)
 		end
 		-- Watch every intermediate loose symbolic ref (e.g. HEAD -> alias -> main)
-		-- asynchronously so retargeting any hop invalidates a queued Unstage.
+		-- asynchronously under a deadline so a stalled mount cannot lock staging.
+		local Task = require("lazyvcs.backends.task")
+		local symref_task = Task.new(function(ok, sym_err)
+			if not ok then
+				return callback(nil, sym_err or "HEAD reference check timed out")
+			end
+			load_blob()
+		end)
+		local limit = require("lazyvcs.backends.executable").TIMEOUT_MS
+		if limit and limit > 0 then
+			symref_task:set_deadline(math.min(math.ceil(limit), 2147483646), "HEAD reference check timed out")
+		end
 		local hops, visited = 0, {}
-		local active = {
-			is_active = function()
-				return true
-			end,
-		}
 		local function follow_symref(path)
 			hops = hops + 1
 			if hops > 16 then
-				return load_blob()
+				return symref_task:finish(true)
 			end
-			require("lazyvcs.fs").read_file_async(active, path, 4096, function(bytes)
+			require("lazyvcs.fs").read_file_async(symref_task, path, 4096, function(bytes)
+				if not symref_task:is_active() then
+					return
+				end
 				local target = bytes and bytes:match("^ref:%s*([^\r\n]+)")
 				target = target and vim.trim(target)
 				if
@@ -233,7 +242,7 @@ local function read_head(snapshot, callback)
 					or target:find("%z")
 					or visited[target]
 				then
-					return load_blob()
+					return symref_task:finish(true)
 				end
 				visited[target] = true
 				local next_path = ref_path(target)

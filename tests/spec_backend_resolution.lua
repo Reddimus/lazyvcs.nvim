@@ -471,7 +471,9 @@ return function(ctx)
 					pcall(vim.uv.fs_chmod, leftover_wt, 420)
 				end)
 			end
-			local g_cfg, g_inc = base .. "/global.cfg", base .. "/global-inc.cfg"
+			local g_home = base .. "/global-home"
+			vim.fn.mkdir(g_home, "p")
+			local g_cfg, g_inc = g_home .. "/.gitconfig", base .. "/global-inc.cfg"
 			h.write_file(g_inc, "[user]\n\tname = global-temp\n")
 			h.write_file(
 				g_cfg,
@@ -486,7 +488,10 @@ return function(ctx)
 			if real_chmod then
 				assert(vim.uv.fs_chmod(secret_dir, 0))
 			end
-			local prev_global = h.stub(vim.env, "GIT_CONFIG_GLOBAL", g_cfg)
+			local prev_global = h.stub(vim.env, "GIT_CONFIG_GLOBAL", nil)
+			local prev_home = h.stub(vim.env, "HOME", g_home)
+			local prev_userprofile = h.stub(vim.env, "USERPROFILE", g_home)
+			local prev_xdg = h.stub(vim.env, "XDG_CONFIG_HOME", g_home .. "/xdg")
 			local g_dir, g_err, g_probe = await(function(cb)
 				index.directory_async(f.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
@@ -526,6 +531,9 @@ return function(ctx)
 			assert(not g_res and g_why and g_why:find("configuration changed"), tostring(g_why))
 			util.system_start = orig_start
 			vim.env.GIT_CONFIG_GLOBAL = prev_global
+			vim.env.HOME = prev_home
+			vim.env.USERPROFILE = prev_userprofile
+			vim.env.XDG_CONFIG_HOME = prev_xdg
 			if real_chmod then
 				assert(vim.uv.fs_chmod(secret_dir, 493))
 				assert(vim.uv.fs_chmod(leftover_wt, 420))
@@ -661,35 +669,33 @@ return function(ctx)
 				m_err or "local include shadowed extensions.worktreeConfig or direct core.worktree"
 			)
 
-			-- Git <= 2.12 echoes --absolute-git-dir literally; fall back to --git-dir.
-			local legacy_repo = h.make_git_fixture()
-			local legacy_calls = 0
-			h.stub(util, "system_start", function(args, opts, cb)
-				if vim.tbl_contains(args, "--absolute-git-dir") then
-					legacy_calls = legacy_calls + 1
-					vim.schedule(function()
-						cb({ code = 0, signal = 0, stdout = legacy_repo.root .. "\n--absolute-git-dir\n", stderr = "" })
-					end)
-					return { cancel = function() end }
-				end
-				return orig_start(args, opts, cb)
+			-- Retargeting a symlink stored inside a linked worktree's commondir must fail verify().
+			local cm_other = h.make_git_fixture()
+			local cm_link = base .. "/commondir-link"
+			assert(vim.uv.fs_symlink(f.root .. "/.git", cm_link, flags))
+			h.defer(function()
+				pcall(vim.uv.fs_unlink, cm_link)
 			end)
-			local lg_dir, lg_err, lg_probe = await(function(cb)
-				index.directory_async(legacy_repo.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			local orig_commondir = h.read_bytes(linked_gitdir .. "/commondir")
+			h.write_file(linked_gitdir .. "/commondir", cm_link .. "\n")
+			h.defer(function()
+				h.write_file(linked_gitdir .. "/commondir", orig_commondir)
 			end)
-			assert(
-				lg_dir == legacy_repo.root .. "/.git" and lg_probe and lg_probe.legacy and legacy_calls == 1,
-				"legacy --git-dir fallback failed: " .. tostring(lg_err)
-			)
-			local lg_ok, lg_why = await(function(cb)
+			local cm_dir, cm_err, cm_probe = await(function(cb)
+				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(cm_dir and cm_probe and cm_probe.metadata.commondir, cm_err)
+			assert(vim.uv.fs_unlink(cm_link))
+			assert(vim.uv.fs_symlink(cm_other.root .. "/.git", cm_link, flags))
+			local cm_res, cm_why = await(function(cb)
 				index.start_hunk({ "git", "status" }, {
-					cwd = legacy_repo.root,
-					git_selection = { canonical = legacy_repo.root, directory = lg_dir },
+					cwd = linked_wt,
+					git_selection = { canonical = linked_wt, directory = cm_dir },
 					timeout = 5000,
-				}, lg_probe, cb)
+				}, cm_probe, cb)
 			end)
-			assert(lg_ok and legacy_calls == 1, "legacy probe did not reuse --git-dir: " .. tostring(lg_why))
-			util.system_start = orig_start
+			assert(not cm_res and cm_why and cm_why:find("changed", 1, true), tostring(cm_why))
+			h.write_file(linked_gitdir .. "/commondir", orig_commondir)
 
 			-- Replacing or retargeting a buffer's directory while a tracked hunk stage is queued must abort.
 			local dl_a = h.make_git_fixture()
@@ -872,7 +878,7 @@ return function(ctx)
 				"Unstage modified index after intermediate symref moved"
 			)
 
-			-- util.canonical_entry_path_async resolves aliased paths without sync fs calls.
+			-- util.canonical_entry_path_async resolves symlinked aliases without sync fs calls.
 			local sync_realpath_calls = 0
 			local orig_rp = vim.uv.fs_realpath
 			h.stub(vim.uv, "fs_realpath", function(p, cb)
@@ -884,13 +890,13 @@ return function(ctx)
 			local Task = require("lazyvcs.backends.task")
 			local async_entry, async_err = await(function(cb)
 				local t = Task.new(cb)
-				util.canonical_entry_path_async(t, dl_a.root .. "/missing-dir/sample.txt", true, function(entry, e)
+				util.canonical_entry_path_async(t, anc_link .. "/missing-dir/sample.txt", true, function(entry, e)
 					t:finish(entry, e)
 				end)
 			end)
 			vim.uv.fs_realpath = orig_rp
 			assert(
-				sync_realpath_calls == 0 and async_entry == dl_a.root .. "/missing-dir/sample.txt",
+				sync_realpath_calls == 0 and async_entry == anc_b.root .. "/missing-dir/sample.txt",
 				"canonical_entry_path_async used sync fs_realpath or wrong entry: " .. tostring(async_err)
 			)
 		end),

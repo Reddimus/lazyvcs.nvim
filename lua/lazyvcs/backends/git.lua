@@ -573,6 +573,7 @@ function M.revert_file_async(path, on_done, opts)
 					not vim.deep_equal(stat.config, confirmed.git_metadata.config)
 					or not vim.deep_equal(stat.worktrees, confirmed.git_metadata.worktrees)
 					or not vim.deep_equal(stat.markers, confirmed.git_metadata.markers)
+					or not vim.deep_equal(stat.commondir, confirmed.git_metadata.commondir)
 				)
 			then
 				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
