@@ -165,7 +165,7 @@ function M.load_diff_target_async(target, on_done, opts)
 							return task:finish(nil, why)
 						end
 						comparison.base_identity =
-							{ root = comparison.root, relpath = comparison.relpath, untracked = true }
+							{ vcs = svn().name, root = comparison.root, relpath = comparison.relpath, untracked = true }
 						task:finish(comparison)
 					end))
 				else

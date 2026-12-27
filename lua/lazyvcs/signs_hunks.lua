@@ -23,24 +23,24 @@ function M.bind(engine)
 	return M
 end
 
-local function gitsigns_api()
+local function gitsigns_api(opts)
 	local bufnr = vim.api.nvim_get_current_buf()
 	local path = util.buf_path(bufnr)
-	local backend = path and backends.resolve_cached(path) or nil
+	local backend = path and backends.resolve_cached(path, opts) or nil
 	if not backend or not defers_to_gitsigns(backend.name, bufnr) then
 		return nil
 	end
 	return package.loaded.gitsigns
 end
 
-local function gitsigns_method(method)
-	local gitsigns = gitsigns_api()
+local function gitsigns_method(method, opts)
+	local gitsigns = gitsigns_api(opts)
 	local fn = gitsigns and gitsigns[method]
 	return type(fn) == "function" and fn or nil
 end
 
 local function call_gitsigns(method, ...)
-	local fn = gitsigns_method(method)
+	local fn = gitsigns_method(method, { display_only = true })
 	if not fn then
 		return false
 	end
@@ -575,7 +575,7 @@ local function preview_diff(context)
 	local bufnr = context.bufnr
 	local _, reason = supported_buffer(bufnr)
 	if reason == "too_large" then
-		local gs = gitsigns_api()
+		local gs = gitsigns_api({ display_only = true })
 		if gs and type(gs.get_hunks) == "function" then
 			local ok, hunks = pcall(gs.get_hunks, bufnr)
 			if ok and type(hunks) == "table" then

@@ -558,7 +558,7 @@ function M.blame_split()
 				{ contents = contents, text = capture.text, profile = capture.profile, root = root }
 			)
 		end
-		local backend, root = backends.resolve_cached(target_path)
+		local backend, root = backends.resolve_cached(target_path, { display_only = true })
 		if backend then
 			resolved(backend, root)
 		else
@@ -708,7 +708,7 @@ function M.line_log()
 	end)
 	safe(function()
 		if cached_backend then
-			resolved(cached_backend, select(2, backends.resolve_cached(path)))
+			resolved(cached_backend, select(2, backends.resolve_cached(path, { display_only = true })))
 		else
 			view.handle = backends.resolve_async(path, resolved)
 		end

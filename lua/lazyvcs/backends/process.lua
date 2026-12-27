@@ -135,10 +135,10 @@ function M.start(args, opts, callback)
 		return util.system_start(args, opts, callback)
 	end
 	local task = Task.new(callback, {
-		cancel_id = function(id)
+		cancel_id = function(id, reason)
 			jobs.cancel(function(job)
 				return job.id == id
-			end)
+			end, reason)
 		end,
 	})
 	local root = opts.cwd or vim.fn.getcwd()

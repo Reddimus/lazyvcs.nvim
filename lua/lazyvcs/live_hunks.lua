@@ -492,7 +492,7 @@ function M.new(deps)
 				end
 			end
 			if not live.comparison then
-				local backend = backends.resolve_cached(live.source_path)
+				local backend = backends.resolve_cached(live.source_path, { display_only = true })
 				if backend then
 					live.backend = backend.name
 				end

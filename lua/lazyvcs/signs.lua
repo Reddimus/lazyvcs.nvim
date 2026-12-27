@@ -253,7 +253,7 @@ notify_waiters = function(bufnr, state, keys, loaded, err)
 end
 
 local function hold_native(bufnr, state)
-	local backend = backends.resolve_cached(state.path)
+	local backend = backends.resolve_cached(state.path, { display_only = true })
 	if defers_to_gitsigns(state.backend or (backend and backend.name), bufnr) then
 		state.delegate_after_command = true
 	end
@@ -425,7 +425,7 @@ local function build_reads()
 end
 
 local function matches_change(change, state)
-	local root = state.root or select(2, backends.resolve_cached(state.path))
+	local root = state.root or select(2, backends.resolve_cached(state.path, { display_only = true }))
 	return build_reads().matches(change, root, state.path)
 end
 
@@ -474,7 +474,7 @@ end
 
 -- Release every continuation before abandoning a native load or diff worker.
 delegate_to_gitsigns = function(bufnr, state, on_ready)
-	local backend = backends.resolve_cached(state.path)
+	local backend = backends.resolve_cached(state.path, { display_only = true })
 	if not defers_to_gitsigns(state.backend or (backend and backend.name), bufnr) then
 		return false
 	end

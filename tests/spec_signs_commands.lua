@@ -478,7 +478,7 @@ return function(ctx)
 		assert(not s.signs.current_state(buf).delegated, "native load retained delegation mark")
 	end)
 	cases[#cases + 1] = case("test_signs_oversized_gitsigns_commands_do_not_load_native_base", function()
-		local _, buf = s.fixture(false, { use_gitsigns = true, signs = { enabled = false, max_file_bytes = 1 } })
+		local f, buf = s.fixture(false, { use_gitsigns = true, signs = { enabled = false, max_file_bytes = 1 } })
 		local calls = record_gitsigns_commands()
 		local backends = require("lazyvcs.backends")
 		local load, loads = backends.load_base_async, 0
@@ -488,9 +488,17 @@ return function(ctx)
 			return load(...)
 		end
 		s.api.nvim_win_set_cursor(0, { 2, 0 })
-		for _, cold in ipairs({ true, false }) do
-			if cold then
+		for _, cache in ipairs({ "cold", "warm", "git-only" }) do
+			if cache == "cold" then
 				backends.invalidate()
+			elseif cache == "git-only" then
+				local executable = vim.fn.executable
+				h.stub(vim.fn, "executable", function(name)
+					return name == "svn" and 0 or executable(name)
+				end)
+				h.defer(backends.invalidate)
+				backends.invalidate()
+				assert(backends.resolve(f.file).name == "git")
 			end
 			for _, operation in ipairs({ "next", "prev", "preview", "revert" }) do
 				local n = #calls

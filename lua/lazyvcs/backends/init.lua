@@ -7,7 +7,6 @@ local M = {}
 
 -- Probe order; it also breaks ties between equally deep roots.
 local names = { "git", "svn" }
-local rank = { git = 1, svn = 2 }
 
 local function backend_module(name)
 	return require("lazyvcs.backends." .. name)
@@ -207,17 +206,21 @@ local function cache_get(key, opts)
 	end
 end
 
+local function supersede(key)
+	local shared = in_flight[key]
+	if shared then
+		shared.stale = true
+		in_flight[key] = nil
+	end
+end
+
 function M.invalidate(path)
 	util.invalidate_git_entries()
 	executable.invalidate()
 	if path then
 		local key = cache_key(path)
 		cache_evict(key)
-		local shared = in_flight[key]
-		if shared then
-			shared.stale = true
-		end
-		in_flight[key] = nil
+		supersede(key)
 		return
 	end
 	probe_cache = {}
@@ -266,15 +269,20 @@ local function absence_error(path, errors)
 	return #errors == 0 and generic or generic .. ": " .. table.concat(errors, "; ")
 end
 
--- A failed command cannot change the winner when its nearest possible
--- root is outside the working copy we found. Otherwise allow display
--- only, and retry before a write, even if a read started the lookup.
+-- An outer SVN marker cannot belong to a deeper working copy. A .git
+-- entry can point at a deeper root via core.worktree, so only Git can
+-- disambiguate it when SVN succeeds.
 local function check_owner(best, errors, missing, admin)
 	local other = best.backend.name == "git" and "svn" or "git"
 	local marker = admin[other]
+	if marker == false then
+		return
+	end
 	if
-		marker == false
-		or (type(marker) == "string" and marker ~= best.root and util.relative_literal_path(marker, best.root))
+		other == "svn"
+		and type(marker) == "string"
+		and marker ~= best.root
+		and util.relative_literal_path(marker, best.root)
 	then
 		return
 	end
@@ -282,6 +290,40 @@ local function check_owner(best, errors, missing, admin)
 		best.problem = #errors > 0 and table.concat(errors, "; ") or other .. " executable not found"
 		best.at, best.missing = vim.uv.now(), missing
 	end
+end
+
+-- Apply the same tie-break, error handling and previous-owner fallback
+-- regardless of how the probes ran or in which order they completed.
+local function choose_owner(key, previous, results, missing, admin)
+	local best, errors = nil, {}
+	for _, name in ipairs(names) do
+		local result = results[name]
+		if result.root then
+			if not best or #result.root > #best.root then
+				best = { backend = backend_module(name), root = result.root }
+			end
+		else
+			add_probe_error(errors, result.err, key)
+		end
+	end
+	if best then
+		check_owner(best, errors, missing, admin)
+	end
+	if previous and previous.backend and (not best or (best.problem and #best.root <= #previous.root)) then
+		local name = previous.backend.name
+		local result = results[name]
+		if not result.root and admin[name] ~= false and not repository_failure(result.err, key, true) then
+			return {
+				backend = previous.backend,
+				root = previous.root,
+				retained = previous.retained or not previous.problem,
+				at = vim.uv.now(),
+				missing = missing,
+				problem = #errors > 0 and table.concat(errors, "; ") or name .. " executable not found",
+			}
+		end
+	end
+	return best, errors
 end
 
 -- A refresh can supersede a shared lookup while its listeners wait.
@@ -308,22 +350,44 @@ function M.resolve(path, opts)
 	-- the cwd for non-file buffers), and dirname would probe the PARENT of a
 	-- working copy, so a repo root resolved to "no working copy found".
 	local key = cache_key(path)
-	if opts.require_complete and in_flight[key] then
-		return nil, nil, "Repository discovery is still in progress"
+	if opts.require_complete then
+		-- A synchronous revert must make its own fresh decision. An older
+		-- asynchronous read can finish, but cannot replace that decision.
+		supersede(key)
 	end
 	local hit = cache_get(key, opts)
 	if hit and not opts.require_complete then
 		return hit.backend, hit.root, hit.err
 	end
+	local previous = probe_cache[key]
+	-- Retry the missing tool without repeating a successful blocking Git
+	-- probe every five seconds on a Git-only system.
+	if
+		not opts.require_complete
+		and previous
+		and previous.backend
+		and previous.backend.name == "git"
+		and previous.missing
+		and previous.missing.svn
+		and executable.cached("git")
+		and not executable.available("svn", true)
+	then
+		previous.at = vim.uv.now()
+		return previous.backend, previous.root
+	end
 
-	local best, errors, missing, admin = nil, {}, {}, {}
+	local results, missing, admin = {}, {}, {}
 	for _, name in ipairs(names) do
 		local backend, info, probe_err
-		-- On Git-only systems skip blocking SVN reads. A miss before we
-		-- see any SVN metadata must not hide an unrelated working copy.
-		if name == "svn" and best and not opts.require_complete and not executable.available(name, true) then
+		if
+			name == "svn"
+			and results.git.root
+			and not opts.require_complete
+			and not (previous and previous.backend and previous.backend.name == name)
+			and not executable.available(name, true)
+		then
 			missing.svn = true
-		elseif needs_svn_scan(name, nil, opts.require_complete) then
+		elseif needs_svn_scan(name, previous, opts.require_complete) then
 			admin.svn = inside_admin(key, name, read_sync)
 			if admin.svn then
 				backend = probe_backend(name, missing)
@@ -334,23 +398,17 @@ function M.resolve(path, opts)
 		if backend then
 			info, probe_err = backend.probe(key)
 		end
-		if info and (not best or #info.root > #best.root) then
-			best = { backend = backend, root = info.root }
-		elseif not info then
-			add_probe_error(errors, probe_err, key)
-		end
+		results[name] = { root = info and info.root, err = probe_err }
 	end
-
+	if results.svn.root and not results.git.root and not repository_failure(results.git.err, key, true) then
+		admin.git = inside_admin(key, "git", read_sync)
+	end
+	local best, errors = choose_owner(key, previous, results, missing, admin)
 	if not best then
 		local err = absence_error(path, errors)
 		cache_put(key, { err = err, at = vim.uv.now(), missing = missing })
 		return nil, nil, err
 	end
-
-	if best.backend.name == "svn" and (missing.git or #errors > 0) then
-		admin.git = inside_admin(key, "git", read_sync)
-	end
-	check_owner(best, errors, missing, admin)
 	cache_put(key, best)
 	return resolution(best, nil, opts.require_complete)
 end
@@ -409,29 +467,13 @@ function M.resolve_async(path, on_done, opts)
 		return task
 	end
 	shared.started = true
-	local pending, best, errors = #names, nil, {}
-	local uncertain, roots, missing = {}, {}, {}
-	local admin = {}
+	local pending = #names
+	local results, missing, admin = {}, {}, {}
 	local function completed(name, info, err)
 		if not shared.owner:is_active() then
 			return
 		end
-		if info and info.root then
-			roots[name] = info.root
-			if
-				not best
-				or #info.root > #best.root
-				or (#info.root == #best.root and rank[name] < rank[best.backend.name])
-			then
-				best = { backend = backend_module(name), root = info.root }
-			end
-		end
-		if not (info and info.root) then
-			-- A missing executable, spawn failure or timeout cannot disprove a
-			-- previously resolved owner.
-			uncertain[name] = not repository_failure(err, key, true)
-			add_probe_error(errors, err, key)
-		end
+		results[name] = { root = info and info.root, err = err }
 		pending = pending - 1
 		if pending > 0 then
 			return
@@ -439,33 +481,11 @@ function M.resolve_async(path, on_done, opts)
 		if in_flight[key] == shared then
 			in_flight[key] = nil
 		end
-		local failure = not best and absence_error(path, errors) or nil
-		if best then
-			check_owner(best, errors, missing, admin)
-		end
 		local stale = shared.generation ~= cache_generation or shared.stale
+		local best, errors = choose_owner(key, not stale and probe_cache[key], results, missing, admin)
+		local failure = not best and absence_error(path, errors) or nil
 		if not stale then
 			checked_at[key] = vim.uv.now()
-			local previous = probe_cache[key]
-			if
-				previous
-				and previous.backend
-				and not roots[previous.backend.name]
-				and uncertain[previous.backend.name]
-				and admin[previous.backend.name] ~= false
-				and (not best or (best.problem and #best.root <= #previous.root))
-			then
-				local name = previous.backend.name
-				best = {
-					backend = previous.backend,
-					root = previous.root,
-					retained = previous.retained or not previous.problem,
-					at = vim.uv.now(),
-					missing = missing,
-					problem = #errors > 0 and table.concat(errors, "; ") or name .. " executable not found",
-				}
-				failure = nil
-			end
 			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing })
 		end
 		shared.owner:finish()
@@ -631,13 +651,18 @@ function M.validate_editable_base_async(path, base_identity, callback, opts)
 		if not backend then
 			return task:finish(false, err)
 		end
+		-- An untracked file can be unversioned in both repositories.
+		-- Only the owner of the original base can validate the edit.
+		if base_identity.root ~= root or (base_identity.vcs and base_identity.vcs ~= backend.name) then
+			return task:finish(false, "Hunk base changed; retry the action")
+		end
 		if not backend.validate_editable_base_async then
 			return task:finish(false, "Backend cannot validate editable hunks")
 		end
 		task:add(backend.validate_editable_base_async(path, base_identity, function(valid, why)
 			task:finish(valid, why)
 		end, vim.tbl_extend("force", opts or {}, { root = root })))
-	end, opts))
+	end, vim.tbl_extend("force", opts or {}, { force_resolve = true })))
 	return task
 end
 

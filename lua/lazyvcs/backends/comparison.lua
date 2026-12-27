@@ -19,10 +19,10 @@ end
 
 function M.task(callback)
 	return Task.new(callback, {
-		cancel_id = function(id)
+		cancel_id = function(id, reason)
 			jobs.cancel(function(job)
 				return job.id == id
-			end)
+			end, reason)
 		end,
 	})
 end

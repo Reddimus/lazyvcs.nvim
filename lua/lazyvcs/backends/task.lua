@@ -22,7 +22,7 @@ function M.new(on_done, opts)
 				pcall(cancel, handle, signal or 15, reason)
 			end
 		elseif type(handle) == "number" and type(opts.cancel_id) == "function" then
-			pcall(opts.cancel_id, handle)
+			pcall(opts.cancel_id, handle, reason)
 		end
 	end
 

@@ -115,7 +115,7 @@ function M.load_base(path)
 			relpath = relpath,
 			base_label = "EMPTY",
 			base_bytes = "",
-			base_identity = { root = root, relpath = relpath, untracked = true },
+			base_identity = { vcs = M.name, root = root, relpath = relpath, untracked = true },
 		})
 	end
 
@@ -178,7 +178,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 								tracked = false,
 								base_label = "EMPTY",
 								base_bytes = "",
-								base_identity = { root = root, relpath = relpath, untracked = true },
+								base_identity = { vcs = M.name, root = root, relpath = relpath, untracked = true },
 							}
 							return task:add(
 								process.start(

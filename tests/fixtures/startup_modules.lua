@@ -47,9 +47,9 @@ report.signs = vim.wait(10000, function()
 	return #vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) > 0
 end, 10)
 report.file = loaded()
-assert(svn_checks == 0, "searched PATH for svn outside a working copy")
-assert(blocking_stats == 0, "checked SVN ancestors synchronously on BufEnter")
 if without_svn then
+	assert(svn_checks == 0, "searched PATH for svn outside a working copy")
+	assert(blocking_stats == 0, "checked SVN ancestors synchronously on BufEnter")
 	local backends = require("lazyvcs.backends")
 	backends.invalidate()
 	for _, path in ipairs({ file, vim.fs.dirname(file) .. "/new/file.txt" }) do
