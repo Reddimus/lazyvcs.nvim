@@ -421,22 +421,14 @@ end
 -- Canonicalize root identities by resolving symlinks. Missing paths retain their
 -- normalized spelling; verified membership uses relpath instead.
 ---@param path string|nil
----@param read? function Filesystem reader for an asynchronous walk.
 ---@return string
-function M.canonical_path(path, read)
+function M.canonical_path(path)
 	if not path or path == "" then
 		return path or ""
 	end
 	local absolute = absolute_literal_path(path)
 	local normalized = M.normalize_literal_path(absolute or path)
-	local resolved
-	if absolute then
-		if read then
-			resolved = read(vim.uv.fs_realpath, absolute)
-		else
-			resolved = vim.uv.fs_realpath(absolute)
-		end
-	end
+	local resolved = absolute and vim.uv.fs_realpath(absolute)
 	return resolved and M.normalize_literal_path(resolved) or normalized
 end
 

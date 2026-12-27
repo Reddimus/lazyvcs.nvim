@@ -66,6 +66,14 @@ local function inside_nested_repository(root, relative, read)
 	return false
 end
 
+local function selector_path(path, read)
+	if not read then
+		return util().canonical_path(path)
+	end
+	local absolute = assert(util().absolute_literal_path(path))
+	return util().normalize_literal_path(read(vim.uv.fs_realpath, absolute) or absolute)
+end
+
 local function git_work_tree(environment, cwd, read)
 	local git_dir, work_tree
 	for key, value in pairs(environment) do
@@ -84,7 +92,7 @@ local function git_work_tree(environment, cwd, read)
 		if type(git_dir) == "string" and git_dir ~= "" and type(work_tree) == "string" and work_tree ~= "" then
 			local resolved_work_tree = util().absolute_literal_path(work_tree)
 			local resolved_git_dir = util().absolute_literal_path(git_dir)
-			selection.canonical = resolved_work_tree and util().canonical_path(resolved_work_tree, read) or nil
+			selection.canonical = resolved_work_tree and selector_path(resolved_work_tree, read) or nil
 			selection.directory = resolved_git_dir and util().normalize_literal_path(resolved_git_dir) or nil
 		end
 		if latest_selection == selection then
@@ -95,7 +103,7 @@ local function git_work_tree(environment, cwd, read)
 	if not root or not cwd or cwd == "" then
 		return false
 	end
-	local relative = util().relative_literal_path(root, util().canonical_path(cwd, read), vim.fn.has("win32") == 1)
+	local relative = util().relative_literal_path(root, selector_path(cwd, read), vim.fn.has("win32") == 1)
 	return relative and not inside_nested_repository(root, relative, read) and selection or false
 end
 
