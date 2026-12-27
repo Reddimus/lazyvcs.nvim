@@ -19,7 +19,8 @@ end
 
 -- The root alone cannot distinguish two indexes serving the same worktree.
 -- Start in the file's directory to catch a new nested repo during preflight.
-function M.directory_async(root, relpath, timeout, done)
+-- Reads can pass a subdirectory to skip this probe when no .git intervenes.
+function M.directory_async(root, relpath, timeout, done, subdir)
 	local process = require("lazyvcs.backends.process")
 	local task = Task.new(done)
 	local probe
@@ -36,7 +37,7 @@ function M.directory_async(root, relpath, timeout, done)
 		local stop = #root + 1
 		local function checked(actual)
 			if actual ~= root then
-				return task:finish(nil, "Git worktree changed; retry the action")
+				return task:finish(nil, "Git worktree changed; retry the action", { code = "stale_root" })
 			end
 			local dir = bytes:sub(stop + 1):match("^(.+)\n$")
 			if not dir then
@@ -58,27 +59,37 @@ function M.directory_async(root, relpath, timeout, done)
 		end, checked)
 	end
 	local parent = vim.fs.dirname(vim.fs.joinpath(root, relpath))
-	task:add(util.existing_directory_async(
-		parent,
-		task:guard(function(cwd, err)
-			if not cwd then
-				return task:finish(nil, err)
+	local selectors = require("lazyvcs.process_options")
+	local function check(cwd, err)
+		if not cwd then
+			return task:finish(nil, err)
+		end
+		selectors.git_probe_async(task, cwd, function(selection, problem, identity)
+			if problem and not subdir then
+				return task:finish(nil, problem)
 			end
-			require("lazyvcs.process_options").git_probe_async(task, cwd, function(selection, problem, identity)
-				if problem then
-					return task:finish(nil, problem)
-				end
-				probe = { cwd = cwd, identity = identity }
-				task:add(
-					process.bytes(
-						{ "git", "rev-parse", "--show-toplevel", "--absolute-git-dir" },
-						{ cwd = cwd, timeout = timeout, git_selection = selection, probe = true },
-						task:guard(verified)
-					)
+			probe = { cwd = cwd, identity = identity }
+			task:add(
+				process.bytes(
+					{ "git", "rev-parse", "--show-toplevel", "--absolute-git-dir" },
+					{ cwd = cwd, timeout = timeout, git_selection = selection, probe = true },
+					task:guard(verified)
 				)
-			end, selector_identity)
-		end)
-	))
+			)
+		end, not subdir and selector_identity or nil)
+	end
+	local function start(needed)
+		if not needed then
+			return task:finish(false)
+		end
+		task:add(util.existing_directory_async(parent, task:guard(check)))
+	end
+	if subdir then
+		-- A plain subdirectory needs no extra Git command.
+		selectors.nested_git_async(task, root, subdir, start)
+	else
+		start(true)
+	end
 	return task
 end
 

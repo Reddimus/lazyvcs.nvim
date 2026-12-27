@@ -140,6 +140,17 @@ return function(ctx)
 				"read the parent index"
 			)
 		end),
+		h.case("test_core_git_refresh_uses_nested_index_at_shared_root", function()
+			local f, path = nested()
+			h.defer(backends.invalidate)
+			local inner = f.root .. "/inner"
+			h.exec({ "git", "config", "core.worktree", f.root }, inner)
+			h.exec({ "git", "add", "file.txt" }, inner)
+			local base = assert(await(function(cb)
+				backends.load_base_async(path, cb, { force_resolve = true })
+			end))
+			assert(base.root == f.root and vim.trim(base.base_bytes) == "inner base", "refreshed from the outer index")
+		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
 			local svn = require("lazyvcs.backends.svn")
@@ -604,7 +615,8 @@ return function(ctx)
 			init()
 			h.write_file(path, "one\ntwo\nthree\nfour\nfive\nsix")
 			h.exec({ "git", "add", "." }, f.root .. "/inner")
-			vim.cmd.edit(vim.fn.fnameescape(path))
+			-- Exercise BufEnter independently of the initial signs read.
+			vim.cmd("noautocmd edit " .. vim.fn.fnameescape(path))
 			-- Positive cached lookups remain valid after the revalidation interval.
 			vim.wait(5100, function()
 				return false

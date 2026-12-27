@@ -174,8 +174,8 @@ function M.load_base(path)
 	}, not encoding.checkout)
 end
 
-local function load_payload_async(path, on_done, opts, base_only)
-	opts = opts or {}
+local function load_payload_async(path, on_done, options, base_only)
+	options = options or {}
 	-- Only full session payloads name their backend.
 	local name = not base_only and M.name or nil
 	local task = Task.new(on_done)
@@ -183,7 +183,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 		return task
 	end
 
-	local on_root = process.with_relpath(task, path, function(root, relpath)
+	local function read(root, relpath, opts)
 		task:add(entry.classify_async(path, function(kind, kind_err)
 			local valid, eligibility_err, rejection = entry.editable(kind, kind_err)
 			if not valid then
@@ -270,8 +270,28 @@ local function load_payload_async(path, on_done, opts, base_only)
 				)
 			)
 		end))
+	end
+	local on_root = process.with_relpath(task, path, function(root, relpath)
+		local subdir = relpath:match("^(.+)/")
+		if options.git_selection ~= nil or not subdir then
+			return read(root, relpath, options)
+		end
+		-- A nested Git directory can use this same worktree. Refresh from
+		-- the index Git selects at the file, just as hunk writes do.
+		local function selected(dir, err, extra)
+			if err then
+				return task:finish(nil, err, extra)
+			end
+			if not dir then
+				return read(root, relpath, options)
+			end
+			local selection = { canonical = root, directory = dir }
+			read(root, relpath, vim.tbl_extend("force", options, { git_selection = selection }))
+		end
+		local index = require("lazyvcs.backends.git_index")
+		task:add(index.directory_async(root, relpath, options.timeout_ms, task:guard(selected), subdir))
 	end)
-	task:add(discover_root_async(path, opts, on_root))
+	task:add(discover_root_async(path, options, on_root))
 	return task
 end
 

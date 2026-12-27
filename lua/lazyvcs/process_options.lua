@@ -135,6 +135,28 @@ local function git_work_tree(environment, cwd, read)
 	return relative and not inside_nested_repository(root, relative, read) and selection or false
 end
 
+local function optional_entry(read, method, path)
+	local value, err = read(method, path)
+	if err and not (err:match("^ENOENT") or err:match("^ENOTDIR")) then
+		return nil, err
+	end
+	return value
+end
+
+function M.nested_git_async(task, root, relative, done)
+	util().walk_async(task, function(read)
+		-- If a marker cannot be inspected, let Git decide from the file's
+		-- directory. Only a definite miss can skip that command.
+		local uncertain = false
+		local function check(method, path)
+			local value, err = optional_entry(read, method, path)
+			uncertain = uncertain or err ~= nil
+			return value, err
+		end
+		return inside_nested_repository(root, relative, check) or uncertain
+	end, done)
+end
+
 -- Probe selectors can live on a different mount. Resolve them inside the
 -- probe's deadline and pass that decision directly to its child process.
 -- A writer can capture the selector identity within the same environment check.
@@ -147,8 +169,8 @@ function M.git_probe_async(task, cwd, done, identify)
 	local problem, identity
 	util().walk_async(task, function(read)
 		local function checked_read(method, path)
-			local value, err = read(method, path)
-			if err and not (err:match("^ENOENT") or err:match("^ENOTDIR")) then
+			local value, err = optional_entry(read, method, path)
+			if err then
 				-- Keep the same fallback as a synchronous read. The result
 				-- may be displayed, but cannot authorize a write.
 				problem = problem or err
