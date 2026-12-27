@@ -430,7 +430,15 @@ return function(ctx)
 					)
 				end)
 				assert(ok_res, "inactive inaccessible includeIf blocked write: " .. tostring(ok_why))
+				assert(vim.uv.fs_chmod(secret_dir, 493))
+			else
+				vim.uv.fs_stat = orig_stat
 			end
+			h.exec({ "git", "config", "--unset", "includeIf.gitdir:/nonexistent-condition/.path" }, f.root)
+			local c2_dir, c2_err, c2_probe = await(function(cb)
+				index.directory_async(f.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(c2_dir and c2_probe, c2_err)
 			h.stub(util, "system_start", function(args, opts, cb)
 				if vim.tbl_contains(args, "--absolute-git-dir") then
 					return orig_start(args, opts, function(...)
@@ -443,18 +451,70 @@ return function(ctx)
 			local c_res, c_why = await(function(cb)
 				index.start_hunk(
 					{ "git", "status" },
-					{ cwd = f.root, git_selection = { canonical = f.root, directory = c_dir }, timeout = 5000 },
-					c_probe,
+					{ cwd = f.root, git_selection = { canonical = f.root, directory = c2_dir }, timeout = 5000 },
+					c2_probe,
 					cb
 				)
 			end)
 			assert(not c_res and c_why and c_why:find("configuration changed"), tostring(c_why))
 			util.system_start = orig_start
+			h.exec({ "git", "config", "--unset", "includeIf.gitdir:" .. f.root .. "/.git.path" }, f.root)
+
+			-- An unreadable leftover config.worktree must not block writes when
+			-- extensions.worktreeConfig is disabled, and global includeIf rules
+			-- must still be watched when local config mentions neither worktree nor include.
+			local leftover_wt = f.root .. "/.git/config.worktree"
+			h.write_file(leftover_wt, "[broken\n")
 			if real_chmod then
-				assert(vim.uv.fs_chmod(secret_dir, 493))
-			else
-				vim.uv.fs_stat = orig_stat
+				assert(vim.uv.fs_chmod(leftover_wt, 0))
+				h.defer(function()
+					pcall(vim.uv.fs_chmod, leftover_wt, 420)
+				end)
 			end
+			local g_cfg, g_inc = base .. "/global.cfg", base .. "/global-inc.cfg"
+			h.write_file(g_inc, "[user]\n\tname = global-temp\n")
+			h.write_file(g_cfg, '[includeIf "gitdir:' .. f.root .. '/.git"]\n\tpath = ' .. g_inc .. "\n")
+			h.stub(vim.env, "GIT_CONFIG_GLOBAL", g_cfg)
+			local g_dir, g_err, g_probe = await(function(cb)
+				index.directory_async(f.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(
+				g_dir and g_probe and g_probe.metadata.config[leftover_wt] == nil,
+				"disabled config.worktree was watched or failed: " .. tostring(g_err)
+			)
+			local g_ok, g_ok_why = await(function(cb)
+				index.start_hunk(
+					{ "git", "status" },
+					{ cwd = f.root, git_selection = { canonical = f.root, directory = g_dir }, timeout = 5000 },
+					g_probe,
+					cb
+				)
+			end)
+			assert(g_ok, "disabled config.worktree blocked write: " .. tostring(g_ok_why))
+			h.stub(util, "system_start", function(args, opts, cb)
+				if vim.tbl_contains(args, "--absolute-git-dir") then
+					return orig_start(args, opts, function(...)
+						h.write_file(g_inc, "[core]\n\tworktree = " .. wt2 .. "\n")
+						cb(...)
+					end)
+				end
+				return orig_start(args, opts, cb)
+			end)
+			local g_res, g_why = await(function(cb)
+				index.start_hunk(
+					{ "git", "status" },
+					{ cwd = f.root, git_selection = { canonical = f.root, directory = g_dir }, timeout = 5000 },
+					g_probe,
+					cb
+				)
+			end)
+			assert(not g_res and g_why and g_why:find("configuration changed"), tostring(g_why))
+			util.system_start = orig_start
+			vim.env.GIT_CONFIG_GLOBAL = nil
+			if real_chmod then
+				assert(vim.uv.fs_chmod(leftover_wt, 420))
+			end
+			assert(vim.uv.fs_unlink(leftover_wt))
 
 			-- Advisory selector errors (EACCES) must not blank read-only Git or sidebar diff loads.
 			local blocked_wt = base .. "/blocked-wt"
@@ -538,7 +598,10 @@ return function(ctx)
 				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
 			assert(
-				w_dir and w_probe and w_probe.metadata.worktrees[wt_cfg_link] ~= nil,
+				w_dir
+					and w_probe
+					and w_probe.metadata.worktrees[wt_cfg_link] ~= nil
+					and w_probe.metadata.config[linked_gitdir .. "/false"] == nil,
 				w_err or "config.worktree false dropped active core.worktree"
 			)
 		end),
@@ -815,6 +878,22 @@ return function(ctx)
 				"discard overwrote conflict edits after index resolution: " .. tostring(why)
 			)
 			assert(h.read_bytes(c.file) == "local conflict edits\n", "discard overwrote conflict edits")
+
+			-- A stale cached root reported by with_git_dir triggers a single retry in read_async.
+			local outer, nested_path, init_nested = nested(true)
+			backends.invalidate()
+			local n_tracked, n_err, n_repo = await(function(cb)
+				backends.is_versioned_async(nested_path, cb)
+			end)
+			assert(n_tracked and n_repo and n_repo.root == outer.root, n_err)
+			init_nested()
+			local r_tracked, r_err, r_repo = await(function(cb)
+				backends.is_versioned_async(nested_path, cb)
+			end)
+			assert(
+				r_tracked and r_repo and r_repo.root == outer.root .. "/inner",
+				"is_versioned_async did not retry stale_root: " .. tostring(r_err)
+			)
 		end),
 		h.case("test_core_discard_rechecks_ownership_after_index_preflight", function()
 			local _, path, init = nested(true)

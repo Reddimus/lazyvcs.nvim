@@ -7,19 +7,21 @@ local CONFIG_QUERY = {
 	"git",
 	"config",
 	"--includes",
+	"--show-scope",
 	"--show-origin",
 	"--null",
 	"--get-regexp",
 	"^(core\\.worktree|extensions\\.worktreeconfig|include(if\\..+)?\\.path)$",
 }
-local CONFIG_LIMIT = 65536
 
 local function resolve_path(base, target)
 	if vim.fn.has("win32") == 1 then
+		base = base:gsub("\\", "/")
 		target = target:gsub("\\", "/")
 	end
 	if target:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and target:match("^%a:/")) then
-		target = (base == "/" and "" or base) .. "/" .. target
+		local prefix = base == "/" and "" or base:gsub("/+$", "")
+		target = prefix .. "/" .. target
 	end
 	return target
 end
@@ -179,11 +181,6 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 			cb(err, bytes)
 		end))
 	end
-	local function read_config(file, cb)
-		require("lazyvcs.fs").read_file_async(task, file, CONFIG_LIMIT, function(bytes, err)
-			cb(err, bytes)
-		end)
-	end
 	local function query_config(directory, cb)
 		local selection = { directory = directory, canonical = root }
 		local query_opts = { cwd = root, git_selection = selection, probe = true, text = false }
@@ -225,7 +222,7 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 		local config, worktrees, optional = {}, {}, {}
 		local function watch(path)
 			optional[path] = nil
-			if config[path] ~= nil then
+			if config[path] ~= nil and type(config[path]) ~= "string" then
 				return nil
 			end
 			local value = stat(path)
@@ -272,81 +269,85 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 				end
 			end
 		end
-		local inspect_config = false
-		for _, file in ipairs({ common .. "/config", dir .. "/config.worktree" }) do
-			local file_stat = watch(file)
-			if file_stat then
-				if file_stat.type ~= "file" or file_stat.size > CONFIG_LIMIT then
-					inspect_config = true
+		watch(common .. "/config")
+		local bytes, err = read(query_config, dir)
+		if err or not bytes then
+			error(err or "Cannot verify Git worktree configuration", 0)
+		end
+		local pos, len, worktree_config = 1, #bytes, false
+		local local_worktree, extra_worktree
+		while pos <= len do
+			local z1 = bytes:find("\0", pos, true)
+			local z2 = z1 and bytes:find("\0", z1 + 1, true)
+			local z3 = z2 and bytes:find("\0", z2 + 1, true)
+			if not z1 or not z2 or not z3 then
+				error("Cannot verify Git worktree configuration", 0)
+			end
+			local scope = bytes:sub(pos, z1 - 1)
+			local origin = bytes:sub(z1 + 1, z2 - 1)
+			local entry = bytes:sub(z2 + 1, z3 - 1)
+			pos = z3 + 1
+			local nl = entry:find("\n", 1, true)
+			local key = (nl and entry:sub(1, nl - 1) or entry):lower()
+			local value = nl and entry:sub(nl + 1) or ""
+			if scope == "worktree" then
+				worktree_config = true
+			end
+			local origin_path = origin:match("^file:(.+)$")
+			if origin_path then
+				origin_path = resolve_path(root, origin_path)
+				watch(origin_path)
+			end
+			if key == "core.worktree" then
+				if scope == "local" or scope == "worktree" then
+					local_worktree = value
 				else
-					local bytes, err = read(read_config, file)
-					if err or not bytes then
-						error(err or "Cannot verify Git worktree configuration", 0)
+					extra_worktree = value
+				end
+			elseif key == "extensions.worktreeconfig" then
+				if scope == "local" then
+					if not nl then
+						worktree_config = true
+					else
+						local lower = value:lower()
+						worktree_config = lower ~= ""
+							and lower ~= "false"
+							and lower ~= "no"
+							and lower ~= "off"
+							and lower ~= "0"
 					end
-					local lower = bytes:lower()
-					if lower:find("worktree", 1, true) or lower:find("include", 1, true) then
-						inspect_config = true
+				end
+			elseif origin_path and value ~= "" then
+				local included = resolve_include(parent_dir(origin_path), value)
+				if included then
+					if key:sub(1, 10) == "includeif." then
+						watch_optional(included)
+					else
+						watch(included)
 					end
 				end
 			end
 		end
-		if inspect_config then
-			local bytes, err = read(query_config, dir)
-			if err or not bytes then
-				error(err or "Cannot verify Git worktree configuration", 0)
-			end
-			local pos, len, worktree_value, worktree_config, in_worktree_config = 1, #bytes, nil, false, false
-			local worktree_config_file = dir .. "/config.worktree"
-			while pos <= len do
-				local z1 = bytes:find("\0", pos, true)
-				local z2 = z1 and bytes:find("\0", z1 + 1, true)
-				if not z1 or not z2 then
-					error("Cannot verify Git worktree configuration", 0)
-				end
-				local origin = bytes:sub(pos, z1 - 1)
-				local entry = bytes:sub(z1 + 1, z2 - 1)
-				pos = z2 + 1
-				local nl = entry:find("\n", 1, true)
-				local key = (nl and entry:sub(1, nl - 1) or entry):lower()
-				local value = nl and entry:sub(nl + 1) or ""
-				local origin_path = origin:match("^file:(.+)$")
-				if origin_path then
-					origin_path = resolve_path(root, origin_path)
-					watch(origin_path)
-					if origin_path == worktree_config_file then
-						in_worktree_config = true
-						worktree_config = true
-					end
-				end
-				if key == "core.worktree" then
-					worktree_value = value
-				elseif key == "extensions.worktreeconfig" and not in_worktree_config then
-					local lower = value:lower()
-					worktree_config = lower ~= "false" and lower ~= "no" and lower ~= "off" and lower ~= "0"
-				elseif origin_path and value ~= "" then
-					local included = resolve_include(parent_dir(origin_path), value)
-					if included then
-						if key:sub(1, 10) == "includeif." then
-							watch_optional(included)
-						else
-							watch(included)
+		if worktree_config then
+			watch(dir .. "/config.worktree")
+		end
+		-- Explicit GIT_WORK_TREE overrides core.worktree, and without
+		-- extensions.worktreeConfig Git ignores shared core.worktree in
+		-- linked worktrees.
+		if not (opts and opts.explicit_worktree) and not (common ~= dir and not worktree_config) then
+			for _, candidate in ipairs({ local_worktree or "", extra_worktree or "" }) do
+				if candidate ~= "" then
+					local wt = resolve_path(dir, candidate)
+					if worktrees[wt] == nil then
+						local real, real_err = read(vim.uv.fs_realpath, wt)
+						if
+							not real and not (real_err and (real_err:match("^ENOENT") or real_err:match("^ENOTDIR")))
+						then
+							error(real_err or "Cannot verify Git worktree", 0)
 						end
+						worktrees[wt] = real or false
 					end
 				end
-			end
-			-- Explicit GIT_WORK_TREE overrides core.worktree, and without
-			-- extensions.worktreeConfig Git ignores shared core.worktree in
-			-- linked worktrees.
-			local active_worktree = not (opts and opts.explicit_worktree)
-				and not (common ~= dir and not worktree_config)
-				and worktree_value
-			if active_worktree and active_worktree ~= "" then
-				local wt = resolve_path(dir, active_worktree)
-				local real, real_err = read(vim.uv.fs_realpath, wt)
-				if not real and not (real_err and (real_err:match("^ENOENT") or real_err:match("^ENOTDIR"))) then
-					error(real_err or "Cannot verify Git worktree", 0)
-				end
-				worktrees[wt] = real or false
 			end
 		end
 		local index
