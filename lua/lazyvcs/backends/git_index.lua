@@ -2,11 +2,27 @@ local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
 local M = {}
 
+-- GIT_DIR can name a directory, a symlink, or a file pointing to
+-- a linked worktree's Git directory. Git resolves the pointer itself.
+local function selector_identity(selection, read)
+	local stat, err = read(vim.uv.fs_stat, selection.directory)
+	if not stat then
+		error(err or "Cannot verify GIT_DIR", 0)
+	end
+	-- Ordinary Git writes change directory timestamps, not its identity.
+	local id = { selection.canonical, selection.directory, stat.dev, stat.ino }
+	if stat.type == "file" then
+		id.pointer = { stat.size, stat.mtime, stat.ctime }
+	end
+	return id
+end
+
 -- The root alone cannot distinguish two indexes serving the same worktree.
 -- Start in the file's directory to catch a new nested repo during preflight.
 function M.directory_async(root, relpath, timeout, done)
 	local process = require("lazyvcs.backends.process")
 	local task = Task.new(done)
+	local probe
 	timeout = timeout or require("lazyvcs.backends.executable").TIMEOUT_MS
 	if timeout > 0 then
 		timeout = math.min(math.ceil(timeout), 2147483646)
@@ -26,7 +42,7 @@ function M.directory_async(root, relpath, timeout, done)
 			if not dir then
 				return task:finish(nil, "Cannot verify the Git directory")
 			end
-			task:finish(vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir)
+			task:finish(vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir, nil, probe)
 		end
 		if bytes:sub(1, stop) == root .. "\n" then
 			return checked(root)
@@ -48,10 +64,11 @@ function M.directory_async(root, relpath, timeout, done)
 			if not cwd then
 				return task:finish(nil, err)
 			end
-			require("lazyvcs.process_options").git_probe_async(task, cwd, function(selection, problem)
+			require("lazyvcs.process_options").git_probe_async(task, cwd, function(selection, problem, identity)
 				if problem then
 					return task:finish(nil, problem)
 				end
+				probe = { cwd = cwd, identity = identity }
 				task:add(
 					process.bytes(
 						{ "git", "rev-parse", "--show-toplevel", "--absolute-git-dir" },
@@ -59,10 +76,45 @@ function M.directory_async(root, relpath, timeout, done)
 						task:guard(verified)
 					)
 				)
-			end)
+			end, selector_identity)
 		end)
 	))
 	return task
+end
+
+-- An explicit worktree can switch indexes at the same root while Git
+-- reads the base or waits for a worker. Recheck the selector at launch
+-- without running another Git command after the final index and HEAD reads.
+function M.start_hunk(args, opts, probe, on_exit)
+	if not probe.identity and not (vim.env.GIT_DIR and vim.env.GIT_WORK_TREE) then
+		return util.system_start(args, opts, on_exit)
+	end
+	local command
+	local check = Task.new(function(valid, err)
+		if not valid then
+			return on_exit(nil, err or "Git repository changed since confirmation")
+		end
+		local ok, handle = pcall(util.system_start, args, opts, on_exit)
+		if not ok then
+			return on_exit(nil, tostring(handle))
+		end
+		command = handle
+	end)
+	local limit = require("lazyvcs.backends.executable").TIMEOUT_MS
+	check:set_deadline(math.min(opts.timeout or limit, limit), "Git worktree check timed out")
+	require("lazyvcs.process_options").git_probe_async(check, probe.cwd, function(_, problem, identity)
+		check:finish(not problem and vim.deep_equal(identity, probe.identity), problem)
+	end, selector_identity)
+	return {
+		cancel = function(_, reason)
+			if command then
+				return command:cancel(reason)
+			end
+			if check:kill() then
+				on_exit(nil, "Cancelled", { cancelled = true, code = 130 })
+			end
+		end,
+	}
 end
 
 -- Git replaces the index when another command stages a change. Track that

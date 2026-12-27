@@ -137,12 +137,14 @@ end
 
 -- Probe selectors can live on a different mount. Resolve them inside the
 -- probe's deadline and pass that decision directly to its child process.
-function M.git_probe_async(task, cwd, done)
+-- A writer can capture the selector identity within the same environment check.
+function M.git_probe_async(task, cwd, done, identify)
 	local tree, dir = vim.env.GIT_WORK_TREE, vim.env.GIT_DIR
 	if not tree or not dir then
 		return done(false)
 	end
-	local base, problem = vim.uv.cwd(), nil
+	local base = vim.uv.cwd()
+	local problem, identity
 	util().walk_async(task, function(read)
 		local function checked_read(method, path)
 			local value, err = read(method, path)
@@ -155,12 +157,15 @@ function M.git_probe_async(task, cwd, done)
 			return value
 		end
 		local selection = git_work_tree({ GIT_WORK_TREE = tree, GIT_DIR = dir }, cwd, checked_read)
+		if selection and identify and not problem then
+			identity = identify(selection, read)
+		end
 		if tree ~= vim.env.GIT_WORK_TREE or dir ~= vim.env.GIT_DIR or base ~= vim.uv.cwd() then
 			error("Git environment changed during repository discovery", 0)
 		end
 		return selection
 	end, function(selection)
-		done(selection, problem)
+		done(selection, problem, identity)
 	end)
 end
 

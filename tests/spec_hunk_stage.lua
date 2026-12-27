@@ -99,14 +99,31 @@ return function(ctx)
 			s.refresh(buf, true)
 			local seen = messages()
 			api.nvim_win_set_cursor(0, { 2, 0 })
-			vim.cmd("LazyVCS hunk stage")
-			local confirm = wait_confirm()
-			vim.env.GIT_WORK_TREE = other.root
-			confirm()
-			settle()
-			vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = nil, nil
-			assert(#staged(f.root) == 0 and #staged(other.root) == 0, "staged into a different Git index")
-			wait_message(seen, "Nothing was staged")
+			local util = require("lazyvcs.util")
+			local start, during_read = util.system_start, false
+			h.stub(util, "system_start", function(args, opts, cb)
+				if during_read and args[2] == "ls-files" then
+					during_read = false
+					vim.env.GIT_WORK_TREE = other.root
+				end
+				return start(args, opts, cb)
+			end)
+			for _, late in ipairs({ false, true }) do
+				vim.cmd("LazyVCS hunk stage")
+				local confirm = wait_confirm()
+				if late then
+					during_read = true
+				else
+					vim.env.GIT_WORK_TREE = other.root
+				end
+				confirm()
+				settle()
+				vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = nil, nil
+				assert(not during_read, "the selector never changed during the index read")
+				assert(#staged(f.root) == 0 and #staged(other.root) == 0, "staged into a different Git index")
+				wait_message(seen, late and "Git repository changed" or "Nothing was staged")
+				vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = other.root .. "/.git", f.root
+			end
 		end),
 
 		case("test_signs_stage_hunk_keeps_other_hunks_and_the_worktree", function()

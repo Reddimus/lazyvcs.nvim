@@ -326,9 +326,10 @@ local function mutate(snapshot, path, kind, args, stdin, done)
 			timeout_ms = config.get().source_control.background.mutation_timeout_ms,
 			start = function(argv, scheduled, on_exit)
 				local selection = snapshot.git_selection
-				return util.system_start(
+				return require("lazyvcs.backends.git_index").start_hunk(
 					argv,
 					vim.tbl_extend("force", scheduled, { stdin = stdin, git_selection = selection }),
+					snapshot.probe,
 					on_exit
 				)
 			end,
@@ -630,7 +631,7 @@ function M.run(context, operation, range, deps)
 					root,
 					snapshot.base_identity.relpath,
 					nil,
-					job.guard(function(dir, err)
+					job.guard(function(dir, err, probe)
 						if dir ~= snapshot.git_selection.directory then
 							return job.finish(
 								err or "Git repository changed since confirmation",
@@ -638,6 +639,7 @@ function M.run(context, operation, range, deps)
 							)
 						end
 						if unchanged(false) then
+							snapshot.probe = probe
 							on_confirm()
 						end
 					end)
