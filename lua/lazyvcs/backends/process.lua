@@ -124,6 +124,10 @@ function M.locate_async(backend, path, on_done, opts, absent, fn, failed)
 		if not relpath then
 			return task:finish(failed, path_err)
 		end
+		local confirmed = opts.confirmed_repo
+		if confirmed and confirmed.relpath ~= relpath then
+			return task:finish(failed, "Repository entry changed since confirmation; nothing was restored")
+		end
 		fn(task, info.root, relpath, opts.timeout_ms or executable.TIMEOUT_MS)
 	end, opts))
 	return task
@@ -165,6 +169,10 @@ function M.tracking_probe(backend, command, is_unversioned, prepare)
 		local function inspect(identity)
 			task:add(M.start(command(relpath), options, function(result, err, raw)
 				if result then
+					-- Preserve the entry checked by the command. A directory link
+					-- can change targets within the same working copy.
+					identity = identity or {}
+					identity.relpath = relpath
 					return task:finish(true, nil, identity)
 				end
 				if is_unversioned(err, raw) then

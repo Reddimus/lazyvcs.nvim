@@ -339,7 +339,8 @@ function M.new(deps)
 							return util.notify(err or "Hunk base is no longer editable", vim.log.levels.WARN)
 						end
 						reset()
-					end)
+					end),
+					{ index_at_root = session.comparison ~= nil }
 				)
 			end
 		)

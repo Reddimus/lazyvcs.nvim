@@ -310,13 +310,13 @@ local function load_sides_for_target(task, comparison, opts)
 			if comparison.kind == "git_conflict" then
 				task:add(base.conflict_base_async(comparison.path, comparison.root, comparison.relpath, loaded, opts))
 			else
-				task:add(
-					git().load_base_async(
-						comparison.path,
-						loaded,
-						{ root = comparison.root, timeout_ms = opts.timeout_ms }
-					)
-				)
+				-- The selected sidebar row belongs to this root's index even
+				-- when another repository tracks the same file.
+				task:add(git().load_base_async(comparison.path, loaded, {
+					root = comparison.root,
+					timeout_ms = opts.timeout_ms,
+					index_at_root = true,
+				}))
 			end
 		elseif
 			comparison.kind == "git_staged"

@@ -275,7 +275,7 @@ local function load_payload_async(path, on_done, options, base_only)
 	end
 	local on_root = process.with_relpath(task, path, function(root, relpath)
 		local subdir = relpath:match("^(.+)/")
-		if options.git_selection ~= nil or not subdir then
+		if options.index_at_root or options.git_selection ~= nil or not subdir then
 			return read(root, relpath, options)
 		end
 		-- A nested Git directory can use this same worktree. Refresh from

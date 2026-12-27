@@ -723,7 +723,12 @@ local function read_async(method, path, on_done, opts, arguments)
 					end
 				end
 				if result and (method == "changed_files_async" or method == "is_versioned_async") then
-					extra = { root = root, vcs = backend.name, git_dir = extra and extra.git_dir }
+					extra = {
+						root = root,
+						vcs = backend.name,
+						git_dir = extra and extra.git_dir,
+						relpath = extra and extra.relpath,
+					}
 				end
 				task:finish(result, load_err, extra)
 			end

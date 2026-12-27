@@ -144,12 +144,22 @@ return function(ctx)
 			local f, path = nested()
 			h.defer(backends.invalidate)
 			local inner = f.root .. "/inner"
+			local function sidebar()
+				local target = { vcs = "git", root = f.root, relpath = "inner/file.txt", section = "changes" }
+				local diff = assert(await(function(cb)
+					backends.load_diff_target_async(target, cb)
+				end))
+				assert(vim.trim(diff.left.bytes) == "outer base", "sidebar switched to the nested index")
+			end
+			sidebar()
 			h.exec({ "git", "config", "core.worktree", f.root }, inner)
-			h.exec({ "git", "add", "file.txt" }, inner)
+			-- Git 2.34's add skips paths below a nested .git directory.
+			h.git(f.root, "--git-dir=" .. inner .. "/.git", "--work-tree=.", "update-index", "--add", "inner/file.txt")
 			local base = assert(await(function(cb)
 				backends.load_base_async(path, cb, { force_resolve = true })
 			end))
 			assert(base.root == f.root and vim.trim(base.base_bytes) == "inner base", "refreshed from the outer index")
+			sidebar()
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
@@ -314,6 +324,32 @@ return function(ctx)
 			vim.env.GIT_WORK_TREE = git.root
 			assert(discard(link .. "/sample.txt"))
 			assert(vim.fn.readfile(f.file)[2] == "two", "SVN discard did not restore BASE")
+		end),
+		h.case("test_core_discard_rejects_a_redirected_directory_link_in_the_same_repository", function()
+			local f = h.make_git_fixture()
+			h.defer(backends.invalidate)
+			local other, link = f.root .. "/other", h.tempdir() .. "/current"
+			vim.fn.mkdir(other)
+			h.write_file(other .. "/sample.txt", "tracked")
+			h.exec({ "git", "add", "other/sample.txt" }, f.root)
+			h.write_file(other .. "/sample.txt", "keep this edit")
+			local flags = vim.fn.has("win32") == 1 and { junction = true } or { dir = true }
+			assert(vim.uv.fs_symlink(f.root, link, flags))
+			h.defer(function()
+				vim.uv.fs_unlink(link)
+			end)
+			local path = link .. "/sample.txt"
+			local tracked, err, repo = await(function(cb)
+				backends.is_versioned_async(path, cb)
+			end)
+			assert(tracked, err)
+			assert(vim.uv.fs_unlink(link))
+			assert(vim.uv.fs_symlink(other, link, flags))
+			local restored, why = await(function(cb)
+				backends.revert_file_async(path, cb, { confirmed_repo = repo, force_resolve = true })
+			end)
+			assert(not restored and why:find("changed"), "discard accepted another entry in the same index")
+			assert(vim.fn.readfile(path)[1] == "keep this edit" and vim.fn.readfile(f.file)[2] == "changed")
 		end),
 		h.case("test_core_discard_revalidates_the_git_index_at_the_same_root", function()
 			local f, other = h.make_git_fixture(), h.make_git_fixture()
