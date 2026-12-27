@@ -15,6 +15,11 @@ and this project adheres to
 - `:LazyVCS conflicts choose` now accepts table rows and comparisons that
   resemble incomplete conflict markers. It also protects another conflict's
   divider or base marker when both ends fall outside the preview scan.
+- Detect Git and SVN again if a missing command returns on the same `PATH`. An
+  explicit refresh retries immediately. Failed lookups expire after five
+  seconds.
+- Find SVN working copies through links even when the target directory name
+  contains literal text such as `$HOME`.
 
 ## [0.18.1] - 2026-12-26
 

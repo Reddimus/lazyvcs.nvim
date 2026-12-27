@@ -1,11 +1,16 @@
 -- Report which lazyvcs modules load at startup and on each first use.
 local root, file, option = arg[1], arg[2], arg[3]
 local without_svn = option == "without-svn"
+local svn_checks = 0
 vim.opt.runtimepath:prepend(root)
 if without_svn then
 	local executable = vim.fn.executable
 	vim.fn.executable = function(name)
-		return name == "svn" and 0 or executable(name)
+		if name == "svn" then
+			svn_checks = svn_checks + 1
+			return 0
+		end
+		return executable(name)
 	end
 end
 
@@ -35,5 +40,6 @@ report.signs = vim.wait(10000, function()
 	return #vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) > 0
 end, 10)
 report.file = loaded()
+assert(svn_checks == 0, "searched PATH for svn outside a working copy")
 io.stdout:write(vim.json.encode(report))
 vim.cmd("qa!")

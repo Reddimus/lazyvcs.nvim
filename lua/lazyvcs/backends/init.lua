@@ -1,6 +1,7 @@
 -- Dispatch Git/SVN operations here so callers support both backends.
 local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
+local executable = require("lazyvcs.backends.executable")
 
 local M = {}
 
@@ -43,26 +44,25 @@ local function inside_svn_admin(dir)
 		return true
 	end
 	-- A new directory has no real path yet; resolve its nearest existing parent.
-	local real
+	local real, existing
 	ancestors(dir, function(current)
+		existing = current
 		real = vim.uv.fs_realpath(current)
 		return real ~= nil
 	end)
-	return real ~= nil and has_svn_admin(vim.fs.normalize(real))
+	real = real and util.normalize_literal_path(real)
+	return real ~= nil and real ~= existing and has_svn_admin(real)
 end
 
--- Without an svn executable, or outside any working copy, the SVN probe can
--- only fail, so repository lookups skip it; the reason says which. An explicit
+-- Skip the executable search outside SVN working copies. An explicit
 -- SVN diff target still loads the backend.
 local function probe_backend(name, dir)
 	if name == "svn" then
-		if
-			not package.loaded["lazyvcs.backends.svn"] and not require("lazyvcs.backends.executable").available("svn")
-		then
-			return nil
-		end
 		if dir and not inside_svn_admin(dir) then
 			return nil, "not a working copy"
+		end
+		if not package.loaded["lazyvcs.backends.svn"] and not executable.available("svn") then
+			return nil
 		end
 	end
 	return backend_module(name)
@@ -111,6 +111,7 @@ local NEGATIVE_TTL_MS = 5000
 
 function M.invalidate(path)
 	util.invalidate_git_entries()
+	executable.invalidate()
 	if path then
 		local key = cache_key(path)
 		cache_evict(key)

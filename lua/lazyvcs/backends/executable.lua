@@ -4,20 +4,31 @@ local M = {}
 
 M.TIMEOUT_MS = 30000
 
--- Recheck after PATH changes, including Homebrew fixes in GUI-launched Neovim.
--- Names are cached separately: a missing SVN must not break Git.
+-- A command can become available without a PATH change. Limit repeated
+-- searches while it is missing, but retry on an explicit repository refresh.
+local MISSING_TTL_MS = 5000
 local cache = {}
+
+function M.invalidate()
+	cache = {}
+end
 
 ---@param name string
 ---@return boolean
 function M.available(name)
-	local path = vim.env.PATH or ""
+	local path, pathext = vim.env.PATH, vim.env.PATHEXT
 	local entry = cache[name]
-	if not entry or entry.path ~= path then
-		entry = { path = path, present = vim.fn.executable(name) == 1 }
-		cache[name] = entry
+	if
+		entry
+		and entry.path == path
+		and entry.pathext == pathext
+		and (entry.present or vim.uv.now() - entry.at < MISSING_TTL_MS)
+	then
+		return entry.present
 	end
-	return entry.present
+	local present = vim.fn.executable(name) == 1
+	cache[name] = { path = path, pathext = pathext, present = present, at = vim.uv.now() }
+	return present
 end
 
 ---Fail `task` on the next tick when `name` is missing, so callers still get

@@ -29,6 +29,34 @@ return function(ctx)
 		return f, path, init
 	end
 	return {
+		h.case("test_core_resolution_retries_a_missing_executable_on_refresh_and_expiry", function()
+			local f = h.make_git_fixture()
+			local executable, now = vim.fn.executable, vim.uv.now()
+			local missing, checks = true, 0
+			h.defer(backends.invalidate)
+			h.stub(vim.uv, "now", function()
+				return now
+			end)
+			h.stub(vim.fn, "executable", function(name)
+				if name == "git" then
+					checks = checks + 1
+					return missing and 0 or executable(name)
+				end
+				return executable(name)
+			end)
+			for _, force in ipairs({ false, true }) do
+				backends.invalidate()
+				missing, checks = true, 0
+				assert(not backends.resolve(f.file))
+				missing = false
+				assert(not backends.resolve(h.tempdir()) and checks == 1, "repeated a missing Git lookup")
+				if not force then
+					now = now + 5000
+				end
+				local backend, root, err = backends.resolve(f.file, { force_resolve = force })
+				assert(backend and root == f.root, err)
+			end
+		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
 			local svn = require("lazyvcs.backends.svn")
@@ -55,9 +83,11 @@ return function(ctx)
 			-- Through a link to a subdirectory, even into a directory that doesn't
 			-- exist yet, the admin directory is found from the resolved path.
 			vim.fn.mkdir(svn_fixture.root .. "/sub", "p")
+			local literal_root = svn_fixture.root .. "-$HOME"
+			assert(vim.uv.fs_rename(svn_fixture.root, literal_root))
 			local link = vim.fn.tempname()
 			local flags = vim.fn.has("win32") == 1 and { junction = true } or { dir = true }
-			assert(vim.uv.fs_symlink(svn_fixture.root .. "/sub", link, flags))
+			assert(vim.uv.fs_symlink(literal_root .. "/sub", link, flags))
 			h.defer(function()
 				vim.uv.fs_unlink(link)
 			end)
