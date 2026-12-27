@@ -561,12 +561,25 @@ function M.resolve_async(path, on_done, opts)
 		end
 		return task
 	end
-	probe_directory(key, path, shared, opts, listener.deadline)
+	probe_directory(key, path, shared, opts)
 	return task
 end
 
-probe_directory = function(key, path, shared, opts, deadline)
+probe_directory = function(key, path, shared, opts)
+	-- A refresh can inherit writers with more time left than its caller.
+	-- Keep the probes alive for them and bound shorter listeners separately.
+	local deadline = 0
+	for listener in pairs(shared.listeners) do
+		if not listener.deadline then
+			deadline = nil
+			break
+		end
+		deadline = math.max(deadline, listener.deadline)
+	end
 	shared.started, shared.deadline = true, deadline
+	for listener, task in pairs(shared.listeners) do
+		bound_wait(task, listener)
+	end
 	local pending = #names
 	local results, missing, admin = {}, {}, {}
 	-- A reader may expire before the shared probes. Use the usual ownership
@@ -616,6 +629,7 @@ probe_directory = function(key, path, shared, opts, deadline)
 	end
 	local probe_opts = vim.tbl_extend("force", opts, {})
 	probe_opts.root = nil
+	probe_opts.timeout_ms = deadline and math.max(1, deadline - vim.uv.now()) or 0
 	local function start_backend(name, require_complete)
 		local probe = shared.owner:add(Task.new(function(info, err)
 			completed(name, info, err)
