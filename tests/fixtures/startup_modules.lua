@@ -49,5 +49,13 @@ end, 10)
 report.file = loaded()
 assert(svn_checks == 0, "searched PATH for svn outside a working copy")
 assert(blocking_stats == 0, "checked SVN ancestors synchronously on BufEnter")
+if without_svn then
+	local backends = require("lazyvcs.backends")
+	backends.invalidate()
+	for _, path in ipairs({ file, vim.fs.dirname(file) .. "/new/file.txt" }) do
+		assert(backends.resolve(path).name == "git")
+	end
+	assert(blocking_stats == 0 and svn_checks == 1, "repeated SVN discovery on a Git-only machine")
+end
 io.stdout:write(vim.json.encode(report))
 vim.cmd("qa!")

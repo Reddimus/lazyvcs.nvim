@@ -488,7 +488,7 @@ function M.system_start(args, opts, on_exit)
 				.. "; Windows forced Git termination may leave index or ref locks. After all Git processes stop, remove stale locks before retrying."
 			raw.stderr = message
 		end
-		tree_termination = tree_termination or kind == "timeout" or reason == "editor shutdown"
+		tree_termination = tree_termination or kind == "timeout" or reason == "deadline" or reason == "editor shutdown"
 		forced_result = {
 			result = nil,
 			err = message,
@@ -542,11 +542,11 @@ function M.system_start(args, opts, on_exit)
 		return begin_termination("cancelled", signal or 15)
 	end
 
-	function wrapper:cancel(reason)
-		if type(reason) == "number" then
-			return begin_termination("cancelled", reason)
+	function wrapper:cancel(signal_or_reason, reason)
+		if type(signal_or_reason) == "number" then
+			return begin_termination("cancelled", signal_or_reason, reason)
 		end
-		return begin_termination("cancelled", 15, reason)
+		return begin_termination("cancelled", 15, signal_or_reason)
 	end
 
 	function wrapper:force()

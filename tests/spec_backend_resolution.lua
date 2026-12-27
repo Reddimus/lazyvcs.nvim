@@ -76,10 +76,19 @@ return function(ctx)
 				end
 				return stat(path, cb)
 			end)
+			local refusal
 			local backend, dir = h.await(function(cb)
 				backends.resolve_async(root, cb, { timeout_ms = 250 })
+				backends.is_versioned_async(root, function(_, err)
+					refusal = err
+				end)
 			end, "stalled SVN check held the Git result", 3000)
 			assert(held and backend and backend.name == "git" and dir == root)
+			assert(
+				refusal and refusal:find("SVN root discovery timed out", 1, true),
+				"discard accepted a partial lookup"
+			)
+			assert(not backends.resolve_cached(root), "incomplete lookup cached a potentially outer repository")
 			held("ENOENT")
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
@@ -98,6 +107,7 @@ return function(ctx)
 			local git_fixture, svn_fixture = h.make_git_fixture(), h.make_svn_fixture()
 			backends.invalidate()
 			assert(select(2, backends.resolve(git_fixture.file)) == git_fixture.root)
+			backends.invalidate()
 			assert(select(
 				2,
 				await(function(cb)

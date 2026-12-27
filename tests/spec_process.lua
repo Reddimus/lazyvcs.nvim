@@ -691,6 +691,7 @@ vim.cmd("qa!")
 			local commands = {
 				{ { "fake" }, { timeout_ms = 20 }, fallback = true },
 				{ { "fake" }, { timeout_ms = 20 }, fallback = true, fail = true },
+				{ { "git", "rev-parse", "--show-toplevel" }, fallback = true, owner_deadline = true },
 				{ { "fake" }, { scope = "mutation" }, closing = true },
 				{ { "git", "fetch" } },
 				{ { "git", "pull" } },
@@ -707,6 +708,12 @@ vim.cmd("qa!")
 				local handle = assert(util.system_start(command[1], command[2], function()
 					calls = calls + 1
 				end))
+				if command.owner_deadline then
+					local Task = require("lazyvcs.backends.task")
+					local owner = Task.new()
+					owner:add(Task.new()):add(handle)
+					owner:set_deadline(20)
+				end
 				if command.fallback then
 					ctx.wait_for(function()
 						return taskkill ~= nil

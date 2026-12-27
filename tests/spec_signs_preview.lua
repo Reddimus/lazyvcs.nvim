@@ -138,7 +138,7 @@ return function(ctx)
 		s.wait(function()
 			return beats > opened and beats >= 10
 		end, "preview heartbeat did not advance", 2000)
-		local budget = synchronous_ms * 0.5 + 30
+		local budget = math.min(synchronous_ms * 0.5 + 30, 2000)
 		assert(gap < budget and call_ms < budget, "preview exceeded measured event-loop budget")
 		preview_text(expected)
 		print(

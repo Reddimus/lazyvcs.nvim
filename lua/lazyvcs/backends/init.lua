@@ -164,6 +164,9 @@ local NEGATIVE_TTL_MS = 5000
 
 local function cache_get(key)
 	local hit = probe_cache[key]
+	if hit and hit.incomplete then
+		return nil
+	end
 	if not hit or hit.backend then
 		return hit
 	end
@@ -241,6 +244,15 @@ local function absence_error(path, errors)
 	return #errors == 0 and generic or generic .. ": " .. table.concat(errors, "; ")
 end
 
+-- Readers can display a partial result. Writes need to rule out a deeper
+-- working copy, even when they share an in-flight lookup with a reader.
+local function resolution(best, failure, errors, require_complete)
+	if best and require_complete and #errors > 0 then
+		return nil, nil, "Could not verify repository ownership: " .. table.concat(errors, "; ")
+	end
+	return best and best.backend, best and best.root, failure
+end
+
 --- Resolve the backend owning `path`.
 --- The deepest root wins, so a Git checkout nested inside an SVN working copy
 --- (or vice versa) resolves to the inner one.
@@ -261,7 +273,12 @@ function M.resolve(path, opts)
 	local best, errors, missing = nil, {}, {}
 	for _, name in ipairs(names) do
 		local backend, info, probe_err
-		if not needs_svn_scan(name) or inside_svn_admin(key, read_sync) then
+		-- On Git-only systems skip blocking SVN reads. A miss before we
+		-- see any SVN metadata must not hide an unrelated working copy.
+		if
+			not needs_svn_scan(name)
+			or ((not best or executable.available(name, true)) and inside_svn_admin(key, read_sync))
+		then
 			backend = probe_backend(name, missing)
 		end
 		if backend then
@@ -280,8 +297,10 @@ function M.resolve(path, opts)
 		return nil, nil, err
 	end
 
-	cache_put(key, best)
-	return best.backend, best.root
+	if #errors == 0 then
+		cache_put(key, best)
+	end
+	return resolution(best, nil, errors, opts and opts.require_complete)
 end
 
 ---Return only a still-valid cached resolution. This never spawns a process.
@@ -308,16 +327,15 @@ function M.resolve_async(path, on_done, opts)
 	end
 
 	local shared = in_flight[key]
-	if shared then
-		shared.listeners[task] = true
-	else
+	if not shared then
 		shared = {
-			listeners = { [task] = true },
+			listeners = {},
 			owner = Task.new(),
 			generation = cache_generation,
 		}
 		in_flight[key] = shared
 	end
+	shared.listeners[task] = opts.require_complete == true
 	task:on_cancel(function()
 		shared.listeners[task] = nil
 		if next(shared.listeners) == nil then
@@ -373,14 +391,18 @@ function M.resolve_async(path, on_done, opts)
 			then
 				best, failure = previous, nil
 			end
-			if not previous or not best or previous.backend ~= best.backend or previous.root ~= best.root then
+			-- Retain only the BufEnter throttle after an inconclusive lookup.
+			-- A direct request must retry instead of reusing a partial winner.
+			if #errors > 0 and (not best or best ~= previous) then
+				cache_put(key, { incomplete = true })
+			elseif not previous or not best or previous.backend ~= best.backend or previous.root ~= best.root then
 				cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing })
 			end
 		end
 		shared.owner:finish()
-		for listener in pairs(shared.listeners) do
+		for listener, require_complete in pairs(shared.listeners) do
 			local ok, callback_err =
-				pcall(listener.finish, listener, best and best.backend, best and best.root, failure)
+				pcall(listener.finish, listener, resolution(best, failure, errors, require_complete))
 			if not ok then
 				util.notify("Repository resolution callback failed: " .. tostring(callback_err), vim.log.levels.ERROR)
 			end
@@ -400,7 +422,7 @@ function M.resolve_async(path, on_done, opts)
 			local label = name == "svn" and "SVN" or "Git"
 			probe:set_deadline(math.min(math.ceil(timeout), 2147483646), label .. " root discovery timed out")
 		end
-		local function start_probe()
+		local function launch()
 			local backend = probe_backend(name, missing)
 			if not backend then
 				return probe:finish_later(nil, name .. " executable not found")
@@ -408,6 +430,12 @@ function M.resolve_async(path, on_done, opts)
 			probe:add(backend.probe_async(key, function(info, err)
 				probe:finish(info, err)
 			end, probe_opts))
+		end
+		local function start_probe()
+			local ok, err = pcall(launch)
+			if not ok then
+				probe:finish_later(nil, err)
+			end
 		end
 		if needs_svn_scan(name, hit) then
 			inside_svn_admin_async(key, probe, start_probe)
@@ -418,13 +446,18 @@ function M.resolve_async(path, on_done, opts)
 	return task
 end
 
+local function resolve_for_write(path, on_done, opts)
+	return M.resolve_async(path, on_done, vim.tbl_extend("force", opts or {}, { require_complete = true }))
+end
+
 local function read_async(method, path, on_done, opts, arguments)
 	opts = opts or {}
 	local task = Task.new(on_done)
+	local resolve = method == "is_versioned_async" and resolve_for_write or M.resolve_async
 	local function attempt(retry)
 		local resolve_opts = vim.tbl_extend("force", opts, { force_resolve = retry or opts.force_resolve })
 		resolve_opts.root = nil
-		task:add(M.resolve_async(path, function(backend, root, err)
+		task:add(resolve(path, function(backend, root, err)
 			if not backend then
 				return task:finish(nil, err, { code = "repository_unavailable" })
 			end
@@ -458,7 +491,7 @@ end
 -- Thin dispatchers. Each mirrors the identically named backend function.
 local function dispatch(fn_name)
 	return function(path, ...)
-		local backend, _, err = M.resolve(path)
+		local backend, _, err = M.resolve(path, { require_complete = fn_name == "revert_file" })
 		if not backend then
 			return nil, err
 		end
@@ -500,7 +533,7 @@ function M.validate_editable_base_async(path, base_identity, callback, opts)
 	if not base_identity then
 		return task:finish_later(true)
 	end
-	task:add(M.resolve_async(path, function(backend, root, err)
+	task:add(resolve_for_write(path, function(backend, root, err)
 		if not backend then
 			return task:finish(false, err)
 		end
@@ -533,7 +566,7 @@ end
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	task:add(M.resolve_async(path, function(backend, _, err)
+	task:add(resolve_for_write(path, function(backend, _, err)
 		if not task:is_active() then
 			return
 		end
