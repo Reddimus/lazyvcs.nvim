@@ -617,20 +617,26 @@ function M.capture_buffer_context(winid)
 	}
 end
 
+function M.buffer_content_is_unchanged(context)
+	return context
+		and M.buf_is_valid(context.bufnr)
+		and vim.api.nvim_buf_is_loaded(context.bufnr)
+		and M.buf_path(context.bufnr) == context.path
+		and vim.api.nvim_buf_get_changedtick(context.bufnr) == context.changedtick
+		and vim.deep_equal(require("lazyvcs.compare_text").identity(context.bufnr), context.text_identity)
+end
+
 function M.buffer_context_is_unchanged(context, opts)
 	if
 		not context
 		or not M.win_is_valid(context.winid)
-		or not M.buf_is_valid(context.bufnr)
 		or vim.api.nvim_win_get_buf(context.winid) ~= context.bufnr
+		or not M.buffer_content_is_unchanged(context)
 	then
 		return false
 	end
 	local cursor = vim.api.nvim_win_get_cursor(context.winid)
-	return M.buf_path(context.bufnr) == context.path
-		and vim.api.nvim_buf_get_changedtick(context.bufnr) == context.changedtick
-		and vim.deep_equal(require("lazyvcs.compare_text").identity(context.bufnr), context.text_identity)
-		and ((opts and opts.ignore_cursor) or (cursor[1] == context.cursor[1] and cursor[2] == context.cursor[2]))
+	return (opts and opts.ignore_cursor) or (cursor[1] == context.cursor[1] and cursor[2] == context.cursor[2])
 end
 
 ---Truncate to a byte budget without ever splitting a UTF-8 sequence.

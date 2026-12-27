@@ -494,6 +494,7 @@ function M.revert_file_async(path, on_done, opts)
 			if dir ~= selection.directory then
 				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
 			end
+			probe.metadata = before
 			index.stat_async(task, dir, timeout, perform_restore, probe)
 		end
 		local function restore()

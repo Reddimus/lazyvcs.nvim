@@ -126,6 +126,37 @@ return function(ctx)
 			end
 		end),
 
+		case("test_signs_queued_stage_checks_the_worktree_but_keeps_the_confirmed_hunk", function()
+			local f, buf = s.fixture(false, { source_control = { confirm_mutations = true } })
+			local other = h.tempdir()
+			local index = require("lazyvcs.backends.git_index")
+			local start, redirect = index.start_hunk, true
+			h.stub(index, "start_hunk", function(...)
+				if redirect then
+					h.exec({ "git", "config", "core.worktree", other }, f.root)
+				else
+					api.nvim_win_set_cursor(0, { 1, 0 })
+				end
+				return start(...)
+			end)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local seen = messages()
+			vim.cmd("LazyVCS hunk stage")
+			wait_confirm()()
+			wait_message(seen, "worktree changed")
+			h.exec({ "git", "config", "--file", f.root .. "/.git/config", "--unset", "core.worktree" }, f.root)
+			assert(#staged(f.root) == 0, "staged a hunk after the worktree changed")
+
+			redirect = false
+			require("lazyvcs.backends").invalidate()
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_confirm()()
+			settle()
+			assert(api.nvim_win_get_cursor(0)[1] == 1 and vim.deep_equal(staged(f.root), { "-two", "+changed" }))
+		end),
+
 		case("test_signs_stage_hunk_keeps_other_hunks_and_the_worktree", function()
 			local f, buf = two_hunks()
 			api.nvim_win_set_cursor(0, { 9, 0 })

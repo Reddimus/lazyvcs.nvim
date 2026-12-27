@@ -333,11 +333,11 @@ end
 -- Mutation scope lets an index write finish when the editor exits.
 local function mutate(snapshot, path, kind, args, stdin, done)
 	local root = snapshot.base_identity.root
-	-- git add reads the saved file at launch. Queueing or a slow worktree
-	-- check must not let a later save replace the file the user confirmed.
+	-- The confirmed patch is fixed by the time it enters the queue.
+	-- Navigation is safe, but a new edit or save invalidates the input.
 	local function start(argv, opts, on_exit)
 		local context = snapshot.context
-		if not util.buffer_context_is_unchanged(context) or (argv[2] == "add" and vim.bo[context.bufnr].modified) then
+		if not util.buffer_content_is_unchanged(context) or (argv[2] == "add" and vim.bo[context.bufnr].modified) then
 			return on_exit(nil, "The buffer changed before the index write")
 		end
 		return util.system_start(argv, opts, on_exit)

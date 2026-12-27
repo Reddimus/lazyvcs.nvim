@@ -32,6 +32,11 @@ local function snapshot(requests, index)
 end
 
 local function verify(task, probe, dir, done)
+	local paths = vim.list_extend({}, probe.paths)
+	local config = probe.metadata and probe.metadata.config or {}
+	for path in pairs(config) do
+		paths[#paths + 1] = { "fs_stat", path }
+	end
 	local function checked(packed, err)
 		if not packed then
 			return task:finish(nil, err or "Cannot verify the Git directory")
@@ -44,7 +49,7 @@ local function verify(task, probe, dir, done)
 			return task:finish(nil, "Git repository changed since confirmation")
 		end
 		local ok, values = pcall(vim.mpack.decode, packed)
-		if not ok or type(values) ~= "table" or #values ~= #probe.paths + 1 then
+		if not ok or type(values) ~= "table" or #values ~= #paths + 1 then
 			return task:finish(nil, "Cannot verify Git metadata")
 		end
 		for n, request in ipairs(probe.paths) do
@@ -59,12 +64,17 @@ local function verify(task, probe, dir, done)
 				return task:finish(nil, "Git repository changed since confirmation")
 			end
 		end
-		done(stamp(values[#probe.paths + 1]))
+		for n = #probe.paths + 1, #paths do
+			if not vim.deep_equal(config[paths[n][2]], stamp(values[n])) then
+				return task:finish(nil, "Git worktree configuration changed since confirmation")
+			end
+		end
+		done({ index = stamp(values[#values]), config = config })
 	end
 	local notify = vim.schedule_wrap(util.safe_callback(task:guard(checked)))
 	local ok, err = pcall(function()
 		local work = assert(vim.uv.new_work(snapshot, notify))
-		assert(work:queue(vim.mpack.encode(probe.paths), dir .. "/index"))
+		assert(work:queue(vim.mpack.encode(paths), dir .. "/index"))
 	end)
 	if not ok then
 		task:finish(nil, tostring(err))
@@ -74,6 +84,13 @@ end
 -- Capture HEAD's storage before re-reading the blob. A soft reset
 -- can move the branch without replacing the index.
 local function initial_index(task, dir, done, refs, observe)
+	local function common_dir(cwd, cb)
+		local opts = { cwd = cwd, git_selection = { directory = cwd }, probe = true }
+		local process = require("lazyvcs.backends.process")
+		task:add(process.bytes({ "git", "rev-parse", "--git-common-dir" }, opts, function(bytes, err)
+			cb(err, bytes)
+		end))
+	end
 	util.walk_async(task, function(read)
 		local function stat(path)
 			local value, err = read(vim.uv.fs_stat, path)
@@ -87,7 +104,27 @@ local function initial_index(task, dir, done, refs, observe)
 		for _, path in ipairs(refs or {}) do
 			observe(vim.uv.fs_stat, path, stat(path))
 		end
-		return stamp(stat(dir .. "/index"))
+		-- A linked checkout can read core.worktree from either its private
+		-- config.worktree or the shared config. Let Git resolve commondir.
+		local config = {}
+		local function watch(path)
+			config[path] = stamp(stat(path))
+			return config[path]
+		end
+		local common = dir
+		if watch(dir .. "/commondir") then
+			local bytes, err = read(common_dir, dir)
+			if not bytes or #bytes < 2 or bytes:sub(-1) ~= "\n" then
+				error(err or "Cannot verify the shared Git directory", 0)
+			end
+			common = bytes:sub(1, -2)
+			if vim.fn.has("win32") == 1 then
+				common = common:gsub("\r$", "")
+			end
+		end
+		watch(common .. "/config")
+		watch(dir .. "/config.worktree")
+		return { index = stamp(stat(dir .. "/index")), config = config }
 	end, done)
 end
 
@@ -141,8 +178,9 @@ function M.directory_async(root, relpath, timeout, done, opts)
 				end)
 			end
 			if opts.track_index then
-				return initial_index(task, dir, function(stat)
-					probe.index = stat
+				probe.toplevel = bytes:sub(1, stop)
+				return initial_index(task, dir, function(metadata)
+					probe.metadata = metadata
 					task:finish(dir, nil, probe)
 				end, opts.refs, observe)
 			end
@@ -175,6 +213,9 @@ function M.directory_async(root, relpath, timeout, done, opts)
 		selectors.git_probe_async(task, cwd, function(selection, problem)
 			if problem and not subdir then
 				return task:finish(nil, problem)
+			end
+			if not selection then
+				probe.cwd = cwd
 			end
 			task:add(
 				process.bytes(
@@ -214,12 +255,33 @@ function M.start_hunk(args, opts, probe, on_exit, start)
 	end)
 	local limit = require("lazyvcs.backends.executable").TIMEOUT_MS
 	check:set_deadline(math.min(opts.timeout or limit, limit), "Git worktree check timed out")
-	verify(check, probe, opts.git_selection.directory, function(index)
-		if probe.index ~= nil and not vim.deep_equal(index, probe.index) then
-			return check:finish(nil, "Git index changed since confirmation")
-		end
-		check:finish(true)
-	end)
+	local function verify_index()
+		verify(check, probe, opts.git_selection.directory, function(metadata)
+			if probe.metadata and not vim.deep_equal(metadata.index, probe.metadata.index) then
+				return check:finish(nil, "Git index changed since confirmation")
+			end
+			check:finish(true)
+		end)
+	end
+	if probe.cwd and probe.toplevel then
+		-- Ask Git before pinning GIT_WORK_TREE. A shared config or a link
+		-- named by core.worktree can change while the job waits in the queue.
+		local process = require("lazyvcs.backends.process")
+		check:add(
+			process.bytes(
+				{ "git", "rev-parse", "--show-toplevel" },
+				{ cwd = probe.cwd, timeout = opts.timeout, git_selection = false, probe = true },
+				check:guard(function(bytes, err)
+					if bytes ~= probe.toplevel then
+						return check:finish(nil, err or "Git worktree changed since confirmation")
+					end
+					verify_index()
+				end)
+			)
+		)
+	else
+		verify_index()
+	end
 	return {
 		cancel = function(_, reason)
 			if command then
