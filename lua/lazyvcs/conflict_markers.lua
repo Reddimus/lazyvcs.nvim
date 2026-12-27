@@ -175,6 +175,18 @@ local function divider_tail(bufnr, row, width, deadline)
 	return true
 end
 
+-- matchbufline measures entire lines. On a line larger than the preview,
+-- match only the possible marker and its first whitespace byte in place.
+local function long_marker(bufnr, row, widest)
+	for _, kind in ipairs({ "<", "=", ">" }) do
+		local prefix = vim.regex([[\%#=1\m^]] .. kind .. [[\+\ze\%(\s\|\r\|\%x0b\|\%x0c\)]])
+		local _, width = prefix:match_line(bufnr, row - 1, 0, widest + 1)
+		if width then
+			return kind, width
+		end
+	end
+end
+
 local function check_overlap(bufnr, lines, block, first, count)
 	local start, finish = first + block.start - 1, first + block.finish - 1
 	local candidates, shortest, widest = {}, max_bytes, 0
@@ -214,6 +226,30 @@ local function check_overlap(bufnr, lines, block, first, count)
 	-- marker sequence can be literal text inside a real Git conflict.
 	local pattern = ([[\%%#=1\m^[<=>]\{%d,%d}.\?]]):format(shortest, widest)
 	local from, last = 1, start - 1
+	local function crossing(row, kind, width)
+		local other = width and candidates[width]
+		if not other then
+			return
+		end
+		if kind == "<" and row < start then
+			other.open = true
+			if other.middle then
+				last = count
+			end
+		elseif other.open and kind == "=" and not other.divider then
+			-- An earlier divider needs a closer in the selection.
+			-- A later one needs a base or divider in the selection.
+			local needed = (row < start and other.closer) or (row > start and other.middle)
+			if needed and divider_tail(bufnr, row, width, deadline) then
+				if row < start then
+					return true
+				end
+				other.divider = true
+			end
+		elseif kind == ">" and other.divider then
+			return true
+		end
+	end
 	while from <= last do
 		-- Even an anchored search can measure every line. Limit input
 		-- bytes as well as rows, processing an oversized line on its own.
@@ -221,26 +257,15 @@ local function check_overlap(bufnr, lines, block, first, count)
 		if cpu_ms() > deadline then
 			return timeout
 		end
-		for _, hit in ipairs(vim.fn.matchbufline(bufnr, pattern, from, to)) do
-			local kind, width = marker(hit.text)
-			local row, other = hit.lnum, width and candidates[width]
-			if other and kind == "<" and row < start then
-				other.open = true
-				if other.middle then
-					last = count
-				end
-			elseif other and other.open and kind == "=" and not other.divider then
-				-- An earlier divider needs a closer in the selection.
-				-- A later one needs a base or divider in the selection.
-				local needed = (row < start and other.closer) or (row > start and other.middle)
-				if needed and (#hit.text == width or divider_tail(bufnr, row, width, deadline)) then
-					if row < start then
-						return overlap
-					end
-					other.divider = true
-				end
-			elseif other and kind == ">" and other.divider then
+		if from == to and bytes(bufnr, from, to) > max_bytes then
+			if crossing(from, long_marker(bufnr, from, widest)) then
 				return overlap
+			end
+		else
+			for _, hit in ipairs(vim.fn.matchbufline(bufnr, pattern, from, to)) do
+				if crossing(hit.lnum, marker(hit.text)) then
+					return overlap
+				end
 			end
 		end
 		if cpu_ms() > deadline then

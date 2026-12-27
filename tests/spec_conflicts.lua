@@ -143,6 +143,10 @@ return function(ctx)
 			vim.list_extend(clipped, inner)
 			vim.list_extend(clipped, pad)
 			table.insert(clipped, ">>>>>>> A")
+			-- Oversized labels push both ends outside the 1 MiB preview.
+			local label = ("x"):rep(1024 * 1024)
+			local long = vim.list_extend({ "<<<<<<<\t" .. label }, inner)
+			table.insert(long, ">>>>>>> " .. label)
 			local duplicate = vim.deepcopy(clipped)
 			table.insert(duplicate, 1006, "=======")
 			local repeated = vim.list_extend({ "<<<<<<< A", "=======", "<<<<<<< literal" }, pad)
@@ -157,6 +161,7 @@ return function(ctx)
 			vim.bo[buf].fixendofline, vim.bo[buf].endofline = false, false
 			for _, case in ipairs({
 				{ row = 1002, lines = clipped },
+				{ row = 3, lines = long },
 				{ row = 1002, lines = duplicate },
 				{ row = 1005, lines = repeated },
 				{ row = 1004, lines = embedded },
