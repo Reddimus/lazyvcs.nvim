@@ -223,6 +223,7 @@ function M.revert_buffer()
 				-- A lookup started before confirmation may already have
 				-- checked the old working copy. Verify the choice afresh.
 				force_resolve = true,
+				confirmed_repo = repo,
 				start = function(args, opts, on_exit)
 					local guard_err = not unchanged(false) and "Discard context changed; nothing was restored"
 						or buffer_guard.error(root or util.dir_of(path), { path })

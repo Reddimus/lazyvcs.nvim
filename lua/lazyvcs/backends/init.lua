@@ -479,7 +479,7 @@ local function start_lookup(key, previous)
 	in_flight[key] = shared
 	if previous then
 		for listener, task in pairs(previous.listeners) do
-			if listener.write then
+			if listener.recheck then
 				previous.listeners[listener] = nil
 				listener.shared = shared
 				shared.listeners[listener] = task
@@ -505,7 +505,7 @@ invalidate_lookup = function(key)
 		return
 	end
 	for listener in pairs(previous.listeners) do
-		if listener.write then
+		if listener.recheck then
 			local shared = start_lookup(key, previous)
 			vim.schedule(util.safe_callback(function()
 				if in_flight[key] == shared and not shared.started then
@@ -550,6 +550,7 @@ function M.resolve_async(path, on_done, opts)
 	local timeout = opts.timeout_ms or executable.TIMEOUT_MS
 	local listener = {
 		write = opts.require_complete == true,
+		recheck = opts.require_complete and not opts.require_original_lookup,
 		shared = shared,
 		deadline = timeout > 0 and vim.uv.now() + math.min(math.ceil(timeout), 2147483646) or nil,
 	}
@@ -790,18 +791,25 @@ end
 
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
+	-- A direct discard without a confirmed owner cannot safely follow
+	-- a refresh into another working copy.
+	local confirmed = opts.confirmed_repo
+	local lookup = vim.tbl_extend("force", opts, { require_original_lookup = not confirmed })
 	local task = Task.new(on_done)
-	task:add(resolve_for_write(path, function(backend, _, err)
+	task:add(resolve_for_write(path, function(backend, root, err)
 		if not task:is_active() then
 			return
 		end
 		if not backend then
 			return task:finish(nil, err)
 		end
+		if confirmed and (confirmed.vcs ~= backend.name or confirmed.root ~= root) then
+			return task:finish(nil, "Repository changed since confirmation; nothing was restored")
+		end
 		task:add(backend.revert_file_async(path, function(result, revert_err)
 			task:finish(result, revert_err)
 		end, opts))
-	end, opts))
+	end, lookup))
 	return task
 end
 
