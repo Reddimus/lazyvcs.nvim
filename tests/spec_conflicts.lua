@@ -92,17 +92,13 @@ return function(ctx)
 			check(block, 2, "b", "  ours\n\ntheirs\r\n")
 			check("<<<<<<<\n=======\nother\n>>>>>>>", 2, "o", "")
 			check("<<<<<<<<\n=======\n========\n>>>>>>>>", 3, "b", "=======\n")
-			-- A comparison and table rows look like width-one markers. At EOF
-			-- the opener is unmatched, and a second base makes it invalid even
-			-- when the scan cannot reach EOF.
+			-- Comparisons and table rows can resemble width-one markers.
 			local comparison = "< 5 ms\n<<<<<<< HEAD\n| current |\n=======\n"
 			check(comparison .. "incoming\n>>>>>>> branch", 4, "t", "< 5 ms\nincoming\n")
-			-- Only the final "after" line lies beyond the scan. A divider
-			-- and a closing marker cannot both fit there.
-			local padding = ("\npadding"):rep(996)
-			check(comparison .. "incoming\n>>>>>>> branch" .. padding, 4, "t", "< 5 ms\nincoming" .. padding .. "\n")
-			local tail = ("\npadding"):rep(1000)
-			check(comparison .. "| incoming |\n>>>>>>> branch" .. tail, 4, "o", "< 5 ms\n| current |" .. tail .. "\n")
+			local pad = ("padding\n"):rep(1000)
+			check(comparison .. "| incoming |\n>>>>>>> branch\n" .. pad, 4, "o", "< 5 ms\n| current |\n" .. pad .. "\n")
+			local table_row = "<<<<<<< HEAD\n| a | b |\n=======\nincoming\n>>>>>>> branch\n"
+			check(pad .. table_row .. pad, 1003, "t", pad .. "incoming\n" .. pad .. "\n")
 			local first = "<<<<<<<\nleft\n=======\nright\n>>>>>>>\n"
 			check(first .. "<<<<<<<\n> quote\n=======\nother\n>>>>>>>", 8, "o", first .. "> quote\n")
 			assert(#events == 0 and helpers.read_bytes(fixture.file) == saved and helpers.read_bytes(index) == stages)
@@ -143,8 +139,11 @@ return function(ctx)
 			vim.list_extend(clipped, { "<<<<<<<< B", "ours", "=======", "========", "theirs", ">>>>>>>> B" })
 			vim.list_extend(clipped, pad)
 			table.insert(clipped, ">>>>>>> A")
+			local duplicate = vim.deepcopy(clipped)
+			table.insert(duplicate, 1006, "=======")
 			for _, case in ipairs({
 				{ row = 1002, lines = clipped },
+				{ row = 1002, lines = duplicate },
 				{
 					row = 3,
 					lines = vim.list_extend(
@@ -175,6 +174,7 @@ return function(ctx)
 				{
 					row = 1002,
 					lines = vim.list_extend(vim.list_extend({ "<<<<<<< A" }, vim.fn["repeat"]({ "padding" }, 997)), {
+						"=======", -- literal underline before A's real base
 						"<<<<<<<< B",
 						"ours",
 						"||||||| base",
@@ -196,6 +196,7 @@ return function(ctx)
 			-- separate complete conflict of that width) remains selectable.
 			for _, extra in ipairs({
 				{},
+				vim.list_extend(vim.fn["repeat"]({ "padding" }, 995), { "" }), -- one empty line beyond the scan
 				{ "<<<<<<< C", "c-ours", "=======", "c-theirs", ">>>>>>> C" },
 			}) do
 				local rst = vim.list_extend(
