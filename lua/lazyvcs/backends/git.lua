@@ -321,9 +321,13 @@ local function load_payload_async(path, on_done, options, base_only)
 		local index = require("lazyvcs.backends.git_index")
 		task:add(index.directory_async(root, relpath, options.timeout_ms, task:guard(selected), { subdir = subdir }))
 	end)
-	executable.with_available(task, "git", function()
+	local timeout = options.timeout_ms or ASYNC_TIMEOUT_MS
+	executable.with_available(task, "git", function(remaining)
+		if remaining ~= timeout then
+			options = vim.tbl_extend("force", options, { timeout_ms = remaining })
+		end
 		task:add(discover_root_async(path, options, on_root))
-	end, options.timeout_ms or ASYNC_TIMEOUT_MS)
+	end, timeout)
 	return task
 end
 

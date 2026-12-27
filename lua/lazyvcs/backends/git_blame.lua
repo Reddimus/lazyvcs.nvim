@@ -181,7 +181,11 @@ function M.blame_lines_async(path, on_done, opts)
 		)
 	end)
 
-	executable.with_available(task, "git", function()
+	executable.with_available(task, "git", function(remaining)
+		if remaining ~= timeout then
+			timeout = remaining
+			opts = vim.tbl_extend("force", opts, { timeout_ms = remaining })
+		end
 		task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
 			cwd = cwd,
 			root = opts.root,

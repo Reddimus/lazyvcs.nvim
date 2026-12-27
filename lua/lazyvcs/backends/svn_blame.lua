@@ -170,7 +170,11 @@ end
 function M.blame_lines_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	executable.with_available(task, "svn", function()
+	local timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS
+	executable.with_available(task, "svn", function(remaining)
+		if remaining ~= timeout then
+			opts = vim.tbl_extend("force", opts, { timeout_ms = remaining })
+		end
 		local stat, stat_err, stat_code = vim.uv.fs_stat(path)
 		if not stat then
 			task:finish_later(nil, (stat_code ~= "ENOENT" and stat_code ~= "ENOTDIR") and stat_err or nil)
@@ -370,7 +374,7 @@ function M.blame_lines_async(path, on_done, opts)
 				)
 			)
 		end))
-	end, opts.timeout_ms or ASYNC_TIMEOUT_MS)
+	end, timeout)
 	return task
 end
 

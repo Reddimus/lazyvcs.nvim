@@ -242,8 +242,11 @@ local function read_head(snapshot, callback)
 						end
 						return true
 					end
-					target = link
-				elseif lstat.type == "file" then
+					if link:sub(1, 5) == "refs/" then
+						target = link
+					end
+				end
+				if not target and (lstat.type == "file" or lstat.type == "link") then
 					local bytes, rerr = read(function(file, cb)
 						require("lazyvcs.fs").read_file_async(symref_task, file, 65536, function(raw, e)
 							cb(e, raw)
@@ -253,7 +256,7 @@ local function read_head(snapshot, callback)
 						error(rerr, 0)
 					end
 					target = bytes and bytes:match("^ref:%s*([^\r\n]+)")
-				else
+				elseif not target then
 					return true
 				end
 				target = target and vim.trim(target)

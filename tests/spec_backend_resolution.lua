@@ -139,6 +139,7 @@ return function(ctx)
 			-- A stalled directory on PATH must not block async executable retries or bypass deadlines.
 			local sep = vim.fn.has("win32") == 1 and ";" or ":"
 			local stall_bin = h.tempdir() .. "/stalled-bin"
+			vim.fn.mkdir(stall_bin, "p")
 			local prev_path = h.stub(vim.env, "PATH", stall_bin .. sep .. (vim.env.PATH or ""))
 			local path_held
 			h.stub(vim.uv, "fs_stat", function(p, cb)
@@ -159,6 +160,47 @@ return function(ctx)
 				backends.resolve_async(cold, cb, { timeout_ms = 3000 })
 			end, "recovery after stalled PATH lookup failed", 3000)
 			assert(p_ok and p_root == cold, tostring(p_ok_err))
+
+			-- Relative PATH entries must resolve against the lookup's cwd and never leak across :lcd.
+			local exec_mod = require("lazyvcs.backends.executable")
+			local rel_base = h.tempdir()
+			local dir_a, dir_b = rel_base .. "/a", rel_base .. "/b"
+			vim.fn.mkdir(dir_a .. "/tools", "p")
+			vim.fn.mkdir(dir_b, "p")
+			local tool_path = dir_a .. "/tools/" .. (vim.fn.has("win32") == 1 and "myreltool.cmd" or "myreltool")
+			h.write_file(tool_path, vim.fn.has("win32") == 1 and "@echo off\r\n" or "#!/bin/sh\n")
+			if vim.fn.has("win32") == 0 then
+				assert(vim.uv.fs_chmod(tool_path, 493))
+			end
+			local prev_cwd = assert(vim.uv.cwd())
+			local rel_path_saved = h.stub(vim.env, "PATH", "tools")
+			h.defer(function()
+				pcall(vim.fn.chdir, prev_cwd)
+			end)
+			exec_mod.invalidate()
+			vim.fn.chdir(dir_a)
+			local rel_task = require("lazyvcs.backends.task").new()
+			local found_a
+			exec_mod.check_async(rel_task, "myreltool", function(present)
+				found_a = present
+			end)
+			vim.fn.chdir(dir_b)
+			ctx.wait_for(function()
+				return found_a ~= nil
+			end, "relative PATH lookup did not finish", 3000)
+			assert(found_a == true, "relative PATH lookup followed :lcd to another directory")
+			assert(exec_mod.cached("myreltool") == nil, "relative PATH cache leaked across cwd")
+			local found_b
+			exec_mod.check_async(rel_task, "myreltool", function(present)
+				found_b = present
+			end)
+			ctx.wait_for(function()
+				return found_b ~= nil
+			end, "second relative PATH lookup did not finish", 3000)
+			assert(found_b == false, "relative PATH lookup reused previous cwd")
+			vim.fn.chdir(prev_cwd)
+			vim.env.PATH = rel_path_saved
+			exec_mod.invalidate()
 		end),
 		h.case("test_core_missing_tool_retry_does_not_renew_the_parent_git_index", function()
 			local f, path, init = nested(true)
@@ -1127,6 +1169,7 @@ return function(ctx)
 				"[extensions]\n\tworktreeConfig = true\n",
 				"[include]\n\tpath = extra.cfg\n",
 				'[includeIf "gitdir:/tmp/"]\n\tpath = extra.cfg\n',
+				'[remote "origin"]\n\turl = C:\\worktree\\repo.git\n',
 			}) do
 				h.write_file(cfg_repo .. "/.git/config", bad)
 				assert(index.default_worktree(cfg_repo, read_sync) == false, "accepted redirecting config: " .. bad)

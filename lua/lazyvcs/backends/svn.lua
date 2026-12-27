@@ -217,7 +217,11 @@ local function load_payload_async(path, on_done, opts, base_only)
 			end))
 		end))
 	end)
-	executable.with_available(task, "svn", function()
+	executable.with_available(task, "svn", function(remaining)
+		if remaining ~= timeout then
+			timeout = remaining
+			opts = vim.tbl_extend("force", opts, { timeout_ms = remaining })
+		end
 		task:add(wc.discover_root_async(path, opts, on_root))
 	end, timeout)
 	return task

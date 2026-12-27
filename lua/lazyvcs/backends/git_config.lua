@@ -96,14 +96,13 @@ local function plain_git_config(data)
 				while pos <= len do
 					local vc = data:sub(pos, pos)
 					if vc == "\\" then
-						if pos == len then
-							return false
-						end
 						local nxt = data:sub(pos + 1, pos + 1)
 						if nxt == "\r" and data:sub(pos + 2, pos + 2) == "\n" then
 							pos = pos + 3
-						else
+						elseif nxt == "\n" or nxt == "\\" or nxt == '"' or nxt == "n" or nxt == "t" or nxt == "b" then
 							pos = pos + 2
+						else
+							return false
 						end
 					elseif vc == '"' then
 						quoted = not quoted

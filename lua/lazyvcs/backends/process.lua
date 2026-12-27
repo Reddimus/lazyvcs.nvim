@@ -67,8 +67,12 @@ function M.root_probe(name, discover, empty_error)
 		if timeout_ms == nil then
 			timeout_ms = executable.TIMEOUT_MS
 		end
-		executable.with_available(task, name, function()
-			task:add(discover(path, opts or {}, function(root, err, extra)
+		executable.with_available(task, name, function(remaining)
+			local discover_opts = opts or {}
+			if remaining ~= timeout_ms then
+				discover_opts = vim.tbl_extend("force", discover_opts, { timeout_ms = remaining })
+			end
+			task:add(discover(path, discover_opts, function(root, err, extra)
 				if not root then
 					return task:finish(nil, err, extra)
 				end

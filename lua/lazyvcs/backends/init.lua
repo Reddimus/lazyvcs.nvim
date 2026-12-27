@@ -634,6 +634,9 @@ probe_directory = function(key, path, shared, opts)
 		if not shared.owner:is_active() then
 			return
 		end
+		if not info and type(err) == "string" and err:match("executable not found$") then
+			missing[name] = true
+		end
 		results[name] = {
 			root = info and info.root,
 			err = err,
