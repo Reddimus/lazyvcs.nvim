@@ -277,6 +277,11 @@ local function repository_failure(err, path, missing_only)
 	then
 		return false
 	end
+	-- A broken worktree pointer names a specific Git directory. Discovery
+	-- failed there, so an enclosing SVN checkout cannot authorize a write.
+	if missing_only and err:find("not a git repository:", 1, true) then
+		return false
+	end
 	return err:find("not a git repository", 1, true)
 		or err:find("not a working copy", 1, true)
 		or err:find("e155007", 1, true)
