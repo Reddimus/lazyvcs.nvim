@@ -598,33 +598,44 @@ return function(ctx)
 			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, s1.root) == "", "staged into replacement .git")
 
 			-- Common config owns extensions.worktreeConfig and direct core.worktree;
-			-- a later include or config.worktree setting must not shadow them.
-			local wt_cfg_link = base .. "/wt-cfg-link"
+			-- private config.worktree overrides common core.worktree even if common/config
+			-- is included later, and inherited GIT_CONFIG must not bypass repo config.
+			local wt_common_link, wt_cfg_link = base .. "/wt-common-link", base .. "/wt-cfg-link"
+			assert(vim.uv.fs_symlink(linked_wt, wt_common_link, flags))
 			assert(vim.uv.fs_symlink(linked_wt, wt_cfg_link, flags))
 			h.defer(function()
+				pcall(vim.uv.fs_unlink, wt_common_link)
 				pcall(vim.uv.fs_unlink, wt_cfg_link)
 			end)
 			local shadow_inc = base .. "/shadow.cfg"
 			h.write_file(shadow_inc, "[extensions]\n\tworktreeConfig = false\n[core]\n\tworktree = " .. wt2 .. "\n")
 			h.exec({ "git", "config", "extensions.worktreeConfig", "true" }, f.root)
-			h.exec({ "git", "config", "core.worktree", wt_cfg_link }, f.root)
+			h.exec({ "git", "config", "core.worktree", wt_common_link }, f.root)
 			h.exec({ "git", "config", "include.path", shadow_inc }, f.root)
 			local linked_gitdir = vim.trim(h.exec({ "git", "rev-parse", "--absolute-git-dir" }, linked_wt))
 			h.write_file(
 				linked_gitdir .. "/config.worktree",
-				"[extensions]\n\tworktreeConfig = false\n[core]\n\tworktree = " .. wt_cfg_link .. "\n"
+				"[extensions]\n\tworktreeConfig = false\n[core]\n\tworktree = "
+					.. wt_cfg_link
+					.. "\n[include]\n\tpath = "
+					.. f.root
+					.. "/.git/config\n"
 			)
+			local empty_git_cfg = base .. "/empty-git-config"
+			h.write_file(empty_git_cfg, "")
+			local prev_git_cfg = h.stub(vim.env, "GIT_CONFIG", empty_git_cfg)
 			local w_dir, w_err, w_probe = await(function(cb)
 				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
+			vim.env.GIT_CONFIG = prev_git_cfg
 			assert(
 				w_dir
 					and w_probe
 					and w_probe.metadata.config[linked_gitdir .. "/config.worktree"] ~= nil
 					and w_probe.metadata.worktrees[wt_cfg_link] ~= nil
-					and w_probe.metadata.worktrees[wt2] == nil
-					and w_probe.metadata.config[linked_gitdir .. "/false"] == nil,
-				w_err or "included or worktree config shadowed direct config"
+					and w_probe.metadata.worktrees[wt_common_link] == nil
+					and w_probe.metadata.worktrees[wt2] == nil,
+				w_err or "private config.worktree lost precedence or GIT_CONFIG bypassed config check"
 			)
 			-- Also verify direct common/config core.worktree is not shadowed when config.worktree is absent.
 			assert(vim.uv.fs_unlink(linked_gitdir .. "/config.worktree"))
@@ -635,10 +646,87 @@ return function(ctx)
 				m_dir
 					and m_probe
 					and m_probe.metadata.config[linked_gitdir .. "/config.worktree"] == false
-					and m_probe.metadata.worktrees[wt_cfg_link] ~= nil
+					and m_probe.metadata.worktrees[wt_common_link] ~= nil
 					and m_probe.metadata.worktrees[wt2] == nil,
 				m_err or "local include shadowed extensions.worktreeConfig or direct core.worktree"
 			)
+
+			-- Git <= 2.12 echoes --absolute-git-dir literally; fall back to --git-dir.
+			local legacy_repo = h.make_git_fixture()
+			local legacy_calls = 0
+			h.stub(util, "system_start", function(args, opts, cb)
+				if vim.tbl_contains(args, "--absolute-git-dir") then
+					legacy_calls = legacy_calls + 1
+					vim.schedule(function()
+						cb({ code = 0, signal = 0, stdout = legacy_repo.root .. "\n--absolute-git-dir\n", stderr = "" })
+					end)
+					return { cancel = function() end }
+				end
+				return orig_start(args, opts, cb)
+			end)
+			local lg_dir, lg_err, lg_probe = await(function(cb)
+				index.directory_async(legacy_repo.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(
+				lg_dir == legacy_repo.root .. "/.git" and lg_probe and lg_probe.legacy and legacy_calls == 1,
+				"legacy --git-dir fallback failed: " .. tostring(lg_err)
+			)
+			local lg_ok, lg_why = await(function(cb)
+				index.start_hunk({ "git", "status" }, {
+					cwd = legacy_repo.root,
+					git_selection = { canonical = legacy_repo.root, directory = lg_dir },
+					timeout = 5000,
+				}, lg_probe, cb)
+			end)
+			assert(lg_ok and legacy_calls == 1, "legacy probe did not reuse --git-dir: " .. tostring(lg_why))
+			util.system_start = orig_start
+
+			-- Replacing or retargeting a buffer's directory while a tracked hunk stage is queued must abort.
+			local dl_a = h.make_git_fixture()
+			local dl_sub = dl_a.root .. "/sub"
+			local dl_other = dl_a.root .. "/other_sub"
+			vim.fn.mkdir(dl_sub, "p")
+			vim.fn.mkdir(dl_other, "p")
+			local dl_file = dl_sub .. "/sample.txt"
+			h.write_file(dl_file, "line 1\nline 2\nline 3\n")
+			h.exec({ "git", "add", "sub/sample.txt" }, dl_a.root)
+			h.exec({ "git", "commit", "-m", "add sub sample" }, dl_a.root)
+			h.write_file(dl_file, "line 1\nchanged\nline 3\n")
+			h.write_file(dl_other .. "/sample.txt", "other\n")
+			h.setup({ use_gitsigns = false, source_control = { confirm_mutations = false } })
+			vim.cmd.edit(vim.fn.fnameescape(dl_file))
+			local dl_buf = vim.api.nvim_get_current_buf()
+			signs.refresh(dl_buf, true)
+			ctx.wait_for(function()
+				local st = signs.current_state(dl_buf)
+				return st and st.loaded and #st.hunks > 0
+			end, "signs did not load for dir-link stage test", 15000)
+			seen_warn = nil
+			local dl_probes = 0
+			h.stub(util, "system_start", function(args, opts, cb)
+				if vim.tbl_contains(args, "--absolute-git-dir") then
+					dl_probes = dl_probes + 1
+					if dl_probes == 3 then
+						return orig_start(args, opts, function(...)
+							assert(vim.uv.fs_rename(dl_sub, dl_a.root .. "/sub.orig"))
+							assert(vim.uv.fs_symlink(dl_other, dl_sub, flags))
+							h.defer(function()
+								pcall(vim.uv.fs_unlink, dl_sub)
+							end)
+							cb(...)
+						end)
+					end
+				end
+				return orig_start(args, opts, cb)
+			end)
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			ctx.wait_for(function()
+				return seen_warn ~= nil
+			end, "Stage did not reject retargeted directory link", 15000)
+			util.system_start = orig_start
+			assert(dl_probes == 3 and seen_warn and seen_warn:find("changed", 1, true), tostring(seen_warn))
+			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, dl_a.root) == "", "staged into moved dir_link")
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")

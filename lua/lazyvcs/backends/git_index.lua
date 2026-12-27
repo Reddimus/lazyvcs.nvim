@@ -3,6 +3,7 @@ local Task = require("lazyvcs.backends.task")
 local selectors = require("lazyvcs.process_options")
 local M = {}
 local LOCATION = { "git", "rev-parse", "--show-toplevel", "--absolute-git-dir" }
+local LEGACY_LOCATION = { "git", "rev-parse", "--show-toplevel", "--git-dir" }
 local CONFIG_QUERY = {
 	"git",
 	"config",
@@ -342,20 +343,22 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 		-- Git reads core.worktree directly from common/config (for the main
 		-- worktree, or any worktree when extensions.worktreeConfig is enabled)
 		-- and dir/config.worktree; explicit GIT_WORK_TREE overrides it.
-		local active_worktree
+		-- Keep private worktree precedence even if common/config is included later.
+		local common_worktree, private_worktree
 		if not (opts and opts.explicit_worktree) then
 			for _, item in ipairs(worktree_entries) do
-				if
-					(common == dir or worktree_config)
-					and same_config(item.path, common_config, config[common_config])
-				then
-					active_worktree = item.value
+				if same_config(item.path, common_config, config[common_config]) then
+					common_worktree = item.value
 				elseif
 					worktree_config and same_config(item.path, worktree_config_file, config[worktree_config_file])
 				then
-					active_worktree = item.value
+					private_worktree = item.value
 				end
 			end
+		end
+		local active_worktree = private_worktree
+		if active_worktree == nil and (common == dir or worktree_config) then
+			active_worktree = common_worktree
 		end
 		if active_worktree and active_worktree ~= "" then
 			local wt = resolve_path(dir, active_worktree)
@@ -408,52 +411,95 @@ function M.directory_async(root, relpath, timeout, done, opts)
 				return task:finish(nil, "Cannot verify the Git directory")
 			end
 			dir = vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir
-			probe.directory = dir
-			-- Whole-file staging reads from disk, and confirmation pins the
-			-- Git directory identity so replacing .git at the same path fails.
-			if opts.capture_file or opts.capture_dir then
+			-- Git 2.12 and earlier echo --absolute-git-dir literally; fall back
+			-- to --git-dir and resolve it asynchronously against probe.cwd.
+			if dir == "--absolute-git-dir" and not probe.legacy then
+				probe.legacy = true
+				probe.args = probe.cwd == root and LEGACY_LOCATION
+					or { "git", "-C", probe.cwd, "rev-parse", "--show-toplevel", "--git-dir" }
+				return task:add(process.bytes(probe.args, probe.options, task:guard(verified)))
+			end
+			local function continue_with_dir(resolved_dir)
+				probe.directory = resolved_dir
+				-- Whole-file staging reads from disk, and confirmation pins the
+				-- Git directory and buffer path identities before writing.
+				if opts.capture_file or opts.capture_dir or opts.capture_path then
+					return util.walk_async(task, function(read)
+						local captured = {}
+						if opts.capture_dir then
+							local dir_stat, dir_err = read(vim.uv.fs_stat, resolved_dir)
+							if not dir_stat or dir_stat.type ~= "directory" then
+								error(dir_err or "Cannot verify the Git directory", 0)
+							end
+							captured.dir_stamp = stamp(dir_stat)
+						end
+						if opts.capture_file then
+							local file_stat, file_err = read(vim.uv.fs_lstat, opts.capture_file)
+							if not file_stat or file_stat.type ~= "file" then
+								error(file_err or "Whole-file staging requires a regular file", 0)
+							end
+							captured.saved = { path = opts.capture_file, stamp = stamp(file_stat) }
+						end
+						if opts.capture_path then
+							local parent_path = vim.fs.dirname(opts.capture_path)
+							local parent_real, parent_err = read(vim.uv.fs_realpath, parent_path)
+							if
+								not parent_real
+								and not (parent_err and (parent_err:match("^ENOENT") or parent_err:match("^ENOTDIR")))
+							then
+								error(parent_err or "Cannot verify the buffer path", 0)
+							end
+							local target_real, target_err = read(vim.uv.fs_realpath, opts.capture_path)
+							if
+								not target_real
+								and not (target_err and (target_err:match("^ENOENT") or target_err:match("^ENOTDIR")))
+							then
+								error(target_err or "Cannot verify the buffer path", 0)
+							end
+							captured.watched_paths = {
+								{ path = parent_path, real = parent_real or false },
+								{ path = opts.capture_path, real = target_real or false },
+							}
+						end
+						return captured
+					end, function(captured)
+						probe.dir_stamp = captured.dir_stamp
+						probe.saved = captured.saved
+						probe.watched_paths = captured.watched_paths
+						task:finish(resolved_dir, nil, probe)
+					end)
+				end
+				if opts.track_index or opts.track_config then
+					probe.location = bytes
+					return initial_index(
+						task,
+						root,
+						resolved_dir,
+						function(metadata)
+							probe.metadata = metadata
+							task:finish(resolved_dir, nil, probe)
+						end,
+						opts.refs,
+						observe,
+						{
+							skip_index = not opts.track_index,
+							explicit_worktree = probe.explicit,
+						}
+					)
+				end
+				task:finish(resolved_dir, nil, probe)
+			end
+			if probe.legacy then
 				return util.walk_async(task, function(read)
-					local captured = {}
-					if opts.capture_dir then
-						local dir_stat, dir_err = read(vim.uv.fs_stat, dir)
-						if not dir_stat or dir_stat.type ~= "directory" then
-							error(dir_err or "Cannot verify the Git directory", 0)
-						end
-						captured.dir_stamp = stamp(dir_stat)
+					local resolved = resolve_path(probe.cwd, dir)
+					local real, real_err = read(vim.uv.fs_realpath, resolved)
+					if not real then
+						error(real_err or "Cannot verify the Git directory", 0)
 					end
-					if opts.capture_file then
-						local file_stat, file_err = read(vim.uv.fs_lstat, opts.capture_file)
-						if not file_stat or file_stat.type ~= "file" then
-							error(file_err or "Whole-file staging requires a regular file", 0)
-						end
-						captured.saved = { path = opts.capture_file, stamp = stamp(file_stat) }
-					end
-					return captured
-				end, function(captured)
-					probe.dir_stamp = captured.dir_stamp
-					probe.saved = captured.saved
-					task:finish(dir, nil, probe)
-				end)
+					return util.normalize_literal_path(real)
+				end, continue_with_dir)
 			end
-			if opts.track_index or opts.track_config then
-				probe.location = bytes
-				return initial_index(
-					task,
-					root,
-					dir,
-					function(metadata)
-						probe.metadata = metadata
-						task:finish(dir, nil, probe)
-					end,
-					opts.refs,
-					observe,
-					{
-						skip_index = not opts.track_index,
-						explicit_worktree = probe.explicit,
-					}
-				)
-			end
-			task:finish(dir, nil, probe)
+			continue_with_dir(dir)
 		end
 		if bytes:sub(1, stop) == root .. "\n" then
 			return checked(root)
@@ -473,10 +519,14 @@ function M.directory_async(root, relpath, timeout, done, opts)
 		if not cwd then
 			return task:finish(nil, err)
 		end
-		probe = { paths = {}, observed = {}, environment = selectors.git_selectors() }
+		probe = { paths = {}, observed = {}, environment = selectors.git_selectors(), cwd = cwd }
 		if opts.saved then
 			probe.paths[1] = { "fs_lstat", opts.saved.path }
 			probe.observed[1] = opts.saved.stamp
+		end
+		for _, item in ipairs(opts.watched_paths or {}) do
+			probe.paths[#probe.paths + 1] = { "fs_realpath", item.path }
+			probe.observed[#probe.observed + 1] = item.real
 		end
 		local watch = opts.at_root and opts.track_index and relpath:match("^(.+)/")
 		selectors.git_probe_async(task, cwd, function(selection, problem, pointer, nested)

@@ -280,6 +280,7 @@ function M.command_options(args, opts)
 			selection = git_work_tree(environment, opts.cwd)
 		end
 		local selectors = {
+			GIT_CONFIG = true,
 			GIT_LITERAL_PATHSPECS = true,
 			GIT_GLOB_PATHSPECS = true,
 			GIT_NOGLOB_PATHSPECS = true,

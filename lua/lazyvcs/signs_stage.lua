@@ -695,7 +695,13 @@ function M.run(context, operation, range, deps)
 							on_confirm()
 						end
 					end),
-					{ at_root = deps.git_dir ~= nil, track_index = true, refs = snapshot.refs, saved = snapshot.saved }
+					{
+						at_root = deps.git_dir ~= nil,
+						track_index = true,
+						refs = snapshot.refs,
+						saved = snapshot.saved,
+						watched_paths = snapshot.watched_paths,
+					}
 				)
 			end, job.finish)
 		end
@@ -712,8 +718,22 @@ function M.run(context, operation, range, deps)
 			snapshot.base_identity.relpath,
 			nil,
 			job.guard(function(dir, err, probe)
+				local parent_mismatch = false
+				if deps.git_dir and probe and probe.watched_paths then
+					local actual_parent = probe.watched_paths[1]
+						and type(probe.watched_paths[1].real) == "string"
+						and util.normalize_literal_path(probe.watched_paths[1].real)
+					if actual_parent then
+						local expected_parent = util.normalize_literal_path(
+							vim.fs.dirname(vim.fs.joinpath(root, snapshot.base_identity.relpath))
+						)
+						parent_mismatch = actual_parent ~= expected_parent
+							and not (vim.fn.has("win32") == 1 and actual_parent:lower() == expected_parent:lower())
+					end
+				end
 				if
 					not dir
+					or parent_mismatch
 					or (
 						deps.git_dir
 						and (
@@ -729,6 +749,7 @@ function M.run(context, operation, range, deps)
 				end
 				if unchanged(true) then
 					snapshot.saved = probe.saved
+					snapshot.watched_paths = probe.watched_paths
 					snapshot.git_dir_stamp = probe.dir_stamp
 					snapshot.git_selection = { directory = dir, canonical = root }
 					local prepare = operation == "stage" and stage or unstage
@@ -739,6 +760,7 @@ function M.run(context, operation, range, deps)
 				at_root = deps.git_dir ~= nil,
 				capture_dir = true,
 				capture_file = from_disk and context.path or nil,
+				capture_path = context.path,
 			}
 		)
 		return true
