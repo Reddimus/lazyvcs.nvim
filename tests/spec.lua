@@ -15,32 +15,35 @@ end
 -- default timeout.
 local ASYNC_TIMEOUT_MS = 15000
 
--- Discovery can run before the first queued read. After that, keep waiting
--- only while this repository has work pending and completes another command
--- in each interval. Bound even a loop that continually starts new jobs.
+-- Discovery can run before the first queued job, and Compare reads the
+-- saved file between Git commands. Extend the wait if work has started
+-- or a command finished in this interval, even when the queue is empty.
 local function wait_for_vcs(root, predicate, msg, mutation_timeout_ms)
 	local jobs = require("lazyvcs.source_control.jobs")
-	local previous
+	local was_active = false
 	-- Compare can run over a dozen reads. A commit has preflight, optional staging and commit.
 	local intervals = mutation_timeout_ms and 3 or 20
 	for _ = 1, intervals do
+		local since = vim.uv.hrtime()
 		local ok, reason = vim.wait(mutation_timeout_ms or 35000, predicate, 10)
 		if ok then
 			return
 		end
-		if reason ~= -1 or not jobs.has_active_repo(root) then
+		if reason ~= -1 then
 			break
 		end
-		local latest = 0
+		local active = jobs.has_active_repo(root)
+		local progressed = active and not was_active
 		for _, job in ipairs(jobs.history()) do
-			if job.root == root then
-				latest = job.id
+			if job.root == root and job.ended_at >= since then
+				progressed = true
+				break
 			end
 		end
-		if latest == previous then
+		if not progressed then
 			break
 		end
-		previous = latest
+		was_active = active
 	end
 	error(msg)
 end
