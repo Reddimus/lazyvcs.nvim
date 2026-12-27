@@ -15,6 +15,19 @@ end
 -- default timeout.
 local ASYNC_TIMEOUT_MS = 15000
 
+-- Patch and Compare can run several commands. Allow a slow command its
+-- 30-second backend deadline plus time for the UI to publish the result.
+local VCS_TIMEOUT_MS = 35000
+
+local function wait_for_comparison(s, predicate, msg)
+	wait_for(function()
+		if s.message == "Comparison unavailable" then
+			error(table.concat(vim.api.nvim_buf_get_lines(s.left, 0, -1, false), "\n"))
+		end
+		return predicate()
+	end, msg, VCS_TIMEOUT_MS)
+end
+
 -- Await asynchronous discovery before reading repository specs, caches, or rows.
 local function wait_for_discovery(state, msg)
 	wait_for(function()
@@ -50,9 +63,11 @@ local ctx = {
 	helpers = helpers,
 	store_dir = STORE_DIR,
 	wait_for = wait_for,
+	wait_for_comparison = wait_for_comparison,
 	wait_for_discovery = wait_for_discovery,
 	open_diff = open_diff,
 	async_timeout_ms = ASYNC_TIMEOUT_MS,
+	vcs_timeout_ms = VCS_TIMEOUT_MS,
 }
 -- List the directory instead of globbing it, so a checkout path with glob characters works.
 local modules = {}

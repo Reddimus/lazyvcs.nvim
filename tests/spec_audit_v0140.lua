@@ -430,18 +430,14 @@ return function(ctx)
 				vim.cmd.cd(vim.fn.fnameescape(cwd))
 			end)
 			vim.cmd.lcd(f.root)
+			h.defer(h.wipe_patch_buffers)
 			local task = patch.open({ path = f.root })
 			local patch_buf = api.nvim_get_current_buf()
 			local patch_win = api.nvim_get_current_win()
 			ctx.wait_for(function()
-				return task.done
-			end, "patch.open did not finish", 15000)
-
-			h.defer(function()
-				if package.loaded["lazyvcs.patch"] then
-					h.wipe_patch_buffers()
-				end
-			end)
+				return task.done or task.cancelled
+			end, "patch.open did not finish", ctx.vcs_timeout_ms)
+			assert(task.done, "patch.open was cancelled")
 			local rows = api.nvim_buf_get_lines(patch_buf, 0, -1, false)
 			local row
 			for i, text in ipairs(rows) do
@@ -449,7 +445,7 @@ return function(ctx)
 					row = i
 				end
 			end
-			assert(row, "missing +changed line in patch buffer")
+			assert(row, "missing +changed line in patch buffer: " .. (rows[1] or "empty"))
 			api.nvim_win_set_cursor(patch_win, { row, 0 })
 			keys("<CR>")
 			local target_buf = api.nvim_get_current_buf()
@@ -463,7 +459,7 @@ return function(ctx)
 				return api.nvim_buf_get_name(split_task_buf):match("^lazyvcs://patch/") ~= nil
 					and vim.wo[split_win].winbar ~= ""
 					and not vim.wo[split_win].winbar:find("LOADING", 1, true)
-			end, "vertical patch split lost its winbar", 15000)
+			end, "vertical patch split lost its winbar", ctx.vcs_timeout_ms)
 			assert(vim.wo[split_win].winbar ~= "", "vertical patch split winbar was empty")
 		end),
 		h.case("test_core_compare_collapsed_absent_rail_winbar_and_jump_after_refresh", function()

@@ -4,9 +4,9 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local compare, util = require("lazyvcs.compare"), require("lazyvcs.util")
 	local function ready(s)
-		ctx.wait_for(function()
+		ctx.wait_for_comparison(s, function()
 			return s.preview_result and not s.preview_job and not s.job
-		end, "Compare did not load", 15000)
+		end, "Compare did not load")
 	end
 	local function lines(count, changed)
 		local out = {}
@@ -128,7 +128,7 @@ return function(ctx)
 			ctx.wait_for(function()
 				before = levels(editor)
 				return before:find("1", 1, true) ~= nil
-			end, "the editor has no folds to compare")
+			end, "the editor has no folds to compare", ctx.async_timeout_ms)
 			local s = assert(compare.open({ path = f.root, base = "HEAD" }))
 			ready(s)
 			assert(s.right == buf, "Compare did not show the editor's buffer")
@@ -364,9 +364,7 @@ return function(ctx)
 		local editor = live.editable_win
 		api.nvim_set_current_win(editor)
 		local s = assert(compare.open({ path = f.root, base = "HEAD" }))
-		ctx.wait_for(function()
-			return s.preview_result and not s.preview_job and not s.job
-		end, "Compare did not load", 15000)
+		ready(s)
 		assert(s.right == buf, "Compare did not show the live diff's buffer")
 		api.nvim_set_current_win(s.rightwin)
 		s.actions.edit()
