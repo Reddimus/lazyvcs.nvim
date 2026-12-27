@@ -237,7 +237,7 @@ return function(ctx)
 			vim.cmd("LazyVCS hunk stage")
 			settle()
 			assert(#staged(f.root) == 0, "staged a later save")
-			wait_message(seen, "The buffer changed before the index write")
+			wait_message(seen, "changed before the index write")
 
 			s.refresh(buf, true)
 			vim.cmd("LazyVCS hunk stage")

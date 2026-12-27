@@ -49,10 +49,13 @@ local function verify(task, probe, dir, done)
 		end
 		for n, request in ipairs(probe.paths) do
 			local value = values[n]
-			if request[1] == "fs_stat" then
+			if request[1] ~= "fs_realpath" then
 				value = stamp(value)
 			end
 			if not vim.deep_equal(probe.observed[n], value) then
+				if request[1] == "fs_lstat" then
+					return task:finish(nil, "The saved file changed before the index write")
+				end
 				return task:finish(nil, "Git repository changed since confirmation")
 			end
 		end
@@ -123,6 +126,20 @@ function M.directory_async(root, relpath, timeout, done, opts)
 				return task:finish(nil, "Cannot verify the Git directory")
 			end
 			dir = vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir
+			-- Whole-file staging reads from disk. Keep the file the user
+			-- confirmed even if an external edit leaves changedtick alone.
+			if opts.capture_file then
+				return util.walk_async(task, function(read)
+					local stat, err = read(vim.uv.fs_lstat, opts.capture_file)
+					if not stat or stat.type ~= "file" then
+						error(err or "Whole-file staging requires a regular file", 0)
+					end
+					return { path = opts.capture_file, stamp = stamp(stat) }
+				end, function(saved)
+					probe.saved = saved
+					task:finish(dir, nil, probe)
+				end)
+			end
 			if opts.track_index then
 				return initial_index(task, dir, function(stat)
 					probe.index = stat
@@ -151,6 +168,10 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			return task:finish(nil, err)
 		end
 		probe = { paths = {}, observed = {}, tree = vim.env.GIT_WORK_TREE, dir = vim.env.GIT_DIR, base = vim.uv.cwd() }
+		if opts.saved then
+			probe.paths[1] = { "fs_lstat", opts.saved.path }
+			probe.observed[1] = opts.saved.stamp
+		end
 		selectors.git_probe_async(task, cwd, function(selection, problem)
 			if problem and not subdir then
 				return task:finish(nil, problem)

@@ -23,8 +23,11 @@ and this project adheres to
 - Check which repository owns a file before discarding changes. Discard stops if
   the owner changes after the prompt or a missing command leaves the choice
   between nested Git and SVN working copies uncertain.
-- Stop native hunk staging and unstaging if the selected Git directory changes
-  during confirmation, even when both indexes contain the same file.
+- Refresh signs from the correct Git index when two repositories share a
+  worktree. Cancel queued hunk writes if the file, index or selected repository
+  changes. Unstage also checks for a moved HEAD.
+- Keep the current comparison open when an existing buffer belongs to a
+  different hard link or symlink.
 
 ## [0.18.1] - 2026-12-26
 

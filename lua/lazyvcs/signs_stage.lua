@@ -674,7 +674,7 @@ function M.run(context, operation, range, deps)
 							on_confirm()
 						end
 					end),
-					{ track_index = true, refs = snapshot.refs }
+					{ track_index = true, refs = snapshot.refs, saved = snapshot.saved }
 				)
 			end, job.finish)
 		end
@@ -685,20 +685,23 @@ function M.run(context, operation, range, deps)
 				end)
 			end
 		end
+		local from_disk = operation == "stage" and snapshot.base_text.empty and not vim.bo[bufnr].modified
 		directory(
 			root,
 			snapshot.base_identity.relpath,
 			nil,
-			job.guard(function(dir, err)
+			job.guard(function(dir, err, probe)
 				if not dir then
 					return job.finish(err)
 				end
 				if unchanged(true) then
+					snapshot.saved = probe.saved
 					snapshot.git_selection = { directory = dir, canonical = root }
 					local prepare = operation == "stage" and stage or unstage
 					prepare(job, state, first, last)
 				end
-			end)
+			end),
+			{ capture_file = from_disk and state.path or nil }
 		)
 		return true
 	end, true)
