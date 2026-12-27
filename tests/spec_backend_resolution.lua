@@ -178,16 +178,40 @@ return function(ctx)
 			local actions = require("lazyvcs.actions")
 			local session = assert(actions.open_target(diff))
 			vim.api.nvim_set_current_win(session.editable_win)
-			local function check(operation, expected)
+			local warning
+			h.stub(vim, "notify", function(message, level)
+				if level and level >= vim.log.levels.WARN then
+					warning = warning or message
+				end
+			end)
+			local function check(operation, expected, refusal)
+				local before = session.base_lines[1]
+				warning = nil
 				vim.cmd("LazyVCS hunk " .. operation)
-				ctx.wait_for(function()
-					return not session.base_changing and not session.refresh_job and session.base_lines[1] == expected
-				end, operation .. " did not update the displayed index", 15000)
+				ctx.wait_for_vcs(f.root, function()
+					return warning ~= nil
+						or (not session.base_changing and not session.refresh_job and session.base_lines[1] ~= before)
+				end, operation .. " did not finish")
+				if refusal then
+					assert(warning and warning:find(refusal, 1, true), warning or "staged across checkouts")
+				else
+					assert(not warning, warning)
+				end
+				assert(session.base_lines[1] == expected, "wrong index in the sidebar diff")
 				assert(h.git(f.root, "show", ":inner/file.txt") == expected)
 				assert(h.git(inner, "show", ":inner/file.txt") == "outer base", "changed the nested index")
 			end
 			check("stage", "edited")
 			check("unstage", "outer base")
+
+			-- Separating the checkouts leaves both .git directories in place.
+			local index = require("lazyvcs.backends.git_index")
+			local start = index.start_hunk
+			h.stub(index, "start_hunk", function(...)
+				h.git(inner, "config", "--unset", "core.worktree")
+				return start(...)
+			end)
+			check("stage", "outer base", "worktree changed")
 			actions.close(session)
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()

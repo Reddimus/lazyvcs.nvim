@@ -188,7 +188,7 @@ function M.git_probe_async(task, cwd, done, observe, watch_subdir)
 			error("Git environment changed during repository discovery", 0)
 		end
 	end
-	local problem, pointer
+	local problem, pointer, nested
 	util().walk_async(task, function(read)
 		local function checked_read(method, path)
 			local value, err = optional_entry(read, method, path)
@@ -211,7 +211,7 @@ function M.git_probe_async(task, cwd, done, observe, watch_subdir)
 			-- A sidebar write selects Git at the root, but a checkout
 			-- appearing below it while queued can change the file's owner.
 			if watch_subdir then
-				inside_nested_repository(cwd, watch_subdir, checked_read)
+				nested = inside_nested_repository(cwd, watch_subdir, checked_read)
 			end
 			-- Record the selector Git will follow and any missing nearer
 			-- markers. A linked checkout can change its .git pointer in place.
@@ -233,7 +233,7 @@ function M.git_probe_async(task, cwd, done, observe, watch_subdir)
 		check_environment()
 		return selection
 	end, function(selection)
-		done(selection, problem, pointer)
+		done(selection, problem, pointer, nested)
 	end)
 end
 

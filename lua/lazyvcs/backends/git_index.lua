@@ -68,8 +68,8 @@ local function verify(task, probe, dir, done)
 				return task:finish(nil, "Git worktree configuration changed since confirmation")
 			end
 		end
-		if probe.pointer then
-			local target, pinned = values[last_config + 1], values[last_config + 2]
+		for n = last_config + 1, #paths, 2 do
+			local target, pinned = values[n], values[n + 1]
 			if not target or target.type ~= "directory" or not vim.deep_equal(stamp(target), stamp(pinned)) then
 				return task:finish(nil, "Git directory changed since confirmation")
 			end
@@ -86,26 +86,32 @@ local function verify(task, probe, dir, done)
 			task:finish(nil, tostring(err))
 		end
 	end
-	if not probe.pointer then
-		return submit()
-	end
 	-- Git resolves links named inside a gitfile. Check that literal path
 	-- alongside the pinned directory, even if the gitfile hasn't changed.
-	require("lazyvcs.fs").read_file_async(task, probe.pointer, 1024 * 1024, function(bytes, err)
-		local target = bytes and bytes:gsub("[\r\n]+$", ""):match("^gitdir: (.+)$")
-		if err or not target or target:find("%z") then
-			return task:finish(nil, err or "Cannot verify the Git directory pointer")
+	local function follow(current)
+		if not current then
+			return submit()
 		end
-		if vim.fn.has("win32") == 1 then
-			target = target:gsub("\\", "/")
+		if not current.pointer then
+			return follow(current.owner)
 		end
-		if target:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and target:match("^%a:/")) then
-			target = vim.fs.dirname(probe.pointer) .. "/" .. target
-		end
-		paths[#paths + 1] = { "fs_stat", target }
-		paths[#paths + 1] = { "fs_stat", dir }
-		submit()
-	end)
+		require("lazyvcs.fs").read_file_async(task, current.pointer, 1024 * 1024, function(bytes, err)
+			local target = bytes and bytes:gsub("[\r\n]+$", ""):match("^gitdir: (.+)$")
+			if err or not target or target:find("%z") then
+				return task:finish(nil, err or "Cannot verify the Git directory pointer")
+			end
+			if vim.fn.has("win32") == 1 then
+				target = target:gsub("\\", "/")
+			end
+			if target:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and target:match("^%a:/")) then
+				target = vim.fs.dirname(current.pointer) .. "/" .. target
+			end
+			paths[#paths + 1] = { "fs_stat", target }
+			paths[#paths + 1] = { "fs_stat", current.directory }
+			follow(current.owner)
+		end)
+	end
+	follow(probe)
 end
 
 -- Capture HEAD's storage before re-reading the blob. A soft reset
@@ -193,6 +199,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 				return task:finish(nil, "Cannot verify the Git directory")
 			end
 			dir = vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir
+			probe.directory = dir
 			-- Whole-file staging reads from disk. Keep the file the user
 			-- confirmed even if an external edit leaves changedtick alone.
 			if opts.capture_file then
@@ -240,13 +247,33 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			probe.observed[1] = opts.saved.stamp
 		end
 		local watch = opts.at_root and opts.track_index and relpath:match("^(.+)/")
-		selectors.git_probe_async(task, cwd, function(selection, problem, pointer)
+		selectors.git_probe_async(task, cwd, function(selection, problem, pointer, nested)
 			if problem and not subdir then
 				return task:finish(nil, problem)
 			end
 			probe.pointer = pointer
 			probe.options = { cwd = cwd, timeout = timeout, git_selection = selection, probe = true }
-			task:add(process.bytes(LOCATION, probe.options, task:guard(verified)))
+			local function locate()
+				task:add(process.bytes(LOCATION, probe.options, task:guard(verified)))
+			end
+			if not nested then
+				return locate()
+			end
+			-- Only a sidebar write below another .git needs two locations.
+			-- Confirm that the nested repository still shares this worktree,
+			-- then watch its configuration without pinning its index.
+			local function owned(dir, err, owner)
+				if not dir then
+					return task:finish(nil, err)
+				end
+				probe.owner = owner
+				for path, value in pairs(owner.metadata.config) do
+					probe.paths[#probe.paths + 1] = { "fs_stat", path }
+					probe.observed[#probe.observed + 1] = value
+				end
+				locate()
+			end
+			task:add(M.directory_async(root, relpath, timeout, task:guard(owned), { track_index = true }))
 		end, not subdir and observe or nil, watch)
 	end
 	local function start(needed)
@@ -280,10 +307,7 @@ function M.start_hunk(args, opts, probe, on_exit, start)
 	check:set_deadline(math.min(opts.timeout or limit, limit), "Git worktree check timed out")
 	-- Repeat the original lookup before pinning the write. A link in
 	-- core.worktree or a gitdir pointer can redirect either path.
-	local function located(bytes, err)
-		if not bytes or bytes ~= probe.location then
-			return check:finish(nil, err or "Git repository or worktree changed since confirmation")
-		end
+	local function verify_index()
 		verify(check, probe, opts.git_selection.directory, function(metadata)
 			if probe.metadata and not vim.deep_equal(metadata.index, probe.metadata.index) then
 				return check:finish(nil, "Git index changed since confirmation")
@@ -292,7 +316,22 @@ function M.start_hunk(args, opts, probe, on_exit, start)
 		end)
 	end
 	local process = require("lazyvcs.backends.process")
-	check:add(process.bytes(LOCATION, probe.options, check:guard(located)))
+	local function locate(current)
+		if not current then
+			return verify_index()
+		end
+		check:add(process.bytes(
+			LOCATION,
+			current.options,
+			check:guard(function(bytes, err)
+				if not bytes or bytes ~= current.location then
+					return check:finish(nil, err or "Git repository or worktree changed since confirmation")
+				end
+				locate(current.owner)
+			end)
+		))
+	end
+	locate(probe)
 	return {
 		cancel = function(_, reason)
 			if command then
