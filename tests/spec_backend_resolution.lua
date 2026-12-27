@@ -473,14 +473,29 @@ return function(ctx)
 			end
 			local g_cfg, g_inc = base .. "/global.cfg", base .. "/global-inc.cfg"
 			h.write_file(g_inc, "[user]\n\tname = global-temp\n")
-			h.write_file(g_cfg, '[includeIf "gitdir:' .. f.root .. '/.git"]\n\tpath = ' .. g_inc .. "\n")
-			h.stub(vim.env, "GIT_CONFIG_GLOBAL", g_cfg)
+			h.write_file(
+				g_cfg,
+				"[core]\n\tworktree = "
+					.. secret_inc
+					.. '\n[includeIf "gitdir:'
+					.. f.root
+					.. '/.git"]\n\tpath = '
+					.. g_inc
+					.. "\n"
+			)
+			if real_chmod then
+				assert(vim.uv.fs_chmod(secret_dir, 0))
+			end
+			local prev_global = h.stub(vim.env, "GIT_CONFIG_GLOBAL", g_cfg)
 			local g_dir, g_err, g_probe = await(function(cb)
 				index.directory_async(f.root, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
 			assert(
-				g_dir and g_probe and g_probe.metadata.config[leftover_wt] == nil,
-				"disabled config.worktree was watched or failed: " .. tostring(g_err)
+				g_dir
+					and g_probe
+					and g_probe.metadata.config[leftover_wt] == nil
+					and vim.tbl_isempty(g_probe.metadata.worktrees),
+				"disabled config.worktree or global core.worktree failed: " .. tostring(g_err)
 			)
 			local g_ok, g_ok_why = await(function(cb)
 				index.start_hunk(
@@ -510,8 +525,9 @@ return function(ctx)
 			end)
 			assert(not g_res and g_why and g_why:find("configuration changed"), tostring(g_why))
 			util.system_start = orig_start
-			vim.env.GIT_CONFIG_GLOBAL = nil
+			vim.env.GIT_CONFIG_GLOBAL = prev_global
 			if real_chmod then
+				assert(vim.uv.fs_chmod(secret_dir, 493))
 				assert(vim.uv.fs_chmod(leftover_wt, 420))
 			end
 			assert(vim.uv.fs_unlink(leftover_wt))
@@ -581,14 +597,18 @@ return function(ctx)
 			assert(seen_warn and seen_warn:find("changed", 1, true), tostring(seen_warn))
 			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, s1.root) == "", "staged into replacement .git")
 
-			-- Common config owns extensions.worktreeConfig; a false setting inside
-			-- config.worktree must not disable tracking of an active core.worktree symlink.
+			-- Common config owns extensions.worktreeConfig and direct core.worktree;
+			-- a later include or config.worktree setting must not shadow them.
 			local wt_cfg_link = base .. "/wt-cfg-link"
 			assert(vim.uv.fs_symlink(linked_wt, wt_cfg_link, flags))
 			h.defer(function()
 				pcall(vim.uv.fs_unlink, wt_cfg_link)
 			end)
+			local shadow_inc = base .. "/shadow.cfg"
+			h.write_file(shadow_inc, "[extensions]\n\tworktreeConfig = false\n[core]\n\tworktree = " .. wt2 .. "\n")
 			h.exec({ "git", "config", "extensions.worktreeConfig", "true" }, f.root)
+			h.exec({ "git", "config", "core.worktree", wt_cfg_link }, f.root)
+			h.exec({ "git", "config", "include.path", shadow_inc }, f.root)
 			local linked_gitdir = vim.trim(h.exec({ "git", "rev-parse", "--absolute-git-dir" }, linked_wt))
 			h.write_file(
 				linked_gitdir .. "/config.worktree",
@@ -600,9 +620,24 @@ return function(ctx)
 			assert(
 				w_dir
 					and w_probe
+					and w_probe.metadata.config[linked_gitdir .. "/config.worktree"] ~= nil
 					and w_probe.metadata.worktrees[wt_cfg_link] ~= nil
+					and w_probe.metadata.worktrees[wt2] == nil
 					and w_probe.metadata.config[linked_gitdir .. "/false"] == nil,
-				w_err or "config.worktree false dropped active core.worktree"
+				w_err or "included or worktree config shadowed direct config"
+			)
+			-- Also verify direct common/config core.worktree is not shadowed when config.worktree is absent.
+			assert(vim.uv.fs_unlink(linked_gitdir .. "/config.worktree"))
+			local m_dir, m_err, m_probe = await(function(cb)
+				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(
+				m_dir
+					and m_probe
+					and m_probe.metadata.config[linked_gitdir .. "/config.worktree"] == false
+					and m_probe.metadata.worktrees[wt_cfg_link] ~= nil
+					and m_probe.metadata.worktrees[wt2] == nil,
+				m_err or "local include shadowed extensions.worktreeConfig or direct core.worktree"
 			)
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
@@ -879,20 +914,25 @@ return function(ctx)
 			)
 			assert(h.read_bytes(c.file) == "local conflict edits\n", "discard overwrote conflict edits")
 
-			-- A stale cached root reported by with_git_dir triggers a single retry in read_async.
+			-- A stale root detected by with_git_dir triggers a single retry in read_async.
 			local outer, nested_path, init_nested = nested(true)
 			backends.invalidate()
-			local n_tracked, n_err, n_repo = await(function(cb)
-				backends.is_versioned_async(nested_path, cb)
+			local dir_probes = 0
+			h.stub(util, "system_start", function(args, opts, cb)
+				if vim.tbl_contains(args, "--absolute-git-dir") then
+					dir_probes = dir_probes + 1
+					if dir_probes == 1 then
+						init_nested()
+					end
+				end
+				return start(args, opts, cb)
 			end)
-			assert(n_tracked and n_repo and n_repo.root == outer.root, n_err)
-			init_nested()
 			local r_tracked, r_err, r_repo = await(function(cb)
 				backends.is_versioned_async(nested_path, cb)
 			end)
 			assert(
-				r_tracked and r_repo and r_repo.root == outer.root .. "/inner",
-				"is_versioned_async did not retry stale_root: " .. tostring(r_err)
+				r_tracked and r_repo and r_repo.root == outer.root .. "/inner" and dir_probes == 2,
+				"is_versioned_async did not retry stale_root (" .. dir_probes .. "): " .. tostring(r_err)
 			)
 		end),
 		h.case("test_core_discard_rechecks_ownership_after_index_preflight", function()

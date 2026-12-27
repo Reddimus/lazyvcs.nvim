@@ -7,7 +7,6 @@ local CONFIG_QUERY = {
 	"git",
 	"config",
 	"--includes",
-	"--show-scope",
 	"--show-origin",
 	"--null",
 	"--get-regexp",
@@ -269,43 +268,51 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 				end
 			end
 		end
-		watch(common .. "/config")
+		local common_config = common .. "/config"
+		watch(common_config)
+		local function same_config(path, expected, expected_stamp)
+			if not path then
+				return false
+			end
+			if path == expected or (vim.fn.has("win32") == 1 and path:lower() == expected:lower()) then
+				return true
+			end
+			local actual = config[path]
+			return type(actual) == "table"
+				and type(expected_stamp) == "table"
+				and actual[2] ~= 0
+				and actual[1] == expected_stamp[1]
+				and actual[2] == expected_stamp[2]
+		end
 		local bytes, err = read(query_config, dir)
 		if err or not bytes then
 			error(err or "Cannot verify Git worktree configuration", 0)
 		end
 		local pos, len, worktree_config = 1, #bytes, false
-		local local_worktree, extra_worktree
+		local worktree_entries = {}
 		while pos <= len do
 			local z1 = bytes:find("\0", pos, true)
 			local z2 = z1 and bytes:find("\0", z1 + 1, true)
-			local z3 = z2 and bytes:find("\0", z2 + 1, true)
-			if not z1 or not z2 or not z3 then
+			if not z1 or not z2 then
 				error("Cannot verify Git worktree configuration", 0)
 			end
-			local scope = bytes:sub(pos, z1 - 1)
-			local origin = bytes:sub(z1 + 1, z2 - 1)
-			local entry = bytes:sub(z2 + 1, z3 - 1)
-			pos = z3 + 1
+			local origin = bytes:sub(pos, z1 - 1)
+			local entry = bytes:sub(z1 + 1, z2 - 1)
+			pos = z2 + 1
 			local nl = entry:find("\n", 1, true)
 			local key = (nl and entry:sub(1, nl - 1) or entry):lower()
 			local value = nl and entry:sub(nl + 1) or ""
-			if scope == "worktree" then
-				worktree_config = true
-			end
 			local origin_path = origin:match("^file:(.+)$")
 			if origin_path then
 				origin_path = resolve_path(root, origin_path)
 				watch(origin_path)
 			end
 			if key == "core.worktree" then
-				if scope == "local" or scope == "worktree" then
-					local_worktree = value
-				else
-					extra_worktree = value
+				if origin_path then
+					worktree_entries[#worktree_entries + 1] = { path = origin_path, value = value }
 				end
 			elseif key == "extensions.worktreeconfig" then
-				if scope == "local" then
+				if same_config(origin_path, common_config, config[common_config]) then
 					if not nl then
 						worktree_config = true
 					else
@@ -328,27 +335,35 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 				end
 			end
 		end
+		local worktree_config_file = dir .. "/config.worktree"
 		if worktree_config then
-			watch(dir .. "/config.worktree")
+			watch(worktree_config_file)
 		end
-		-- Explicit GIT_WORK_TREE overrides core.worktree, and without
-		-- extensions.worktreeConfig Git ignores shared core.worktree in
-		-- linked worktrees.
-		if not (opts and opts.explicit_worktree) and not (common ~= dir and not worktree_config) then
-			for _, candidate in ipairs({ local_worktree or "", extra_worktree or "" }) do
-				if candidate ~= "" then
-					local wt = resolve_path(dir, candidate)
-					if worktrees[wt] == nil then
-						local real, real_err = read(vim.uv.fs_realpath, wt)
-						if
-							not real and not (real_err and (real_err:match("^ENOENT") or real_err:match("^ENOTDIR")))
-						then
-							error(real_err or "Cannot verify Git worktree", 0)
-						end
-						worktrees[wt] = real or false
-					end
+		-- Git reads core.worktree directly from common/config (for the main
+		-- worktree, or any worktree when extensions.worktreeConfig is enabled)
+		-- and dir/config.worktree; explicit GIT_WORK_TREE overrides it.
+		local active_worktree
+		if not (opts and opts.explicit_worktree) then
+			for _, item in ipairs(worktree_entries) do
+				if
+					(common == dir or worktree_config)
+					and same_config(item.path, common_config, config[common_config])
+				then
+					active_worktree = item.value
+				elseif
+					worktree_config and same_config(item.path, worktree_config_file, config[worktree_config_file])
+				then
+					active_worktree = item.value
 				end
 			end
+		end
+		if active_worktree and active_worktree ~= "" then
+			local wt = resolve_path(dir, active_worktree)
+			local real, real_err = read(vim.uv.fs_realpath, wt)
+			if not real and not (real_err and (real_err:match("^ENOENT") or real_err:match("^ENOTDIR"))) then
+				error(real_err or "Cannot verify Git worktree", 0)
+			end
+			worktrees[wt] = real or false
 		end
 		local index
 		if not (opts and opts.skip_index) then
