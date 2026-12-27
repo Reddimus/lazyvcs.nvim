@@ -587,9 +587,12 @@ end
 local function comparison_buffer(comparison, side, editor_win, failure_context)
 	if comparison.editable_side == "right" and side.modifiable and side.path then
 		local bufnr = vim.fn.bufadd(side.path)
+		-- bufadd can reuse a buffer by file ID under a directory alias.
+		-- Capture its name before any load or display hooks can rename it.
+		local buffer_path = util.buf_path(bufnr)
 		vim.fn.bufload(bufnr)
 		util.show_win_buffer(editor_win, bufnr)
-		return bufnr, false
+		return bufnr, false, buffer_path
 	end
 
 	target_sequence = target_sequence + 1
@@ -679,7 +682,8 @@ local function open_target_impl(comparison, failure_context)
 	end
 	local original_bufnr = vim.api.nvim_win_get_buf(editor_win)
 	failure_context.original_bufnr = original_bufnr
-	local editable_bufnr, owned = comparison_buffer(comparison, comparison.right, editor_win, failure_context)
+	local editable_bufnr, owned, buffer_path =
+		comparison_buffer(comparison, comparison.right, editor_win, failure_context)
 	failure_context.editable_bufnr = editable_bufnr
 	failure_context.owned_editable_buf = owned
 	assert(
@@ -693,7 +697,7 @@ local function open_target_impl(comparison, failure_context)
 	local session = {
 		editable_bufnr = editable_bufnr,
 		editable_win = editor_win,
-		source_path = comparison.path,
+		source_path = buffer_path or comparison.path,
 		backend = comparison.backend or comparison.vcs,
 		root = comparison.root,
 		relpath = comparison.relpath,
