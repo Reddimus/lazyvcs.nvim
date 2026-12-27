@@ -47,11 +47,15 @@ return function(ctx)
 			for _, force in ipairs({ false, true }) do
 				backends.invalidate()
 				missing, checks = true, 0
-				assert(not backends.resolve(f.file))
+				assert(not backends.resolve(h.tempdir()))
+				now = now + 4900
 				missing = false
-				assert(not backends.resolve(h.tempdir()) and checks == 1, "repeated a missing Git lookup")
+				assert(not await(function(cb)
+					backends.resolve_async(f.file, cb)
+				end) and checks == 1, "repeated a missing Git lookup")
 				if not force then
-					now = now + 5000
+					now = now + 100
+					assert(not select(3, backends.resolve_cached(f.file)), "directory extended the executable miss")
 				end
 				local backend, root, err = backends.resolve(f.file, { force_resolve = force })
 				assert(backend and root == f.root, err)

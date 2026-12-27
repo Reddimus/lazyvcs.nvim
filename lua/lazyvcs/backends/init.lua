@@ -28,10 +28,10 @@ local function ancestors(path, visit)
 	return false
 end
 
-local function has_svn_admin(path)
+local function has_svn_admin(path, read)
 	return ancestors(path, function(current)
 		for _, admin in ipairs({ ".svn", "_svn" }) do
-			local stat = vim.uv.fs_stat(current .. "/" .. admin)
+			local stat = read(vim.uv.fs_stat, current .. "/" .. admin)
 			if stat and stat.type == "directory" then
 				return true
 			end
@@ -39,31 +39,75 @@ local function has_svn_admin(path)
 	end)
 end
 
-local function inside_svn_admin(dir)
-	if has_svn_admin(dir) then
+local function inside_svn_admin(dir, read)
+	if has_svn_admin(dir, read) then
 		return true
 	end
 	-- A new directory has no real path yet; resolve its nearest existing parent.
 	local real, existing
 	ancestors(dir, function(current)
 		existing = current
-		real = vim.uv.fs_realpath(current)
+		real = read(vim.uv.fs_realpath, current)
 		return real ~= nil
 	end)
 	real = real and util.normalize_literal_path(real)
-	return real ~= nil and real ~= existing and has_svn_admin(real)
+	return real ~= nil and real ~= existing and has_svn_admin(real, read)
 end
 
--- Skip the executable search outside SVN working copies. An explicit
--- SVN diff target still loads the backend.
-local function probe_backend(name, dir)
-	if name == "svn" then
-		if dir and not inside_svn_admin(dir) then
-			return nil, "not a working copy"
+local function read_sync(method, path)
+	return method(path)
+end
+
+-- Both resolvers walk the same paths. During BufEnter, yield each filesystem
+-- request so Neovim can keep processing input while checking SVN ancestors.
+local function inside_svn_admin_async(dir, owner, done)
+	local task = owner:add(Task.new(done))
+	local walk = coroutine.create(function()
+		return inside_svn_admin(dir, coroutine.yield)
+	end)
+	local pending, schedule_step
+	local function cancel()
+		if pending then
+			pcall(vim.uv.cancel, pending)
+			pending = nil
 		end
-		if not package.loaded["lazyvcs.backends.svn"] and not executable.available("svn") then
-			return nil
+	end
+	task:on_cancel(cancel)
+	local function received(_, result)
+		pending = nil
+		schedule_step(result)
+	end
+	local function advance(result)
+		local ok, method, path = coroutine.resume(walk, result)
+		if not ok then
+			return task:finish(nil, method)
 		end
+		if coroutine.status(walk) == "dead" then
+			return task:finish(method)
+		end
+		local started, request, err = pcall(method, path, received)
+		if not started or err then
+			return task:finish(nil, err or request)
+		end
+		pending = request
+		if task.cancelled then
+			cancel()
+		end
+	end
+	schedule_step = vim.schedule_wrap(util.safe_callback(task:guard(advance)))
+	schedule_step()
+end
+
+-- Skip the walk on a known miss. On a cold lookup, check the directory
+-- before searching PATH so an unrelated Git file cannot cache a missing SVN.
+local function needs_svn_scan(name)
+	return name == "svn" and executable.cached(name) ~= false
+end
+
+local function probe_backend(name, missing)
+	if not executable.available(name) then
+		missing[name] = true
+		return nil
 	end
 	return backend_module(name)
 end
@@ -108,6 +152,26 @@ end
 
 -- How long a "no working copy here" answer stays cached.
 local NEGATIVE_TTL_MS = 5000
+
+local function cache_get(key)
+	local hit = probe_cache[key]
+	if not hit or hit.backend then
+		return hit
+	end
+	-- Another directory may have found the command missing several seconds
+	-- earlier. Never extend that miss by starting a fresh directory timeout.
+	if vim.uv.now() - hit.at >= NEGATIVE_TTL_MS then
+		cache_evict(key)
+		return nil
+	end
+	for name in pairs(hit.missing) do
+		if executable.cached(name) ~= false then
+			cache_evict(key)
+			return nil
+		end
+	end
+	return hit
+end
 
 function M.invalidate(path)
 	util.invalidate_git_entries()
@@ -180,23 +244,17 @@ function M.resolve(path, opts)
 	-- the cwd for non-file buffers), and dirname would probe the PARENT of a
 	-- working copy, so a repo root resolved to "no working copy found".
 	local key = cache_key(path)
-	local hit = probe_cache[key]
+	local hit = cache_get(key)
 	if hit ~= nil then
-		if hit.backend then
-			return hit.backend, hit.root
-		end
-		-- Expire negative results so git init and new checkouts work without restart. Avoid
-		-- probing every non-repository BufEnter.
-		if vim.uv.now() - hit.at < NEGATIVE_TTL_MS then
-			return nil, nil, hit.err
-		end
-		cache_evict(key)
+		return hit.backend, hit.root, hit.err
 	end
 
-	local best, errors = nil, {}
+	local best, errors, missing = nil, {}, {}
 	for _, name in ipairs(names) do
-		local backend = probe_backend(name, key)
-		local info, probe_err
+		local backend, info, probe_err
+		if not needs_svn_scan(name) or inside_svn_admin(key, read_sync) then
+			backend = probe_backend(name, missing)
+		end
 		if backend then
 			info, probe_err = backend.probe(key)
 		end
@@ -209,7 +267,7 @@ function M.resolve(path, opts)
 
 	if not best then
 		local err = absence_error(path, errors)
-		cache_put(key, { err = err, at = vim.uv.now() })
+		cache_put(key, { err = err, at = vim.uv.now(), missing = missing })
 		return nil, nil, err
 	end
 
@@ -219,18 +277,10 @@ end
 
 ---Return only a still-valid cached resolution. This never spawns a process.
 function M.resolve_cached(path)
-	local key = cache_key(path)
-	local hit = probe_cache[key]
-	if not hit then
-		return nil
+	local hit = cache_get(cache_key(path))
+	if hit then
+		return hit.backend, hit.root, hit.err
 	end
-	if hit.backend then
-		return hit.backend, hit.root
-	end
-	if vim.uv.now() - hit.at < NEGATIVE_TTL_MS then
-		return nil, nil, hit.err
-	end
-	cache_evict(key)
 	return nil
 end
 
@@ -243,15 +293,9 @@ function M.resolve_async(path, on_done, opts)
 	end
 	local task = Task.new(on_done)
 	local key = cache_key(path)
-	local hit = probe_cache[key]
+	local hit = cache_get(key)
 	if hit ~= nil and not opts.revalidate then
-		if hit.backend then
-			return task:finish_later(hit.backend, hit.root, nil)
-		end
-		if vim.uv.now() - hit.at < NEGATIVE_TTL_MS then
-			return task:finish_later(nil, nil, hit.err)
-		end
-		cache_evict(key)
+		return task:finish_later(hit.backend, hit.root, hit.err)
 	end
 
 	local shared = in_flight[key]
@@ -279,7 +323,7 @@ function M.resolve_async(path, on_done, opts)
 	end
 	shared.started = true
 	local pending, best, errors = #names, nil, {}
-	local uncertain, roots = {}, {}
+	local uncertain, roots, missing = {}, {}, {}
 	local function completed(name, info, err)
 		if not shared.owner:is_active() then
 			return
@@ -321,7 +365,7 @@ function M.resolve_async(path, on_done, opts)
 				best, failure = previous, nil
 			end
 			if not previous or not best or previous.backend ~= best.backend or previous.root ~= best.root then
-				cache_put(key, best or { err = failure, at = vim.uv.now() })
+				cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing })
 			end
 		end
 		shared.owner:finish()
@@ -336,16 +380,29 @@ function M.resolve_async(path, on_done, opts)
 	end
 	local probe_opts = vim.tbl_extend("force", opts, {})
 	probe_opts.root = nil
-	for _, name in ipairs(names) do
-		local backend, skipped = probe_backend(name, key)
+	local function start_probe(name)
+		local backend = probe_backend(name, missing)
 		if backend then
 			shared.owner:add(backend.probe_async(key, function(info, err)
 				completed(name, info, err)
 			end, probe_opts))
 		else
 			vim.schedule(util.safe_callback(function()
-				completed(name, nil, skipped or (name .. " executable not found"))
+				completed(name, nil, name .. " executable not found")
 			end))
+		end
+	end
+	for _, name in ipairs(names) do
+		if needs_svn_scan(name) then
+			inside_svn_admin_async(key, shared.owner, function(found, err)
+				if found then
+					start_probe(name)
+				else
+					completed(name, nil, err or "not a working copy")
+				end
+			end)
+		else
+			start_probe(name)
 		end
 	end
 	return task
@@ -569,10 +626,11 @@ vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost" }, {
 		end
 		local key = cache_key(path)
 		local now = vim.uv.now()
+		local hit = cache_get(key)
 		if checked_at[key] and now - checked_at[key] < 5000 then
 			return
 		end
-		if probe_cache[key] or in_flight[key] then
+		if hit or in_flight[key] then
 			checked_at[key] = now
 		end
 		M.resolve_async(path, function() end, { revalidate = true })

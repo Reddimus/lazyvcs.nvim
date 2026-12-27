@@ -13,21 +13,29 @@ function M.invalidate()
 	cache = {}
 end
 
+---Return nil when a fresh search is needed. Never search PATH on a cache read.
 ---@param name string
----@return boolean
-function M.available(name)
-	local path, pathext = vim.env.PATH, vim.env.PATHEXT
+---@return boolean?
+function M.cached(name)
 	local entry = cache[name]
 	if
 		entry
-		and entry.path == path
-		and entry.pathext == pathext
+		and entry.path == vim.env.PATH
+		and entry.pathext == vim.env.PATHEXT
 		and (entry.present or vim.uv.now() - entry.at < MISSING_TTL_MS)
 	then
 		return entry.present
 	end
-	local present = vim.fn.executable(name) == 1
-	cache[name] = { path = path, pathext = pathext, present = present, at = vim.uv.now() }
+end
+
+---@param name string
+---@return boolean
+function M.available(name)
+	local present = M.cached(name)
+	if present == nil then
+		present = vim.fn.executable(name) == 1
+		cache[name] = { path = vim.env.PATH, pathext = vim.env.PATHEXT, present = present, at = vim.uv.now() }
+	end
 	return present
 end
 
