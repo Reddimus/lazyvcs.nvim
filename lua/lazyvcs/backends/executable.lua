@@ -9,10 +9,30 @@ M.TIMEOUT_MS = 30000
 -- A command can become available without a PATH change. Limit repeated
 -- searches while it is missing, but retry on an explicit repository refresh.
 local MISSING_TTL_MS = 5000
-local builtin_executable = vim.fn.executable
+local builtin_executable
 local cache = {}
 local in_flight = {}
 local generation = 0
+
+local function is_builtin_executable()
+	local fn = vim.fn.executable
+	if builtin_executable ~= nil then
+		return fn == builtin_executable
+	end
+	if type(debug) == "table" and type(debug.getinfo) == "function" and type(fn) == "function" then
+		local mt = getmetatable(vim.fn)
+		local index_fn = type(mt) == "table" and mt.__index or nil
+		if type(index_fn) == "function" then
+			local fn_info = debug.getinfo(fn, "S")
+			local mt_info = debug.getinfo(index_fn, "S")
+			if fn_info and mt_info and fn_info.source == mt_info.source then
+				builtin_executable = fn
+				return true
+			end
+		end
+	end
+	return false
+end
 
 function M.invalidate()
 	generation = generation + 1
@@ -106,6 +126,7 @@ function M.available(name, preliminary)
 			at = at,
 			preliminary = preliminary,
 		}
+		in_flight[name] = nil
 	end
 	return present
 end
@@ -299,7 +320,7 @@ function M.check_async(task, name, done, preliminary)
 	if cached ~= nil then
 		return done(cached)
 	end
-	if vim.fn.executable ~= builtin_executable then
+	if not is_builtin_executable() then
 		return done(M.available(name, preliminary))
 	end
 	local is_win = vim.fn.has("win32") == 1
@@ -397,7 +418,7 @@ function M.with_available(task, name, fn, timeout_ms)
 	if cached == false then
 		return task:finish_later(nil, name .. " executable not found")
 	end
-	if vim.fn.executable ~= builtin_executable then
+	if not is_builtin_executable() then
 		if M.available(name) then
 			return fn(timeout_ms)
 		end
