@@ -159,6 +159,11 @@ local function probe_backend(name, missing)
 		missing[name] = true
 		return nil
 	end
+	-- The selector can point through a link whose target changed while
+	-- the environment and working directory stayed the same.
+	if name == "git" and vim.env.GIT_WORK_TREE then
+		util.invalidate_git_entries()
+	end
 	return backend_module(name)
 end
 
@@ -240,18 +245,22 @@ local function reset_hints()
 	executable.invalidate()
 end
 
+local invalidate_lookup
+
 function M.invalidate(path)
 	reset_hints()
 	if path then
 		local key = cache_key(path)
 		cache_evict(key)
-		in_flight[key] = nil
+		invalidate_lookup(key)
 		return
 	end
 	probe_cache = {}
 	checked_at = {}
 	probe_order, probe_slot, probe_cursor = {}, {}, 0
-	in_flight = {}
+	for key in pairs(in_flight) do
+		invalidate_lookup(key)
+	end
 end
 
 local function repository_failure(err, path, missing_only)
@@ -371,11 +380,11 @@ function M.resolve(path, opts)
 	-- the cwd for non-file buffers), and dirname would probe the PARENT of a
 	-- working copy, so a repo root resolved to "no working copy found".
 	local key = cache_key(path)
-	if opts.require_complete then
+	if opts.require_complete and not opts.force_resolve then
 		-- A synchronous revert must make its own fresh decision. An older
 		-- asynchronous read can finish, but cannot replace that decision.
 		reset_hints()
-		in_flight[key] = nil
+		invalidate_lookup(key)
 	end
 	local hit = cache_get(key, opts)
 	if hit and not opts.require_complete then
@@ -423,7 +432,12 @@ function M.resolve(path, opts)
 		end
 		results[name] = { root = info and info.root, err = probe_err }
 	end
-	if results.svn.root and not results.git.root and not repository_failure(results.git.err, key, true) then
+	local had_git = previous and previous.backend and previous.backend.name == "git"
+	if
+		(results.svn.root or had_git)
+		and not results.git.root
+		and not repository_failure(results.git.err, key, true)
+	then
 		admin.git = inside_admin(key, "git", read_sync)
 	end
 	local best, errors = choose_owner(key, previous, results, missing, admin)
@@ -448,6 +462,15 @@ function M.resolve_cached(path, opts)
 	return nil
 end
 
+-- A caller can join an unlimited lookup or move to a newer one. Its own
+-- deadline must still release it without stopping the other listeners.
+local function bound_wait(task, listener)
+	local limit = listener.shared.deadline
+	if listener.deadline and (not limit or listener.deadline < limit) then
+		task:set_deadline(math.max(1, listener.deadline - vim.uv.now()), "Repository discovery timed out")
+	end
+end
+
 -- Each confirmation needs a lookup started after its prompt. Move pending
 -- writers to that lookup, keeping their original deadlines and cancellation
 -- handles. Readers can still use the earlier result.
@@ -460,9 +483,8 @@ local function start_lookup(key, previous)
 				previous.listeners[listener] = nil
 				listener.shared = shared
 				shared.listeners[listener] = task
-				if listener.deadline then
-					task:set_deadline(math.max(1, listener.deadline - vim.uv.now()), "Repository discovery timed out")
-				end
+				shared.has_writers = true
+				bound_wait(task, listener)
 			end
 		end
 		if next(previous.listeners) == nil then
@@ -472,15 +494,40 @@ local function start_lookup(key, previous)
 	return shared
 end
 
+local probe_directory
+
+-- A refresh makes an old result unsuitable for writes. Move those callers
+-- immediately and let a following lookup start their new check. If no one
+-- follows, run it on the next tick with the writers' own deadlines.
+invalidate_lookup = function(key)
+	local previous = in_flight[key]
+	if not previous then
+		return
+	end
+	for listener in pairs(previous.listeners) do
+		if listener.write then
+			local shared = start_lookup(key, previous)
+			vim.schedule(util.safe_callback(function()
+				if in_flight[key] == shared and not shared.started then
+					probe_directory(key, key, shared, { timeout_ms = 0 })
+				end
+			end))
+			return
+		end
+	end
+	in_flight[key] = nil
+end
+
 ---Asynchronously resolve the backend owning `path`.
 ---The callback receives `(backend, root, err)`.
 function M.resolve_async(path, on_done, opts)
 	opts = opts or {}
 	local key = cache_key(path)
-	if opts.force_resolve and opts.require_complete then
+	if opts.force_resolve then
 		reset_hints()
-	elseif opts.force_resolve then
-		M.invalidate(path)
+		if not opts.require_complete then
+			cache_evict(key)
+		end
 	end
 	local task = Task.new(on_done and function(backend, root, err)
 		-- Task deadlines pass their error as the second argument.
@@ -504,27 +551,32 @@ function M.resolve_async(path, on_done, opts)
 	local listener = {
 		write = opts.require_complete == true,
 		shared = shared,
-		deadline = opts.require_complete and timeout > 0 and vim.uv.now() + math.min(math.ceil(timeout), 2147483646)
-			or nil,
+		deadline = timeout > 0 and vim.uv.now() + math.min(math.ceil(timeout), 2147483646) or nil,
 	}
 	shared.listeners[listener] = task
-	task:on_cancel(function()
+	task:on_cancel(function(_, signal, reason)
 		local current = listener.shared
 		current.listeners[listener] = nil
 		if next(current.listeners) == nil then
 			if in_flight[key] == current then
 				in_flight[key] = nil
 			end
-			current.owner:kill()
+			current.owner:kill(signal, reason)
 		end
 	end)
 	if shared.started then
+		bound_wait(task, listener)
 		if opts.require_complete and shared.check_svn then
 			shared.check_svn()
 		end
 		return task
 	end
-	shared.started = true
+	probe_directory(key, path, shared, opts, listener.deadline)
+	return task
+end
+
+probe_directory = function(key, path, shared, opts, deadline)
+	shared.started, shared.deadline = true, deadline
 	local pending = #names
 	local results, missing, admin = {}, {}, {}
 	local function completed(name, info, err)
@@ -562,9 +614,9 @@ function M.resolve_async(path, on_done, opts)
 		end))
 		-- Each backend's deadline covers its directory checks and command.
 		-- A stalled check must release the other backend's result.
-		if timeout > 0 then
+		if deadline then
 			local label = name == "svn" and "SVN" or "Git"
-			probe:set_deadline(math.min(math.ceil(timeout), 2147483646), label .. " root discovery timed out")
+			probe:set_deadline(math.max(1, deadline - vim.uv.now()), label .. " root discovery timed out")
 		end
 		local function probed(info, err)
 			if name == "git" and not info and not repository_failure(err, key, true) and probe:is_active() then
@@ -610,9 +662,8 @@ function M.resolve_async(path, on_done, opts)
 		end
 	end
 	for _, name in ipairs(names) do
-		start_backend(name, opts.require_complete)
+		start_backend(name, opts.require_complete or shared.has_writers)
 	end
-	return task
 end
 
 local function resolve_for_write(path, on_done, opts)

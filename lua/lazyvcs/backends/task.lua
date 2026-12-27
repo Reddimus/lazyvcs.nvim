@@ -39,7 +39,7 @@ function M.new(on_done, opts)
 		end
 		if notify then
 			for _, callback in ipairs(callbacks) do
-				pcall(callback, self)
+				pcall(callback, self, signal, reason)
 			end
 		end
 	end

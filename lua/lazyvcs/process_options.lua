@@ -14,6 +14,7 @@ end
 local GIT_ENTRY_TTL_MS = 5000
 local GIT_ENTRY_LIMIT = 512
 local git_entries, git_entry_count = {}, 0
+local git_work_tree_cache = {}
 
 local function has_git_entry(directory)
 	local now = vim.uv.now()
@@ -33,9 +34,10 @@ local function has_git_entry(directory)
 	return found
 end
 
----Forget cached .git entries used to scope inherited GIT_DIR and GIT_WORK_TREE.
+---A refresh must also follow a retargeted GIT_WORK_TREE link.
 function M.invalidate_git_entries()
 	git_entries, git_entry_count = {}, 0
+	git_work_tree_cache = {}
 end
 
 -- A .git file or directory between cwd and the work tree root marks a nested
@@ -54,7 +56,6 @@ local function inside_nested_repository(root, relative)
 	return false
 end
 
-local git_work_tree_cache = {}
 local function uses_git_work_tree(environment, cwd)
 	local git_dir, work_tree
 	for key, value in pairs(environment) do
