@@ -188,7 +188,7 @@ function M.git_probe_async(task, cwd, done, observe)
 			error("Git environment changed during repository discovery", 0)
 		end
 	end
-	local problem
+	local problem, pointer
 	util().walk_async(task, function(read)
 		local function checked_read(method, path)
 			local value, err = optional_entry(read, method, path)
@@ -213,7 +213,9 @@ function M.git_probe_async(task, cwd, done, observe)
 			local current = cwd
 			while current do
 				local path = selection and selection.directory or vim.fs.joinpath(current, ".git")
-				if checked_read(vim.uv.fs_stat, path) or problem then
+				local stat = checked_read(vim.uv.fs_stat, path)
+				if stat or problem then
+					pointer = stat and stat.type == "file" and path or nil
 					break
 				end
 				local parent = vim.fs.dirname(current)
@@ -226,7 +228,7 @@ function M.git_probe_async(task, cwd, done, observe)
 		check_environment()
 		return selection
 	end, function(selection)
-		done(selection, problem)
+		done(selection, problem, pointer)
 	end)
 end
 

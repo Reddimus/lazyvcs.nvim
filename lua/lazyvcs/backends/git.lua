@@ -496,7 +496,7 @@ function M.revert_file_async(path, on_done, opts)
 				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
 			end
 			probe.metadata = before
-			index.stat_async(task, dir, timeout, perform_restore, probe)
+			index.stat_async(task, selection, timeout, perform_restore, probe)
 		end
 		local function restore()
 			task:add(index.intent_to_add_async(root, relpath, process.start, function(intent, intent_err)
@@ -556,7 +556,7 @@ function M.revert_file_async(path, on_done, opts)
 		end
 		local function begin(dir)
 			selection.directory = dir
-			index.stat_async(task, dir, timeout, inspect)
+			index.stat_async(task, selection, timeout, inspect)
 		end
 		if selection.directory then
 			return begin(selection.directory)
