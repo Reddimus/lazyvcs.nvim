@@ -571,6 +571,7 @@ end
 probe_directory = function(key, path, shared, opts)
 	-- A refresh can inherit writers with more time left than its caller.
 	-- Keep the probes alive for them and bound shorter listeners separately.
+	---@type integer?
 	local deadline = 0
 	for listener in pairs(shared.listeners) do
 		if not listener.deadline then

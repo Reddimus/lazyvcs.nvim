@@ -308,7 +308,8 @@ end
 
 -- Run a Git index mutation, invalidating matching bases like sidebar mutations.
 -- Mutation scope lets an index write finish when the editor exits.
-local function mutate(root, path, kind, args, stdin, done)
+local function mutate(snapshot, path, kind, args, stdin, done)
+	local root = snapshot.base_identity.root
 	local signs = require("lazyvcs.signs")
 	local change = signs.begin_base_change(root, { path })
 	local actions = package.loaded["lazyvcs.actions"]
@@ -321,7 +322,12 @@ local function mutate(root, path, kind, args, stdin, done)
 			scope = "mutation",
 			timeout_ms = config.get().source_control.background.mutation_timeout_ms,
 			start = function(argv, scheduled, on_exit)
-				return util.system_start(argv, vim.tbl_extend("force", scheduled, { stdin = stdin }), on_exit)
+				local selection = { directory = snapshot.git_dir, canonical = root }
+				return util.system_start(
+					argv,
+					vim.tbl_extend("force", scheduled, { stdin = stdin, git_selection = selection }),
+					on_exit
+				)
 			end,
 		},
 		util.safe_callback(function(_, err)
@@ -604,21 +610,6 @@ function M.run(context, operation, range, deps)
 				end
 			end, job.finish)
 		end
-		function job.apply(stdin, args)
-			if not unchanged(false) then
-				return
-			end
-			mutate(
-				job.snapshot.base_identity.root,
-				state.path,
-				"git_" .. operation .. "_hunk",
-				args,
-				stdin,
-				function(err)
-					job.finish(err, "Could not " .. operation .. ": ")
-				end
-			)
-		end
 		job.snapshot = {
 			base_text = state.base_text,
 			current_text = state.current_text,
@@ -629,7 +620,48 @@ function M.run(context, operation, range, deps)
 		if not (snapshot.base_identity and snapshot.base_text and snapshot.current_text and snapshot.profile) then
 			return job.finish("No Git index base for this buffer")
 		end
-		job.guard(operation == "stage" and stage or unstage)(job, state, first, last)
+		-- Two Git directories can expose identical blobs at the same root.
+		-- Bind the confirmation and the queued mutation to one index.
+		local directory = require("lazyvcs.backends.git_index").directory_async
+		local root = snapshot.base_identity.root
+		function job.apply(stdin, args)
+			if not unchanged(false) then
+				return
+			end
+			directory(
+				root,
+				snapshot.base_identity.relpath,
+				nil,
+				job.guard(function(dir, err)
+					if dir ~= snapshot.git_dir then
+						return job.finish(
+							err or "Git repository changed since confirmation",
+							"Nothing was " .. operation .. "d: "
+						)
+					end
+					if unchanged(false) then
+						mutate(snapshot, state.path, "git_" .. operation .. "_hunk", args, stdin, function(why)
+							job.finish(why, "Could not " .. operation .. ": ")
+						end)
+					end
+				end)
+			)
+		end
+		directory(
+			root,
+			snapshot.base_identity.relpath,
+			nil,
+			job.guard(function(dir, err)
+				if not dir then
+					return job.finish(err)
+				end
+				if unchanged(true) then
+					snapshot.git_dir = dir
+					local prepare = operation == "stage" and stage or unstage
+					prepare(job, state, first, last)
+				end
+			end)
+		)
 		return true
 	end, true)
 end

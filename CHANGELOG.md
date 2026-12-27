@@ -23,6 +23,8 @@ and this project adheres to
 - Check which repository owns a file before discarding changes. Discard stops if
   the owner changes after the prompt or a missing command leaves the choice
   between nested Git and SVN working copies uncertain.
+- Stop native hunk staging and unstaging if the selected Git directory changes
+  during confirmation, even when both indexes contain the same file.
 
 ## [0.18.1] - 2026-12-26
 

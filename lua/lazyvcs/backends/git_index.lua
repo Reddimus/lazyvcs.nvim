@@ -2,6 +2,57 @@ local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
 local M = {}
 
+-- The root alone cannot distinguish two indexes serving the same worktree.
+-- Start in the file's directory to catch a new nested repo during preflight.
+function M.directory_async(root, relpath, timeout, done)
+	local process = require("lazyvcs.backends.process")
+	local task = Task.new(done)
+	timeout = timeout or require("lazyvcs.backends.executable").TIMEOUT_MS
+	if timeout > 0 then
+		task:set_deadline(timeout, "Git directory check timed out")
+	end
+	local function verified(bytes, err)
+		if not bytes then
+			return task:finish(nil, err)
+		end
+		-- Match the known root first. Unix pathnames can contain newlines.
+		local stop = #root + 1
+		if bytes:sub(1, stop) ~= root .. "\n" then
+			stop = bytes:find("\n", 1, true)
+			if not stop or process.root_output(bytes:sub(1, stop)) ~= root then
+				return task:finish(nil, "Git worktree changed; retry the action")
+			end
+		end
+		local dir = bytes:sub(stop + 1):match("^(.+)\n$")
+		if not dir then
+			return task:finish(nil, "Cannot verify the Git directory")
+		end
+		task:finish(vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir)
+	end
+	local parent = vim.fs.dirname(vim.fs.joinpath(root, relpath))
+	task:add(util.existing_directory_async(
+		parent,
+		task:guard(function(cwd, err)
+			if not cwd then
+				return task:finish(nil, err)
+			end
+			require("lazyvcs.process_options").git_probe_async(task, cwd, function(selection, problem)
+				if problem then
+					return task:finish(nil, problem)
+				end
+				task:add(
+					process.bytes(
+						{ "git", "rev-parse", "--show-toplevel", "--absolute-git-dir" },
+						{ cwd = cwd, timeout = timeout, git_selection = selection },
+						task:guard(verified)
+					)
+				)
+			end)
+		end)
+	))
+	return task
+end
+
 -- Cached diff reads the index even when assume-unchanged/skip-worktree suppress
 -- worktree status. The two documented ITA views differ only for an ITA entry.
 function M.intent_commands(relpath)

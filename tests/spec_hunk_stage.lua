@@ -87,6 +87,28 @@ return function(ctx)
 			end, "signs kept the staged hunk", 15000)
 		end),
 
+		case("test_signs_stage_hunk_rejects_changed_git_directory", function()
+			local f, buf = s.fixture(false, { source_control = { confirm_mutations = true } })
+			local other = h.make_git_fixture()
+			-- Both indexes have the same blob. Only the selected Git directory changes.
+			local backends = require("lazyvcs.backends")
+			h.defer(backends.invalidate)
+			h.stub(vim.env, "GIT_DIR", other.root .. "/.git")
+			h.stub(vim.env, "GIT_WORK_TREE", f.root)
+			backends.invalidate()
+			s.refresh(buf, true)
+			local seen = messages()
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			local confirm = wait_confirm()
+			vim.env.GIT_WORK_TREE = other.root
+			confirm()
+			settle()
+			vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = nil, nil
+			assert(#staged(f.root) == 0 and #staged(other.root) == 0, "staged into a different Git index")
+			wait_message(seen, "Nothing was staged")
+		end),
+
 		case("test_signs_stage_hunk_keeps_other_hunks_and_the_worktree", function()
 			local f, buf = two_hunks()
 			api.nvim_win_set_cursor(0, { 9, 0 })

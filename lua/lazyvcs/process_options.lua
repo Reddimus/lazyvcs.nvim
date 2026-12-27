@@ -137,7 +137,7 @@ end
 function M.git_probe_async(task, cwd, done)
 	local tree, dir = vim.env.GIT_WORK_TREE, vim.env.GIT_DIR
 	if not tree or not dir then
-		return done()
+		return done(false)
 	end
 	local base, problem = vim.uv.cwd(), nil
 	util().walk_async(task, function(read)

@@ -293,6 +293,32 @@ return function(ctx)
 			assert(not restored and why:find("changed"), "discard accepted a different Git index")
 			assert(vim.fn.readfile(f.file)[2] == "changed", "discard overwrote the local edit")
 		end),
+		h.case("test_core_discard_rechecks_ownership_after_index_preflight", function()
+			local _, path, init = nested(true)
+			h.defer(backends.invalidate)
+			local tracked, err, repo = await(function(cb)
+				backends.is_versioned_async(path, cb)
+			end)
+			assert(tracked, err)
+			local util = require("lazyvcs.util")
+			local start, changed = util.system_start, false
+			h.stub(util, "system_start", function(args, opts, cb)
+				if args[2] == "ls-files" and not changed then
+					return start(args, opts, function(...)
+						changed = true
+						init()
+						h.write_bytes(path, "local edit")
+						cb(...)
+					end)
+				end
+				return start(args, opts, cb)
+			end)
+			local restored, why = await(function(cb)
+				backends.revert_file_async(path, cb, { confirmed_repo = repo, force_resolve = true })
+			end)
+			assert(changed and not restored and why:find("changed"), "discard used the parent Git index")
+			assert(h.read_bytes(path) == "local edit", "discard overwrote the nested edit")
+		end),
 		h.case("test_core_discard_uses_the_verified_nested_git_root", function()
 			local f, path = nested()
 			h.defer(backends.invalidate)
