@@ -61,6 +61,27 @@ return function(ctx)
 				assert(backend and root == f.root, err)
 			end
 		end),
+		h.case("test_core_resolution_releases_git_when_an_admin_check_stalls", function()
+			local root = h.tempdir()
+			backends.invalidate()
+			h.defer(backends.invalidate)
+			h.stub(require("lazyvcs.backends.git"), "probe_async", function(_, cb)
+				cb({ root = root })
+			end)
+			local stat, held = vim.uv.fs_stat, nil
+			h.stub(vim.uv, "fs_stat", function(path, cb)
+				if cb and path == root .. "/.svn" then
+					held = cb
+					return
+				end
+				return stat(path, cb)
+			end)
+			local backend, dir = h.await(function(cb)
+				backends.resolve_async(root, cb, { timeout_ms = 250 })
+			end, "stalled SVN check held the Git result", 3000)
+			assert(held and backend and backend.name == "git" and dir == root)
+			held("ENOENT")
+		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
 			local svn = require("lazyvcs.backends.svn")
@@ -103,6 +124,28 @@ return function(ctx)
 				end)
 				assert(calls > before, "svn was not probed for " .. path)
 			end
+		end),
+		h.case("test_svn_revalidation_drops_removed_working_copy_while_command_is_missing", function()
+			local f = h.make_svn_fixture()
+			local outer = vim.fs.dirname(f.root)
+			h.git_init(outer)
+			backends.invalidate()
+			h.defer(backends.invalidate)
+			local function owner()
+				local _, root = await(function(cb)
+					backends.resolve_async(f.file, cb, { revalidate = true })
+				end)
+				return root
+			end
+			assert(owner() == f.root)
+			local executable = vim.fn.executable
+			h.stub(vim.fn, "executable", function(name)
+				return name == "svn" and 0 or executable(name)
+			end)
+			backends.invalidate(outer)
+			assert(owner() == f.root, "a missing command alone changed the owner")
+			assert(vim.uv.fs_rename(f.root .. "/.svn", f.root .. "/.held-svn"))
+			assert(owner() == outer, "a cached command miss hid the removal of the working copy")
 		end),
 		h.case("test_svn_revalidation_keeps_nested_git_after_transient_probe_failure", function()
 			local f = h.make_svn_fixture()

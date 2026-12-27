@@ -28,11 +28,18 @@ local function ancestors(path, visit)
 	return false
 end
 
+-- Let svn info decide if a read fails. Only a missing path or a non-directory
+-- rules out an administrative directory at that location.
+local function inconclusive(err)
+	local code = err and err:match("^[^: ]+")
+	return code and code ~= "ENOENT" and code ~= "ENOTDIR"
+end
+
 local function has_svn_admin(path, read)
 	return ancestors(path, function(current)
 		for _, admin in ipairs({ ".svn", "_svn" }) do
-			local stat = read(vim.uv.fs_stat, current .. "/" .. admin)
-			if stat and stat.type == "directory" then
+			local stat, err = read(vim.uv.fs_stat, current .. "/" .. admin)
+			if inconclusive(err) or (stat and stat.type == "directory") then
 				return true
 			end
 		end
@@ -44,14 +51,14 @@ local function inside_svn_admin(dir, read)
 		return true
 	end
 	-- A new directory has no real path yet; resolve its nearest existing parent.
-	local real, existing
+	local real, existing, err
 	ancestors(dir, function(current)
 		existing = current
-		real = read(vim.uv.fs_realpath, current)
-		return real ~= nil
+		real, err = read(vim.uv.fs_realpath, current)
+		return real ~= nil or inconclusive(err)
 	end)
 	real = real and util.normalize_literal_path(real)
-	return real ~= nil and real ~= existing and has_svn_admin(real, read)
+	return inconclusive(err) or (real ~= nil and real ~= existing and has_svn_admin(real, read))
 end
 
 local function read_sync(method, path)
@@ -60,8 +67,7 @@ end
 
 -- Both resolvers walk the same paths. During BufEnter, yield each filesystem
 -- request so Neovim can keep processing input while checking SVN ancestors.
-local function inside_svn_admin_async(dir, owner, done)
-	local task = owner:add(Task.new(done))
+local function inside_svn_admin_async(dir, task, on_found)
 	local walk = coroutine.create(function()
 		return inside_svn_admin(dir, coroutine.yield)
 	end)
@@ -73,24 +79,27 @@ local function inside_svn_admin_async(dir, owner, done)
 		end
 	end
 	task:on_cancel(cancel)
-	local function received(_, result)
+	local function received(err, result)
 		pending = nil
-		schedule_step(result)
+		schedule_step(result, err)
 	end
-	local function advance(result)
-		local ok, method, path = coroutine.resume(walk, result)
+	local function advance(result, read_err)
+		local ok, method, path = coroutine.resume(walk, result, read_err)
 		if not ok then
 			return task:finish(nil, method)
 		end
 		if coroutine.status(walk) == "dead" then
-			return task:finish(method)
+			if method then
+				return on_found()
+			end
+			return task:finish(nil, "not a working copy")
 		end
 		local started, request, err = pcall(method, path, received)
 		if not started or err then
 			return task:finish(nil, err or request)
 		end
 		pending = request
-		if task.cancelled then
+		if not task:is_active() then
 			cancel()
 		end
 	end
@@ -98,10 +107,10 @@ local function inside_svn_admin_async(dir, owner, done)
 	schedule_step()
 end
 
--- Skip the walk on a known miss. On a cold lookup, check the directory
--- before searching PATH so an unrelated Git file cannot cache a missing SVN.
-local function needs_svn_scan(name)
-	return name == "svn" and executable.cached(name) ~= false
+-- A missing command cannot disprove a cached SVN owner, but removal of the
+-- administrative directory can. Otherwise skip the walk on a known miss.
+local function needs_svn_scan(name, hit)
+	return name == "svn" and ((hit and hit.backend and hit.backend.name == name) or executable.cached(name) ~= false)
 end
 
 local function probe_backend(name, missing)
@@ -380,29 +389,30 @@ function M.resolve_async(path, on_done, opts)
 	end
 	local probe_opts = vim.tbl_extend("force", opts, {})
 	probe_opts.root = nil
-	local function start_probe(name)
-		local backend = probe_backend(name, missing)
-		if backend then
-			shared.owner:add(backend.probe_async(key, function(info, err)
-				completed(name, info, err)
-			end, probe_opts))
-		else
-			vim.schedule(util.safe_callback(function()
-				completed(name, nil, name .. " executable not found")
-			end))
-		end
-	end
+	local timeout = probe_opts.timeout_ms or executable.TIMEOUT_MS
 	for _, name in ipairs(names) do
-		if needs_svn_scan(name) then
-			inside_svn_admin_async(key, shared.owner, function(found, err)
-				if found then
-					start_probe(name)
-				else
-					completed(name, nil, err or "not a working copy")
-				end
-			end)
-		else
-			start_probe(name)
+		local probe = shared.owner:add(Task.new(function(info, err)
+			completed(name, info, err)
+		end))
+		-- Each backend's deadline covers its directory checks and command.
+		-- A stalled check must release the other backend's result.
+		if timeout > 0 then
+			local label = name == "svn" and "SVN" or "Git"
+			probe:set_deadline(math.min(math.ceil(timeout), 2147483646), label .. " root discovery timed out")
+		end
+		local function start_probe()
+			local backend = probe_backend(name, missing)
+			if not backend then
+				return probe:finish_later(nil, name .. " executable not found")
+			end
+			probe:add(backend.probe_async(key, function(info, err)
+				probe:finish(info, err)
+			end, probe_opts))
+		end
+		if needs_svn_scan(name, hit) then
+			inside_svn_admin_async(key, probe, start_probe)
+		elseif probe:is_active() then
+			start_probe()
 		end
 	end
 	return task
