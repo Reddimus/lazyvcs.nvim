@@ -229,7 +229,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			return process.root_output(bytes:sub(1, stop), read)
 		end, checked)
 	end
-	local parent = vim.fs.dirname(vim.fs.joinpath(root, relpath))
+	local parent = opts.at_root and root or vim.fs.dirname(vim.fs.joinpath(root, relpath))
 	local function check(cwd, err)
 		if not cwd then
 			return task:finish(nil, err)
@@ -239,6 +239,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			probe.paths[1] = { "fs_lstat", opts.saved.path }
 			probe.observed[1] = opts.saved.stamp
 		end
+		local watch = opts.at_root and opts.track_index and relpath:match("^(.+)/")
 		selectors.git_probe_async(task, cwd, function(selection, problem, pointer)
 			if problem and not subdir then
 				return task:finish(nil, problem)
@@ -246,7 +247,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 			probe.pointer = pointer
 			probe.options = { cwd = cwd, timeout = timeout, git_selection = selection, probe = true }
 			task:add(process.bytes(LOCATION, probe.options, task:guard(verified)))
-		end, not subdir and observe or nil)
+		end, not subdir and observe or nil, watch)
 	end
 	local function start(needed)
 		if not needed then

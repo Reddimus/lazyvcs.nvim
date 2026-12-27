@@ -161,6 +161,35 @@ return function(ctx)
 			assert(base.root == f.root and vim.trim(base.base_bytes) == "inner base", "refreshed from the outer index")
 			sidebar()
 		end),
+		h.case("test_live_diff_stages_the_displayed_index_in_a_shared_worktree", function()
+			h.setup({ source_control = { confirm_mutations = false } })
+			local f, path = nested()
+			h.defer(backends.invalidate)
+			local inner = f.root .. "/inner"
+			h.git(inner, "config", "core.worktree", f.root)
+			-- Same root, path and blob. Only the selected Git directory distinguishes the indexes.
+			h.write_file(path, "outer base")
+			h.git(f.root, "--git-dir=" .. inner .. "/.git", "--work-tree=.", "update-index", "--add", "inner/file.txt")
+			h.write_file(path, "edited")
+			local target = { vcs = "git", root = f.root, relpath = "inner/file.txt", section = "changes" }
+			local diff = assert(await(function(cb)
+				backends.load_diff_target_async(target, cb)
+			end))
+			local actions = require("lazyvcs.actions")
+			local session = assert(actions.open_target(diff))
+			vim.api.nvim_set_current_win(session.editable_win)
+			local function check(operation, expected)
+				vim.cmd("LazyVCS hunk " .. operation)
+				ctx.wait_for(function()
+					return not session.base_changing and not session.refresh_job and session.base_lines[1] == expected
+				end, operation .. " did not update the displayed index", 15000)
+				assert(h.git(f.root, "show", ":inner/file.txt") == expected)
+				assert(h.git(inner, "show", ":inner/file.txt") == "outer base", "changed the nested index")
+			end
+			check("stage", "edited")
+			check("unstage", "outer base")
+			actions.close(session)
+		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
 			local svn = require("lazyvcs.backends.svn")

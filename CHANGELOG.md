@@ -22,9 +22,10 @@ and this project adheres to
   contains literal text such as `$HOME`.
 - Stop Discard if a directory link points to a different file, the repository
   changes after the prompt or a missing command makes ownership uncertain.
-- Use the selected Git index for sidebar diffs and signs when two repositories
-  share a worktree. Moving the cursor no longer cancels a queued hunk. Changes
-  to the file, index or worktree still stop the write. Unstage also checks HEAD.
+- Stage and unstage hunks in the Git index shown in the sidebar diff when two
+  repositories share a worktree. Buffer signs use the file's own index.
+- Moving the cursor no longer cancels a queued hunk. Changes to the file, index
+  or worktree still stop the write. Unstage also checks HEAD.
 - Warn when older Git versions silently skip a new file in a nested worktree.
 - Keep the current comparison open when an existing buffer belongs to a
   different hard link or symlink.

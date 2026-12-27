@@ -465,7 +465,7 @@ local function stage(job, state, first, last)
 		end
 		return job.ask("Stage all of " .. snapshot.base_identity.relpath .. "?", function()
 			backends.validate_editable_base_async(
-				state.path,
+				snapshot.context.path,
 				snapshot.base_identity,
 				job.guard(function(valid, err)
 					if not valid then
@@ -482,7 +482,7 @@ local function stage(job, state, first, last)
 	end
 	job.ask(prompt("Stage", #selected, job.range), function()
 		read_index(
-			state.path,
+			snapshot.context.path,
 			snapshot,
 			job.guard(function(bytes, err)
 				if not bytes then
@@ -503,7 +503,7 @@ local function stage(job, state, first, last)
 end
 
 -- Unstage the staged hunks shown between buffer rows `first` and `last`.
-local function unstage(job, state, first, last)
+local function unstage(job, _, first, last)
 	local snapshot = job.snapshot
 	local identity = snapshot.base_identity
 	if identity.untracked then
@@ -515,7 +515,7 @@ local function unstage(job, state, first, last)
 	local index_first = index_rows(rows, first)
 	local _, index_last = index_rows(rows, last)
 	read_index(
-		state.path,
+		snapshot.context.path,
 		snapshot,
 		job.guard(function(bytes, err)
 			local lines, line_err = nil, err
@@ -554,7 +554,7 @@ local function unstage(job, state, first, last)
 					job.ask(prompt("Unstage", #selected, job.range), function()
 						-- A commit during the prompt would turn this patch into a staged revert.
 						read_index(
-							state.path,
+							snapshot.context.path,
 							snapshot,
 							job.guard(function(again, index_err)
 								if not again then
@@ -635,7 +635,7 @@ function M.run(context, operation, range, deps)
 		local generation = state.base_generation
 		local function unchanged(focused)
 			if
-				deps.buffers[bufnr] ~= state
+				not deps.owns(state)
 				or state.base_generation ~= generation
 				or (focused and vim.api.nvim_get_current_win() ~= context.winid)
 				or not util.buffer_context_is_unchanged(context)
@@ -689,13 +689,13 @@ function M.run(context, operation, range, deps)
 							on_confirm()
 						end
 					end),
-					{ track_index = true, refs = snapshot.refs, saved = snapshot.saved }
+					{ at_root = deps.git_dir ~= nil, track_index = true, refs = snapshot.refs, saved = snapshot.saved }
 				)
 			end, job.finish)
 		end
 		function job.apply(stdin, args)
 			if unchanged(false) then
-				mutate(snapshot, state.path, "git_" .. operation .. "_hunk", args, stdin, function(why)
+				mutate(snapshot, context.path, "git_" .. operation .. "_hunk", args, stdin, function(why)
 					job.finish(why, "Could not " .. operation .. ": ")
 				end)
 			end
@@ -706,8 +706,8 @@ function M.run(context, operation, range, deps)
 			snapshot.base_identity.relpath,
 			nil,
 			job.guard(function(dir, err, probe)
-				if not dir then
-					return job.finish(err)
+				if not dir or (deps.git_dir and dir ~= deps.git_dir) then
+					return job.finish(err or "Git repository changed; reopen the comparison")
 				end
 				if unchanged(true) then
 					snapshot.saved = probe.saved
@@ -716,7 +716,7 @@ function M.run(context, operation, range, deps)
 					prepare(job, state, first, last)
 				end
 			end),
-			{ capture_file = from_disk and state.path or nil }
+			{ at_root = deps.git_dir ~= nil, capture_file = from_disk and context.path or nil }
 		)
 		return true
 	end, true)

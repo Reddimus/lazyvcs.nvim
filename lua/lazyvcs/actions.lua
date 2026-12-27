@@ -861,6 +861,7 @@ function M.toggle()
 end
 
 M.revert_hunk, M.jump_to_hunk = hunks.revert_hunk, hunks.jump_to_hunk
+M.stage_comparison = hunks.stage_comparison
 
 function M.next_hunk()
 	M.jump_to_hunk("next")

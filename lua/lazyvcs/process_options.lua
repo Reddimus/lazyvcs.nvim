@@ -177,7 +177,7 @@ end
 -- Probe selectors can live on a different mount. Resolve them inside the
 -- probe's deadline and pass that decision directly to its child process.
 -- A writer can capture the selector identity within the same environment check.
-function M.git_probe_async(task, cwd, done, observe)
+function M.git_probe_async(task, cwd, done, observe, watch_subdir)
 	local env = M.git_selectors()
 	local explicit = env.GIT_WORK_TREE and env.GIT_DIR
 	if not observe and not explicit then
@@ -208,6 +208,11 @@ function M.git_probe_async(task, cwd, done, observe)
 		check_environment()
 		local selection = explicit and git_work_tree(env, cwd, checked_read) or false
 		if observe and not problem then
+			-- A sidebar write selects Git at the root, but a checkout
+			-- appearing below it while queued can change the file's owner.
+			if watch_subdir then
+				inside_nested_repository(cwd, watch_subdir, checked_read)
+			end
 			-- Record the selector Git will follow and any missing nearer
 			-- markers. A linked checkout can change its .git pointer in place.
 			local current = cwd

@@ -650,10 +650,13 @@ are staged from the sidebar instead. If the index changed since the signs
 loaded, nothing is staged; retry after the signs update. Unstage also stops
 when a commit changes HEAD's copy of the file while its prompt is open.
 
-SVN has no index: both commands report that and change nothing. Compare panes
-show hunks against another base, so staging is unavailable there.
+In an editable Changes diff opened from the sidebar, both commands use the
+hunks and Git index shown in the diff. This also applies when gitsigns.nvim
+owns the gutter. If a separate checkout owns the file, use the sidebar to
+stage or unstage the whole file. Hunk staging is unavailable in Compare,
+conflict views and SVN working copies.
 
-When gitsigns.nvim owns the buffer's signs (see `use_gitsigns`), `hunk stage`
+In other Git buffers where gitsigns.nvim owns the signs, `hunk stage`
 calls its stage_hunk, so it stages the hunk gitsigns shows. gitsigns unstages
 a hunk that is already staged, and stages exactly the selected lines for a
 range. The live diff and sidebar refresh when gitsigns.nvim 0.8 or later
