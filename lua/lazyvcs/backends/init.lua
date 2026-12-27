@@ -65,12 +65,31 @@ local function find_admin(path, name, read)
 	end)
 end
 
--- Only an explicit worktree has a known root without Git. A .git entry
--- alone can redirect the worktree via core.worktree.
-local function git_work_tree(real, admin, read)
+-- A parent .git may redirect into the SVN checkout via core.worktree.
+-- Only use its directory as the root when we can exclude that case.
+local function implicit_git_root(real, admin, read, task)
+	if not real or type(admin) ~= "string" or executable.cached("git") ~= false then
+		return admin ~= false
+	end
+	local svn = find_admin(real, "svn", read)
+	if
+		type(svn) ~= "string"
+		or svn == admin
+		or not util.relative_literal_path(admin, svn, vim.fn.has("win32") == 1)
+	then
+		return true
+	end
+	local parent = vim.fs.dirname(admin)
+	if parent and parent ~= admin and find_admin(parent, "git", read) then
+		return true
+	end
+	return require("lazyvcs.backends.git_index").default_worktree(admin, read, task) and admin or true
+end
+
+local function git_work_tree(real, admin, read, task)
 	local git_dir, tree = vim.env.GIT_DIR, vim.env.GIT_WORK_TREE
 	if admin == true or not git_dir or git_dir == "" or not tree or tree == "" then
-		return admin ~= false
+		return implicit_git_root(real, admin, read, task)
 	end
 	local absolute = util.absolute_literal_path(tree)
 	if not absolute or not real then
@@ -85,7 +104,7 @@ local function git_work_tree(real, admin, read)
 	-- Child processes drop the selectors outside the tree and inside
 	-- nested repositories. A .git at or above the tree does not override it.
 	if not util.relative_literal_path(root, real, windows) then
-		return admin ~= false
+		return implicit_git_root(real, admin, read, task)
 	end
 	if admin and not util.relative_literal_path(admin, root, windows) then
 		return true
@@ -93,7 +112,7 @@ local function git_work_tree(real, admin, read)
 	return root
 end
 
-local function inside_admin(dir, name, read)
+local function inside_admin(dir, name, read, task)
 	local admin = find_admin(dir, name, read)
 	if admin == true then
 		return true
@@ -115,7 +134,7 @@ local function inside_admin(dir, name, read)
 		admin = find_admin(real, name, read)
 	end
 	if name == "git" then
-		return git_work_tree(real, admin, read)
+		return git_work_tree(real, admin, read, task)
 	end
 	return admin
 end
@@ -126,7 +145,7 @@ end
 
 local function inside_admin_async(dir, name, task, done)
 	util.walk_async(task, function(read)
-		return inside_admin(dir, name, read)
+		return inside_admin(dir, name, read, task)
 	end, done)
 end
 
@@ -568,18 +587,21 @@ function M.resolve_async(path, on_done, opts)
 	return task
 end
 
-probe_directory = function(key, path, shared, opts)
-	-- A refresh can inherit writers with more time left than its caller.
-	-- Keep the probes alive for them and bound shorter listeners separately.
-	---@type integer?
+-- A refresh can inherit writers with more time left than its caller.
+-- Keep the probes alive for them and bound shorter listeners separately.
+local function shared_deadline(shared)
 	local deadline = 0
 	for listener in pairs(shared.listeners) do
 		if not listener.deadline then
-			deadline = nil
-			break
+			return nil
 		end
 		deadline = math.max(deadline, listener.deadline)
 	end
+	return deadline
+end
+
+probe_directory = function(key, path, shared, opts)
+	local deadline = shared_deadline(shared)
 	shared.started, shared.deadline = true, deadline
 	for listener, task in pairs(shared.listeners) do
 		bound_wait(task, listener)

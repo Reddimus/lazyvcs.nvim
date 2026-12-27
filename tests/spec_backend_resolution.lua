@@ -239,6 +239,13 @@ return function(ctx)
 			end)
 			assert(vim.fn.readfile(f.file)[1] == "keep this edit", "discard used the wrong repository")
 			assert(not restored and err and err:find("git executable not found", 1, true), err)
+			-- With an ordinary parent, SVN remains the closest owner even without Git.
+			h.exec({ "git", "config", "--unset", "core.worktree" }, outer)
+			backends.invalidate()
+			local ok, why = await(function(cb)
+				backends.revert_file_async(f.file, cb)
+			end)
+			assert(ok and vim.fn.readfile(f.file)[2] == "two", why or "ordinary Git parent blocked SVN")
 		end),
 		h.case("test_svn_discard_ignores_an_unrelated_explicit_git_worktree", function()
 			local f, git = h.make_svn_fixture(), h.make_git_fixture()
