@@ -499,6 +499,10 @@ return function(ctx)
 				h.defer(backends.invalidate)
 				backends.invalidate()
 				assert(backends.resolve(f.file).name == "git")
+				local now = vim.uv.now
+				h.stub(vim.uv, "now", function()
+					return now() + 5000
+				end)
 			end
 			for _, operation in ipairs({ "next", "prev", "preview", "revert" }) do
 				local n = #calls
@@ -506,6 +510,9 @@ return function(ctx)
 					s.api.nvim_buf_set_lines(buf, 1, 2, false, { "changed" })
 				end
 				vim.cmd(operation == "preview" and "LazyVCS preview" or "LazyVCS hunk " .. operation)
+				if cache == "git-only" and operation ~= "revert" then
+					assert(calls[n + 1] == operation, "read-only command waited for repository discovery")
+				end
 				s.wait(function()
 					return operation == "revert" and s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "two"
 						or #calls > n

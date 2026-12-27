@@ -403,6 +403,16 @@ return function(ctx)
 			git.probe_async = original
 			assert(ok, err)
 			assert(svn.probe(f.file), "fixture did not share roots")
+			local executable = vim.fn.executable
+			h.stub(vim.fn, "executable", function(name)
+				return name == "svn" and 0 or executable(name)
+			end)
+			h.defer(backends.invalidate)
+			backends.invalidate()
+			local owner, _, failure = await(function(done)
+				backends.resolve_async(f.file, done, { require_complete = true })
+			end)
+			assert(owner == git, failure or "missing SVN changed the equal-root tie")
 		end),
 		h.case("test_svn_probe_does_not_wait_for_busy_editor_read_worker", function()
 			local f = h.make_git_fixture()

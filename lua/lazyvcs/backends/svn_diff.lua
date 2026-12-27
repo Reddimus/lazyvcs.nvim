@@ -114,6 +114,51 @@ function M.resolve_diff_target(target)
 	return comparison
 end
 
+local function comparison_deadline(task, timeout)
+	local limit = wc.resolve_timeout(timeout)
+	if limit and limit > 0 then
+		task:set_deadline(math.min(math.ceil(limit), 2147483646), "SVN comparison timed out")
+	end
+end
+
+local function load_untracked(task, comparison, timeout)
+	comparison_deadline(task, timeout)
+	-- A panel can spell the same root through a directory link. Capture
+	-- the physical root now so retargeting the link invalidates the hunk.
+	local function resolved(err, root)
+		if not root then
+			return task:finish(nil, err)
+		end
+		root = util.normalize_literal_path(root)
+		if
+			root ~= comparison.root
+			and util.relative_literal_path(comparison.root, comparison.path, false) == comparison.relpath
+		then
+			-- Neovim resolves directory links when it creates the buffer.
+			comparison.path = util.normalize_literal_path(root .. "/" .. comparison.relpath)
+			comparison.right = diff_side.worktree(comparison.path)
+		end
+		comparison.root = root
+		task:add(entry.classify_async(comparison.path, function(kind, entry_err)
+			local valid, why = entry.editable(kind, entry_err)
+			if not valid then
+				return task:finish(nil, why)
+			end
+			comparison.base_identity = { vcs = svn().name, root = root, relpath = comparison.relpath, untracked = true }
+			task:finish(comparison)
+		end))
+	end
+	local request, read_err =
+		vim.uv.fs_realpath(comparison.root, vim.schedule_wrap(util.safe_callback(task:guard(resolved))))
+	if request then
+		task:on_cancel(function()
+			pcall(vim.uv.cancel, request)
+		end)
+	elseif read_err then
+		task:finish(nil, read_err)
+	end
+end
+
 function M.load_diff_target_async(target, on_done, opts)
 	opts = opts or {}
 	local comparison, resolve_err
@@ -159,15 +204,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			if comparison.editable_side == "right" and not comparison.property_only then
 				pending = 1
 				if comparison.kind == "svn_untracked" then
-					task:add(entry.classify_async(comparison.path, function(kind, err)
-						local valid, why = entry.editable(kind, err)
-						if not valid then
-							return task:finish(nil, why)
-						end
-						comparison.base_identity =
-							{ vcs = svn().name, root = comparison.root, relpath = comparison.relpath, untracked = true }
-						task:finish(comparison)
-					end))
+					load_untracked(task, comparison, opts.timeout_ms)
 				else
 					task:add(svn().load_base_async(comparison.path, function(payload, err)
 						if not payload then
@@ -198,10 +235,7 @@ function M.load_diff_target_async(target, on_done, opts)
 				-- Preserve the logical empty snapshot; only ENOENT proves absence.
 				comparison.presence = comparison.presence or { left = "unknown", right = "unknown" }
 				comparison.presence.right = "unknown"
-				local timeout_ms = wc.resolve_timeout(opts.timeout_ms)
-				if timeout_ms then
-					task:set_deadline(timeout_ms, "SVN comparison timed out")
-				end
+				comparison_deadline(task, opts.timeout_ms)
 				vim.uv.fs_lstat(comparison.path, function(err, stat)
 					vim.schedule(util.safe_callback(task:guard(function()
 						if not stat and err and tostring(err):match("^ENOENT[: ]") then

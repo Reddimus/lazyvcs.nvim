@@ -735,7 +735,8 @@ local function dispatch_command(operation, range)
 		end
 		return jump_to_hunk(context, operation)
 	end
-	local opts = { require_complete = operation == "stage" or operation == "unstage" or operation == "revert" }
+	local write = operation == "stage" or operation == "unstage" or operation == "revert"
+	local opts = write and { require_complete = true } or { display_only = true }
 	local backend = backends.resolve_cached(context.path, opts)
 	if backend then
 		return dispatch(backend)

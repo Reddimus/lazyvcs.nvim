@@ -49,11 +49,22 @@ local function find_admin(path, name, read)
 	end)
 end
 
-local function inside_admin(dir, name, read)
-	-- An explicitly selected Git work tree need not have a .git entry.
-	if name == "git" and vim.env.GIT_DIR and vim.env.GIT_WORK_TREE then
+-- A dotfiles repository can have no .git entry. Match the worktree
+-- containment check used when passing Git selectors to a child process.
+local function selected_git_tree(real, read)
+	local git_dir, tree = vim.env.GIT_DIR, vim.env.GIT_WORK_TREE
+	if not git_dir or git_dir == "" or not tree or tree == "" then
+		return false
+	end
+	local absolute = util.absolute_literal_path(tree)
+	if not absolute or not real then
 		return true
 	end
+	local root, err = read(vim.uv.fs_realpath, absolute)
+	return inconclusive(err) or util.relative_literal_path(root or absolute, real, vim.fn.has("win32") == 1) ~= nil
+end
+
+local function inside_admin(dir, name, read)
 	local admin = find_admin(dir, name, read)
 	if admin == true then
 		return true
@@ -66,7 +77,7 @@ local function inside_admin(dir, name, read)
 		return real ~= nil or inconclusive(err)
 	end)
 	real = real and util.normalize_literal_path(real)
-	if inconclusive(err) then
+	if inconclusive(err) or (name == "git" and not admin and selected_git_tree(real, read)) then
 		return true
 	end
 	-- The visible and physical ancestors of a symlink can belong to
@@ -141,7 +152,6 @@ end
 local probe_cache = {}
 local probe_order, probe_slot, probe_cursor = {}, {}, 0
 local in_flight = {}
-local cache_generation = 0
 local checked_at = {}
 
 local function cache_key(path)
@@ -171,6 +181,11 @@ local function cache_put(key, value)
 		probe_slot[key] = probe_cursor
 	end
 	probe_cache[key] = value
+	-- Overlapping checks must remember a newer decision even if the
+	-- directory leaves the bounded cache before they finish.
+	if in_flight[key] then
+		in_flight[key].decision = value
+	end
 end
 
 -- Bound both negative results and provisional results for readers.
@@ -187,6 +202,9 @@ local function cache_get(key, opts)
 	if hit.backend and opts and opts.display_only then
 		return hit
 	end
+	if not hit.at then
+		return nil
+	end
 	-- Another directory may have found the command missing several seconds
 	-- earlier. Never extend that miss by starting a fresh directory timeout.
 	local expired = vim.uv.now() - hit.at >= NEGATIVE_TTL_MS
@@ -200,34 +218,38 @@ local function cache_get(key, opts)
 	end
 	-- Retain the previous owner as a fallback for inconclusive revalidation.
 	if hit.backend then
-		checked_at[key] = nil
+		hit.at, checked_at[key] = nil, nil
 	else
 		cache_evict(key)
 	end
 end
 
-local function supersede(key)
-	local shared = in_flight[key]
-	if shared then
-		shared.stale = true
-		in_flight[key] = nil
-	end
+local function reset_hints()
+	util.invalidate_git_entries()
+	executable.invalidate()
 end
 
 function M.invalidate(path)
-	util.invalidate_git_entries()
-	executable.invalidate()
+	reset_hints()
 	if path then
 		local key = cache_key(path)
 		cache_evict(key)
-		supersede(key)
+		in_flight[key] = nil
 		return
 	end
 	probe_cache = {}
 	checked_at = {}
 	probe_order, probe_slot, probe_cursor = {}, {}, 0
-	cache_generation = cache_generation + 1
 	in_flight = {}
+end
+
+-- A confirmation needs a probe started after the prompt. Detach the
+-- previous lookup without invalidating checks for neighboring files.
+local function fresh_check(key)
+	reset_hints()
+	if in_flight[key] then
+		in_flight[key].current = nil
+	end
 end
 
 local function repository_failure(err, path, missing_only)
@@ -269,7 +291,7 @@ local function absence_error(path, errors)
 	return #errors == 0 and generic or generic .. ": " .. table.concat(errors, "; ")
 end
 
--- An outer SVN marker cannot belong to a deeper working copy. A .git
+-- Git wins ties and beats an enclosing SVN working copy. A .git
 -- entry can point at a deeper root via core.worktree, so only Git can
 -- disambiguate it when SVN succeeds.
 local function check_owner(best, errors, missing, admin)
@@ -278,12 +300,7 @@ local function check_owner(best, errors, missing, admin)
 	if marker == false then
 		return
 	end
-	if
-		other == "svn"
-		and type(marker) == "string"
-		and marker ~= best.root
-		and util.relative_literal_path(marker, best.root)
-	then
+	if other == "svn" and type(marker) == "string" and util.relative_literal_path(marker, best.root) then
 		return
 	end
 	if #errors > 0 or missing[other] then
@@ -353,7 +370,7 @@ function M.resolve(path, opts)
 	if opts.require_complete then
 		-- A synchronous revert must make its own fresh decision. An older
 		-- asynchronous read can finish, but cannot replace that decision.
-		supersede(key)
+		fresh_check(key)
 	end
 	local hit = cache_get(key, opts)
 	if hit and not opts.require_complete then
@@ -372,7 +389,8 @@ function M.resolve(path, opts)
 		and executable.cached("git")
 		and not executable.available("svn", true)
 	then
-		previous.at = vim.uv.now()
+		-- Checking PATH says nothing about the Git root. Leave it expired
+		-- so the next asynchronous read can discover a new nested index.
 		return previous.backend, previous.root
 	end
 
@@ -429,12 +447,13 @@ end
 ---The callback receives `(backend, root, err)`.
 function M.resolve_async(path, on_done, opts)
 	opts = opts or {}
-	if opts.force_resolve then
+	local key = cache_key(path)
+	if opts.force_resolve and opts.require_complete then
+		fresh_check(key)
+	elseif opts.force_resolve then
 		M.invalidate(path)
 	end
 	local task = Task.new(on_done)
-	local key = cache_key(path)
-	local shared = in_flight[key]
 	local hit = cache_get(key, opts)
 	-- A new working copy can appear between a read, a Discard prompt
 	-- and its confirmation. Always verify before authorizing a write.
@@ -442,22 +461,28 @@ function M.resolve_async(path, on_done, opts)
 		return task:finish_later(hit.backend, hit.root, hit.err)
 	end
 
+	local group = in_flight[key] or { active = 0 }
+	local shared = group.current
 	if not shared then
-		shared = {
-			listeners = {},
-			owner = Task.new(),
-			generation = cache_generation,
-		}
-		in_flight[key] = shared
+		shared = { listeners = {}, owner = Task.new(), previous = group.decision }
+		group.current = shared
+		group.active = group.active + 1
+		in_flight[key] = group
+	end
+	local function retire()
+		if group.current == shared then
+			group.current = nil
+		end
+		group.active = group.active - 1
+		if group.active == 0 and in_flight[key] == group then
+			in_flight[key] = nil
+		end
 	end
 	shared.listeners[task] = opts.require_complete == true
 	task:on_cancel(function()
 		shared.listeners[task] = nil
-		if next(shared.listeners) == nil then
-			shared.owner:kill()
-			if in_flight[key] == shared then
-				in_flight[key] = nil
-			end
+		if next(shared.listeners) == nil and shared.owner:kill() then
+			retire()
 		end
 	end)
 	if shared.started then
@@ -478,16 +503,17 @@ function M.resolve_async(path, on_done, opts)
 		if pending > 0 then
 			return
 		end
-		if in_flight[key] == shared then
-			in_flight[key] = nil
-		end
-		local stale = shared.generation ~= cache_generation or shared.stale
+		local stale = in_flight[key] ~= group
 		local best, errors = choose_owner(key, not stale and probe_cache[key], results, missing, admin)
 		local failure = not best and absence_error(path, errors) or nil
-		if not stale then
+		local newer = group.decision
+		if not stale and group.current == shared then
 			checked_at[key] = vim.uv.now()
 			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing })
+		elseif not stale and newer and newer ~= shared.previous and best then
+			stale = newer.problem ~= nil or newer.backend ~= best.backend or newer.root ~= best.root
 		end
+		retire()
 		shared.owner:finish()
 		for listener, require_complete in pairs(shared.listeners) do
 			local ok, callback_err =

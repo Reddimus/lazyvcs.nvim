@@ -92,6 +92,31 @@ return function(ctx)
 			assert(backends.resolve_cached(root, { display_only = true }) == backend, "lost the display result")
 			held("ENOENT")
 		end),
+		h.case("test_core_missing_tool_retry_does_not_renew_the_parent_git_index", function()
+			local f, path, init = nested(true)
+			local executable, now = vim.fn.executable, vim.uv.now
+			h.defer(backends.invalidate)
+			h.stub(vim.fn, "executable", function(name)
+				return name == "svn" and 0 or executable(name)
+			end)
+			backends.invalidate()
+			assert(select(2, backends.resolve(path)) == f.root)
+			init()
+			h.stub(vim.uv, "now", function()
+				return now() + 5000
+			end)
+			h.stub(require("lazyvcs.backends.git"), "probe", function()
+				error("retrying SVN repeated a blocking Git probe")
+			end)
+			assert(backends.resolve(path))
+			local base = assert(await(function(cb)
+				backends.load_base_async(path, cb)
+			end))
+			assert(
+				base.root == f.root .. "/inner" and vim.trim(base.base_bytes) == "inner base",
+				"read the parent index"
+			)
+		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
 			local svn = require("lazyvcs.backends.svn")
@@ -198,6 +223,53 @@ return function(ctx)
 			assert(vim.fn.readfile(f.file)[1] == "keep this edit", "discard used the wrong repository")
 			assert(not restored and err and err:find("git executable not found", 1, true), err)
 		end),
+		h.case("test_svn_discard_ignores_an_unrelated_explicit_git_worktree", function()
+			local f, git = h.make_svn_fixture(), h.make_git_fixture()
+			h.defer(backends.invalidate)
+			h.stub(vim.env, "GIT_DIR", git.root .. "/.git")
+			h.stub(vim.env, "GIT_WORK_TREE", f.root)
+			local executable = vim.fn.executable
+			h.stub(vim.fn, "executable", function(name)
+				return name == "git" and 0 or executable(name)
+			end)
+			local function discard()
+				backends.invalidate()
+				return await(function(cb)
+					backends.revert_file_async(f.file, cb)
+				end)
+			end
+			assert(not discard() and vim.fn.readfile(f.file)[2] == "changed", "ignored the selected Git worktree")
+			vim.env.GIT_WORK_TREE = git.root
+			assert(discard())
+			assert(vim.fn.readfile(f.file)[2] == "two", "SVN discard did not restore BASE")
+		end),
+		h.case("test_core_concurrent_hunk_checks_in_one_directory_are_independent", function()
+			local f = h.make_git_transfer_fixture()
+			h.defer(backends.invalidate)
+			local first = assert(backends.load_base(f.file1)).base_identity
+			local second = assert(backends.load_base(f.file2)).base_identity
+			for _, cancel in ipairs({ false, true }) do
+				local a, b
+				backends.validate_editable_base_async(f.file1, first, function(valid, err)
+					a = { valid, err }
+				end)
+				local task = backends.validate_editable_base_async(f.file2, second, function(valid, err)
+					b = { valid, err }
+				end)
+				if cancel then
+					assert(task:kill())
+				end
+				ctx.wait_for_vcs(f.root, function()
+					return a and (cancel or b)
+				end, "concurrent hunk checks did not finish")
+				assert(a[1], a[2])
+				if cancel then
+					assert(not b, "cancelled check delivered a result")
+				else
+					assert(b[1], b[2])
+				end
+			end
+		end),
 		h.case("test_svn_untracked_file_cannot_validate_a_git_hunk_at_the_same_root", function()
 			local f = h.make_svn_fixture()
 			h.git_init(f.root)
@@ -210,7 +282,18 @@ return function(ctx)
 			local valid, err = await(function(cb)
 				backends.validate_editable_base_async(path, base.base_identity, cb)
 			end)
-			assert(valid == false and err and err:find("base changed", 1, true), err)
+			assert(valid == false and err and err:find("base changed", 1, true), err or "SVN accepted a Git hunk")
+			local svn = assert(await(function(cb)
+				backends.load_diff_target_async({
+					vcs = "svn",
+					root = f.root .. "/.",
+					relpath = "new.txt",
+					section = "untracked",
+				}, cb)
+			end))
+			assert(await(function(cb)
+				backends.validate_editable_base_async(path, svn.base_identity, cb)
+			end))
 		end),
 		h.case("test_svn_revalidation_keeps_nested_git_after_transient_probe_failure", function()
 			local f = h.make_svn_fixture()
