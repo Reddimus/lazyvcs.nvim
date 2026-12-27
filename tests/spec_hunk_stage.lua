@@ -97,7 +97,6 @@ return function(ctx)
 			h.stub(vim.env, "GIT_WORK_TREE", f.root)
 			backends.invalidate()
 			s.refresh(buf, true)
-			local seen = messages()
 			api.nvim_win_set_cursor(0, { 2, 0 })
 			local util = require("lazyvcs.util")
 			local start, during_read = util.system_start, false
@@ -109,6 +108,7 @@ return function(ctx)
 				return start(args, opts, cb)
 			end)
 			for _, late in ipairs({ false, true }) do
+				local seen = messages()
 				vim.cmd("LazyVCS hunk stage")
 				local confirm = wait_confirm()
 				if late then
@@ -224,12 +224,28 @@ return function(ctx)
 			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, f.root) == "")
 			vim.cmd.write()
 			s.refresh(buf, false)
+
+			-- A save while the write is queued must not replace the confirmed file.
+			local index = require("lazyvcs.backends.git_index")
+			local start = index.start_hunk
+			h.stub(index, "start_hunk", function(...)
+				index.start_hunk = start
+				s.edit(buf, { "later save" })
+				vim.cmd.write()
+				return start(...)
+			end)
+			vim.cmd("LazyVCS hunk stage")
+			settle()
+			assert(#staged(f.root) == 0, "staged a later save")
+			wait_message(seen, "The buffer changed before the index write")
+
+			s.refresh(buf, true)
 			vim.cmd("LazyVCS hunk stage")
 			s.wait(function()
 				return h.exec({ "git", "diff", "--cached", "--name-status" }, f.root) == "A\tnew.txt\n"
 			end, "new file was not staged", 15000)
 			settle()
-			assert(h.exec({ "git", "show", ":new.txt" }, f.root) == "fresh\nunsaved\n")
+			assert(h.exec({ "git", "show", ":new.txt" }, f.root) == "later save\n")
 		end),
 
 		case("test_signs_unstage_hunk_under_cursor", function()

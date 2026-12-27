@@ -103,17 +103,19 @@ function M.root(path)
 end
 
 local function with_git_dir(task, root, relpath, timeout, done)
-	task:add(require("lazyvcs.backends.git_index").directory_async(
-		root,
-		relpath,
-		timeout,
-		task:guard(function(dir, err)
-			if not dir then
-				return task:finish(nil, err)
-			end
-			done(dir)
-		end)
-	))
+	task:add(
+		require("lazyvcs.backends.git_index").directory_async(
+			root,
+			relpath,
+			timeout,
+			task:guard(function(dir, err, probe)
+				if not dir then
+					return task:finish(nil, err)
+				end
+				done(dir, probe)
+			end)
+		)
+	)
 end
 
 M.is_versioned_async = process.tracking_probe(M, function(relpath)
@@ -289,7 +291,7 @@ local function load_payload_async(path, on_done, options, base_only)
 			read(root, relpath, vim.tbl_extend("force", options, { git_selection = selection }))
 		end
 		local index = require("lazyvcs.backends.git_index")
-		task:add(index.directory_async(root, relpath, options.timeout_ms, task:guard(selected), subdir))
+		task:add(index.directory_async(root, relpath, options.timeout_ms, task:guard(selected), { subdir = subdir }))
 	end)
 	task:add(discover_root_async(path, options, on_root))
 	return task
@@ -488,11 +490,11 @@ function M.revert_file_async(path, on_done, opts)
 				task:finish(result, restore_err)
 			end))
 		end
-		local function verify(dir)
+		local function verify(dir, probe)
 			if dir ~= selection.directory then
 				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
 			end
-			index.stat_async(task, dir, timeout, perform_restore)
+			index.stat_async(task, dir, timeout, perform_restore, probe)
 		end
 		local function restore()
 			task:add(index.intent_to_add_async(root, relpath, process.start, function(intent, intent_err)

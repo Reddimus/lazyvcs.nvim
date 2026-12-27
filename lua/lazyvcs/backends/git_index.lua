@@ -2,25 +2,78 @@ local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
 local M = {}
 
--- GIT_DIR can name a directory, a symlink, or a file pointing to
--- a linked worktree's Git directory. Git resolves the pointer itself.
-local function selector_identity(selection, read)
-	local stat, err = read(vim.uv.fs_stat, selection.directory)
+-- Changes to a directory's timestamps are normal. A worktree pointer
+-- file or the index can also change in place, so compare its metadata.
+local function stamp(stat)
 	if not stat then
-		error(err or "Cannot verify GIT_DIR", 0)
+		return false
 	end
-	-- Ordinary Git writes change directory timestamps, not its identity.
-	local id = { selection.canonical, selection.directory, stat.dev, stat.ino }
+	local id = { stat.dev, stat.ino }
 	if stat.type == "file" then
-		id.pointer = { stat.size, stat.mtime, stat.ctime }
+		id.file = { stat.size, stat.mtime, stat.ctime }
 	end
 	return id
+end
+
+-- One worker reads both the selector paths and the index. Separate
+-- callbacks leave a window for edits while the other lookup is pending.
+local function snapshot(requests, index)
+	local values = {}
+	local paths = vim.mpack.decode(requests)
+	paths[#paths + 1] = { "fs_stat", index }
+	for n, request in ipairs(paths) do
+		local value, err, code = vim.uv[request[1]](request[2])
+		if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
+			return nil, err or "Git metadata unavailable"
+		end
+		values[n] = value or false
+	end
+	return vim.mpack.encode(values)
+end
+
+local function verify(task, probe, dir, done)
+	local function checked(packed, err)
+		if not packed then
+			return task:finish(nil, err or "Cannot verify the Git directory")
+		end
+		if
+			probe.tree ~= vim.env.GIT_WORK_TREE
+			or probe.dir ~= vim.env.GIT_DIR
+			or (probe.tree and probe.dir and probe.base ~= vim.uv.cwd())
+		then
+			return task:finish(nil, "Git repository changed since confirmation")
+		end
+		local ok, values = pcall(vim.mpack.decode, packed)
+		if not ok or type(values) ~= "table" or #values ~= #probe.paths + 1 then
+			return task:finish(nil, "Cannot verify Git metadata")
+		end
+		for n, request in ipairs(probe.paths) do
+			local value = values[n]
+			if request[1] == "fs_stat" then
+				value = stamp(value)
+			end
+			if not vim.deep_equal(probe.observed[n], value) then
+				return task:finish(nil, "Git repository changed since confirmation")
+			end
+		end
+		done(stamp(values[#probe.paths + 1]))
+	end
+	local notify = vim.schedule_wrap(util.safe_callback(task:guard(checked)))
+	local ok, err = pcall(function()
+		local work = assert(vim.uv.new_work(snapshot, notify))
+		assert(work:queue(vim.mpack.encode(probe.paths), dir .. "/index"))
+	end)
+	if not ok then
+		task:finish(nil, tostring(err))
+	end
 end
 
 -- The root alone cannot distinguish two indexes serving the same worktree.
 -- Start in the file's directory to catch a new nested repo during preflight.
 -- Reads can pass a subdirectory to skip this probe when no .git intervenes.
-function M.directory_async(root, relpath, timeout, done, subdir)
+function M.directory_async(root, relpath, timeout, done, opts)
+	opts = opts or {}
+	local subdir = opts.subdir
 	local process = require("lazyvcs.backends.process")
 	local task = Task.new(done)
 	local probe
@@ -43,7 +96,14 @@ function M.directory_async(root, relpath, timeout, done, subdir)
 			if not dir then
 				return task:finish(nil, "Cannot verify the Git directory")
 			end
-			task:finish(vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir, nil, probe)
+			dir = vim.fn.has("win32") == 1 and dir:gsub("\r$", "") or dir
+			if opts.track_index then
+				return M.stat_async(task, dir, timeout, function(stat)
+					probe.index = stat
+					task:finish(dir, nil, probe)
+				end)
+			end
+			task:finish(dir, nil, probe)
 		end
 		if bytes:sub(1, stop) == root .. "\n" then
 			return checked(root)
@@ -64,11 +124,17 @@ function M.directory_async(root, relpath, timeout, done, subdir)
 		if not cwd then
 			return task:finish(nil, err)
 		end
-		selectors.git_probe_async(task, cwd, function(selection, problem, identity)
+		probe = { paths = {}, observed = {}, tree = vim.env.GIT_WORK_TREE, dir = vim.env.GIT_DIR, base = vim.uv.cwd() }
+		local function observe(method, path, value)
+			local name = method == vim.uv.fs_realpath and "fs_realpath" or "fs_stat"
+			local n = #probe.paths + 1
+			probe.paths[n] = { name, path }
+			probe.observed[n] = name == "fs_realpath" and value or stamp(value)
+		end
+		selectors.git_probe_async(task, cwd, function(selection, problem)
 			if problem and not subdir then
 				return task:finish(nil, problem)
 			end
-			probe = { cwd = cwd, identity = identity }
 			task:add(
 				process.bytes(
 					{ "git", "rev-parse", "--show-toplevel", "--absolute-git-dir" },
@@ -76,7 +142,7 @@ function M.directory_async(root, relpath, timeout, done, subdir)
 					task:guard(verified)
 				)
 			)
-		end, not subdir and selector_identity or nil)
+		end, not subdir and observe or nil)
 	end
 	local function start(needed)
 		if not needed then
@@ -93,19 +159,13 @@ function M.directory_async(root, relpath, timeout, done, subdir)
 	return task
 end
 
--- An explicit worktree can switch indexes at the same root while Git
--- reads the base or waits for a worker. Recheck the selector at launch
--- without running another Git command after the final index and HEAD reads.
-function M.start_hunk(args, opts, probe, on_exit)
-	if not probe.identity and not (vim.env.GIT_DIR and vim.env.GIT_WORK_TREE) then
-		return util.system_start(args, opts, on_exit)
-	end
+function M.start_hunk(args, opts, probe, on_exit, start)
 	local command
 	local check = Task.new(function(valid, err)
 		if not valid then
 			return on_exit(nil, err or "Git repository changed since confirmation")
 		end
-		local ok, handle = pcall(util.system_start, args, opts, on_exit)
+		local ok, handle = pcall(start or util.system_start, args, opts, on_exit)
 		if not ok then
 			return on_exit(nil, tostring(handle))
 		end
@@ -113,9 +173,12 @@ function M.start_hunk(args, opts, probe, on_exit)
 	end)
 	local limit = require("lazyvcs.backends.executable").TIMEOUT_MS
 	check:set_deadline(math.min(opts.timeout or limit, limit), "Git worktree check timed out")
-	require("lazyvcs.process_options").git_probe_async(check, probe.cwd, function(_, problem, identity)
-		check:finish(not problem and vim.deep_equal(identity, probe.identity), problem)
-	end, selector_identity)
+	verify(check, probe, opts.git_selection.directory, function(index)
+		if probe.index ~= nil and not vim.deep_equal(index, probe.index) then
+			return check:finish(nil, "Git index changed since confirmation")
+		end
+		check:finish(true)
+	end)
 	return {
 		cancel = function(_, reason)
 			if command then
@@ -130,9 +193,9 @@ end
 
 -- Git replaces the index when another command stages a change. Track that
 -- file across preflight, including a potentially slow directory check.
-function M.stat_async(task, dir, timeout, done)
+function M.stat_async(task, dir, timeout, done, probe)
 	local lookup = task:add(Task.new(task:guard(function(stat, err)
-		if not stat then
+		if stat == nil then
 			return task:finish(nil, err or "Cannot verify the Git index")
 		end
 		done(stat)
@@ -140,20 +203,20 @@ function M.stat_async(task, dir, timeout, done)
 	if timeout > 0 then
 		lookup:set_deadline(math.min(math.ceil(timeout), 2147483646), "Git index check timed out")
 	end
+	local function finish(stat)
+		lookup:finish(stat)
+	end
+	if probe then
+		return verify(lookup, probe, dir, finish)
+	end
 	util.walk_async(lookup, function(read)
 		local stat, err = read(vim.uv.fs_stat, dir .. "/index")
-		if stat then
-			return { stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime }
+		-- An unborn repository may have no index yet.
+		if not stat and not (err and err:match("^ENOENT")) then
+			error(err or "Cannot verify the Git index", 0)
 		end
-		-- An unborn repository may have no index yet. Let ls-files report
-		-- the path as untracked in that case.
-		if err and err:match("^ENOENT") then
-			return {}
-		end
-		error(err or "Cannot verify the Git index", 0)
-	end, function(stat)
-		lookup:finish(stat)
-	end)
+		return stamp(stat)
+	end, finish)
 end
 
 -- With Git unavailable, only a plain checkout can establish that its

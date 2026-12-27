@@ -160,16 +160,19 @@ end
 -- Probe selectors can live on a different mount. Resolve them inside the
 -- probe's deadline and pass that decision directly to its child process.
 -- A writer can capture the selector identity within the same environment check.
-function M.git_probe_async(task, cwd, done, identify)
+function M.git_probe_async(task, cwd, done, observe)
 	local tree, dir = vim.env.GIT_WORK_TREE, vim.env.GIT_DIR
-	if not tree or not dir then
+	if not observe and (not tree or not dir) then
 		return done(false)
 	end
 	local base = vim.uv.cwd()
-	local problem, identity
+	local problem
 	util().walk_async(task, function(read)
 		local function checked_read(method, path)
 			local value, err = optional_entry(read, method, path)
+			if observe then
+				observe(method, path, value)
+			end
 			if err then
 				-- Keep the same fallback as a synchronous read. The result
 				-- may be displayed, but cannot authorize a write.
@@ -178,16 +181,30 @@ function M.git_probe_async(task, cwd, done, identify)
 			end
 			return value
 		end
-		local selection = git_work_tree({ GIT_WORK_TREE = tree, GIT_DIR = dir }, cwd, checked_read)
-		if selection and identify and not problem then
-			identity = identify(selection, read)
+		local selection = tree and dir and git_work_tree({ GIT_WORK_TREE = tree, GIT_DIR = dir }, cwd, checked_read)
+			or false
+		if observe and not problem then
+			-- Record the selector Git will follow and any missing nearer
+			-- markers. A linked checkout can change its .git pointer in place.
+			local current = cwd
+			while current do
+				local path = selection and selection.directory or vim.fs.joinpath(current, ".git")
+				if checked_read(vim.uv.fs_stat, path) or problem then
+					break
+				end
+				local parent = vim.fs.dirname(current)
+				current = not selection and parent ~= current and parent or nil
+			end
+			if not current then
+				problem = "Cannot verify the Git directory"
+			end
 		end
-		if tree ~= vim.env.GIT_WORK_TREE or dir ~= vim.env.GIT_DIR or base ~= vim.uv.cwd() then
+		if tree ~= vim.env.GIT_WORK_TREE or dir ~= vim.env.GIT_DIR or (tree and dir and base ~= vim.uv.cwd()) then
 			error("Git environment changed during repository discovery", 0)
 		end
 		return selection
 	end, function(selection)
-		done(selection, problem, identity)
+		done(selection, problem)
 	end)
 end
 

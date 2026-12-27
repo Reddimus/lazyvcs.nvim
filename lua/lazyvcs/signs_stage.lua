@@ -313,6 +313,15 @@ end
 -- Mutation scope lets an index write finish when the editor exits.
 local function mutate(snapshot, path, kind, args, stdin, done)
 	local root = snapshot.base_identity.root
+	-- git add reads the saved file at launch. Queueing or a slow worktree
+	-- check must not let a later save replace the file the user confirmed.
+	local function start(argv, opts, on_exit)
+		local context = snapshot.context
+		if not util.buffer_context_is_unchanged(context) or (argv[2] == "add" and vim.bo[context.bufnr].modified) then
+			return on_exit(nil, "The buffer changed before the index write")
+		end
+		return util.system_start(argv, opts, on_exit)
+	end
 	local signs = require("lazyvcs.signs")
 	local change = signs.begin_base_change(root, { path })
 	local actions = package.loaded["lazyvcs.actions"]
@@ -330,7 +339,8 @@ local function mutate(snapshot, path, kind, args, stdin, done)
 					argv,
 					vim.tbl_extend("force", scheduled, { stdin = stdin, git_selection = selection }),
 					snapshot.probe,
-					on_exit
+					on_exit,
+					start
 				)
 			end,
 		},
@@ -602,6 +612,7 @@ function M.run(context, operation, range, deps)
 		end
 		job.unchanged = unchanged
 		job.snapshot = {
+			context = context,
 			base_text = state.base_text,
 			current_text = state.current_text,
 			base_identity = state.base_identity,
@@ -642,7 +653,8 @@ function M.run(context, operation, range, deps)
 							snapshot.probe = probe
 							on_confirm()
 						end
-					end)
+					end),
+					{ track_index = true }
 				)
 			end, job.finish)
 		end
