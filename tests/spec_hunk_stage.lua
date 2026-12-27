@@ -356,11 +356,16 @@ return function(ctx)
 			s.edit(buf, { long, "SHORT" })
 			s.refresh(buf, true)
 			api.nvim_win_set_cursor(0, { 2, 0 })
-			local started = vim.uv.hrtime()
+			-- Catch quadratic line splitting without charging Neovim for waiting on Git.
+			local function cpu_seconds()
+				local usage = (vim.uv.getrusage_thread and vim.uv.getrusage_thread()) or assert(vim.uv.getrusage())
+				return usage.utime.sec + usage.stime.sec + (usage.utime.usec + usage.stime.usec) / 1e6
+			end
+			local started = cpu_seconds()
 			vim.cmd("LazyVCS hunk stage")
 			wait_staged(f.root, { "-short", "+SHORT" })
-			local seconds = (vim.uv.hrtime() - started) / 1e9
-			assert(seconds < 5, string.format("staging beside a 128 KiB line took %.1f s", seconds))
+			local seconds = cpu_seconds() - started
+			assert(seconds < 5, string.format("staging beside a 128 KiB line used %.1f CPU seconds", seconds))
 		end),
 
 		case("test_signs_stage_hunk_writes_the_index_as_a_mutation", function()
