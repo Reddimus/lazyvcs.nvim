@@ -3,6 +3,9 @@ vim.opt.runtimepath:prepend(root)
 local util = require("lazyvcs.util")
 local runtime = require("lazyvcs.process_runtime")
 local jobs = require("lazyvcs.source_control.jobs")
+local function child(command)
+	return { vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-c", command, "-c", "qa!" }
+end
 if mode ~= "handles" then
 	local ai = require("lazyvcs.source_control.ai")
 	require("lazyvcs.config").setup({
@@ -24,7 +27,7 @@ if mode ~= "handles" then
 			launched = launched + 1
 			assert(args[1] == "copilot", "provider fallback ran during shutdown")
 			attachment = args[vim.fn.index(args, "--attachment") + 2]
-			return original({ "sh", "-c", "exec sleep 60" }, opts, cb)
+			return original(child("sleep 60"), opts, cb)
 		end
 		return original(args, opts, cb)
 	end
@@ -45,7 +48,7 @@ if mode ~= "handles" then
 end
 runtime.shutdown()
 local called = false
-local handle = util.system_start({ "sh", "-c", 'echo late > "$1/queued"', "sh", dir }, {}, function()
+local handle = util.system_start(child([[call writefile(['late'], 'queued')]]), { cwd = dir }, function()
 	called = true
 end)
 assert(type(handle) == "table" and handle.done, "shutdown must return a finished process handle")

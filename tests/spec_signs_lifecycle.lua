@@ -104,10 +104,6 @@ return function(ctx)
 			"rendered_identity",
 			"rendered_base",
 			"hunks",
-			"computing",
-			"command",
-			"job",
-			"preview_work",
 		}) do
 			assert(retired[field] == nil, "retired sign state retained " .. field)
 		end

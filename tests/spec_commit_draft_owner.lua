@@ -1,5 +1,5 @@
 return function(ctx)
-	local api, h, wait = vim.api, ctx.helpers, ctx.wait_for
+	local api, h = vim.api, ctx.helpers
 	local native = require("lazyvcs.source_control.native")
 	local state = require("lazyvcs.state")
 	local util, ai = require("lazyvcs.util"), require("lazyvcs.source_control.ai")
@@ -58,19 +58,27 @@ return function(ctx)
 			h.exec({ "git", "add", "sample.txt" }, f.root)
 		end
 		local s = native.open({ path = f.root })
-		wait(function()
+		ctx.wait_for_vcs(f.root, function()
 			local repo = s.lazyvcs_repo_cache[f.root]
+			if repo and repo.error then
+				error(repo.error)
+			end
 			return repo and repo.summary_loaded and not repo.loading_summary
-		end, "sidebar summary absent", 15000)
+		end, "sidebar summary absent")
 		native.render(s)
 		at(s, "repo_changes")
 		native.dispatch("open")
-		wait(function()
+		ctx.wait_for_vcs(f.root, function()
+			local repo = s.lazyvcs_repo_cache[f.root]
+			assert(not repo.error, repo.error)
 			return row(s, "commit_input") ~= nil
-		end, "commit row absent", 15000)
+		end, "commit row absent")
 		submit(popup(s), "submitted old subject")
 		assert(s.lazyvcs_commit_drafts[f.root] == "submitted old subject")
 		return f, s
+	end
+	local function commit_timeout()
+		return require("lazyvcs.config").get().source_control.background.mutation_timeout_ms + 5000
 	end
 	local function hook(f, fail)
 		local started, gate = f.root .. "/.git/draft-started", f.root .. "/.git/draft-release"
@@ -83,25 +91,26 @@ return function(ctx)
 				.. quote(started)
 				.. "\nattempts=0\nwhile [ ! -f "
 				.. quote(gate)
-				.. ' ]; do\n attempts=$((attempts + 1))\n [ "$attempts" -lt 1500 ] || exit 42\n sleep 0.01\ndone\nexit '
-				.. (fail and "1" or "0")
-				.. "\n"
+				.. ' ]; do\n attempts=$((attempts + 1))\n [ "$attempts" -lt 1500 ] || exit 42\n sleep 0.01\ndone\n'
+				.. (fail and "echo 'draft hook rejected' >&2\nexit 1\n" or "exit 0\n")
 		)
 		assert(vim.uv.fs_chmod(f.root .. "/.git/hooks/pre-commit", 493))
 		release = function()
 			h.write_file(gate, "release\n")
 		end
 		return function()
-			wait(function()
+			ctx.wait_for_vcs(f.root, function()
+				local job = state.get_repo_job(f.root)
+				assert(job and job.status == "running", job and job.error or "commit ended before its hook")
 				return vim.uv.fs_stat(started) ~= nil
-			end, "real pending Git commit did not enter its hook", 15000)
+			end, "real pending Git commit did not enter its hook", commit_timeout())
 		end
 	end
 	local function completed(root)
-		wait(function()
+		ctx.wait_for_vcs(root, function()
 			local job = state.get_repo_job(root)
 			return not job or job.status ~= "running"
-		end, "commit did not settle", 15000)
+		end, "commit did not settle", commit_timeout())
 	end
 	local function run_git(change, stage_all)
 		local f, s = fixture(false, stage_all)
@@ -145,11 +154,21 @@ return function(ctx)
 			assert(cancelled, "new manual submission did not cancel obsolete AI owner")
 			assert(obsolete)("obsolete generated subject")
 		end
-		local failure = change == "failure" or change == "cancel"
-		if failure then
+		local job = state.get_repo_job(f.root)
+		if change == "failure" then
+			assert(
+				job
+					and job.status == "error"
+					and job.timed_out == false
+					and job.error:find("draft hook rejected", 1, true),
+				vim.inspect(job)
+			)
+		else
+			assert(not job, vim.inspect(job))
+		end
+		if change == "failure" or change == "cancel" then
 			assert(vim.trim(h.exec({ "git", "log", "-1", "--format=%s" }, f.root)) == "init")
 		else
-			assert(not state.get_repo_job(f.root), "commit failed")
 			assert(vim.trim(h.exec({ "git", "log", "-1", "--format=%s" }, f.root)) == "submitted old subject")
 		end
 		assert(

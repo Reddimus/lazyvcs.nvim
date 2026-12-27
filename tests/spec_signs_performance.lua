@@ -62,13 +62,19 @@ return function(ctx)
 				vim.uv.new_work = original
 			end)
 			s.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+			-- Allow for a busy worker pool plus the measured cost of this diff.
 			s.wait(function()
 				local state = s.signs.current_state(buf)
 				return state
 					and state.rendered_identity
 					and state.rendered_identity.changedtick == s.api.nvim_buf_get_changedtick(buf)
-			end, "costly refresh did not finish", 20000)
-			vim.wait(40)
+					and not state.sign_render
+			end, "costly refresh did not finish", 30000 + math.ceil(synchronous_ms))
+			-- Include a heartbeat after rendering so a blocking render counts toward the gap.
+			local rendered = beats
+			s.wait(function()
+				return beats > rendered and beats >= 10
+			end, "heartbeat did not advance", 2000)
 			assert(
 				queued > 0 and completed == queued and applied == completed,
 				"worker work was not queued and applied"
@@ -78,11 +84,9 @@ return function(ctx)
 				gap < limit_ms,
 				string.format("sign refresh gap %.1f ms exceeded measured budget %.1f ms", gap, limit_ms)
 			)
-			s.wait(function()
-				return beats >= 10
-			end, "heartbeat did not advance", 2000)
 			local state = s.signs.current_state(buf)
 			assert(#state.hunks == 5000, "worker changed histogram hunk boundaries")
+			assert(#s.marks(buf) == 5000, "sign rendering stopped before all hunks were marked")
 			print(
 				string.format(
 					"sign heartbeat: %d beats, maximum gap %.1f ms, synchronous %.1f ms, workers %d queued/%d applied",

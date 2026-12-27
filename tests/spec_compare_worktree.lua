@@ -2,9 +2,9 @@ return function(ctx)
 	local h, api = ctx.helpers, vim.api
 	local compare = require("lazyvcs.compare")
 	local function ready(s)
-		ctx.wait_for(function()
+		ctx.wait_for_comparison(s, function()
 			return s.preview_result and not s.preview_job and not s.job
-		end, "editable Compare did not load", 15000)
+		end, "editable Compare did not load")
 	end
 	local function fixture(vcs, opts)
 		require("lazyvcs").setup(vim.tbl_deep_extend("force", {

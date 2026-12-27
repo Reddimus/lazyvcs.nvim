@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-27
+
+### Fixed
+
+- `:LazyVCS conflicts choose` now accepts table rows and comparisons that
+  resemble incomplete conflict markers. It also protects another conflict's
+  divider or base marker when both ends fall outside the preview scan.
+
 ## [0.18.1] - 2026-12-26
 
 ### Fixed
@@ -1267,7 +1275,8 @@ First tagged release.
 [0.12.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.1...v0.12.2
 [0.13.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.12.2...v0.13.0
-[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Reddimus/lazyvcs.nvim/compare/v0.16.1...v0.17.0

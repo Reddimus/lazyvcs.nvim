@@ -709,13 +709,17 @@ return function(ctx)
 			assert(not vim.tbl_isempty(hl), "ColorScheme did not restore LazyVcsSection highlight")
 
 			local f = h.make_git_fixture()
+			local can_root = util.canonical_path(f.root)
+			local function summary_ready(tab)
+				local repo = tab and tab.lazyvcs_repo_cache[can_root]
+				if not repo or repo.loading_summary or not repo.summary_loaded then
+					return false
+				end
+				assert(not repo.error, repo.error)
+				return true
+			end
 			native.open({ path = f.root })
 			local state = native._state()
-			wait_for(function()
-				return state
-					and api.nvim_win_is_valid(state.winid)
-					and state.lazyvcs_repo_cache[util.canonical_path(f.root)]
-			end, "sidebar did not open", 15000)
 			local captured_help
 			local orig_show = util.show_text
 			local orig_load = require("lazyvcs.source_control.model").load_repo_summary_async
@@ -728,6 +732,9 @@ return function(ctx)
 				end
 				pcall(native.close)
 			end)
+			ctx.wait_for_vcs(can_root, function()
+				return summary_ready(state) and api.nvim_win_is_valid(state.winid)
+			end, "sidebar did not open")
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.show_text = function(_, body)
 				captured_help = table.concat(body, "\n")
@@ -739,16 +746,13 @@ return function(ctx)
 			)
 
 			-- Hold tab 1's summary refresh in flight, trigger write_pending, and verify it reloads tab 1 only.
-			local can_root = util.canonical_path(f.root)
 			local model = require("lazyvcs.source_control.model")
 			vim.cmd("tabnew")
 			native.open({ path = f.root })
 			local state2 = native._state()
-			wait_for(function()
-				return state2
-					and state2.lazyvcs_repo_cache[can_root]
-					and state2.lazyvcs_repo_cache[can_root].summary_loaded
-			end, "second tab sidebar did not load", 15000)
+			ctx.wait_for_vcs(can_root, function()
+				return summary_ready(state2)
+			end, "second tab sidebar did not load")
 
 			local release_tab1
 			local reload_calls = {}
@@ -758,6 +762,7 @@ return function(ctx)
 				if #reload_calls == 1 then
 					return orig_load(repo, opts, run, function(val, lerr)
 						release_tab1 = function()
+							assert(val and not lerr, lerr)
 							done(val, lerr)
 						end
 					end)
@@ -765,24 +770,23 @@ return function(ctx)
 				return orig_load(repo, opts, run, done)
 			end
 			api.nvim_set_current_win(state.winid)
-			state.lazyvcs_repo_cache[can_root].loading_summary = false
 			native.refresh(false)
-			wait_for(function()
+			ctx.wait_for_vcs(can_root, function()
 				return release_tab1 ~= nil and state.lazyvcs_repo_cache[can_root].loading_summary == true
-			end, "held summary did not finish fetching", 15000)
+			end, "held summary did not finish fetching")
 			native.local_repository_changed(can_root)
 			assert(state.lazyvcs_write_pending and state.lazyvcs_write_pending[can_root] == true)
-			wait_for(function()
-				return state2.lazyvcs_repo_cache[can_root] and state2.lazyvcs_repo_cache[can_root].summary_loaded
-			end, "tab 2 initial local reload did not settle", 15000)
+			ctx.wait_for_vcs(can_root, function()
+				return summary_ready(state2)
+			end, "tab 2 initial local reload did not settle")
 			state2.lazyvcs_write_pending = { [can_root] = true }
 			local before_release = #reload_calls
 			release_tab1()
-			wait_for(function()
+			ctx.wait_for_vcs(can_root, function()
 				return #reload_calls > before_release
-					and state.lazyvcs_repo_cache[can_root].summary_loaded
+					and summary_ready(state)
 					and not (state.lazyvcs_write_pending and state.lazyvcs_write_pending[can_root])
-			end, "write_pending reload did not settle for active tab", 15000)
+			end, "write_pending reload did not settle for active tab")
 			assert(state2.lazyvcs_write_pending[can_root] == true, "tab 1 completion cleared tab 2 pending flag")
 		end),
 	}

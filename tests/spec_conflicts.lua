@@ -92,8 +92,18 @@ return function(ctx)
 			check(block, 2, "b", "  ours\n\ntheirs\r\n")
 			check("<<<<<<<\n=======\nother\n>>>>>>>", 2, "o", "")
 			check("<<<<<<<<\n=======\n========\n>>>>>>>>", 3, "b", "=======\n")
+			-- Comparisons and table rows can resemble width-one markers.
+			local comparison = "< 5 ms\n<<<<<<< HEAD\n| current |\n=======\n"
+			check(comparison .. "incoming\n>>>>>>> branch", 4, "t", "< 5 ms\nincoming\n")
+			local pad = ("padding\n"):rep(1000)
+			check(comparison .. "| incoming |\n>>>>>>> branch\n" .. pad, 4, "o", "< 5 ms\n| current |\n" .. pad .. "\n")
+			local table_row = "<<<<<<< HEAD\n| a | b |\n=======\nincoming\n>>>>>>> branch\n"
+			check(pad .. table_row .. pad, 1003, "t", pad .. "incoming\n" .. pad .. "\n")
 			local first = "<<<<<<<\nleft\n=======\nright\n>>>>>>>\n"
 			check(first .. "<<<<<<<\n> quote\n=======\nother\n>>>>>>>", 8, "o", first .. "> quote\n")
+			local quote = "< 5 ms\n<<<<<<<\n> quote\n=======\nother\n>>>>>>>\n"
+			local later = "< local\none\n=\ntwo\n> remote"
+			check(quote .. later, 4, "t", "< 5 ms\nother\n" .. later .. "\n")
 			assert(#events == 0 and helpers.read_bytes(fixture.file) == saved and helpers.read_bytes(index) == stages)
 		end),
 		helpers.case("test_conflicts_choose_refuses_unsafe_or_stale_edits", function()
@@ -126,7 +136,36 @@ return function(ctx)
 			refuse()
 			local overlap = "Markers may overlap another conflict; edit this block manually"
 			local pad = vim.fn["repeat"]({ "padding" }, 998)
+			-- Both ends of A lie outside the scan. Choosing theirs in B would
+			-- remove A's divider.
+			local inner = { "<<<<<<<< B", "ours", "=======", "========", "theirs", ">>>>>>>> B" }
+			local clipped = vim.list_extend({ "<<<<<<< A" }, pad)
+			vim.list_extend(clipped, inner)
+			vim.list_extend(clipped, pad)
+			table.insert(clipped, ">>>>>>> A")
+			-- Oversized labels push both ends outside the 1 MiB preview.
+			local label = ("x"):rep(1024 * 1024)
+			local long = vim.list_extend({ "<<<<<<<\t" .. label }, inner)
+			table.insert(long, ">>>>>>> " .. label)
+			local duplicate = vim.deepcopy(clipped)
+			table.insert(duplicate, 1006, "=======")
+			local repeated = vim.list_extend({ "<<<<<<< A", "=======", "<<<<<<< literal" }, pad)
+			vim.list_extend(repeated, { "<<<<<<<< B", "ours", ">>>>>>> A", "========", "theirs", ">>>>>>>> B" })
+			local embedded = vim.list_extend({ "<<<<<<< A", "<<<<<<< literal", "=======", ">>>>>>> literal" }, pad)
+			vim.list_extend(embedded, inner)
+			table.insert(embedded, ">>>>>>>")
+			-- Git can put an apparent complete conflict after B while the
+			-- divider inside B and the final closer both belong to A.
+			local ambiguous = vim.list_extend({ "<<<<<<< A" }, inner)
+			vim.list_extend(ambiguous, { "<<<<<<< literal", "=======", ">>>>>>> A" })
+			vim.bo[buf].fixendofline, vim.bo[buf].endofline = false, false
 			for _, case in ipairs({
+				{ row = 1002, lines = clipped },
+				{ row = 3, lines = long },
+				{ row = 1002, lines = duplicate },
+				{ row = 1005, lines = repeated },
+				{ row = 1004, lines = embedded },
+				{ row = 3, lines = ambiguous },
 				{
 					row = 3,
 					lines = vim.list_extend(
@@ -157,12 +196,14 @@ return function(ctx)
 				{
 					row = 1002,
 					lines = vim.list_extend(vim.list_extend({ "<<<<<<< A" }, vim.fn["repeat"]({ "padding" }, 997)), {
+						"=======", -- literal underline before A's real base
 						"<<<<<<<< B",
 						"ours",
 						"||||||| base",
 						"========",
 						"theirs",
 						">>>>>>>> B",
+						">>>>>>> quoted text",
 						"=======",
 						">>>>>>> A",
 					}),
@@ -178,6 +219,7 @@ return function(ctx)
 			-- separate complete conflict of that width) remains selectable.
 			for _, extra in ipairs({
 				{},
+				vim.list_extend(vim.fn["repeat"]({ "padding" }, 995), { "" }), -- one empty line beyond the scan
 				{ "<<<<<<< C", "c-ours", "=======", "c-theirs", ">>>>>>> C" },
 			}) do
 				local rst = vim.list_extend(

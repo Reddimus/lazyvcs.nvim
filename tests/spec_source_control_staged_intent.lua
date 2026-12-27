@@ -56,6 +56,7 @@ return function(ctx)
 	end
 	local function discard(f, node)
 		local repo = { root = f.root, name = "fixture", vcs = "git", counts = { local_changes = 1, staged = 1 } }
+		local timeout = require("lazyvcs.config").get().source_control.background.mutation_timeout_ms
 		ops.revert_file(
 			{ path = f.root, lazyvcs_repo_cache = { [f.root] = repo }, lazyvcs_render = function() end },
 			node
@@ -66,7 +67,7 @@ return function(ctx)
 					return true
 				end
 			end
-		end, "staged discard did not settle", 15000)
+		end, "staged discard did not settle", timeout + 5000)
 		return state.get_repo_job(f.root)
 	end
 	local function make_intent(f, node, kind, flags)

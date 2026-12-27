@@ -121,63 +121,180 @@ local function boundaries(lines, cursor, choosing)
 			break
 		end
 	end
-	return found, pending
+	return found
+end
+
+-- Charge the scan for CPU work, excluding time the editor was descheduled.
+local function cpu_ms()
+	local usage = vim.uv.getrusage_thread and vim.uv.getrusage_thread()
+	if not usage then
+		return os.clock() * 1000
+	end
+	return (usage.utime.sec + usage.stime.sec) * 1000 + (usage.utime.usec + usage.stime.usec) / 1000
+end
+
+local overlap = "Markers may overlap another conflict; edit this block manually"
+local timeout = "Conflict marker check timed out; edit this block manually"
+
+local function bytes(bufnr, first, last)
+	if first > last then
+		first, last = last, first
+	end
+	return api.nvim_buf_get_offset(bufnr, last) - api.nvim_buf_get_offset(bufnr, first - 1)
+end
+
+-- Find the farthest row within the byte budget in either direction.
+-- The scan handles a single oversized row separately.
+local function scan_limit(bufnr, row, edge)
+	if bytes(bufnr, row, edge) <= max_bytes then
+		return edge
+	end
+	local fit = row
+	while math.abs(edge - fit) > 1 do
+		local mid = math.floor((edge + fit) / 2)
+		if bytes(bufnr, row, mid) > max_bytes then
+			edge = mid
+		else
+			fit = mid
+		end
+	end
+	return fit
+end
+
+-- Only dividers require checking the rest of the line. Read from the end
+-- in chunks so a long run of spaces cannot stall the editor in one regex.
+local function divider_tail(bufnr, row, width, deadline)
+	local size = bytes(bufnr, row, row)
+	for last = size, width + 1, -max_bytes do
+		local col = math.max(width, last - max_bytes)
+		local stop = last == size and -1 or last
+		if cpu_ms() > deadline or api.nvim_buf_get_text(bufnr, row - 1, col, row - 1, stop, {})[1]:find("%S") then
+			return false
+		end
+	end
+	return true
+end
+
+-- matchbufline measures entire lines. On a line larger than the preview,
+-- match only the possible marker and its first whitespace byte in place.
+local function long_marker(bufnr, row, widest)
+	for _, kind in ipairs({ "<", "=", ">" }) do
+		local prefix = vim.regex([[\%#=1\m^]] .. kind .. [[\+\ze\%(\s\|\r\|\%x0b\|\%x0c\)]])
+		local _, width = prefix:match_line(bufnr, row - 1, 0, widest + 1)
+		if width then
+			return kind, width
+		end
+	end
+end
+
+local function check_overlap(bufnr, lines, block, first, count)
+	local start, finish = first + block.start - 1, first + block.finish - 1
+	local candidates, shortest, widest = {}, max_bytes, 0
+	local has_closer = false
+	for index = block.start + 1, block.finish - 1 do
+		local kind, width = marker(lines[index])
+		if kind == "<" then
+			return overlap
+		elseif width and width ~= block.width then
+			shortest, widest = math.min(shortest, width), math.max(widest, width)
+			candidates[width] = candidates[width] or {}
+			if kind == ">" then
+				candidates[width].closer = true
+				has_closer = true
+			else
+				-- A base or divider can belong to a conflict that ends later.
+				candidates[width].middle = true
+			end
+		end
+	end
+	if widest == 0 or start == 1 then
+		return
+	end
+	-- Near EOF, rule out a closer before searching a large prefix.
+	local batch, deadline = 4096, cpu_ms() + 50
+	if not has_closer and count - finish < math.min(batch, start) then
+		if finish == count then
+			return
+		end
+		local small = bytes(bufnr, finish + 1, count) <= max_bytes
+		if small and #vim.fn.matchbufline(bufnr, "^>", finish + 1, count) == 0 then
+			return
+		end
+	end
+
+	-- Look for an opener, divider and closer in order. Even a complete
+	-- marker sequence can be literal text inside a real Git conflict.
+	local pattern = ([[\%%#=1\m^[<=>]\{%d,%d}.\?]]):format(shortest, widest)
+	local from, last = 1, start - 1
+	local function crossing(row, kind, width)
+		local other = width and candidates[width]
+		if not other then
+			return
+		end
+		if kind == "<" and row < start then
+			other.open = true
+			if other.middle then
+				last = count
+			end
+		elseif other.open and kind == "=" and not other.divider then
+			-- An earlier divider needs a closer in the selection.
+			-- A later one needs a base or divider in the selection.
+			local needed = (row < start and other.closer) or (row > start and other.middle)
+			if needed and divider_tail(bufnr, row, width, deadline) then
+				if row < start then
+					return true
+				end
+				other.divider = true
+			end
+		elseif kind == ">" and other.divider then
+			return true
+		end
+	end
+	while from <= last do
+		-- Even an anchored search can measure every line. Limit input
+		-- bytes as well as rows, processing an oversized line on its own.
+		local to = scan_limit(bufnr, from, math.min(from + batch - 1, last))
+		if cpu_ms() > deadline then
+			return timeout
+		end
+		if from == to and bytes(bufnr, from, to) > max_bytes then
+			if crossing(from, long_marker(bufnr, from, widest)) then
+				return overlap
+			end
+		else
+			for _, hit in ipairs(vim.fn.matchbufline(bufnr, pattern, from, to)) do
+				if crossing(hit.lnum, marker(hit.text)) then
+					return overlap
+				end
+			end
+		end
+		if cpu_ms() > deadline then
+			return timeout
+		end
+		from = to + 1
+	end
 end
 
 local function enclosing(bufnr, row, choosing)
-	local function bytes(first, last)
-		return api.nvim_buf_get_offset(bufnr, last) - api.nvim_buf_get_offset(bufnr, first - 1)
-	end
-	if bytes(row, row) > max_bytes then
+	if bytes(bufnr, row, row) > max_bytes then
 		return nil, oversized
 	end
 	local count = api.nvim_buf_line_count(bufnr)
-	local first, last = math.max(1, row - max_lines + 1), math.min(count, row + max_lines - 1)
-	while bytes(first, row) > max_bytes do
-		first = first + 1
-	end
-	while bytes(row, last) > max_bytes do
-		last = last - 1
-	end
+	local first = scan_limit(bufnr, row, math.max(1, row - max_lines + 1))
+	local last = scan_limit(bufnr, row, math.min(count, row + max_lines - 1))
 	local lines = api.nvim_buf_get_lines(bufnr, first - 1, last, false)
-	local block, pending = boundaries(lines, row - first + 1, choosing)
-	if not block or not pending then
+	local block = boundaries(lines, row - first + 1, choosing)
+	if not block then
 		return nil, missing
 	end
 	local start, finish = block.start, block.finish
-	if finish - start >= max_lines or bytes(first + start - 1, first + finish - 1) > max_bytes then
+	if finish - start >= max_lines or bytes(bufnr, first + start - 1, first + finish - 1) > max_bytes then
 		return nil, oversized
 	end
 	if choosing then
-		local overlap = "Markers may overlap another conflict; edit this block manually"
-		for _, entry in pairs(pending) do
-			if
-				(entry.base and entry.base > start and entry.base < finish)
-				or (entry.divider and entry.divider > start and entry.divider < finish)
-			then
-				return nil, overlap
-			end
-		end
-		local widths = {}
-		for index = start + 1, finish - 1 do
-			local kind, width = marker(lines[index])
-			if kind == "<" or (kind == ">" and first > 1) then
-				return nil, overlap
-			elseif first > 1 and (kind == "=" or kind == "|") and width and width ~= block.width then
-				widths[width] = true
-			end
-		end
-		if next(widths) then
-			for index = finish + 1, #lines do
-				local kind, width = marker(lines[index])
-				if width and widths[width] then
-					if kind == "<" then
-						widths[width] = nil
-					elseif kind == ">" then
-						return nil, overlap
-					end
-				end
-			end
+		local reason = check_overlap(bufnr, lines, block, first, count)
+		if reason then
+			return nil, reason
 		end
 	end
 	local function heading(name, position)

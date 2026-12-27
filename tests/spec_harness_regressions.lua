@@ -175,7 +175,17 @@ return function(ctx)
 			)
 		end),
 		h.case("test_core_bash_syntax_checks_every_script", function()
-			h.skip_if(vim.fn.executable("bash") == 0, "bash unavailable")
+			local bash = "bash"
+			if vim.fn.has("win32") == 1 then
+				-- The Windows System32 bash.exe launches WSL. Use Git for Windows
+				-- to check scripts in the native fixture directory.
+				local git = vim.fn.exepath("git")
+				local native = vim.fn.fnamemodify(git, ":h:h") .. "/bin/bash.exe"
+				if git ~= "" and vim.fn.executable(native) == 1 then
+					bash = native
+				end
+			end
+			h.skip_if(vim.fn.executable(bash) == 0, "bash unavailable")
 			for _, file in ipairs({ "CONTRIBUTING.md", ".github/workflows/verify.yml" }) do
 				local source = read(file)
 				local command = source:match("(for script in tests/minitest.sh.-done)")
@@ -187,7 +197,7 @@ return function(ctx)
 				h.write_file(dir .. "/tests/minitest.sh", "true\n")
 				h.write_file(dir .. "/tests/ci/install-neovim.sh", "then\n")
 				h.write_file(dir .. "/tests/e2e/example.sh", "true\n")
-				local result = vim.system({ "bash", "-c", command }, { cwd = dir, text = true }):wait()
+				local result = vim.system({ bash, "-c", command }, { cwd = dir, text = true }):wait()
 				assert(result.code ~= 0, file .. " skipped invalid second script")
 			end
 		end),

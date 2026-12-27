@@ -15,6 +15,54 @@ end
 -- default timeout.
 local ASYNC_TIMEOUT_MS = 15000
 
+-- Discovery can run before the first queued job, and Compare reads the
+-- saved file between Git commands. Extend the wait if work has started
+-- or a command finished in this interval, even when the queue is empty.
+local function wait_for_vcs(root, predicate, msg, mutation_timeout_ms)
+	local jobs = require("lazyvcs.source_control.jobs")
+	local was_active = false
+	-- Compare can run over a dozen reads. A commit has preflight, optional staging and commit.
+	local intervals = mutation_timeout_ms and 3 or 20
+	for _ = 1, intervals do
+		local since = vim.uv.hrtime()
+		local ok, reason = vim.wait(mutation_timeout_ms or 35000, predicate, 10)
+		if ok then
+			return
+		end
+		if reason ~= -1 then
+			break
+		end
+		local active = jobs.has_active_repo(root)
+		local progressed = active and not was_active
+		for _, job in ipairs(jobs.history()) do
+			if job.root == root and job.ended_at >= since then
+				progressed = true
+				break
+			end
+		end
+		if not progressed then
+			break
+		end
+		was_active = active
+	end
+	error(msg)
+end
+
+local function wait_for_comparison(s, predicate, msg)
+	wait_for_vcs(s.root or s.path, function()
+		-- Binary and oversized files deliberately finish without a preview.
+		if predicate() then
+			return true
+		end
+		local unavailable = s.message == "Comparison unavailable"
+			or vim.startswith(s.left_label or "", "Preview unavailable:")
+		if unavailable and not s.job and not s.preview_job then
+			error(table.concat(vim.api.nvim_buf_get_lines(s.left, 0, -1, false), "\n"))
+		end
+		return false
+	end, msg)
+end
+
 -- Await asynchronous discovery before reading repository specs, caches, or rows.
 local function wait_for_discovery(state, msg)
 	wait_for(function()
@@ -50,9 +98,11 @@ local ctx = {
 	helpers = helpers,
 	store_dir = STORE_DIR,
 	wait_for = wait_for,
+	wait_for_comparison = wait_for_comparison,
 	wait_for_discovery = wait_for_discovery,
 	open_diff = open_diff,
 	async_timeout_ms = ASYNC_TIMEOUT_MS,
+	wait_for_vcs = wait_for_vcs,
 }
 -- List the directory instead of globbing it, so a checkout path with glob characters works.
 local modules = {}
