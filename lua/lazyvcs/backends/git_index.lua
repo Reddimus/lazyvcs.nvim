@@ -3,6 +3,41 @@ local Task = require("lazyvcs.backends.task")
 local selectors = require("lazyvcs.process_options")
 local M = {}
 local LOCATION = { "git", "rev-parse", "--show-toplevel", "--absolute-git-dir" }
+local CONFIG_QUERY = {
+	"git",
+	"config",
+	"--includes",
+	"--show-origin",
+	"--null",
+	"--get-regexp",
+	"^(core\\.worktree|include(\\..+)?\\.path)$",
+}
+local CONFIG_LIMIT = 65536
+
+local function resolve_path(base, target)
+	if vim.fn.has("win32") == 1 then
+		target = target:gsub("\\", "/")
+	end
+	if target:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and target:match("^%a:/")) then
+		target = (base == "/" and "" or base) .. "/" .. target
+	end
+	return target
+end
+
+local function parent_dir(path)
+	return path:match("^(.+)/[^/]+$") or "/"
+end
+
+local function resolve_include(base, target)
+	if target:sub(1, 2) == "~/" or (vim.fn.has("win32") == 1 and target:sub(1, 2) == "~\\") then
+		local home = vim.env.HOME or vim.uv.os_homedir()
+		if not home or home == "" then
+			return nil
+		end
+		return resolve_path(home, target:sub(3))
+	end
+	return resolve_path(base, target)
+end
 
 -- Changes to a directory's timestamps are normal. A worktree pointer
 -- file or the index can also change in place, so compare its metadata.
@@ -36,10 +71,15 @@ end
 local function verify(task, probe, dir, done)
 	local paths = vim.list_extend({}, probe.paths)
 	local config = probe.metadata and probe.metadata.config or {}
+	local worktrees = probe.metadata and probe.metadata.worktrees or {}
 	for path in pairs(config) do
 		paths[#paths + 1] = { "fs_stat", path }
 	end
 	local last_config = #paths
+	for path in pairs(worktrees) do
+		paths[#paths + 1] = { "fs_realpath", path }
+	end
+	local last_worktree = #paths
 	local function checked(packed, err)
 		if not packed then
 			return task:finish(nil, err or "Cannot verify the Git directory")
@@ -68,13 +108,18 @@ local function verify(task, probe, dir, done)
 				return task:finish(nil, "Git worktree configuration changed since confirmation")
 			end
 		end
-		for n = last_config + 1, #paths, 2 do
+		for n = last_config + 1, last_worktree do
+			if not vim.deep_equal(worktrees[paths[n][2]], values[n]) then
+				return task:finish(nil, "Git worktree changed since confirmation")
+			end
+		end
+		for n = last_worktree + 1, #paths, 2 do
 			local target, pinned = values[n], values[n + 1]
 			if not target or target.type ~= "directory" or not vim.deep_equal(stamp(target), stamp(pinned)) then
 				return task:finish(nil, "Git directory changed since confirmation")
 			end
 		end
-		done({ index = stamp(values[#values]), config = config })
+		done({ index = stamp(values[#values]), config = config, worktrees = worktrees })
 	end
 	local notify = vim.schedule_wrap(util.safe_callback(task:guard(checked)))
 	local function submit()
@@ -116,15 +161,43 @@ end
 
 -- Capture HEAD's storage before re-reading the blob. A soft reset
 -- can move the branch without replacing the index.
-local function initial_index(task, root, dir, done, refs, observe)
+local function initial_index(task, root, dir, done, refs, observe, opts)
 	local function common_dir(directory, cb)
 		-- Spawning checks cwd synchronously. Keep it on the checkout even
 		-- when the admin directory lives on a different mount.
 		local selection = { directory = directory, canonical = root }
-		local opts = { cwd = root, git_selection = selection, probe = true }
+		local query_opts = { cwd = root, git_selection = selection, probe = true }
 		local process = require("lazyvcs.backends.process")
-		task:add(process.bytes({ "git", "rev-parse", "--git-common-dir" }, opts, function(bytes, err)
+		task:add(process.bytes({ "git", "rev-parse", "--git-common-dir" }, query_opts, function(bytes, err)
 			cb(err, bytes)
+		end))
+	end
+	local function read_config(file, cb)
+		require("lazyvcs.fs").read_file_async(task, file, CONFIG_LIMIT, function(bytes, err)
+			cb(err, bytes)
+		end)
+	end
+	local function query_config(directory, cb)
+		local selection = { directory = directory, canonical = root }
+		local query_opts = { cwd = root, git_selection = selection, probe = true, text = false }
+		local process = require("lazyvcs.backends.process")
+		task:add(process.start(CONFIG_QUERY, query_opts, function(result, err, raw)
+			if result then
+				if result.stdout_truncated or result.stderr_truncated then
+					return cb("Git worktree configuration output was truncated", nil)
+				end
+				return cb(nil, result.stdout)
+			end
+			if
+				raw
+				and raw.code == 1
+				and (raw.signal or 0) == 0
+				and not raw.stdout_truncated
+				and not raw.stderr_truncated
+			then
+				return cb(nil, "")
+			end
+			cb(err or "Cannot verify Git worktree configuration", nil)
 		end))
 	end
 	util.walk_async(task, function(read)
@@ -140,13 +213,23 @@ local function initial_index(task, root, dir, done, refs, observe)
 		for _, path in ipairs(refs or {}) do
 			observe(vim.uv.fs_stat, path, stat(path))
 		end
+		-- Watch the Git directory itself so replacing .git at the same path
+		-- cannot match a pre-confirmation snapshot.
+		local config, worktrees = {}, {}
+		local function watch(path)
+			if config[path] ~= nil then
+				return nil
+			end
+			local value = stat(path)
+			config[path] = stamp(value)
+			return value
+		end
+		local dir_stat = watch(dir)
+		if not dir_stat or dir_stat.type ~= "directory" then
+			error("Cannot verify the Git directory", 0)
+		end
 		-- A linked checkout can read core.worktree from either its private
 		-- config.worktree or the shared config. Let Git resolve commondir.
-		local config = {}
-		local function watch(path)
-			config[path] = stamp(stat(path))
-			return config[path]
-		end
 		local common = dir
 		if watch(dir .. "/commondir") then
 			local bytes, err = read(common_dir, dir)
@@ -157,10 +240,75 @@ local function initial_index(task, root, dir, done, refs, observe)
 			if vim.fn.has("win32") == 1 then
 				common = common:gsub("\r$", "")
 			end
+			common = resolve_path(root, common)
+			if common ~= dir then
+				local common_stat = watch(common)
+				if not common_stat or common_stat.type ~= "directory" then
+					error("Cannot verify the shared Git directory", 0)
+				end
+			end
 		end
-		watch(common .. "/config")
-		watch(dir .. "/config.worktree")
-		return { index = stamp(stat(dir .. "/index")), config = config }
+		local inspect_config = false
+		for _, file in ipairs({ common .. "/config", dir .. "/config.worktree" }) do
+			local file_stat = watch(file)
+			if file_stat then
+				if file_stat.type ~= "file" or file_stat.size > CONFIG_LIMIT then
+					inspect_config = true
+				else
+					local bytes, err = read(read_config, file)
+					if err or not bytes then
+						error(err or "Cannot verify Git worktree configuration", 0)
+					end
+					local lower = bytes:lower()
+					if lower:find("worktree", 1, true) or lower:find("include", 1, true) then
+						inspect_config = true
+					end
+				end
+			end
+		end
+		if inspect_config then
+			local bytes, err = read(query_config, dir)
+			if err or not bytes then
+				error(err or "Cannot verify Git worktree configuration", 0)
+			end
+			local pos, len, worktree_value = 1, #bytes, nil
+			while pos <= len do
+				local z1 = bytes:find("\0", pos, true)
+				local z2 = z1 and bytes:find("\0", z1 + 1, true)
+				if not z1 or not z2 then
+					error("Cannot verify Git worktree configuration", 0)
+				end
+				local origin = bytes:sub(pos, z1 - 1)
+				local entry = bytes:sub(z1 + 1, z2 - 1)
+				pos = z2 + 1
+				local nl = entry:find("\n", 1, true)
+				local key = (nl and entry:sub(1, nl - 1) or entry):lower()
+				local value = nl and entry:sub(nl + 1) or ""
+				local origin_path = origin:match("^file:(.+)$")
+				if origin_path then
+					origin_path = resolve_path(root, origin_path)
+					watch(origin_path)
+				end
+				if key == "core.worktree" then
+					worktree_value = value
+				elseif origin_path and value ~= "" then
+					local included = resolve_include(parent_dir(origin_path), value)
+					if included then
+						watch(included)
+					end
+				end
+			end
+			if worktree_value and worktree_value ~= "" then
+				local wt = resolve_path(dir, worktree_value)
+				local real, real_err = read(vim.uv.fs_realpath, wt)
+				if not real then
+					error(real_err or "Cannot verify Git worktree", 0)
+				end
+				worktrees[wt] = real
+			end
+		end
+		local index = not (opts and opts.skip_index) and stamp(stat(dir .. "/index")) or nil
+		return { index = index, config = config, worktrees = worktrees }
 	end, done)
 end
 
@@ -214,12 +362,12 @@ function M.directory_async(root, relpath, timeout, done, opts)
 					task:finish(dir, nil, probe)
 				end)
 			end
-			if opts.track_index then
+			if opts.track_index or opts.track_config then
 				probe.location = bytes
 				return initial_index(task, root, dir, function(metadata)
 					probe.metadata = metadata
 					task:finish(dir, nil, probe)
-				end, opts.refs, observe)
+				end, opts.refs, observe, { skip_index = not opts.track_index })
 			end
 			task:finish(dir, nil, probe)
 		end
@@ -252,16 +400,20 @@ function M.directory_async(root, relpath, timeout, done, opts)
 				return task:finish(nil, problem)
 			end
 			probe.pointer = pointer
-			probe.options = { cwd = cwd, timeout = timeout, git_selection = selection, probe = true }
+			-- Spawning checks cwd synchronously. Keep it on the checkout root
+			-- and let Git enter any nested directory asynchronously via -C.
+			probe.args = cwd == root and LOCATION
+				or { "git", "-C", cwd, "rev-parse", "--show-toplevel", "--absolute-git-dir" }
+			probe.options = { cwd = root, timeout = timeout, git_selection = selection, probe = true }
 			local function locate()
-				task:add(process.bytes(LOCATION, probe.options, task:guard(verified)))
+				task:add(process.bytes(probe.args, probe.options, task:guard(verified)))
 			end
 			if not nested then
 				return locate()
 			end
 			-- Only a sidebar write below another .git needs two locations.
 			-- Confirm that the nested repository still shares this worktree,
-			-- then watch its configuration without pinning its index.
+			-- then watch its configuration without inspecting its index.
 			local function owned(dir, err, owner)
 				if not dir then
 					return task:finish(nil, err)
@@ -271,9 +423,13 @@ function M.directory_async(root, relpath, timeout, done, opts)
 					probe.paths[#probe.paths + 1] = { "fs_stat", path }
 					probe.observed[#probe.observed + 1] = value
 				end
+				for path, value in pairs(owner.metadata.worktrees or {}) do
+					probe.paths[#probe.paths + 1] = { "fs_realpath", path }
+					probe.observed[#probe.observed + 1] = value
+				end
 				locate()
 			end
-			task:add(M.directory_async(root, relpath, timeout, task:guard(owned), { track_index = true }))
+			task:add(M.directory_async(root, relpath, timeout, task:guard(owned), { track_config = true }))
 		end, not subdir and observe or nil, watch)
 	end
 	local function start(needed)
@@ -321,7 +477,7 @@ function M.start_hunk(args, opts, probe, on_exit, start)
 			return verify_index()
 		end
 		check:add(process.bytes(
-			LOCATION,
+			current.args or LOCATION,
 			current.options,
 			check:guard(function(bytes, err)
 				if not bytes or bytes ~= current.location then

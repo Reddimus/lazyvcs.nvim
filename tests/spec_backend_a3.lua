@@ -749,10 +749,13 @@ return function(ctx)
 		h.case("test_core_windows_git_mutation_cancel_keeps_and_reports_lock", function()
 			local util, platform = require("lazyvcs.util"), require("lazyvcs.windows_process")
 			local directory = h.tempdir()
-			local lock = directory .. "/index.lock"
+			local selected = directory .. "/nested/.git"
+			local lock = selected .. "/index.lock"
+			vim.fn.mkdir(selected, "p")
 			h.write_file(lock, "foreign lock")
 			local system, has, wrap = vim.system, vim.fn.has, platform.wrap
 			local exited, closing, completed, logical, final_error, calls = nil, false, false, nil, nil, 0
+			local probe_env
 			local handle
 			---@diagnostic disable-next-line: duplicate-set-field
 			vim.fn.has = function(name)
@@ -764,6 +767,7 @@ return function(ctx)
 			end
 			vim.system = function(args, opts, callback)
 				if args[2] == "rev-parse" then
+					probe_env = opts.env
 					opts.stdout(nil, lock .. "\n")
 					vim.schedule(function()
 						callback({ code = 0, stdout = "", stderr = "" })
@@ -794,6 +798,7 @@ return function(ctx)
 			end)
 			handle = util.system_start({ "git", "commit", "-m", "fixture" }, {
 				cwd = directory,
+				git_selection = { directory = selected, canonical = directory },
 				scope = "mutation",
 				kill_grace_ms = 0,
 				on_terminate = function(_, why)
@@ -810,6 +815,24 @@ return function(ctx)
 			ctx.wait_for(function()
 				return completed
 			end, "lock probe did not complete")
+			local function env_value(env, name)
+				if type(env) ~= "table" then
+					return nil
+				end
+				if env[name] ~= nil then
+					return env[name]
+				end
+				local prefix = name .. "="
+				for _, entry in ipairs(env) do
+					if type(entry) == "string" and vim.startswith(entry, prefix) then
+						return entry:sub(#prefix + 1)
+					end
+				end
+			end
+			assert(
+				env_value(probe_env, "GIT_DIR") == selected and env_value(probe_env, "GIT_WORK_TREE") == directory,
+				"lock probe lost the selected Git repository"
+			)
 			assert(calls == 1 and tostring(final_error):find(lock, 1, true), final_error)
 			assert(vim.uv.fs_lstat(lock), "cancellation deleted a foreign Git lock")
 		end),

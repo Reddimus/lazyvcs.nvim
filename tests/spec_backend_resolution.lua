@@ -114,6 +114,27 @@ return function(ctx)
 				backends.is_versioned_async(root, cb, { timeout_ms = 100 })
 			end, "joining an unlimited read lost the writer's deadline", 3000)
 			assert(err and err:find("timed out") and reader:is_active(), "timeout affected the shared lookup")
+			reader:kill()
+
+			-- When the last listener times out before either backend finds a root,
+			-- the timeout must not be cached as a five-second negative absence.
+			local cold = h.tempdir()
+			local stalled = true
+			h.stub(require("lazyvcs.backends.git"), "probe_async", function(path, cb)
+				if path == cold and stalled then
+					return require("lazyvcs.backends.task").new(cb)
+				end
+				cb({ root = path })
+			end)
+			local missed, _, miss_err = h.await(function(cb)
+				backends.resolve_async(cold, cb, { timeout_ms = 50 })
+			end, "cold timeout did not fire", 3000)
+			assert(not missed and miss_err and miss_err:find("timed out"), tostring(miss_err))
+			stalled = false
+			local found, found_root, found_err = h.await(function(cb)
+				backends.resolve_async(cold, cb, { timeout_ms = 3000 })
+			end, "subsequent lookup did not finish", 3000)
+			assert(found and found_root == cold, "timeout cached absence: " .. tostring(found_err))
 		end),
 		h.case("test_core_missing_tool_retry_does_not_renew_the_parent_git_index", function()
 			local f, path, init = nested(true)
@@ -201,18 +222,125 @@ return function(ctx)
 				assert(h.git(f.root, "show", ":inner/file.txt") == expected)
 				assert(h.git(inner, "show", ":inner/file.txt") == "outer base", "changed the nested index")
 			end
+			local index = require("lazyvcs.backends.git_index")
+			local start, sync_inner, in_start_hunk = index.start_hunk, false, false
+			local orig_stat = vim.uv.fs_stat
+			h.stub(vim.uv, "fs_stat", function(p, cb)
+				if in_start_hunk and cb == nil and p == inner then
+					sync_inner = true
+				end
+				if cb and p == inner .. "/.git/index" then
+					vim.schedule(function()
+						cb("ELOOP: too many symbolic links encountered", nil)
+					end)
+					return {}
+				end
+				return orig_stat(p, cb)
+			end)
+			h.stub(index, "start_hunk", function(args, opts, probe, on_exit, launch)
+				in_start_hunk = true
+				return start(args, opts, probe, function(...)
+					in_start_hunk = false
+					return on_exit(...)
+				end, launch)
+			end)
 			check("stage", "edited")
+			assert(not sync_inner, "shared-worktree launch called synchronous fs_stat on nested directory")
 			check("unstage", "outer base")
 
 			-- Separating the checkouts leaves both .git directories in place.
-			local index = require("lazyvcs.backends.git_index")
-			local start = index.start_hunk
 			h.stub(index, "start_hunk", function(...)
 				h.git(inner, "config", "--unset", "core.worktree")
 				return start(...)
 			end)
 			check("stage", "outer base", "worktree changed")
 			actions.close(session)
+		end),
+		h.case("test_core_git_index_rechecks_worktree_link_and_overlapping_scans", function()
+			local base = h.tempdir()
+			local wt1, wt2, link, outer_git = base .. "/wt1", base .. "/wt2", base .. "/wt-link", base .. "/outer-git"
+			vim.fn.mkdir(wt1 .. "/inner", "p")
+			vim.fn.mkdir(wt2 .. "/inner", "p")
+			local flags = vim.fn.has("win32") == 1 and { junction = true } or { dir = true }
+			assert(vim.uv.fs_symlink(wt1, link, flags))
+			h.defer(function()
+				pcall(vim.uv.fs_unlink, link)
+			end)
+			h.exec({ "git", "init", "--bare", outer_git }, base)
+			h.exec({ "git", "--git-dir=" .. outer_git, "config", "core.bare", "false" }, base)
+			h.exec({ "git", "--git-dir=" .. outer_git, "config", "core.worktree", link }, base)
+			h.write_file(wt1 .. "/.git", "gitdir: " .. outer_git .. "\n")
+			h.write_file(wt1 .. "/inner/file.txt", "outer base\n")
+			h.exec({ "git", "--git-dir=" .. outer_git, "--work-tree=" .. wt1, "add", "inner/file.txt" }, wt1)
+			h.exec({ "git", "init" }, wt1 .. "/inner")
+			h.exec({ "git", "config", "core.worktree", wt1 }, wt1 .. "/inner")
+			local index = require("lazyvcs.backends.git_index")
+			local dir, err, probe = await(function(cb)
+				index.directory_async(wt1, "inner/file.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(dir and probe and probe.owner, err or "missing nested owner probe")
+			local util = require("lazyvcs.util")
+			local orig_start, rev_calls, launched = util.system_start, 0, false
+			h.stub(util, "system_start", function(args, opts, cb)
+				if vim.tbl_contains(args, "--absolute-git-dir") then
+					rev_calls = rev_calls + 1
+					if rev_calls == 2 then
+						assert(vim.uv.fs_unlink(link))
+						assert(vim.uv.fs_symlink(wt2, link, flags))
+					end
+				end
+				return orig_start(args, opts, cb)
+			end)
+			local res, why = await(function(cb)
+				index.start_hunk(
+					{ "git", "status" },
+					{ cwd = wt1, git_selection = { canonical = wt1, directory = dir }, timeout = 5000 },
+					probe,
+					cb,
+					function(args, opts, on_exit)
+						launched = true
+						return orig_start(args, opts, on_exit)
+					end
+				)
+			end)
+			assert(not res and not launched and why and why:find("worktree changed"), tostring(why))
+
+			-- Overlapping nested scans must report what this scan observed, not a newer cached miss.
+			local f = h.make_git_fixture()
+			local sub = f.root .. "/sub"
+			vim.fn.mkdir(sub, "p")
+			local po, Task = require("lazyvcs.process_options"), require("lazyvcs.backends.task")
+			po.invalidate_git_entries()
+			local orig_stat, held = vim.uv.fs_stat, nil
+			h.stub(vim.uv, "fs_stat", function(p, cb)
+				if cb and p == sub .. "/.git" and not held then
+					held = cb
+					return {}
+				end
+				return orig_stat(p, cb)
+			end)
+			local observed, finished, got_nested = {}, false, nil
+			po.git_probe_async(Task.new(), f.root, function(_, _, _, is_nested)
+				got_nested, finished = is_nested, true
+			end, function(_, p, v)
+				observed[p] = v
+			end, "sub")
+			ctx.wait_for(function()
+				return held ~= nil
+			end, "first scan did not pause on sub/.git", 3000)
+			local scan2_done = false
+			po.nested_git_async(Task.new(), f.root, "sub", function()
+				scan2_done = true
+			end)
+			ctx.wait_for(function()
+				return scan2_done
+			end, "second scan did not finish", 3000)
+			h.exec({ "git", "init" }, sub)
+			assert(held)(nil, orig_stat(sub .. "/.git"))
+			ctx.wait_for(function()
+				return finished
+			end, "first scan did not finish", 3000)
+			assert(observed[sub .. "/.git"] ~= nil and got_nested == true, "overlapping scan hid nested .git marker")
 		end),
 		h.case("test_svn_probe_skipped_without_admin_directory", function()
 			h.skip_if(vim.fn.executable("svn") ~= 1, "svn is not installed")
@@ -436,6 +564,28 @@ return function(ctx)
 			end)
 			assert(not restored and why:find("changed"), "direct discard switched Git indexes")
 			assert(vim.fn.readfile(f.file)[2] == "changed", "discard overwrote the local edit")
+
+			-- Replacing .git with another checkout's .git at the same path during confirmation
+			-- leaves git_dir, root and relpath identical, but must still refuse Discard.
+			vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = nil, nil
+			util.system_start = start
+			backends.invalidate()
+			local a, b = h.make_git_fixture(), h.make_git_fixture()
+			h.write_file(b.file, "replacement repo content\n")
+			h.exec({ "git", "add", "sample.txt" }, b.root)
+			h.exec({ "git", "commit", "-m", "replacement" }, b.root)
+			h.write_file(a.file, "keep local edit\n")
+			local ok_tracked, ok_err, confirmed = await(function(cb)
+				backends.is_versioned_async(a.file, cb)
+			end)
+			assert(ok_tracked, ok_err)
+			assert(vim.uv.fs_rename(a.root .. "/.git", a.root .. "/.git.orig"))
+			assert(vim.uv.fs_rename(b.root .. "/.git", a.root .. "/.git"))
+			restored, why = await(function(cb)
+				backends.revert_file_async(a.file, cb, { confirmed_repo = confirmed, force_resolve = true })
+			end)
+			assert(not restored and why and why:find("changed"), "discard accepted replaced .git: " .. tostring(why))
+			assert(h.read_bytes(a.file) == "keep local edit\n", "discard restored replacement checkout content")
 		end),
 		h.case("test_core_discard_rechecks_ownership_after_index_preflight", function()
 			local _, path, init = nested(true)

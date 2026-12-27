@@ -41,20 +41,18 @@ local function has_git_entry(directory, read)
 		stat = vim.uv.fs_stat(path)
 	end
 	local found = stat ~= nil and (stat.type == "directory" or stat.type == "file")
-	if entries ~= git_entries then
-		return found
-	end
-	local latest = entries[directory]
-	if latest and latest.order > order then
-		return latest.found
-	end
-	if not latest then
-		if git_entry_count >= GIT_ENTRY_LIMIT then
-			git_entries, git_entry_count = {}, 0
+	if not problem and entries == git_entries then
+		local latest = entries[directory]
+		if not (latest and latest.order > order) then
+			if not latest then
+				if git_entry_count >= GIT_ENTRY_LIMIT then
+					git_entries, git_entry_count = {}, 0
+				end
+				git_entry_count = git_entry_count + 1
+			end
+			git_entries[directory] = { found = found, at = now, order = order }
 		end
-		git_entry_count = git_entry_count + 1
 	end
-	git_entries[directory] = { found = found, at = now, order = order }
 	return found
 end
 
@@ -109,22 +107,22 @@ local function git_work_tree(environment, cwd, read)
 	local selection = cached
 	if read or not matches(cached) then
 		selection = { git_dir = git_dir, work_tree = work_tree, base = base, order = next_order() }
+		local problem
 		if type(git_dir) == "string" and git_dir ~= "" and type(work_tree) == "string" and work_tree ~= "" then
 			local resolved_work_tree = util().absolute_literal_path(work_tree)
 			local resolved_git_dir = util().absolute_literal_path(git_dir)
 			if resolved_work_tree then
-				local canonical, problem = selector_path(resolved_work_tree, read)
+				local canonical
+				canonical, problem = selector_path(resolved_work_tree, read)
 				selection.canonical = canonical
-				if problem then
-					selection.order = cached.order
-				end
 			end
 			selection.directory = resolved_git_dir and util().normalize_literal_path(resolved_git_dir) or nil
 		end
-		if selection.order > git_work_tree_cache.order or (cached == git_work_tree_cache and not matches(cached)) then
+		if
+			not problem
+			and (selection.order > git_work_tree_cache.order or (cached == git_work_tree_cache and not matches(cached)))
+		then
 			git_work_tree_cache = selection
-		elseif matches(git_work_tree_cache) then
-			selection = git_work_tree_cache
 		end
 	end
 	local root = selection.canonical

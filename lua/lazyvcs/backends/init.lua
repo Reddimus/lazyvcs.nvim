@@ -606,8 +606,14 @@ probe_directory = function(key, path, shared, opts)
 		local misses = vim.deepcopy(missing)
 		local best, errors = choose_owner(key, current and probe_cache[key], snapshot, misses, admin)
 		local failure = not best and absence_error(path, errors) or nil
-		if current and (best or not next(shared.listeners)) then
-			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = misses })
+		if current then
+			if best then
+				cache_put(key, best)
+			elseif not next(shared.listeners) then
+				-- Never cache a timed-out lookup as absence; only clear any
+				-- stale entry that choose_owner already definitively rejected.
+				cache_evict(key)
+			end
 		end
 		return best, best and best.problem or failure
 	end
@@ -727,6 +733,8 @@ local function read_async(method, path, on_done, opts, arguments)
 						root = root,
 						vcs = backend.name,
 						git_dir = extra and extra.git_dir,
+						git_metadata = extra and extra.git_metadata,
+						git_entry = extra and extra.git_entry,
 						relpath = extra and extra.relpath,
 					}
 				end

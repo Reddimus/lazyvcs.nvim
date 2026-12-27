@@ -102,7 +102,7 @@ function M.root(path)
 	return get_root(path)
 end
 
-local function with_git_dir(task, root, relpath, timeout, done)
+local function with_git_dir(task, root, relpath, timeout, done, opts)
 	task:add(
 		require("lazyvcs.backends.git_index").directory_async(
 			root,
@@ -113,20 +113,31 @@ local function with_git_dir(task, root, relpath, timeout, done)
 					return task:finish(nil, err)
 				end
 				done(dir, probe)
-			end)
+			end),
+			opts
 		)
 	)
 end
 
 M.is_versioned_async = process.tracking_probe(M, function(relpath)
-	return { "git", "ls-files", "--error-unmatch", "--", relpath }
+	if relpath == "." then
+		return { "git", "ls-files", "--error-unmatch", "--", relpath }
+	end
+	return { "git", "ls-files", "--stage", "-z", "--error-unmatch", "--", relpath }
 end, function(_, raw)
 	return raw and raw.code == 1
 end, function(task, relpath, options, inspect)
-	with_git_dir(task, options.cwd, relpath, options.timeout, function(dir)
+	with_git_dir(task, options.cwd, relpath, options.timeout, function(dir, probe)
 		options.git_selection = { directory = dir, canonical = options.cwd }
-		inspect({ git_dir = dir })
-	end)
+		inspect({ git_dir = dir, git_metadata = probe and probe.metadata })
+	end, { track_config = true })
+end, function(result, relpath, identity)
+	if relpath ~= "." and not result.stdout_truncated and not result.stderr_truncated then
+		local mode, oid, stage, indexed = result.stdout:match("^(%d+) (%x+) (%d)\t([^%z]+)%z$")
+		if stage == "0" and indexed == relpath and (mode == "100644" or mode == "100755" or mode == "120000") then
+			identity.git_entry = mode .. " " .. oid
+		end
+	end
 end)
 
 -- Base content for gutter signs and previews: the index, matching what the live
@@ -385,8 +396,8 @@ function M.changed_files_async(path, on_done, opts)
 	return task
 end
 
-local function revert_index_error(result, relpath)
-	local mode, stage, indexed = result.stdout:match("^(%d+) %x+ (%d)\t([^%z]+)%z$")
+local function revert_index_error(result, relpath, expected_entry)
+	local mode, oid, stage, indexed = result.stdout:match("^(%d+) (%x+) (%d)\t([^%z]+)%z$")
 	if result.stdout == "" and not result.stdout_truncated then
 		return "File is untracked; nothing to revert"
 	end
@@ -398,6 +409,9 @@ local function revert_index_error(result, relpath)
 		or (mode ~= "100644" and mode ~= "100755" and mode ~= "120000")
 	then
 		return "Whole-file Discard requires an exact index file; refresh and retry"
+	end
+	if expected_entry and (mode .. " " .. oid) ~= expected_entry then
+		return "Git index changed since confirmation; nothing was restored"
 	end
 end
 
@@ -458,7 +472,8 @@ function M.revert_file_async(path, on_done, opts)
 	return process.locate_async(M, path, on_done, opts, "Not a Git working tree", function(task, root, relpath, timeout)
 		-- A direct call has no confirmation snapshot. Capture its Git directory
 		-- before the first index read and verify it again before writing.
-		local selection = { canonical = root, directory = opts.confirmed_repo and opts.confirmed_repo.git_dir }
+		local confirmed = opts.confirmed_repo
+		local selection = { canonical = root, directory = confirmed and confirmed.git_dir }
 		local index = require("lazyvcs.backends.git_index")
 		local inspect, before, retried
 		local selectors = require("lazyvcs.process_options")
@@ -511,7 +526,7 @@ function M.revert_file_async(path, on_done, opts)
 		end
 
 		local checked = task:guard(function(result, index_err)
-			index_err = result and revert_index_error(result, relpath) or index_err
+			index_err = result and revert_index_error(result, relpath, confirmed and confirmed.git_entry) or index_err
 			if index_err or not result then
 				return task:finish(nil, index_err)
 			end
@@ -545,6 +560,16 @@ function M.revert_file_async(path, on_done, opts)
 			end
 		end)
 		inspect = function(stat)
+			if
+				confirmed
+				and confirmed.git_metadata
+				and (
+					not vim.deep_equal(stat.config, confirmed.git_metadata.config)
+					or not vim.deep_equal(stat.worktrees, confirmed.git_metadata.worktrees)
+				)
+			then
+				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
+			end
 			before = stat
 			task:add(
 				process.start(

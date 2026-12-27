@@ -163,7 +163,7 @@ function M.start(args, opts, callback)
 	return task
 end
 
-function M.tracking_probe(backend, command, is_unversioned, prepare)
+function M.tracking_probe(backend, command, is_unversioned, prepare, enrich)
 	local function check(task, root, relpath, timeout)
 		local options = { cwd = root, timeout = timeout }
 		local function inspect(identity)
@@ -173,6 +173,9 @@ function M.tracking_probe(backend, command, is_unversioned, prepare)
 					-- can change targets within the same working copy.
 					identity = identity or {}
 					identity.relpath = relpath
+					if enrich then
+						enrich(result, relpath, identity)
+					end
 					return task:finish(true, nil, identity)
 				end
 				if is_unversioned(err, raw) then
