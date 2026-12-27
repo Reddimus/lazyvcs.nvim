@@ -364,12 +364,27 @@ local function mutate(snapshot, path, kind, args, stdin, done)
 				)
 			end,
 		},
-		util.safe_callback(function(_, err)
+		util.safe_callback(function(result, err)
 			if live then
 				util.safe_callback(actions.finish_base_change)(live)
 			end
 			util.safe_callback(signs.finish_base_change)(change)
 			refresh_sidebar(root)
+			-- Git 2.34 can skip the first file under a nested .git and exit
+			-- successfully. Only verify a silent add against the selected index.
+			local identity = snapshot.base_identity
+			if result and args[2] == "add" and identity.untracked and result.stdout == "" then
+				local list = { "git", "ls-files", "-z", "--", identity.relpath }
+				return git(snapshot.git_selection, list, nil, function(entry, read_err)
+					if not entry then
+						return done(read_err or "Cannot verify the staged file")
+					end
+					if entry.stdout == "" then
+						return done("File still untracked. Older Git can skip files in nested worktrees.")
+					end
+					done()
+				end)
+			end
 			done(err)
 		end)
 	)
@@ -459,7 +474,7 @@ local function stage(job, state, first, last)
 					if not job.unchanged(false) then
 						return
 					end
-					job.apply(nil, { "git", "add", "--", snapshot.base_identity.relpath })
+					job.apply(nil, { "git", "add", "--verbose", "--", snapshot.base_identity.relpath })
 				end),
 				{ git_selection = snapshot.git_selection }
 			)

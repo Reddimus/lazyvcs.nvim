@@ -197,7 +197,8 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       after confirming. Git restores the index version and
                       preserves staged changes. SVN runs svn revert, restoring
                       BASE for ordinary modified versioned files.
-                      Refuse paths that cannot be placed in the repository.
+                      Refuse paths that cannot be placed in the repository or
+                      that resolve to another entry after confirmation.
                       Git refuses directory replacements and requires an exact
                       index file. External filesystem changes are not atomic
                       with these checks.
@@ -1704,7 +1705,9 @@ NOTES                                                           *lazyvcs-notes*
   symlink previews remain available.
 - Hunk commands retain the invoking window, filename, cursor, text, and text
   options while loading or confirming. A changed context cancels the operation.
-  Git also revalidates the effective base bytes after attribute conversion.
+  Once a Git hunk write is queued, you can move the cursor. LazyVCS rechecks
+  the buffer, worktree and index before starting the write. Git also
+  revalidates the effective base bytes after attribute conversion.
   Renaming a buffer invalidates its cached base. Delete-only hunks select only
   the displayed sign anchor, including deletions at the start or end of a file.
 - Whole-file revert identifies the target pathname in its confirmation and
