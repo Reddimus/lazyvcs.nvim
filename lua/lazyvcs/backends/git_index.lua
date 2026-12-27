@@ -65,6 +65,34 @@ function M.directory_async(root, relpath, timeout, done)
 	return task
 end
 
+-- Git replaces the index when another command stages a change. Track that
+-- file across preflight, including a potentially slow directory check.
+function M.stat_async(task, dir, timeout, done)
+	local lookup = task:add(Task.new(task:guard(function(stat, err)
+		if not stat then
+			return task:finish(nil, err or "Cannot verify the Git index")
+		end
+		done(stat)
+	end)))
+	if timeout > 0 then
+		lookup:set_deadline(math.min(math.ceil(timeout), 2147483646), "Git index check timed out")
+	end
+	util.walk_async(lookup, function(read)
+		local stat, err = read(vim.uv.fs_stat, dir .. "/index")
+		if stat then
+			return { stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime }
+		end
+		-- An unborn repository may have no index yet. Let ls-files report
+		-- the path as untracked in that case.
+		if err and err:match("^ENOENT") then
+			return {}
+		end
+		error(err or "Cannot verify the Git index", 0)
+	end, function(stat)
+		lookup:finish(stat)
+	end)
+end
+
 -- With Git unavailable, only a plain checkout can establish that its
 -- worktree is outside a nested SVN working copy. Leave pointer files,
 -- shared configuration and possible redirects to Git.

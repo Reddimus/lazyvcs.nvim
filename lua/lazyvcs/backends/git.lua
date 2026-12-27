@@ -437,9 +437,17 @@ function M.revert_file_async(path, on_done, opts)
 		-- A direct call has no confirmation snapshot. Capture its Git directory
 		-- before the first index read and verify it again before writing.
 		local selection = { canonical = root, directory = opts.confirmed_repo and opts.confirmed_repo.git_dir }
-		local perform_restore = task:guard(function(dir)
-			if dir ~= selection.directory then
-				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
+		local index = require("lazyvcs.backends.git_index")
+		local inspect, before, retried
+		local function perform_restore(after)
+			-- Another client can replace a staged file with an intent entry
+			-- while Git checks the directory. Recheck once for unrelated edits.
+			if not vim.deep_equal(before, after) then
+				if retried then
+					return task:finish(nil, "Git index changed during Discard; refresh and retry")
+				end
+				retried = true
+				return inspect(after)
 			end
 			local current, current_err = util.relpath(root, path)
 			if current ~= relpath or util.canonical_path(root) ~= root then
@@ -455,25 +463,23 @@ function M.revert_file_async(path, on_done, opts)
 			}, function(result, restore_err)
 				task:finish(result, restore_err)
 			end))
-		end)
+		end
+		local function verify(dir)
+			if dir ~= selection.directory then
+				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
+			end
+			index.stat_async(task, dir, timeout, perform_restore)
+		end
 		local function restore()
-			task:add(
-				require("lazyvcs.backends.git_index").intent_to_add_async(
-					root,
-					relpath,
-					process.start,
-					function(intent, intent_err)
-						if intent == nil then
-							return task:finish(nil, intent_err)
-						end
-						if intent then
-							return task:finish(nil, "Intent-to-add file has no saved index content; nothing to revert")
-						end
-						with_git_dir(task, root, relpath, timeout, perform_restore)
-					end,
-					{ timeout = timeout, git_selection = selection }
-				)
-			)
+			task:add(index.intent_to_add_async(root, relpath, process.start, function(intent, intent_err)
+				if intent == nil then
+					return task:finish(nil, intent_err)
+				end
+				if intent then
+					return task:finish(nil, "Intent-to-add file has no saved index content; nothing to revert")
+				end
+				with_git_dir(task, root, relpath, timeout, verify)
+			end, { timeout = timeout, git_selection = selection }))
 		end
 
 		local checked = task:guard(function(result, index_err)
@@ -510,8 +516,8 @@ function M.revert_file_async(path, on_done, opts)
 				return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
 			end
 		end)
-		local function inspect(dir)
-			selection.directory = dir
+		inspect = function(stat)
+			before = stat
 			task:add(
 				process.start(
 					{ "git", "ls-files", "--stage", "-z", "--", relpath },
@@ -520,10 +526,14 @@ function M.revert_file_async(path, on_done, opts)
 				)
 			)
 		end
-		if selection.directory then
-			return inspect(selection.directory)
+		local function begin(dir)
+			selection.directory = dir
+			index.stat_async(task, dir, timeout, inspect)
 		end
-		with_git_dir(task, root, relpath, timeout, inspect)
+		if selection.directory then
+			return begin(selection.directory)
+		end
+		with_git_dir(task, root, relpath, timeout, begin)
 	end)
 end
 
