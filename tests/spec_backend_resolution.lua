@@ -681,12 +681,28 @@ return function(ctx)
 			h.defer(function()
 				h.write_file(linked_gitdir .. "/commondir", orig_commondir)
 			end)
+			local cm_cap_dir, cm_cap_err, cm_cap_probe = await(function(cb)
+				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, capture_dir = true })
+			end)
+			assert(cm_cap_dir and cm_cap_probe and type(cm_cap_probe.common_stamp) == "table", cm_cap_err)
 			local cm_dir, cm_err, cm_probe = await(function(cb)
 				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
 			end)
-			assert(cm_dir and cm_probe and cm_probe.metadata.commondir, cm_err)
+			assert(
+				cm_dir and cm_probe and vim.deep_equal(cm_probe.metadata.commondir, cm_cap_probe.common_stamp),
+				cm_err or "capture_dir and initial_index commondir stamps disagreed"
+			)
 			assert(vim.uv.fs_unlink(cm_link))
 			assert(vim.uv.fs_symlink(cm_other.root .. "/.git", cm_link, flags))
+			local cm_after_dir, cm_after_err, cm_after_probe = await(function(cb)
+				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			assert(
+				cm_after_dir
+					and cm_after_probe
+					and not vim.deep_equal(cm_after_probe.metadata.commondir, cm_cap_probe.common_stamp),
+				cm_after_err or "retargeted commondir matched pre-confirmation common_stamp"
+			)
 			local cm_res, cm_why = await(function(cb)
 				index.start_hunk({ "git", "status" }, {
 					cwd = linked_wt,

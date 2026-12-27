@@ -210,6 +210,7 @@ function M.new(deps)
 		return require("lazyvcs.signs_stage").run(context, operation, range, {
 			git_dir = comparison.git_dir,
 			git_dir_stamp = comparison.git_dir_stamp,
+			git_common_stamp = comparison.git_common_stamp,
 			owns = owns,
 			with_current_state = function(_, ready)
 				return ready(session, function() end)

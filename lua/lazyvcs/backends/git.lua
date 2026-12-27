@@ -75,7 +75,7 @@ local function discover_root_async(path, opts, callback)
 				git_selection = selection,
 				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
 			}, function(root, err, extra)
-				task:finish(root, problem or err, extra)
+				task:finish(root, err or problem, extra)
 			end))
 		end
 		if opts.root then

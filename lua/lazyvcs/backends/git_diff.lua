@@ -320,9 +320,13 @@ local function load_sides_for_target(task, comparison, opts)
 							comparison.git_dir
 							and (
 								dir ~= comparison.git_dir
-								or (
+								or (comparison.git_dir_stamp and not vim.deep_equal(
+									probe and probe.dir_stamp,
 									comparison.git_dir_stamp
-									and not vim.deep_equal(probe and probe.dir_stamp, comparison.git_dir_stamp)
+								))
+								or (
+									comparison.git_common_stamp ~= nil
+									and not vim.deep_equal(probe and probe.common_stamp, comparison.git_common_stamp)
 								)
 							)
 						)
@@ -331,6 +335,7 @@ local function load_sides_for_target(task, comparison, opts)
 					end
 					comparison.git_dir = dir
 					comparison.git_dir_stamp = probe and probe.dir_stamp
+					comparison.git_common_stamp = probe and probe.common_stamp
 					task:add(git().load_base_async(comparison.path, loaded, {
 						root = root,
 						timeout_ms = opts.timeout_ms,

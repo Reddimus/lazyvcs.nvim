@@ -748,6 +748,13 @@ function M.run(context, operation, range, deps)
 								probe and probe.metadata and probe.metadata.config and probe.metadata.config[dir],
 								snapshot.git_dir_stamp
 							)
+							or (
+								snapshot.git_common_stamp ~= nil
+								and not vim.deep_equal(
+									probe and probe.metadata and probe.metadata.commondir,
+									snapshot.git_common_stamp
+								)
+							)
 						then
 							return job.finish(
 								err or "Git repository changed since confirmation",
@@ -802,9 +809,10 @@ function M.run(context, operation, range, deps)
 						deps.git_dir
 						and (
 							dir ~= deps.git_dir
+							or (deps.git_dir_stamp and not vim.deep_equal(probe and probe.dir_stamp, deps.git_dir_stamp))
 							or (
-								deps.git_dir_stamp
-								and not vim.deep_equal(probe and probe.dir_stamp, deps.git_dir_stamp)
+								deps.git_common_stamp ~= nil
+								and not vim.deep_equal(probe and probe.common_stamp, deps.git_common_stamp)
 							)
 						)
 					)
@@ -815,6 +823,7 @@ function M.run(context, operation, range, deps)
 					snapshot.saved = probe.saved
 					snapshot.watched_paths = probe.watched_paths
 					snapshot.git_dir_stamp = probe.dir_stamp
+					snapshot.git_common_stamp = probe.common_stamp
 					snapshot.git_selection = { directory = dir, canonical = root }
 					local prepare = operation == "stage" and stage or unstage
 					prepare(job, state, first, last)

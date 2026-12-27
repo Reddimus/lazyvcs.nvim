@@ -81,7 +81,7 @@ local function verify(task, probe, dir, done)
 	local optional = probe.metadata and probe.metadata.optional or {}
 	local markers = probe.metadata and probe.metadata.markers or {}
 	local worktrees = probe.metadata and probe.metadata.worktrees or {}
-	local commondir = probe.metadata and probe.metadata.commondir or nil
+	local commondir = probe.metadata and type(probe.metadata.commondir) == "table" and probe.metadata.commondir or nil
 	for path in pairs(config) do
 		paths[#paths + 1] = { optional[path] and "fs_stat_optional" or "fs_stat", path }
 	end
@@ -151,7 +151,7 @@ local function verify(task, probe, dir, done)
 			worktrees = worktrees,
 			optional = optional,
 			markers = markers,
-			commondir = commondir,
+			commondir = probe.metadata and probe.metadata.commondir,
 		})
 	end
 	local notify = vim.schedule_wrap(util.safe_callback(task:guard(checked)))
@@ -190,6 +190,28 @@ local function verify(task, probe, dir, done)
 		end)
 	end
 	follow(probe)
+end
+
+local function read_commondir_info(task, read, dir)
+	local raw_commondir, read_err = read(function(file, cb)
+		require("lazyvcs.fs").read_file_async(task, file, 4096, function(raw, e)
+			cb(e, raw)
+		end)
+	end, dir .. "/commondir")
+	local literal_target = raw_commondir and raw_commondir:gsub("[\r\n]+$", "")
+	if read_err or not literal_target or literal_target == "" or literal_target:find("%z") then
+		error(read_err or "Cannot verify the shared Git directory", 0)
+	end
+	local literal_common = resolve_path(dir, literal_target)
+	local real_common, real_err = read(vim.uv.fs_realpath, literal_common)
+	if not real_common then
+		error(real_err or "Cannot verify the shared Git directory", 0)
+	end
+	local common_stat, stat_err = read(vim.uv.fs_stat, real_common)
+	if not common_stat or common_stat.type ~= "directory" then
+		error(stat_err or "Cannot verify the shared Git directory", 0)
+	end
+	return { path = literal_common, real = real_common, stamp = stamp(common_stat) }
 end
 
 -- Capture HEAD's storage before re-reading the blob. A soft reset
@@ -285,23 +307,11 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 		-- config.worktree or the shared config. Pin both the literal target
 		-- named inside commondir (in case it traverses a symlink) and Git's
 		-- resolved shared directory.
-		local common, commondir = dir, nil
+		local common = dir
+		---@type table|boolean
+		local commondir = false
 		if watch(dir .. "/commondir") then
-			local raw_commondir, read_err = read(function(file, cb)
-				require("lazyvcs.fs").read_file_async(task, file, 4096, function(raw, e)
-					cb(e, raw)
-				end)
-			end, dir .. "/commondir")
-			local literal_target = raw_commondir and raw_commondir:gsub("[\r\n]+$", "")
-			if read_err or not literal_target or literal_target == "" or literal_target:find("%z") then
-				error(read_err or "Cannot verify the shared Git directory", 0)
-			end
-			local literal_common = resolve_path(dir, literal_target)
-			local real_common, real_err = read(vim.uv.fs_realpath, literal_common)
-			if not real_common then
-				error(real_err or "Cannot verify the shared Git directory", 0)
-			end
-			commondir = { path = literal_common, real = real_common }
+			commondir = read_commondir_info(task, read, dir)
 			local bytes, err = read(common_dir, dir)
 			if not bytes or #bytes < 2 or bytes:sub(-1) ~= "\n" then
 				error(err or "Cannot verify the shared Git directory", 0)
@@ -498,6 +508,14 @@ function M.directory_async(root, relpath, timeout, done, opts)
 							error(dir_err or "Cannot verify the Git directory", 0)
 						end
 						captured.dir_stamp = stamp(dir_stat)
+						local cm_stat, cm_err = read(vim.uv.fs_stat, dir .. "/commondir")
+						if cm_stat then
+							captured.common_stamp = read_commondir_info(task, read, dir)
+						elseif cm_err and (cm_err:match("^ENOENT") or cm_err:match("^ENOTDIR")) then
+							captured.common_stamp = false
+						else
+							error(cm_err or "Cannot verify the shared Git directory", 0)
+						end
 					end
 					if opts.capture_file then
 						local file_stat, file_err = read(vim.uv.fs_lstat, opts.capture_file)
@@ -550,6 +568,7 @@ function M.directory_async(root, relpath, timeout, done, opts)
 					return captured
 				end, function(captured)
 					probe.dir_stamp = captured.dir_stamp
+					probe.common_stamp = captured.common_stamp
 					probe.saved = captured.saved
 					probe.watched_paths = captured.watched_paths
 					task:finish(dir, nil, probe)
@@ -637,6 +656,10 @@ function M.directory_async(root, relpath, timeout, done, opts)
 				for path, value in pairs(owner.metadata.worktrees or {}) do
 					probe.paths[#probe.paths + 1] = { "fs_realpath", path }
 					probe.observed[#probe.observed + 1] = value
+				end
+				if type(owner.metadata.commondir) == "table" then
+					probe.paths[#probe.paths + 1] = { "fs_realpath", owner.metadata.commondir.path }
+					probe.observed[#probe.observed + 1] = owner.metadata.commondir.real
 				end
 				locate()
 			end
