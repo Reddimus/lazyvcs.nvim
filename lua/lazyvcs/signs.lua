@@ -554,10 +554,10 @@ function M.refresh(bufnr, reload_base, on_ready, native)
 			reason == "too_large"
 			and state
 			and state.path == skipped_path
-			and ((state.native_holds or 0) > 0 or state.gitsigns_refresh_needed)
+			and (state.command or (state.native_holds or 0) > 0 or state.gitsigns_refresh_needed)
 		then
-			-- A delegated revert shares the native command hold and settlement waiters,
-			-- but cannot load a native base. Preserve it across automatic refreshes.
+			-- A delegated command can still be checking repository ownership
+			-- before it acquires the native hold. Preserve it across refreshes.
 			if (state.native_holds or 0) == 0 then
 				invalidate_base(bufnr, state)
 				state.native, state.delegated, state.computing = nil, nil, nil

@@ -735,11 +735,12 @@ local function dispatch_command(operation, range)
 		end
 		return jump_to_hunk(context, operation)
 	end
-	local backend = backends.resolve_cached(context.path)
+	local opts = { require_complete = operation == "stage" or operation == "unstage" or operation == "revert" }
+	local backend = backends.resolve_cached(context.path, opts)
 	if backend then
 		return dispatch(backend)
 	end
-	command = backends.resolve_async(context.path, util.safe_callback(dispatch))
+	command = backends.resolve_async(context.path, util.safe_callback(dispatch), opts)
 	if state and not settled then
 		state.command = command
 	end

@@ -13,14 +13,16 @@ local function backend_module(name)
 	return require("lazyvcs.backends." .. name)
 end
 
--- Every SVN working copy has an administrative directory at its root (`_svn`
--- under SVN_ASP_DOT_NET_HACK), so a path with none above it, literally or after
--- resolving links, cannot be in one. Checking that first avoids running
--- `svn info` for every Git file.
+-- Look for SVN before launching `svn info` on Git files. If Git itself
+-- is unavailable, check for .git directories and worktree pointer files
+-- before allowing an enclosing SVN working copy to handle a write.
+local markers = { git = { ".git" }, svn = { ".svn", "_svn" } }
+
 local function ancestors(path, visit)
 	while path do
-		if visit(path) then
-			return true
+		local found = visit(path)
+		if found then
+			return found
 		end
 		local parent = vim.fs.dirname(path)
 		path = parent ~= path and parent or nil
@@ -28,26 +30,33 @@ local function ancestors(path, visit)
 	return false
 end
 
--- Let svn info decide if a read fails. Only a missing path or a non-directory
--- rules out an administrative directory at that location.
+-- Let the command decide if a read fails. Only a missing path or a
+-- non-directory rules out a marker at that location.
 local function inconclusive(err)
 	local code = err and err:match("^[^: ]+")
 	return code and code ~= "ENOENT" and code ~= "ENOTDIR"
 end
 
-local function has_svn_admin(path, read)
+local function find_admin(path, name, read)
 	return ancestors(path, function(current)
-		for _, admin in ipairs({ ".svn", "_svn" }) do
+		for _, admin in ipairs(markers[name]) do
 			local stat, err = read(vim.uv.fs_stat, current .. "/" .. admin)
-			if inconclusive(err) or (stat and stat.type == "directory") then
+			if inconclusive(err) then
 				return true
+			elseif stat and (name == "git" or stat.type == "directory") then
+				return current
 			end
 		end
 	end)
 end
 
-local function inside_svn_admin(dir, read)
-	if has_svn_admin(dir, read) then
+local function inside_admin(dir, name, read)
+	-- An explicitly selected Git work tree need not have a .git entry.
+	if name == "git" and vim.env.GIT_DIR and vim.env.GIT_WORK_TREE then
+		return true
+	end
+	local admin = find_admin(dir, name, read)
+	if admin == true then
 		return true
 	end
 	-- A new directory has no real path yet; resolve its nearest existing parent.
@@ -58,7 +67,15 @@ local function inside_svn_admin(dir, read)
 		return real ~= nil or inconclusive(err)
 	end)
 	real = real and util.normalize_literal_path(real)
-	return inconclusive(err) or (real ~= nil and real ~= existing and has_svn_admin(real, read))
+	if inconclusive(err) then
+		return true
+	end
+	-- The visible and physical ancestors of a symlink can belong to
+	-- different working copies. Only the latter can prove containment.
+	if real and real ~= existing then
+		return find_admin(real, name, read) or (admin and true)
+	end
+	return admin
 end
 
 local function read_sync(method, path)
@@ -67,9 +84,9 @@ end
 
 -- Both resolvers walk the same paths. During BufEnter, yield each filesystem
 -- request so Neovim can keep processing input while checking SVN ancestors.
-local function inside_svn_admin_async(dir, task, on_found)
+local function inside_admin_async(dir, name, task, done)
 	local walk = coroutine.create(function()
-		return inside_svn_admin(dir, coroutine.yield)
+		return inside_admin(dir, name, coroutine.yield)
 	end)
 	local pending, schedule_step
 	local function cancel()
@@ -79,20 +96,17 @@ local function inside_svn_admin_async(dir, task, on_found)
 		end
 	end
 	task:on_cancel(cancel)
-	local function received(err, result)
+	local received = util.safe_callback(function(err, result)
 		pending = nil
 		schedule_step(result, err)
-	end
+	end)
 	local function advance(result, read_err)
 		local ok, method, path = coroutine.resume(walk, result, read_err)
 		if not ok then
 			return task:finish(nil, method)
 		end
 		if coroutine.status(walk) == "dead" then
-			if method then
-				return on_found()
-			end
-			return task:finish(nil, "not a working copy")
+			return done(method)
 		end
 		local started, request, err = pcall(method, path, received)
 		if not started or err then
@@ -109,8 +123,9 @@ end
 
 -- A missing command cannot disprove a cached SVN owner, but removal of the
 -- administrative directory can. Otherwise skip the walk on a known miss.
-local function needs_svn_scan(name, hit)
-	return name == "svn" and ((hit and hit.backend and hit.backend.name == name) or executable.cached(name) ~= false)
+local function needs_svn_scan(name, hit, require_complete)
+	return name == "svn"
+		and (require_complete or (hit and hit.backend and hit.backend.name == name) or executable.cached(name) ~= false)
 end
 
 local function probe_backend(name, missing)
@@ -159,30 +174,37 @@ local function cache_put(key, value)
 	probe_cache[key] = value
 end
 
--- How long a "no working copy here" answer stays cached.
+-- Bound both negative results and provisional results for readers.
 local NEGATIVE_TTL_MS = 5000
 
-local function cache_get(key)
+local function cache_get(key, opts)
 	local hit = probe_cache[key]
-	if hit and hit.incomplete then
+	if opts and opts.require_complete and (in_flight[key] or (hit and hit.problem)) then
 		return nil
 	end
-	if not hit or hit.backend then
+	if not hit or (hit.backend and not hit.problem) then
+		return hit
+	end
+	if hit.backend and opts and opts.display_only then
 		return hit
 	end
 	-- Another directory may have found the command missing several seconds
 	-- earlier. Never extend that miss by starting a fresh directory timeout.
-	if vim.uv.now() - hit.at >= NEGATIVE_TTL_MS then
-		cache_evict(key)
-		return nil
-	end
+	local expired = vim.uv.now() - hit.at >= NEGATIVE_TTL_MS
 	for name in pairs(hit.missing) do
-		if executable.cached(name) ~= false then
-			cache_evict(key)
-			return nil
+		if executable.cached(name, true) ~= false then
+			expired = true
 		end
 	end
-	return hit
+	if not expired then
+		return hit
+	end
+	-- Retain the previous owner as a fallback for inconclusive revalidation.
+	if hit.backend then
+		checked_at[key] = nil
+	else
+		cache_evict(key)
+	end
 end
 
 function M.invalidate(path)
@@ -244,11 +266,31 @@ local function absence_error(path, errors)
 	return #errors == 0 and generic or generic .. ": " .. table.concat(errors, "; ")
 end
 
--- Readers can display a partial result. Writes need to rule out a deeper
--- working copy, even when they share an in-flight lookup with a reader.
-local function resolution(best, failure, errors, require_complete)
-	if best and require_complete and #errors > 0 then
-		return nil, nil, "Could not verify repository ownership: " .. table.concat(errors, "; ")
+-- A failed command cannot change the winner when its nearest possible
+-- root is outside the working copy we found. Otherwise allow display
+-- only, and retry before a write, even if a read started the lookup.
+local function check_owner(best, errors, missing, admin)
+	local other = best.backend.name == "git" and "svn" or "git"
+	local marker = admin[other]
+	if
+		marker == false
+		or (type(marker) == "string" and marker ~= best.root and util.relative_literal_path(marker, best.root))
+	then
+		return
+	end
+	if #errors > 0 or missing[other] then
+		best.problem = #errors > 0 and table.concat(errors, "; ") or other .. " executable not found"
+		best.at, best.missing = vim.uv.now(), missing
+	end
+end
+
+-- A refresh can supersede a shared lookup while its listeners wait.
+local function resolution(best, failure, require_complete, stale)
+	if require_complete and stale then
+		return nil, nil, "Repository discovery changed; retry the operation"
+	end
+	if best and require_complete and best.problem then
+		return nil, nil, "Could not verify repository ownership: " .. best.problem
 	end
 	return best and best.backend, best and best.root, failure
 end
@@ -258,27 +300,35 @@ end
 --- (or vice versa) resolves to the inner one.
 ---@return lazyvcs.Backend|nil backend, string|nil root, string|nil err
 function M.resolve(path, opts)
-	if opts and opts.force_resolve then
+	opts = opts or {}
+	if opts.force_resolve then
 		M.invalidate(path)
 	end
 	-- dir_of, not dirname: callers also pass directories (buffer_ops falls back to
 	-- the cwd for non-file buffers), and dirname would probe the PARENT of a
 	-- working copy, so a repo root resolved to "no working copy found".
 	local key = cache_key(path)
-	local hit = cache_get(key)
-	if hit ~= nil then
+	if opts.require_complete and in_flight[key] then
+		return nil, nil, "Repository discovery is still in progress"
+	end
+	local hit = cache_get(key, opts)
+	if hit and not opts.require_complete then
 		return hit.backend, hit.root, hit.err
 	end
 
-	local best, errors, missing = nil, {}, {}
+	local best, errors, missing, admin = nil, {}, {}, {}
 	for _, name in ipairs(names) do
 		local backend, info, probe_err
 		-- On Git-only systems skip blocking SVN reads. A miss before we
 		-- see any SVN metadata must not hide an unrelated working copy.
-		if
-			not needs_svn_scan(name)
-			or ((not best or executable.available(name, true)) and inside_svn_admin(key, read_sync))
-		then
+		if name == "svn" and best and not opts.require_complete and not executable.available(name, true) then
+			missing.svn = true
+		elseif needs_svn_scan(name, nil, opts.require_complete) then
+			admin.svn = inside_admin(key, name, read_sync)
+			if admin.svn then
+				backend = probe_backend(name, missing)
+			end
+		else
 			backend = probe_backend(name, missing)
 		end
 		if backend then
@@ -297,15 +347,20 @@ function M.resolve(path, opts)
 		return nil, nil, err
 	end
 
-	if #errors == 0 then
-		cache_put(key, best)
+	if best.backend.name == "svn" and (missing.git or #errors > 0) then
+		admin.git = inside_admin(key, "git", read_sync)
 	end
-	return resolution(best, nil, errors, opts and opts.require_complete)
+	check_owner(best, errors, missing, admin)
+	cache_put(key, best)
+	return resolution(best, nil, opts.require_complete)
 end
 
 ---Return only a still-valid cached resolution. This never spawns a process.
-function M.resolve_cached(path)
-	local hit = cache_get(cache_key(path))
+function M.resolve_cached(path, opts)
+	local hit = cache_get(cache_key(path), opts)
+	if hit and hit.problem and not hit.retained and not (opts and opts.display_only) then
+		return nil, nil, hit.problem
+	end
 	if hit then
 		return hit.backend, hit.root, hit.err
 	end
@@ -321,12 +376,14 @@ function M.resolve_async(path, on_done, opts)
 	end
 	local task = Task.new(on_done)
 	local key = cache_key(path)
-	local hit = cache_get(key)
-	if hit ~= nil and not opts.revalidate then
+	local shared = in_flight[key]
+	local hit = cache_get(key, opts)
+	-- A new working copy can appear between a read, a Discard prompt
+	-- and its confirmation. Always verify before authorizing a write.
+	if hit and not opts.revalidate and not opts.require_complete then
 		return task:finish_later(hit.backend, hit.root, hit.err)
 	end
 
-	local shared = in_flight[key]
 	if not shared then
 		shared = {
 			listeners = {},
@@ -346,11 +403,15 @@ function M.resolve_async(path, on_done, opts)
 		end
 	end)
 	if shared.started then
+		if opts.require_complete and shared.check_svn then
+			shared.check_svn()
+		end
 		return task
 	end
 	shared.started = true
 	local pending, best, errors = #names, nil, {}
 	local uncertain, roots, missing = {}, {}, {}
+	local admin = {}
 	local function completed(name, info, err)
 		if not shared.owner:is_active() then
 			return
@@ -379,7 +440,11 @@ function M.resolve_async(path, on_done, opts)
 			in_flight[key] = nil
 		end
 		local failure = not best and absence_error(path, errors) or nil
-		if shared.generation == cache_generation and not shared.stale then
+		if best then
+			check_owner(best, errors, missing, admin)
+		end
+		local stale = shared.generation ~= cache_generation or shared.stale
+		if not stale then
 			checked_at[key] = vim.uv.now()
 			local previous = probe_cache[key]
 			if
@@ -387,22 +452,26 @@ function M.resolve_async(path, on_done, opts)
 				and previous.backend
 				and not roots[previous.backend.name]
 				and uncertain[previous.backend.name]
-				and (not best or #best.root <= #previous.root)
+				and admin[previous.backend.name] ~= false
+				and (not best or (best.problem and #best.root <= #previous.root))
 			then
-				best, failure = previous, nil
+				local name = previous.backend.name
+				best = {
+					backend = previous.backend,
+					root = previous.root,
+					retained = previous.retained or not previous.problem,
+					at = vim.uv.now(),
+					missing = missing,
+					problem = #errors > 0 and table.concat(errors, "; ") or name .. " executable not found",
+				}
+				failure = nil
 			end
-			-- Retain only the BufEnter throttle after an inconclusive lookup.
-			-- A direct request must retry instead of reusing a partial winner.
-			if #errors > 0 and (not best or best ~= previous) then
-				cache_put(key, { incomplete = true })
-			elseif not previous or not best or previous.backend ~= best.backend or previous.root ~= best.root then
-				cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing })
-			end
+			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing })
 		end
 		shared.owner:finish()
 		for listener, require_complete in pairs(shared.listeners) do
 			local ok, callback_err =
-				pcall(listener.finish, listener, resolution(best, failure, errors, require_complete))
+				pcall(listener.finish, listener, resolution(best, failure, require_complete, stale))
 			if not ok then
 				util.notify("Repository resolution callback failed: " .. tostring(callback_err), vim.log.levels.ERROR)
 			end
@@ -412,7 +481,7 @@ function M.resolve_async(path, on_done, opts)
 	local probe_opts = vim.tbl_extend("force", opts, {})
 	probe_opts.root = nil
 	local timeout = probe_opts.timeout_ms or executable.TIMEOUT_MS
-	for _, name in ipairs(names) do
+	local function start_backend(name, require_complete)
 		local probe = shared.owner:add(Task.new(function(info, err)
 			completed(name, info, err)
 		end))
@@ -422,14 +491,21 @@ function M.resolve_async(path, on_done, opts)
 			local label = name == "svn" and "SVN" or "Git"
 			probe:set_deadline(math.min(math.ceil(timeout), 2147483646), label .. " root discovery timed out")
 		end
+		local function probed(info, err)
+			if name == "git" and not info and not repository_failure(err, key, true) and probe:is_active() then
+				return inside_admin_async(key, name, probe, function(found)
+					admin.git = found
+					probe:finish(nil, err)
+				end)
+			end
+			probe:finish(info, err)
+		end
 		local function launch()
 			local backend = probe_backend(name, missing)
 			if not backend then
-				return probe:finish_later(nil, name .. " executable not found")
+				return probed(nil, name .. " executable not found")
 			end
-			probe:add(backend.probe_async(key, function(info, err)
-				probe:finish(info, err)
-			end, probe_opts))
+			probe:add(backend.probe_async(key, probed, probe_opts))
 		end
 		local function start_probe()
 			local ok, err = pcall(launch)
@@ -437,11 +513,29 @@ function M.resolve_async(path, on_done, opts)
 				probe:finish_later(nil, err)
 			end
 		end
-		if needs_svn_scan(name, hit) then
-			inside_svn_admin_async(key, probe, start_probe)
+		if needs_svn_scan(name, probe_cache[key], require_complete) then
+			inside_admin_async(key, name, probe, function(found)
+				admin.svn = found
+				if not found then
+					return probe:finish(nil, "not a working copy")
+				end
+				start_probe()
+			end)
 		elseif probe:is_active() then
+			-- A reader can skip the scan on a known command miss. A writer
+			-- joining that reader needs the metadata, but can share Git.
+			if name == "svn" then
+				shared.check_svn = function()
+					shared.check_svn, missing.svn = nil, nil
+					pending = pending + 1
+					start_backend(name, true)
+				end
+			end
 			start_probe()
 		end
+	end
+	for _, name in ipairs(names) do
+		start_backend(name, opts.require_complete)
 	end
 	return task
 end
@@ -470,7 +564,7 @@ local function read_async(method, path, on_done, opts, arguments)
 						return attempt(true)
 					end
 				end
-				if result and method == "changed_files_async" then
+				if result and (method == "changed_files_async" or method == "is_versioned_async") then
 					extra = { root = root, vcs = backend.name }
 				end
 				task:finish(result, load_err, extra)

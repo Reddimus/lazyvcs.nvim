@@ -35,7 +35,7 @@ end
 
 -- Use the shared cached resolver; cursor movement must not spawn repository probes.
 local function backend_for_path(path)
-	local backend = backends.resolve_cached(path)
+	local backend = backends.resolve_cached(path, { display_only = true })
 	if backend and backend.blame_lines_async then
 		return backend
 	end
@@ -289,7 +289,7 @@ local function load_inline(bufnr, path, backend)
 				contents = capture.bytes,
 				text = capture.text,
 				profile = capture.profile,
-				root = select(2, backends.resolve_cached(path)),
+				root = select(2, backends.resolve_cached(path, { display_only = true })),
 			}
 		)
 	end, failed)()

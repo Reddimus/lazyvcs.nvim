@@ -20,6 +20,9 @@ and this project adheres to
   seconds.
 - Find SVN working copies through links even when the target directory name
   contains literal text such as `$HOME`.
+- Check which repository owns a file before discarding changes. Discard stops if
+  the owner changes after the prompt or a missing command leaves the choice
+  between nested Git and SVN working copies uncertain.
 
 ## [0.18.1] - 2026-12-26
 
