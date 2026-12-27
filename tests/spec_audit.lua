@@ -71,10 +71,11 @@ return function(ctx)
 				assert(result.code == 0, result.stderr)
 				local loaded, failure = h.await(function(done)
 					local target =
-						{ root = fixture.root, path = fixture.file, relpath = "sample.txt", section = "merge" }
+						{ root = fixture.root .. "/.", path = fixture.file, relpath = "sample.txt", section = "merge" }
 					git.load_diff_target_async(target, done)
 				end)
 				assert(loaded, failure)
+				assert(loaded.base_identity.root == fixture.root, "conflict base kept an alias of the Git root")
 				for stage, key in ipairs({ "base", "ours", "theirs" }) do
 					local side = loaded[key]
 					assert(

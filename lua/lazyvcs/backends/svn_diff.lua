@@ -3,7 +3,6 @@
 local util = require("lazyvcs.util")
 local process = require("lazyvcs.backends.process")
 local entry = require("lazyvcs.backends.entry")
-local Task = require("lazyvcs.backends.task")
 local svn_xml = require("lazyvcs.backends.xml")
 local executable = require("lazyvcs.backends.executable")
 local wc = require("lazyvcs.backends.svn_wc")
@@ -123,55 +122,18 @@ end
 
 local function load_untracked(task, comparison, timeout)
 	comparison_deadline(task, timeout)
-	-- A panel can spell the same root through a directory link. Capture
-	-- the physical root now so retargeting the link invalidates the hunk.
-	local function resolved(err, root)
-		if not root then
-			return task:finish(nil, err)
+	local root = comparison.root
+	task:add(entry.classify_async(comparison.path, function(kind, entry_err)
+		local valid, why = entry.editable(kind, entry_err)
+		if not valid then
+			return task:finish(nil, why)
 		end
-		root = util.normalize_literal_path(root)
-		if
-			root ~= comparison.root
-			and util.relative_literal_path(comparison.root, comparison.path, false) == comparison.relpath
-		then
-			-- Neovim resolves directory links when it creates the buffer.
-			comparison.path = util.normalize_literal_path(root .. "/" .. comparison.relpath)
-			comparison.right = diff_side.worktree(comparison.path)
-		end
-		comparison.root = root
-		task:add(entry.classify_async(comparison.path, function(kind, entry_err)
-			local valid, why = entry.editable(kind, entry_err)
-			if not valid then
-				return task:finish(nil, why)
-			end
-			comparison.base_identity = { vcs = svn().name, root = root, relpath = comparison.relpath, untracked = true }
-			task:finish(comparison)
-		end))
-	end
-	local request, read_err =
-		vim.uv.fs_realpath(comparison.root, vim.schedule_wrap(util.safe_callback(task:guard(resolved))))
-	if request then
-		task:on_cancel(function()
-			pcall(vim.uv.cancel, request)
-		end)
-	elseif read_err then
-		task:finish(nil, read_err)
-	end
+		comparison.base_identity = { vcs = svn().name, root = root, relpath = comparison.relpath, untracked = true }
+		task:finish(comparison)
+	end))
 end
 
-function M.load_diff_target_async(target, on_done, opts)
-	opts = opts or {}
-	local comparison, resolve_err
-	if target and target.left and target.right then
-		comparison = vim.deepcopy(target)
-	else
-		comparison, resolve_err = svn().resolve_diff_target(target)
-	end
-	local task = Task.new(on_done)
-	if not comparison then
-		return task:finish_later(nil, resolve_err)
-	end
-
+local function load_sides_for_target(task, comparison, opts)
 	local needs_remote_url = comparison.section == "remote"
 
 	local function snapshot_side(side, bytes)
@@ -480,6 +442,10 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	resolve_url(comparison.path, "")
 	return task
+end
+
+function M.load_diff_target_async(target, on_done, opts)
+	return diff_side.load(svn(), target, on_done, opts, load_sides_for_target)
 end
 
 return M

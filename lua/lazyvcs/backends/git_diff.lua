@@ -2,7 +2,6 @@
 -- their object snapshots, encodings and editable bases.
 local util = require("lazyvcs.util")
 local process = require("lazyvcs.backends.process")
-local Task = require("lazyvcs.backends.task")
 local base = require("lazyvcs.backends.git_base")
 local executable = require("lazyvcs.backends.executable")
 local diff_side = require("lazyvcs.backends.diff_side")
@@ -107,19 +106,7 @@ end
 
 ---Load immutable Git-object sides of a typed comparison. Worktree sides retain
 ---their path so the UI can use the user's real buffer rather than a stale read.
-function M.load_diff_target_async(target, on_done, opts)
-	opts = opts or {}
-	local comparison, resolve_err
-	if target and target.left and target.right then
-		comparison = vim.deepcopy(target)
-	else
-		comparison, resolve_err = git().resolve_diff_target(target)
-	end
-	local task = Task.new(on_done)
-	if not comparison then
-		return task:finish_later(nil, resolve_err)
-	end
-
+local function load_sides_for_target(task, comparison, opts)
 	if comparison.kind == "git_staged" and not comparison._staged_entries then
 		require("lazyvcs.backends.git_staged").prepare(
 			task,
@@ -454,6 +441,10 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	complete()
 	return task
+end
+
+function M.load_diff_target_async(target, on_done, opts)
+	return diff_side.load(git(), target, on_done, opts, load_sides_for_target)
 end
 
 return M
