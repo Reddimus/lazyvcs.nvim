@@ -210,8 +210,8 @@ local function read_head(snapshot, callback)
 				)
 			end)
 		end
-		-- Watch every intermediate loose symbolic ref (e.g. HEAD -> alias -> main)
-		-- asynchronously under a deadline so a stalled mount cannot lock staging.
+		-- Watch every intermediate symbolic ref (both textual loose symrefs and
+		-- core.preferSymlinkRefs OS symlinks) asynchronously under a deadline.
 		local Task = require("lazyvcs.backends.task")
 		local symref_task = Task.new(function(ok, sym_err)
 			if not ok then
@@ -223,17 +223,39 @@ local function read_head(snapshot, callback)
 		if limit and limit > 0 then
 			symref_task:set_deadline(math.min(math.ceil(limit), 2147483646), "HEAD reference check timed out")
 		end
-		local hops, visited = 0, {}
-		local function follow_symref(path)
-			hops = hops + 1
-			if hops > 16 then
-				return symref_task:finish(true)
-			end
-			require("lazyvcs.fs").read_file_async(symref_task, path, 4096, function(bytes)
-				if not symref_task:is_active() then
-					return
+		util.walk_async(symref_task, function(read)
+			local path, visited = dir .. "/HEAD", {}
+			for _ = 1, 16 do
+				local lstat, lstat_err = read(vim.uv.fs_lstat, path)
+				if not lstat then
+					if lstat_err and not (lstat_err:match("^ENOENT") or lstat_err:match("^ENOTDIR")) then
+						error(lstat_err, 0)
+					end
+					return true
 				end
-				local target = bytes and bytes:match("^ref:%s*([^\r\n]+)")
+				local target
+				if lstat.type == "link" then
+					local link, rl_err = read(vim.uv.fs_readlink, path)
+					if not link then
+						if rl_err and not (rl_err:match("^ENOENT") or rl_err:match("^ENOTDIR")) then
+							error(rl_err, 0)
+						end
+						return true
+					end
+					target = link
+				elseif lstat.type == "file" then
+					local bytes, rerr = read(function(file, cb)
+						require("lazyvcs.fs").read_file_async(symref_task, file, 65536, function(raw, e)
+							cb(e, raw)
+						end)
+					end, path)
+					if rerr and not (rerr:match("^ENOENT") or rerr:match("^ENOTDIR")) then
+						error(rerr, 0)
+					end
+					target = bytes and bytes:match("^ref:%s*([^\r\n]+)")
+				else
+					return true
+				end
 				target = target and vim.trim(target)
 				if
 					not target
@@ -242,15 +264,16 @@ local function read_head(snapshot, callback)
 					or target:find("%z")
 					or visited[target]
 				then
-					return symref_task:finish(true)
+					return true
 				end
 				visited[target] = true
-				local next_path = ref_path(target)
-				add_ref(next_path)
-				follow_symref(next_path)
-			end)
-		end
-		follow_symref(dir .. "/HEAD")
+				path = ref_path(target)
+				add_ref(path)
+			end
+			return true
+		end, function(ok)
+			symref_task:finish(ok)
+		end)
 	end)
 end
 

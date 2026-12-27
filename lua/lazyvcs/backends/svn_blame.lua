@@ -170,206 +170,207 @@ end
 function M.blame_lines_async(path, on_done, opts)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	if executable.missing(task, "svn") then
-		return task
-	end
-	local stat, stat_err, stat_code = vim.uv.fs_stat(path)
-	if not stat then
-		return task:finish_later(nil, (stat_code ~= "ENOENT" and stat_code ~= "ENOTDIR") and stat_err or nil)
-	end
-	if opts.contents == nil and opts.text == nil then
-		local timeout_ms = wc.resolve_timeout(opts.timeout_ms)
-		if timeout_ms then
-			task:set_deadline(timeout_ms, "SVN blame timed out")
+	executable.with_available(task, "svn", function()
+		local stat, stat_err, stat_code = vim.uv.fs_stat(path)
+		if not stat then
+			task:finish_later(nil, (stat_code ~= "ENOENT" and stat_code ~= "ENOTDIR") and stat_err or nil)
+			return
 		end
-		require("lazyvcs.fs").read_file_async(
-			task,
-			path,
-			require("lazyvcs.backends.blame_format").decode_limit(),
-			function(bytes, read_err)
-				if not bytes or read_err then
-					return task:finish(nil, read_err)
-				end
-				local captured = vim.tbl_extend("force", opts, { contents = bytes })
-				task:add(svn().blame_lines_async(path, function(...)
-					task:finish(...)
-				end, captured))
-			end,
-			{ label = "Blame" }
-		)
-		return task
-	end
-	task:add(wc.discover_root_async(path, opts, function(root, err, extra)
-		if not root then
-			return task:finish(nil, err, extra)
-		end
-		local relpath, path_err = util.relpath(root, path)
-		if not relpath then
-			return task:finish(nil, path_err)
-		end
-		local target = util.svn_wc_target(relpath)
-		local command_opts =
-			{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS, output_limit_bytes = 32 * 1024 * 1024 }
-		task:add(
-			process.bytes(
-				{ "svn", "status", "--xml", "--verbose", "--no-ignore", "--depth", "empty", "--", target },
-				command_opts,
-				function(status, status_err)
-					if not status then
-						return task:finish(nil, status_err)
+		if opts.contents == nil and opts.text == nil then
+			local timeout_ms = wc.resolve_timeout(opts.timeout_ms)
+			if timeout_ms then
+				task:set_deadline(timeout_ms, "SVN blame timed out")
+			end
+			require("lazyvcs.fs").read_file_async(
+				task,
+				path,
+				require("lazyvcs.backends.blame_format").decode_limit(),
+				function(bytes, read_err)
+					if not bytes or read_err then
+						return task:finish(nil, read_err)
 					end
-					local copied = false
-					for _, item in ipairs(svn_xml.parse_status(status)) do
-						copied = copied or item.copied
-						if
-							item.wc_item == "ignored"
-							or item.wc_item == "unversioned"
-							or item.wc_item == "missing"
-							or item.wc_item == "deleted"
-							or item.wc_item == "obstructed"
-						then
-							return task:finish(nil, nil, root)
+					local captured = vim.tbl_extend("force", opts, { contents = bytes })
+					task:add(svn().blame_lines_async(path, function(...)
+						task:finish(...)
+					end, captured))
+				end,
+				{ label = "Blame" }
+			)
+			return
+		end
+		task:add(wc.discover_root_async(path, opts, function(root, err, extra)
+			if not root then
+				return task:finish(nil, err, extra)
+			end
+			local relpath, path_err = util.relpath(root, path)
+			if not relpath then
+				return task:finish(nil, path_err)
+			end
+			local target = util.svn_wc_target(relpath)
+			local command_opts =
+				{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS, output_limit_bytes = 32 * 1024 * 1024 }
+			task:add(
+				process.bytes(
+					{ "svn", "status", "--xml", "--verbose", "--no-ignore", "--depth", "empty", "--", target },
+					command_opts,
+					function(status, status_err)
+						if not status then
+							return task:finish(nil, status_err)
 						end
-					end
-					task:add(
-						process.bytes(
-							{ "svn", "info", "--xml", "--", target },
-							command_opts,
-							function(metadata, metadata_err)
-								if not metadata then
-									return task:finish(nil, metadata_err)
-								end
-								local info = svn_xml.parse_info(metadata)
-								if not info then
-									return task:finish(nil, "SVN returned no BASE metadata for blame")
-								end
-								if wc.no_pristine(info) then
-									local rows, read_err = uncommitted_blame_lines(path, opts.contents, opts.text)
-									return task:finish(rows, read_err, root)
-								end
-								local function with_origin(origin, origin_err)
-									if not origin then
-										return task:finish(nil, origin_err)
+						local copied = false
+						for _, item in ipairs(svn_xml.parse_status(status)) do
+							copied = copied or item.copied
+							if
+								item.wc_item == "ignored"
+								or item.wc_item == "unversioned"
+								or item.wc_item == "missing"
+								or item.wc_item == "deleted"
+								or item.wc_item == "obstructed"
+							then
+								return task:finish(nil, nil, root)
+							end
+						end
+						task:add(
+							process.bytes(
+								{ "svn", "info", "--xml", "--", target },
+								command_opts,
+								function(metadata, metadata_err)
+									if not metadata then
+										return task:finish(nil, metadata_err)
 									end
-									local revision, url = origin.revision, origin.url
-									if not url or not revision or not revision:match("^%d+$") then
-										return task:finish(nil, "SVN returned no BASE revision for blame")
+									local info = svn_xml.parse_info(metadata)
+									if not info then
+										return task:finish(nil, "SVN returned no BASE metadata for blame")
 									end
-									local identity = table.concat({ url, revision, info.checksum or "" }, "\0")
-									local function mapped(lines, base)
-										local format = require("lazyvcs.backends.blame_format")
-										local common = require("lazyvcs.backends.comparison")
-										local function decode(bytes)
-											if opts.profile then
-												return require("lazyvcs.compare_text").decode(
+									if wc.no_pristine(info) then
+										local rows, read_err = uncommitted_blame_lines(path, opts.contents, opts.text)
+										return task:finish(rows, read_err, root)
+									end
+									local function with_origin(origin, origin_err)
+										if not origin then
+											return task:finish(nil, origin_err)
+										end
+										local revision, url = origin.revision, origin.url
+										if not url or not revision or not revision:match("^%d+$") then
+											return task:finish(nil, "SVN returned no BASE revision for blame")
+										end
+										local identity = table.concat({ url, revision, info.checksum or "" }, "\0")
+										local function mapped(lines, base)
+											local format = require("lazyvcs.backends.blame_format")
+											local common = require("lazyvcs.backends.comparison")
+											local function decode(bytes)
+												if opts.profile then
+													return require("lazyvcs.compare_text").decode(
+														bytes,
+														opts.profile,
+														format.decode_limit()
+													)
+												end
+												local options = common.decode_options(path)
+												options.hint = nil
+												return require("lazyvcs.compare_text").decode_preview(
 													bytes,
-													opts.profile,
+													options,
 													format.decode_limit()
 												)
 											end
-											local options = common.decode_options(path)
-											options.hint = nil
-											return require("lazyvcs.compare_text").decode_preview(
-												bytes,
-												options,
-												format.decode_limit()
-											)
-										end
-										local document, decode_err = decode(base)
-										if not document then
-											return task:finish(
-												nil,
-												opts.preview and "SVN BASE for blame: " .. tostring(decode_err)
-													or decode_err
-											)
-										end
-										local valid, format_err = format.svn_document(
-											document,
-											lines,
-											opts.profile and opts.profile.fileformat or "dos"
-										)
-										if not valid then
-											return task:finish(nil, format_err)
-										end
-										local current = opts.text
-										if not current or current.eol == nil then
-											local bytes = opts.contents or current and util.join_lines(current.lines)
-											if bytes == nil then
-												return task:finish(nil, "Blame text is unavailable")
-											elseif type(bytes) == "table" then
-												bytes = util.join_lines(bytes)
-											end
-											current, decode_err = decode(bytes)
-											if not current then
-												return task:finish(nil, decode_err)
-											end
-										end
-										task:finish(
-											require("lazyvcs.backends.blame_mapping").map(
-												lines,
-												document,
-												current,
-												"     - - -"
-											),
-											nil,
-											root
-										)
-									end
-									local key = util.normalize_literal_path(path)
-									local cached = blame_cache[key]
-									if cached and cached.identity == identity then
-										return mapped(cached.lines, cached.base)
-									end
-									local target = literal_target(url, revision)
-									task:add(
-										process.lines(
-											{ "svn", "blame", "--force", "-v", "-r", revision, target },
-											command_opts,
-											function(lines, blame_err)
-												if not lines then
-													return task:finish(nil, blame_err)
-												end
-												task:add(
-													process.bytes(
-														{ "svn", "cat", "-r", revision, target },
-														command_opts,
-														function(base, base_err)
-															if not base then
-																return task:finish(nil, base_err)
-															end
-															cache_blame(key, identity, lines, base)
-															mapped(lines, base)
-														end
-													)
+											local document, decode_err = decode(base)
+											if not document then
+												return task:finish(
+													nil,
+													opts.preview and "SVN BASE for blame: " .. tostring(decode_err)
+														or decode_err
 												)
 											end
+											local valid, format_err = format.svn_document(
+												document,
+												lines,
+												opts.profile and opts.profile.fileformat or "dos"
+											)
+											if not valid then
+												return task:finish(nil, format_err)
+											end
+											local current = opts.text
+											if not current or current.eol == nil then
+												local bytes = opts.contents
+													or current and util.join_lines(current.lines)
+												if bytes == nil then
+													return task:finish(nil, "Blame text is unavailable")
+												elseif type(bytes) == "table" then
+													bytes = util.join_lines(bytes)
+												end
+												current, decode_err = decode(bytes)
+												if not current then
+													return task:finish(nil, decode_err)
+												end
+											end
+											task:finish(
+												require("lazyvcs.backends.blame_mapping").map(
+													lines,
+													document,
+													current,
+													"     - - -"
+												),
+												nil,
+												root
+											)
+										end
+										local key = util.normalize_literal_path(path)
+										local cached = blame_cache[key]
+										if cached and cached.identity == identity then
+											return mapped(cached.lines, cached.base)
+										end
+										local target = literal_target(url, revision)
+										task:add(
+											process.lines(
+												{ "svn", "blame", "--force", "-v", "-r", revision, target },
+												command_opts,
+												function(lines, blame_err)
+													if not lines then
+														return task:finish(nil, blame_err)
+													end
+													task:add(
+														process.bytes(
+															{ "svn", "cat", "-r", revision, target },
+															command_opts,
+															function(base, base_err)
+																if not base then
+																	return task:finish(nil, base_err)
+																end
+																cache_blame(key, identity, lines, base)
+																mapped(lines, base)
+															end
+														)
+													)
+												end
+											)
 										)
-									)
-								end
-								if copied and not info.copy_from_url then
-									task:add(
-										require("lazyvcs.backends.svn_origin").copy_async(
-											root,
-											path,
-											info,
-											process.bytes,
-											with_origin,
-											command_opts
+									end
+									if copied and not info.copy_from_url then
+										task:add(
+											require("lazyvcs.backends.svn_origin").copy_async(
+												root,
+												path,
+												info,
+												process.bytes,
+												with_origin,
+												command_opts
+											)
 										)
-									)
-								else
-									with_origin({
-										url = info.copy_from_url or info.url,
-										revision = info.copy_from_revision or info.revision,
-									})
+									else
+										with_origin({
+											url = info.copy_from_url or info.url,
+											revision = info.copy_from_revision or info.revision,
+										})
+									end
 								end
-							end
+							)
 						)
-					)
-				end
+					end
+				)
 			)
-		)
-	end))
+		end))
+	end, opts.timeout_ms or ASYNC_TIMEOUT_MS)
 	return task
 end
 

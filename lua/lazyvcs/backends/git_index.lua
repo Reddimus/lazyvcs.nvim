@@ -62,12 +62,30 @@ local function snapshot(requests, index)
 	for n, request in ipairs(paths) do
 		local method = request[1]
 		local optional = method == "fs_stat_optional"
-		local value, err, code = vim.uv[optional and "fs_stat" or method](request[2])
-		if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
-			if optional then
-				value = "error:" .. tostring(code or err)
+		local value, err, code
+		if method == "fs_readlink" then
+			local lstat, lerr, lcode = vim.uv.fs_lstat(request[2])
+			if not lstat then
+				if lcode ~= "ENOENT" and lcode ~= "ENOTDIR" then
+					return nil, lerr or "Git metadata unavailable"
+				end
+				value = false
+			elseif lstat.type == "link" then
+				value, err, code = vim.uv.fs_readlink(request[2])
+				if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
+					return nil, err or "Git metadata unavailable"
+				end
 			else
-				return nil, err or "Git metadata unavailable"
+				value = false
+			end
+		else
+			value, err, code = vim.uv[optional and "fs_stat" or method](request[2])
+			if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
+				if optional then
+					value = "error:" .. tostring(code or err)
+				else
+					return nil, err or "Git metadata unavailable"
+				end
 			end
 		end
 		values[n] = value or false
@@ -110,7 +128,7 @@ local function verify(task, probe, dir, done)
 		end
 		for n, request in ipairs(probe.paths) do
 			local value = values[n]
-			if request[1] ~= "fs_realpath" then
+			if request[1] ~= "fs_realpath" and request[1] ~= "fs_readlink" then
 				value = stamp(value)
 			end
 			if not vim.deep_equal(probe.observed[n], value) then
@@ -194,7 +212,7 @@ end
 
 local function read_commondir_info(task, read, dir)
 	local raw_commondir, read_err = read(function(file, cb)
-		require("lazyvcs.fs").read_file_async(task, file, 4096, function(raw, e)
+		require("lazyvcs.fs").read_file_async(task, file, 1024 * 1024, function(raw, e)
 			cb(e, raw)
 		end)
 	end, dir .. "/commondir")
@@ -260,8 +278,26 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 			end
 			return value
 		end
+		local function readlink(path)
+			local lstat, lerr = read(vim.uv.fs_lstat, path)
+			if not lstat then
+				if not (lerr and (lerr:match("^ENOENT") or lerr:match("^ENOTDIR"))) then
+					error(lerr or "Cannot verify Git metadata", 0)
+				end
+				return false
+			end
+			if lstat.type ~= "link" then
+				return false
+			end
+			local link, rl_err = read(vim.uv.fs_readlink, path)
+			if not link and not (rl_err and (rl_err:match("^ENOENT") or rl_err:match("^ENOTDIR"))) then
+				error(rl_err or "Cannot verify Git metadata", 0)
+			end
+			return link or false
+		end
 		for _, path in ipairs(refs or {}) do
 			observe(vim.uv.fs_stat, path, stat(path))
+			observe(vim.uv.fs_readlink, path, readlink(path))
 		end
 		-- Watch the Git directory itself so replacing .git at the same path
 		-- cannot match a pre-confirmation snapshot.
@@ -321,11 +357,13 @@ local function initial_index(task, root, dir, done, refs, observe, opts)
 				common = common:gsub("\r$", "")
 			end
 			common = resolve_path(root, common)
-			if common ~= dir then
-				local common_stat = watch(common)
-				if not common_stat or common_stat.type ~= "directory" then
-					error("Cannot verify the shared Git directory", 0)
-				end
+			local common_stat = common == dir and dir_stat or watch(common)
+			if
+				not common_stat
+				or common_stat.type ~= "directory"
+				or not vim.deep_equal(stamp(common_stat), commondir.stamp)
+			then
+				error("Cannot verify the shared Git directory", 0)
 			end
 		end
 		local common_config = common .. "/config"
@@ -476,10 +514,11 @@ function M.directory_async(root, relpath, timeout, done, opts)
 		task:set_deadline(timeout, "Git directory check timed out")
 	end
 	local function observe(method, path, value)
-		local name = method == vim.uv.fs_realpath and "fs_realpath" or "fs_stat"
+		local name = method == vim.uv.fs_realpath and "fs_realpath"
+			or (method == vim.uv.fs_readlink and "fs_readlink" or "fs_stat")
 		local n = #probe.paths + 1
 		probe.paths[n] = { name, path }
-		probe.observed[n] = name == "fs_realpath" and value or stamp(value)
+		probe.observed[n] = (name == "fs_realpath" or name == "fs_readlink") and value or stamp(value)
 	end
 	local function verified(bytes, err)
 		if not bytes then
@@ -759,48 +798,7 @@ function M.stat_async(task, selection, timeout, done, probe, opts)
 	initial_index(lookup, selection.canonical, selection.directory, finish, nil, nil, opts)
 end
 
--- With Git unavailable, only a plain checkout can establish that its
--- worktree is outside a nested SVN working copy. Leave pointer files,
--- shared configuration and possible redirects to Git.
-function M.default_worktree(root, read, task)
-	local dir = root .. "/.git"
-	local admin = read(vim.uv.fs_lstat, dir)
-	if not admin or admin.type ~= "directory" then
-		return false
-	end
-	for _, name in ipairs({ "commondir", "config.worktree" }) do
-		local entry, err = read(vim.uv.fs_lstat, dir .. "/" .. name)
-		if entry or not (err and err:match("^ENOENT")) then
-			return false
-		end
-	end
-	local path, limit = dir .. "/config", 65536
-	local stat = read(vim.uv.fs_lstat, path)
-	if not stat or stat.type ~= "file" or stat.size > limit then
-		return false
-	end
-	local function config(file, cb)
-		if cb then
-			require("lazyvcs.fs").read_file_async(task, file, limit, function(bytes, err)
-				cb(err, bytes)
-			end)
-			return
-		end
-		local flags = vim.fn.has("win32") == 1 and "r" or vim.uv.constants.O_RDONLY + vim.uv.constants.O_NONBLOCK
-		local fd = vim.uv.fs_open(file, flags, 0)
-		if fd then
-			local bytes = vim.uv.fs_read(fd, limit + 1, 0)
-			vim.uv.fs_close(fd)
-			return bytes
-		end
-	end
-	local data, err = read(config, path)
-	if err or not data or #data ~= stat.size then
-		return false
-	end
-	local lower = data:lower()
-	return not lower:find("worktree", 1, true) and not lower:find("include", 1, true)
-end
+M.default_worktree = require("lazyvcs.backends.git_config").default_worktree
 
 -- Cached diff reads the index even when assume-unchanged/skip-worktree suppress
 -- worktree status. The two documented ITA views differ only for an ITA entry.

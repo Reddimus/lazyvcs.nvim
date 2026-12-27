@@ -63,18 +63,21 @@ end
 function M.root_probe(name, discover, empty_error)
 	return function(path, on_done, opts)
 		local task = Task.new(on_done)
-		if executable.missing(task, name) then
-			return task
+		local timeout_ms = opts and opts.timeout_ms
+		if timeout_ms == nil then
+			timeout_ms = executable.TIMEOUT_MS
 		end
-		task:add(discover(path, opts or {}, function(root, err, extra)
-			if not root then
-				return task:finish(nil, err, extra)
-			end
-			if root == "" then
-				return task:finish(nil, empty_error)
-			end
-			task:finish({ root = root, problem = err })
-		end))
+		executable.with_available(task, name, function()
+			task:add(discover(path, opts or {}, function(root, err, extra)
+				if not root then
+					return task:finish(nil, err, extra)
+				end
+				if root == "" then
+					return task:finish(nil, empty_error)
+				end
+				task:finish({ root = root, problem = err })
+			end))
+		end, timeout_ms)
 		return task
 	end
 end

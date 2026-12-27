@@ -126,9 +126,6 @@ end
 local function load_payload_async(path, on_done, opts, base_only)
 	opts = opts or {}
 	local task = Task.new(on_done)
-	if executable.missing(task, "svn") then
-		return task
-	end
 
 	local timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS
 	local function payload(root, relpath, base_label, base_bytes, presence)
@@ -220,7 +217,9 @@ local function load_payload_async(path, on_done, opts, base_only)
 			end))
 		end))
 	end)
-	task:add(wc.discover_root_async(path, opts, on_root))
+	executable.with_available(task, "svn", function()
+		task:add(wc.discover_root_async(path, opts, on_root))
+	end, timeout)
 	return task
 end
 

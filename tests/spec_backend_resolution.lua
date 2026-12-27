@@ -135,6 +135,30 @@ return function(ctx)
 				backends.resolve_async(cold, cb, { timeout_ms = 3000 })
 			end, "subsequent lookup did not finish", 3000)
 			assert(found and found_root == cold, "timeout cached absence: " .. tostring(found_err))
+
+			-- A stalled directory on PATH must not block async executable retries or bypass deadlines.
+			local sep = vim.fn.has("win32") == 1 and ";" or ":"
+			local stall_bin = h.tempdir() .. "/stalled-bin"
+			local prev_path = h.stub(vim.env, "PATH", stall_bin .. sep .. (vim.env.PATH or ""))
+			local path_held
+			h.stub(vim.uv, "fs_stat", function(p, cb)
+				if cb and p:sub(1, #stall_bin) == stall_bin and p:find("git", #stall_bin + 1, true) then
+					path_held = cb
+					return {}
+				end
+				return stat(p, cb)
+			end)
+			backends.invalidate()
+			local p_owner, _, p_err = h.await(function(cb)
+				backends.resolve_async(cold, cb, { timeout_ms = 50 })
+			end, "stalled PATH lookup froze Neovim", 3000)
+			assert(path_held and not p_owner and p_err and p_err:find("timed out"), tostring(p_err))
+			vim.uv.fs_stat = stat
+			vim.env.PATH = prev_path
+			local p_ok, p_root, p_ok_err = h.await(function(cb)
+				backends.resolve_async(cold, cb, { timeout_ms = 3000 })
+			end, "recovery after stalled PATH lookup failed", 3000)
+			assert(p_ok and p_root == cold, tostring(p_ok_err))
 		end),
 		h.case("test_core_missing_tool_retry_does_not_renew_the_parent_git_index", function()
 			local f, path, init = nested(true)
@@ -711,7 +735,56 @@ return function(ctx)
 				}, cm_probe, cb)
 			end)
 			assert(not cm_res and cm_why and cm_why:find("changed", 1, true), tostring(cm_why))
+			-- Swapping the shared Git directory between read_commondir_info() and watch(common) must fail.
+			assert(vim.uv.fs_unlink(cm_link))
+			assert(vim.uv.fs_symlink(f.root .. "/.git", cm_link, flags))
+			h.stub(util, "system_start", function(args, opts, cb)
+				if vim.tbl_contains(args, "--git-common-dir") then
+					assert(vim.uv.fs_unlink(cm_link))
+					assert(vim.uv.fs_symlink(cm_other.root .. "/.git", cm_link, flags))
+				end
+				return orig_start(args, opts, cb)
+			end)
+			local cm_swap_dir, cm_swap_err = await(function(cb)
+				index.directory_async(linked_wt, "sample.txt", 10000, cb, { at_root = true, track_index = true })
+			end)
+			util.system_start = orig_start
+			assert(
+				not cm_swap_dir and cm_swap_err and cm_swap_err:find("shared Git directory", 1, true),
+				"accepted swapped shared Git directory: " .. tostring(cm_swap_err)
+			)
 			h.write_file(linked_gitdir .. "/commondir", orig_commondir)
+
+			-- Switching a symlinked HEAD between packed-only branches must invalidate start_hunk.
+			if vim.fn.has("win32") == 0 then
+				local sym = h.make_git_fixture()
+				h.exec({ "git", "branch", "packed-b" }, sym.root)
+				local cur_branch = vim.trim(h.exec({ "git", "symbolic-ref", "HEAD" }, sym.root))
+				h.exec({ "git", "pack-refs", "--all" }, sym.root)
+				local head_path = sym.root .. "/.git/HEAD"
+				assert(vim.uv.fs_unlink(head_path))
+				assert(vim.uv.fs_symlink(cur_branch, head_path))
+				local sym_dir, sym_err, sym_probe = await(function(cb)
+					index.directory_async(
+						sym.root,
+						"sample.txt",
+						10000,
+						cb,
+						{ at_root = true, track_index = true, refs = { head_path } }
+					)
+				end)
+				assert(sym_dir and sym_probe, sym_err)
+				assert(vim.uv.fs_unlink(head_path))
+				assert(vim.uv.fs_symlink("refs/heads/packed-b", head_path))
+				local sym_res, sym_why = await(function(cb)
+					index.start_hunk({ "git", "status" }, {
+						cwd = sym.root,
+						git_selection = { canonical = sym.root, directory = sym_dir },
+						timeout = 5000,
+					}, sym_probe, cb)
+				end)
+				assert(not sym_res and sym_why and sym_why:find("changed", 1, true), tostring(sym_why))
+			end
 
 			-- Replacing or retargeting a buffer's directory while a tracked hunk stage is queued must abort.
 			local dl_a = h.make_git_fixture()
@@ -1026,13 +1099,38 @@ return function(ctx)
 			end)
 			assert(vim.fn.readfile(f.file)[1] == "keep this edit", "discard used the wrong repository")
 			assert(not restored and err and err:find("git executable not found", 1, true), err)
-			-- With an ordinary parent, SVN remains the closest owner even without Git.
+			-- With an ordinary parent (even with unrelated include/worktree words in URLs
+			-- or comments), SVN remains the closest owner even without Git.
 			h.exec({ "git", "config", "--unset", "core.worktree" }, outer)
+			h.exec({ "git", "remote", "add", "origin", "https://github.com/org/include-library.git" }, outer)
 			backends.invalidate()
 			local ok, why = await(function(cb)
 				backends.revert_file_async(f.file, cb)
 			end)
 			assert(ok and vim.fn.readfile(f.file)[2] == "two", why or "ordinary Git parent blocked SVN")
+			local index = require("lazyvcs.backends.git_index")
+			local read_sync = function(method, p)
+				return method(p)
+			end
+			local cfg_repo = h.tempdir()
+			vim.fn.mkdir(cfg_repo .. "/.git", "p")
+			h.write_file(
+				cfg_repo .. "/.git/config",
+				'# comment about worktree and include\n[remote "origin"]\n\turl = https://example.com/include-worktree.git\n'
+			)
+			assert(
+				index.default_worktree(cfg_repo, read_sync) == true,
+				"comment or remote URL rejected default_worktree"
+			)
+			for _, bad in ipairs({
+				"[core] worktree = /tmp/x\n",
+				"[extensions]\n\tworktreeConfig = true\n",
+				"[include]\n\tpath = extra.cfg\n",
+				'[includeIf "gitdir:/tmp/"]\n\tpath = extra.cfg\n',
+			}) do
+				h.write_file(cfg_repo .. "/.git/config", bad)
+				assert(index.default_worktree(cfg_repo, read_sync) == false, "accepted redirecting config: " .. bad)
+			end
 		end),
 		h.case("test_svn_discard_refuses_a_broken_git_worktree_pointer", function()
 			local f = h.make_svn_fixture()
@@ -1079,6 +1177,34 @@ return function(ctx)
 			vim.env.GIT_WORK_TREE = git.root
 			assert(discard(link .. "/sample.txt"))
 			assert(vim.fn.readfile(f.file)[2] == "two", "SVN discard did not restore BASE")
+			-- An inaccessible explicit GIT_WORK_TREE (EACCES) must block SVN Discard even when
+			-- rev-parse falls back to "not a git repository" in the SVN checkout.
+			vim.fn.executable = executable
+			h.write_file(f.file, "keep eacces edit")
+			local blocked_wt = git.root .. "/blocked-wt"
+			vim.env.GIT_WORK_TREE = blocked_wt
+			local orig_realpath = vim.uv.fs_realpath
+			h.stub(vim.uv, "fs_realpath", function(p, cb)
+				if p == blocked_wt then
+					if cb then
+						vim.schedule(function()
+							cb("EACCES: permission denied", nil)
+						end)
+						return {}
+					end
+					return nil, "EACCES: permission denied", "EACCES"
+				end
+				return orig_realpath(p, cb)
+			end)
+			local e_ok, e_err = discard(f.file)
+			assert(not e_ok and e_err and e_err:find("EACCES", 1, true), tostring(e_err))
+			assert(
+				vim.fn.readfile(f.file)[1] == "keep eacces edit",
+				"discard restored SVN despite EACCES GIT_WORK_TREE"
+			)
+			local s_owner, _, s_err = backends.resolve(f.file, { require_complete = true, force_resolve = true })
+			assert(not s_owner and s_err and s_err:find("EACCES", 1, true), tostring(s_err))
+			vim.uv.fs_realpath = orig_realpath
 		end),
 		h.case("test_core_discard_rejects_a_redirected_directory_link_in_the_same_repository", function()
 			local f = h.make_git_fixture()
@@ -1292,6 +1418,9 @@ return function(ctx)
 				backends.resolve_async(inner, function(_, root)
 					reads[i] = root
 				end, { revalidate = true })
+				ctx.wait_for(function()
+					return #probes == i
+				end, "git probe did not start", 15000)
 			end
 			probes[2]({ root = inner })
 			probes[1]({ root = outer })

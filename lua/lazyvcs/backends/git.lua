@@ -52,14 +52,25 @@ end
 
 function M.probe(path)
 	-- A worktree link can have a new target with the same environment.
+	---@type string?
+	local problem
 	if vim.env.GIT_WORK_TREE then
 		util.invalidate_git_entries()
+		if vim.env.GIT_DIR and vim.env.GIT_DIR ~= "" and vim.env.GIT_WORK_TREE ~= "" then
+			local abs = util.absolute_literal_path(vim.env.GIT_WORK_TREE)
+			if abs then
+				local _, err, code = vim.uv.fs_realpath(abs)
+				if err and code ~= "ENOENT" and code ~= "ENOTDIR" then
+					problem = tostring(err)
+				end
+			end
+		end
 	end
 	local root, err = get_root(path)
 	if not root then
-		return nil, err
+		return nil, err or problem, problem and { problem = problem } or nil
 	end
-	return { root = root }
+	return { root = root, problem = problem }
 end
 
 local function discover_root_async(path, opts, callback)
@@ -75,6 +86,9 @@ local function discover_root_async(path, opts, callback)
 				git_selection = selection,
 				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
 			}, function(root, err, extra)
+				if problem and not root then
+					extra = vim.tbl_extend("force", extra or {}, { problem = problem })
+				end
 				task:finish(root, err or problem, extra)
 			end))
 		end
@@ -198,9 +212,6 @@ local function load_payload_async(path, on_done, options, base_only)
 	-- Only full session payloads name their backend.
 	local name = not base_only and M.name or nil
 	local task = Task.new(on_done)
-	if executable.missing(task, "git") then
-		return task
-	end
 
 	local function read(root, relpath, opts)
 		task:add(entry.classify_async(path, function(kind, kind_err)
@@ -310,7 +321,9 @@ local function load_payload_async(path, on_done, options, base_only)
 		local index = require("lazyvcs.backends.git_index")
 		task:add(index.directory_async(root, relpath, options.timeout_ms, task:guard(selected), { subdir = subdir }))
 	end)
-	task:add(discover_root_async(path, options, on_root))
+	executable.with_available(task, "git", function()
+		task:add(discover_root_async(path, options, on_root))
+	end, options.timeout_ms or ASYNC_TIMEOUT_MS)
 	return task
 end
 

@@ -38,8 +38,17 @@ end
 
 -- With no SVN command, an empty leftover directory must not block Git.
 -- Keep both modern and pre-1.7 working copies, including unreadable ones.
-local function svn_metadata(dir, read)
-	if executable.available("svn") then
+local function svn_metadata(dir, read, task)
+	if task then
+		local available = read(function(_, cb)
+			executable.check_async(task, "svn", function(present)
+				cb(nil, present)
+			end)
+		end, "svn")
+		if available then
+			return true
+		end
+	elseif executable.available("svn") then
 		return true
 	end
 	for _, file in ipairs({ "wc.db", "entries", "format" }) do
@@ -51,14 +60,14 @@ local function svn_metadata(dir, read)
 	return false
 end
 
-local function find_admin(path, name, read)
+local function find_admin(path, name, read, task)
 	return ancestors(path, function(current)
 		for _, admin in ipairs(markers[name]) do
 			local entry = current .. "/" .. admin
 			local stat, err = read(vim.uv.fs_stat, entry)
 			if inconclusive(err) then
 				return true
-			elseif stat and (name == "git" or (stat.type == "directory" and svn_metadata(entry, read))) then
+			elseif stat and (name == "git" or (stat.type == "directory" and svn_metadata(entry, read, task))) then
 				return current
 			end
 		end
@@ -71,7 +80,7 @@ local function implicit_git_root(real, admin, read, task)
 	if not real or type(admin) ~= "string" or executable.cached("git") ~= false then
 		return admin ~= false
 	end
-	local svn = find_admin(real, "svn", read)
+	local svn = find_admin(real, "svn", read, task)
 	if
 		type(svn) ~= "string"
 		or svn == admin
@@ -80,7 +89,7 @@ local function implicit_git_root(real, admin, read, task)
 		return true
 	end
 	local parent = vim.fs.dirname(admin)
-	if parent and parent ~= admin and find_admin(parent, "git", read) then
+	if parent and parent ~= admin and find_admin(parent, "git", read, task) then
 		return true
 	end
 	return require("lazyvcs.backends.git_index").default_worktree(admin, read, task) and admin or true
@@ -113,7 +122,7 @@ local function git_work_tree(real, admin, read, task)
 end
 
 local function inside_admin(dir, name, read, task)
-	local admin = find_admin(dir, name, read)
+	local admin = find_admin(dir, name, read, task)
 	if admin == true then
 		return true
 	end
@@ -131,7 +140,7 @@ local function inside_admin(dir, name, read, task)
 	-- The visible and physical ancestors of a symlink can belong to
 	-- different working copies. Only the latter can prove containment.
 	if real and real ~= existing then
-		admin = find_admin(real, name, read)
+		admin = find_admin(real, name, read, task)
 	end
 	if name == "git" then
 		return git_work_tree(real, admin, read, task)
@@ -415,7 +424,7 @@ function M.resolve(path, opts)
 
 	local results, missing, admin = {}, {}, {}
 	for _, name in ipairs(names) do
-		local backend, info, probe_err
+		local backend, info, probe_err, extra
 		if
 			name == "svn"
 			and results.git.root
@@ -433,9 +442,13 @@ function M.resolve(path, opts)
 			backend = probe_backend(name, missing)
 		end
 		if backend then
-			info, probe_err = backend.probe(key)
+			info, probe_err, extra = backend.probe(key)
 		end
-		results[name] = { root = info and info.root, err = probe_err }
+		results[name] = {
+			root = info and info.root,
+			err = probe_err,
+			problem = (info and info.problem) or (extra and extra.problem),
+		}
 	end
 	local had_git = previous and previous.backend and previous.backend.name == "git"
 	if
@@ -617,11 +630,15 @@ probe_directory = function(key, path, shared, opts)
 		end
 		return best, best and best.problem or failure
 	end
-	local function completed(name, info, err)
+	local function completed(name, info, err, extra)
 		if not shared.owner:is_active() then
 			return
 		end
-		results[name] = { root = info and info.root, err = err, problem = info and info.problem }
+		results[name] = {
+			root = info and info.root,
+			err = err,
+			problem = (info and info.problem) or (extra and extra.problem),
+		}
 		pending = pending - 1
 		if pending > 0 then
 			return
@@ -653,24 +670,37 @@ probe_directory = function(key, path, shared, opts)
 	-- The last listener to leave stops both probes, including their commands.
 	probe_opts.timeout_ms = 0
 	local function start_backend(name, require_complete)
-		local probe = shared.owner:add(Task.new(function(info, err)
-			completed(name, info, err)
+		local probe = shared.owner:add(Task.new(function(info, err, extra)
+			completed(name, info, err, extra)
 		end))
-		local function probed(info, err)
+		local function probed(info, err, extra)
 			if name == "git" and not info and not repository_failure(err, key, true) and probe:is_active() then
 				return inside_admin_async(key, name, probe, function(found)
 					admin.git = found
-					probe:finish(nil, err)
+					probe:finish(nil, err, extra)
 				end)
 			end
-			probe:finish(info, err)
+			probe:finish(info, err, extra)
 		end
 		local function launch()
-			local backend = probe_backend(name, missing)
-			if not backend then
-				return probed(nil, name .. " executable not found")
-			end
-			probe:add(backend.probe_async(key, probed, probe_opts))
+			executable.check_async(
+				probe,
+				name,
+				probe:guard(function(present, err)
+					if not present then
+						if present == false then
+							missing[name] = true
+						end
+						return probed(nil, err or (name .. " executable not found"))
+					end
+					local ok, call_err = pcall(function()
+						probe:add(backend_module(name).probe_async(key, probed, probe_opts))
+					end)
+					if not ok then
+						probe:finish_later(nil, call_err)
+					end
+				end)
+			)
 		end
 		local function start_probe()
 			local ok, err = pcall(launch)
