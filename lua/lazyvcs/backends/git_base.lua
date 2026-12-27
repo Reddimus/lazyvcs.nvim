@@ -9,6 +9,12 @@ local M = {}
 
 local ASYNC_TIMEOUT_MS = executable.TIMEOUT_MS
 
+-- A nested Git directory can select the same worktree as its parent.
+-- Keep every read for a confirmed hunk on the index that will be written.
+function M.read_options(root, opts)
+	return { cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS, git_selection = opts.git_selection }
+end
+
 function M.index_entry(bytes, relpath)
 	local found
 	for record in (bytes or ""):gmatch("([^%z]+)%z") do
@@ -89,19 +95,13 @@ end
 -- that waits for it.
 function M.attributes_async(task, root, relpath, opts)
 	local result, waiting
-	task:add(
-		process.bytes(
-			attribute_args(relpath),
-			{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-			function(records, err)
-				-- Parse now, usually while the index read still streams.
-				result = { encoding = records and index_encoding(records), err = err }
-				if waiting then
-					waiting(result.encoding, result.err)
-				end
-			end
-		)
-	)
+	task:add(process.bytes(attribute_args(relpath), M.read_options(root, opts), function(records, err)
+		-- Parse now, usually while the index read still streams.
+		result = { encoding = records and index_encoding(records), err = err }
+		if waiting then
+			waiting(result.encoding, result.err)
+		end
+	end))
 	return function(callback)
 		if result then
 			return callback(result.encoding, result.err)
@@ -144,16 +144,19 @@ function M.finish_index_payload(task, root, relpath, payload, opts, oid, attribu
 			if not encoding.checkout then
 				return task:finish(M.finalize_payload(payload, true))
 			end
-			task:add(process.bytes(M.index_command(relpath, oid or payload.base_identity.oid, encoding), {
-				cwd = root,
-				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-			}, function(bytes, filter_err)
-				if bytes == nil then
-					return task:finish(nil, filter_err)
-				end
-				payload.base_bytes = bytes
-				task:finish(M.finalize_payload(payload))
-			end))
+			task:add(
+				process.bytes(
+					M.index_command(relpath, oid or payload.base_identity.oid, encoding),
+					M.read_options(root, opts),
+					function(bytes, filter_err)
+						if bytes == nil then
+							return task:finish(nil, filter_err)
+						end
+						payload.base_bytes = bytes
+						task:finish(M.finalize_payload(payload))
+					end
+				)
+			)
 		end)
 	end
 	if payload.base_bytes ~= "" then
@@ -187,7 +190,7 @@ function M.conflict_base_async(path, root, relpath, callback, opts)
 		task:add(
 			process.bytes(
 				{ "git", "ls-files", "--stage", "-z", "--", relpath },
-				{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
+				M.read_options(root, opts),
 				function(records, load_err)
 					if not records then
 						return task:finish(nil, load_err)
@@ -217,24 +220,20 @@ function M.conflict_base_async(path, root, relpath, callback, opts)
 					end
 					local attributes
 					task:add(
-						process.bytes(
-							{ "git", "show", ours },
-							{ cwd = root, timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS },
-							function(bytes, show_err)
-								if bytes == nil then
-									return task:finish(nil, show_err)
-								end
-								M.finish_index_payload(
-									task,
-									root,
-									relpath,
-									{ base_bytes = bytes, base_identity = identity },
-									opts,
-									ours,
-									attributes
-								)
+						process.bytes({ "git", "show", ours }, M.read_options(root, opts), function(bytes, show_err)
+							if bytes == nil then
+								return task:finish(nil, show_err)
 							end
-						)
+							M.finish_index_payload(
+								task,
+								root,
+								relpath,
+								{ base_bytes = bytes, base_identity = identity },
+								opts,
+								ours,
+								attributes
+							)
+						end)
 					)
 					attributes = M.attributes_async(task, root, relpath, opts)
 				end

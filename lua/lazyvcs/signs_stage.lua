@@ -14,10 +14,10 @@ local M = {}
 local BOM = "\239\187\191"
 local running = {}
 
-local function git(root, args, opts, callback)
+local function git(selection, args, opts, callback)
 	return require("lazyvcs.backends.process").start(
 		args,
-		vim.tbl_extend("force", { cwd = root, text = false }, opts or {}),
+		vim.tbl_extend("force", { cwd = selection.canonical, text = false, git_selection = selection }, opts or {}),
 		util.safe_callback(callback)
 	)
 end
@@ -99,7 +99,8 @@ end
 
 -- Index blob bytes for the base the signs were computed from. Filtered bases
 -- and checkout-expanded ident blobs differ from raw index bytes and cannot be patched.
-local function read_index(path, identity, callback)
+local function read_index(path, snapshot, callback)
+	local identity = snapshot.base_identity
 	backends.validate_editable_base_async(
 		path,
 		identity,
@@ -111,7 +112,7 @@ local function read_index(path, identity, callback)
 				return callback(nil, "Git filters this file; stage or unstage it from the sidebar")
 			end
 			git(
-				identity.root,
+				snapshot.git_selection,
 				{ "git", "cat-file", "blob", identity.oid },
 				{ output_limit_bytes = blob_limit() },
 				function(result, read_err)
@@ -126,19 +127,21 @@ local function read_index(path, identity, callback)
 					callback(result.stdout)
 				end
 			)
-		end)
+		end),
+		{ git_selection = snapshot.git_selection }
 	)
 end
 
 -- HEAD's blob for relpath and its oid, or nil and why there is nothing to restore.
-local function read_head(root, relpath, callback)
-	git(root, { "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, nil, function(result, err, raw)
+local function read_head(snapshot, callback)
+	local selection, relpath = snapshot.git_selection, snapshot.base_identity.relpath
+	git(selection, { "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, nil, function(result, err, raw)
 		local revision = result and util.trim(result.stdout)
 		if not revision or revision == "" then
 			return callback(nil, raw and raw.code == 1 and "HEAD has no commit to unstage to" or err)
 		end
 		local args = { "git", "--literal-pathspecs", "ls-tree", "-z", revision, "--", relpath }
-		git(root, args, nil, function(listing, list_err)
+		git(selection, args, nil, function(listing, list_err)
 			if not listing then
 				return callback(nil, list_err)
 			end
@@ -150,7 +153,7 @@ local function read_head(root, relpath, callback)
 				return callback(nil, "HEAD has no regular file at this path; unstage it from the sidebar")
 			end
 			git(
-				root,
+				selection,
 				{ "git", "cat-file", "blob", oid },
 				{ output_limit_bytes = blob_limit() },
 				function(blob, read_err)
@@ -322,7 +325,7 @@ local function mutate(snapshot, path, kind, args, stdin, done)
 			scope = "mutation",
 			timeout_ms = config.get().source_control.background.mutation_timeout_ms,
 			start = function(argv, scheduled, on_exit)
-				local selection = { directory = snapshot.git_dir, canonical = root }
+				local selection = snapshot.git_selection
 				return util.system_start(
 					argv,
 					vim.tbl_extend("force", scheduled, { stdin = stdin, git_selection = selection }),
@@ -426,14 +429,15 @@ local function stage(job, state, first, last)
 						return
 					end
 					job.apply(nil, { "git", "add", "--", snapshot.base_identity.relpath })
-				end)
+				end),
+				{ git_selection = snapshot.git_selection }
 			)
 		end)
 	end
 	job.ask(prompt("Stage", #selected, job.range), function()
 		read_index(
 			state.path,
-			snapshot.base_identity,
+			snapshot,
 			job.guard(function(bytes, err)
 				if not bytes then
 					return job.finish(err, "Nothing was staged: ")
@@ -466,7 +470,7 @@ local function unstage(job, state, first, last)
 	local _, index_last = index_rows(rows, last)
 	read_index(
 		state.path,
-		identity,
+		snapshot,
 		job.guard(function(bytes, err)
 			local lines, line_err = nil, err
 			if bytes then
@@ -476,8 +480,7 @@ local function unstage(job, state, first, last)
 				return job.finish(line_err, "Nothing was unstaged: ")
 			end
 			read_head(
-				identity.root,
-				identity.relpath,
+				snapshot,
 				job.guard(function(head, head_err, head_oid)
 					if not head then
 						return job.finish(head_err, "Nothing was unstaged: ")
@@ -506,7 +509,7 @@ local function unstage(job, state, first, last)
 						-- A commit during the prompt would turn this patch into a staged revert.
 						read_index(
 							state.path,
-							identity,
+							snapshot,
 							job.guard(function(again, index_err)
 								if not again then
 									return job.finish(index_err, "Nothing was unstaged: ")
@@ -515,8 +518,7 @@ local function unstage(job, state, first, last)
 									return
 								end
 								read_head(
-									identity.root,
-									identity.relpath,
+									snapshot,
 									job.guard(function(_, recheck_err, oid)
 										if oid ~= head_oid then
 											return job.finish(
@@ -598,18 +600,6 @@ function M.run(context, operation, range, deps)
 			return true
 		end
 		job.unchanged = unchanged
-		function job.ask(text, on_confirm)
-			confirm.mutation({
-				prompt = text,
-				before_confirm = function()
-					return unchanged(false)
-				end,
-			}, function()
-				if unchanged(true) then
-					job.guard(on_confirm)()
-				end
-			end, job.finish)
-		end
 		job.snapshot = {
 			base_text = state.base_text,
 			current_text = state.current_text,
@@ -624,28 +614,42 @@ function M.run(context, operation, range, deps)
 		-- Bind the confirmation and the queued mutation to one index.
 		local directory = require("lazyvcs.backends.git_index").directory_async
 		local root = snapshot.base_identity.root
+		-- Verify the directory before checking the index and HEAD. Another
+		-- client can stage or commit while the directory lookup is running.
+		function job.ask(text, on_confirm)
+			confirm.mutation({
+				prompt = text,
+				before_confirm = function()
+					return unchanged(false)
+				end,
+			}, function()
+				if not unchanged(true) then
+					return
+				end
+				directory(
+					root,
+					snapshot.base_identity.relpath,
+					nil,
+					job.guard(function(dir, err)
+						if dir ~= snapshot.git_selection.directory then
+							return job.finish(
+								err or "Git repository changed since confirmation",
+								"Nothing was " .. operation .. "d: "
+							)
+						end
+						if unchanged(false) then
+							on_confirm()
+						end
+					end)
+				)
+			end, job.finish)
+		end
 		function job.apply(stdin, args)
-			if not unchanged(false) then
-				return
-			end
-			directory(
-				root,
-				snapshot.base_identity.relpath,
-				nil,
-				job.guard(function(dir, err)
-					if dir ~= snapshot.git_dir then
-						return job.finish(
-							err or "Git repository changed since confirmation",
-							"Nothing was " .. operation .. "d: "
-						)
-					end
-					if unchanged(false) then
-						mutate(snapshot, state.path, "git_" .. operation .. "_hunk", args, stdin, function(why)
-							job.finish(why, "Could not " .. operation .. ": ")
-						end)
-					end
+			if unchanged(false) then
+				mutate(snapshot, state.path, "git_" .. operation .. "_hunk", args, stdin, function(why)
+					job.finish(why, "Could not " .. operation .. ": ")
 				end)
-			)
+			end
 		end
 		directory(
 			root,
@@ -656,7 +660,7 @@ function M.run(context, operation, range, deps)
 					return job.finish(err)
 				end
 				if unchanged(true) then
-					snapshot.git_dir = dir
+					snapshot.git_selection = { directory = dir, canonical = root }
 					local prepare = operation == "stage" and stage or unstage
 					prepare(job, state, first, last)
 				end

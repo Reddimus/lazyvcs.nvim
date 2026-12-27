@@ -298,6 +298,23 @@ return function(ctx)
 				backends.revert_file_async(f.file, cb, { confirmed_repo = repo, force_resolve = true })
 			end)
 			assert(not restored and why:find("changed"), "discard accepted a different Git index")
+			-- A direct call still has to restore from the index it inspected.
+			vim.env.GIT_WORK_TREE = f.root
+			local util = require("lazyvcs.util")
+			local start = util.system_start
+			h.stub(util, "system_start", function(args, opts, cb)
+				if args[2] == "ls-files" then
+					return start(args, opts, function(...)
+						vim.env.GIT_WORK_TREE = other.root
+						cb(...)
+					end)
+				end
+				return start(args, opts, cb)
+			end)
+			restored, why = await(function(cb)
+				backends.revert_file_async(f.file, cb, { force_resolve = true })
+			end)
+			assert(not restored and why:find("changed"), "direct discard switched Git indexes")
 			assert(vim.fn.readfile(f.file)[2] == "changed", "discard overwrote the local edit")
 		end),
 		h.case("test_core_discard_rechecks_ownership_after_index_preflight", function()

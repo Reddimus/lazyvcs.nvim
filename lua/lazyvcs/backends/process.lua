@@ -155,20 +155,24 @@ function M.start(args, opts, callback)
 	return task
 end
 
-function M.tracking_probe(backend, command, is_unversioned, on_tracked)
+function M.tracking_probe(backend, command, is_unversioned, prepare)
 	local function check(task, root, relpath, timeout)
-		task:add(M.start(command(relpath), { cwd = root, timeout = timeout }, function(result, err, raw)
-			if result then
-				if on_tracked then
-					return on_tracked(task, root, timeout, relpath)
+		local options = { cwd = root, timeout = timeout }
+		local function inspect(identity)
+			task:add(M.start(command(relpath), options, function(result, err, raw)
+				if result then
+					return task:finish(true, nil, identity)
 				end
-				return task:finish(true)
-			end
-			if is_unversioned(err, raw) then
-				return task:finish(false)
-			end
-			task:finish(false, err)
-		end))
+				if is_unversioned(err, raw) then
+					return task:finish(false)
+				end
+				task:finish(false, err)
+			end))
+		end
+		if prepare then
+			return prepare(task, relpath, options, inspect)
+		end
+		inspect()
 	end
 	return function(path, on_done, opts)
 		return M.locate_async(backend, path, on_done, opts, nil, check, false)

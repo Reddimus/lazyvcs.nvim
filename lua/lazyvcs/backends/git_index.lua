@@ -43,7 +43,7 @@ function M.directory_async(root, relpath, timeout, done)
 				task:add(
 					process.bytes(
 						{ "git", "rev-parse", "--show-toplevel", "--absolute-git-dir" },
-						{ cwd = cwd, timeout = timeout, git_selection = selection },
+						{ cwd = cwd, timeout = timeout, git_selection = selection, probe = true },
 						task:guard(verified)
 					)
 				)
@@ -197,6 +197,7 @@ function M.intent_to_add_async(root, relpath, start, callback, opts)
 			cwd = root,
 			text = false,
 			timeout = opts and (opts.timeout_ms or opts.timeout) or 30000,
+			git_selection = opts and opts.git_selection,
 			output_limit_bytes = M.intent_output_limit(relpath),
 			raw_pathspecs = true,
 		}, function(result, err)
