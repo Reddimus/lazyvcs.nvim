@@ -732,9 +732,9 @@ return function(ctx)
 				end
 				pcall(native.close)
 			end)
-			wait_for(function()
+			ctx.wait_for_vcs(can_root, function()
 				return summary_ready(state) and api.nvim_win_is_valid(state.winid)
-			end, "sidebar did not open", ctx.vcs_timeout_ms)
+			end, "sidebar did not open")
 			---@diagnostic disable-next-line: duplicate-set-field
 			util.show_text = function(_, body)
 				captured_help = table.concat(body, "\n")
@@ -750,9 +750,9 @@ return function(ctx)
 			vim.cmd("tabnew")
 			native.open({ path = f.root })
 			local state2 = native._state()
-			wait_for(function()
+			ctx.wait_for_vcs(can_root, function()
 				return summary_ready(state2)
-			end, "second tab sidebar did not load", ctx.vcs_timeout_ms)
+			end, "second tab sidebar did not load")
 
 			local release_tab1
 			local reload_calls = {}
@@ -771,22 +771,22 @@ return function(ctx)
 			end
 			api.nvim_set_current_win(state.winid)
 			native.refresh(false)
-			wait_for(function()
+			ctx.wait_for_vcs(can_root, function()
 				return release_tab1 ~= nil and state.lazyvcs_repo_cache[can_root].loading_summary == true
-			end, "held summary did not finish fetching", ctx.vcs_timeout_ms)
+			end, "held summary did not finish fetching")
 			native.local_repository_changed(can_root)
 			assert(state.lazyvcs_write_pending and state.lazyvcs_write_pending[can_root] == true)
-			wait_for(function()
+			ctx.wait_for_vcs(can_root, function()
 				return summary_ready(state2)
-			end, "tab 2 initial local reload did not settle", ctx.vcs_timeout_ms)
+			end, "tab 2 initial local reload did not settle")
 			state2.lazyvcs_write_pending = { [can_root] = true }
 			local before_release = #reload_calls
 			release_tab1()
-			wait_for(function()
+			ctx.wait_for_vcs(can_root, function()
 				return #reload_calls > before_release
 					and summary_ready(state)
 					and not (state.lazyvcs_write_pending and state.lazyvcs_write_pending[can_root])
-			end, "write_pending reload did not settle for active tab", ctx.vcs_timeout_ms)
+			end, "write_pending reload did not settle for active tab")
 			assert(state2.lazyvcs_write_pending[can_root] == true, "tab 1 completion cleared tab 2 pending flag")
 		end),
 	}

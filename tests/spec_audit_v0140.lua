@@ -434,9 +434,9 @@ return function(ctx)
 			local task = patch.open({ path = f.root })
 			local patch_buf = api.nvim_get_current_buf()
 			local patch_win = api.nvim_get_current_win()
-			ctx.wait_for(function()
+			ctx.wait_for_vcs(f.root, function()
 				return task.done or task.cancelled
-			end, "patch.open did not finish", ctx.vcs_timeout_ms)
+			end, "patch.open did not finish")
 			assert(task.done, "patch.open was cancelled")
 			local rows = api.nvim_buf_get_lines(patch_buf, 0, -1, false)
 			local row
@@ -455,12 +455,13 @@ return function(ctx)
 			vim.cmd("vertical LazyVCS patch")
 			local split_win = api.nvim_get_current_win()
 			local split_task_buf = api.nvim_get_current_buf()
-			ctx.wait_for(function()
+			ctx.wait_for_vcs(f.root, function()
 				return api.nvim_buf_get_name(split_task_buf):match("^lazyvcs://patch/") ~= nil
 					and vim.wo[split_win].winbar ~= ""
 					and not vim.wo[split_win].winbar:find("LOADING", 1, true)
-			end, "vertical patch split lost its winbar", ctx.vcs_timeout_ms)
-			assert(vim.wo[split_win].winbar ~= "", "vertical patch split winbar was empty")
+			end, "vertical patch split lost its winbar")
+			local split_rows = api.nvim_buf_get_lines(split_task_buf, 0, -1, false)
+			assert(vim.tbl_contains(split_rows, "+changed"), "missing split patch: " .. table.concat(split_rows, "\n"))
 		end),
 		h.case("test_core_compare_collapsed_absent_rail_winbar_and_jump_after_refresh", function()
 			local compare = require("lazyvcs.compare")
