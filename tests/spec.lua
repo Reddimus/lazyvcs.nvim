@@ -15,8 +15,8 @@ end
 -- default timeout.
 local ASYNC_TIMEOUT_MS = 15000
 
--- Patch and Compare can run several commands. Allow a slow command its
--- 30-second backend deadline plus time for the UI to publish the result.
+-- Allow a slow read its 30-second backend deadline plus time for the
+-- sidebar, Patch or Compare to publish the result.
 local VCS_TIMEOUT_MS = 35000
 
 local function wait_for_comparison(s, predicate, msg)

@@ -67,8 +67,12 @@ return function(ctx)
 				return state
 					and state.rendered_identity
 					and state.rendered_identity.changedtick == s.api.nvim_buf_get_changedtick(buf)
-			end, "costly refresh did not finish", 20000)
-			vim.wait(40)
+			end, "costly refresh did not finish", 30000)
+			-- Include a heartbeat after rendering so a blocking render counts toward the gap.
+			local rendered = beats
+			s.wait(function()
+				return beats > rendered and beats >= 10
+			end, "heartbeat did not advance", 2000)
 			assert(
 				queued > 0 and completed == queued and applied == completed,
 				"worker work was not queued and applied"
@@ -78,9 +82,6 @@ return function(ctx)
 				gap < limit_ms,
 				string.format("sign refresh gap %.1f ms exceeded measured budget %.1f ms", gap, limit_ms)
 			)
-			s.wait(function()
-				return beats >= 10
-			end, "heartbeat did not advance", 2000)
 			local state = s.signs.current_state(buf)
 			assert(#state.hunks == 5000, "worker changed histogram hunk boundaries")
 			print(

@@ -60,17 +60,23 @@ return function(ctx)
 		local s = native.open({ path = f.root })
 		wait(function()
 			local repo = s.lazyvcs_repo_cache[f.root]
+			if repo and repo.error then
+				error(repo.error)
+			end
 			return repo and repo.summary_loaded and not repo.loading_summary
-		end, "sidebar summary absent", 15000)
+		end, "sidebar summary absent", ctx.vcs_timeout_ms)
 		native.render(s)
 		at(s, "repo_changes")
 		native.dispatch("open")
 		wait(function()
 			return row(s, "commit_input") ~= nil
-		end, "commit row absent", 15000)
+		end, "commit row absent", ctx.vcs_timeout_ms)
 		submit(popup(s), "submitted old subject")
 		assert(s.lazyvcs_commit_drafts[f.root] == "submitted old subject")
 		return f, s
+	end
+	local function commit_timeout()
+		return require("lazyvcs.config").get().source_control.background.mutation_timeout_ms + 5000
 	end
 	local function hook(f, fail)
 		local started, gate = f.root .. "/.git/draft-started", f.root .. "/.git/draft-release"
@@ -93,15 +99,17 @@ return function(ctx)
 		end
 		return function()
 			wait(function()
+				local job = state.get_repo_job(f.root)
+				assert(job and job.status == "running", job and job.error or "commit ended before its hook")
 				return vim.uv.fs_stat(started) ~= nil
-			end, "real pending Git commit did not enter its hook", 15000)
+			end, "real pending Git commit did not enter its hook", commit_timeout())
 		end
 	end
 	local function completed(root)
 		wait(function()
 			local job = state.get_repo_job(root)
 			return not job or job.status ~= "running"
-		end, "commit did not settle", 15000)
+		end, "commit did not settle", commit_timeout())
 	end
 	local function run_git(change, stage_all)
 		local f, s = fixture(false, stage_all)
