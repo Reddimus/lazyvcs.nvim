@@ -141,13 +141,18 @@ return function(ctx)
 				end)
 			) == git_fixture.root)
 			assert(calls == 0, "svn was probed outside any working copy")
+			local flags = vim.fn.has("win32") == 1 and { junction = true } or { dir = true }
+			local git_link = svn_fixture.root .. "/git-link"
+			assert(vim.uv.fs_symlink(git_fixture.root, git_link, flags))
+			assert(select(2, backends.resolve(git_link .. "/sample.txt")) == git_fixture.root)
+			assert(calls == 0, "a link to an independent Git checkout inherited the surrounding SVN root")
+			assert(vim.uv.fs_unlink(git_link))
 			-- Through a link to a subdirectory, even into a directory that doesn't
 			-- exist yet, the admin directory is found from the resolved path.
 			vim.fn.mkdir(svn_fixture.root .. "/sub", "p")
 			local literal_root = svn_fixture.root .. "-$HOME"
 			assert(vim.uv.fs_rename(svn_fixture.root, literal_root))
 			local link = vim.fn.tempname()
-			local flags = vim.fn.has("win32") == 1 and { junction = true } or { dir = true }
 			assert(vim.uv.fs_symlink(literal_root .. "/sub", link, flags))
 			h.defer(function()
 				vim.uv.fs_unlink(link)
@@ -232,15 +237,24 @@ return function(ctx)
 			h.stub(vim.fn, "executable", function(name)
 				return name == "git" and 0 or executable(name)
 			end)
-			local function discard()
+			local function discard(path)
 				backends.invalidate()
 				return await(function(cb)
-					backends.revert_file_async(f.file, cb)
+					backends.revert_file_async(path, cb)
 				end)
 			end
-			assert(not discard() and vim.fn.readfile(f.file)[2] == "changed", "ignored the selected Git worktree")
+			assert(not discard(f.file) and vim.fn.readfile(f.file)[2] == "changed", "ignored the selected Git worktree")
+			vim.env.GIT_WORK_TREE = vim.fs.dirname(f.root)
+			assert(discard(f.file))
+			assert(vim.fn.readfile(f.file)[2] == "two", "an enclosing worktree blocked an SVN discard")
+			h.write_file(f.file, "local edit")
 			vim.env.GIT_WORK_TREE = git.root
-			assert(discard())
+			local link = git.root .. "/svn-link"
+			assert(vim.uv.fs_symlink(f.root, link, vim.fn.has("win32") == 1 and { junction = true } or { dir = true }))
+			h.defer(function()
+				vim.uv.fs_unlink(link)
+			end)
+			assert(discard(link .. "/sample.txt"))
 			assert(vim.fn.readfile(f.file)[2] == "two", "SVN discard did not restore BASE")
 		end),
 		h.case("test_core_concurrent_hunk_checks_in_one_directory_are_independent", function()
@@ -269,6 +283,36 @@ return function(ctx)
 					assert(b[1], b[2])
 				end
 			end
+		end),
+		h.case("test_core_pending_writes_wait_for_the_newest_repository_check", function()
+			local outer = h.tempdir()
+			local inner = outer .. "/inner"
+			vim.fn.mkdir(inner, "p")
+			local probes, reads, writes = {}, {}, {}
+			h.defer(backends.invalidate)
+			h.stub(require("lazyvcs.backends.git"), "probe_async", function(_, done)
+				probes[#probes + 1] = done
+			end)
+			for i = 1, 3 do
+				backends.resolve_async(inner, function(_, root)
+					writes[i] = root or false
+				end, { require_complete = true, force_resolve = true })
+				backends.resolve_async(inner, function(_, root)
+					reads[i] = root
+				end, { revalidate = true })
+			end
+			probes[2]({ root = inner })
+			probes[1]({ root = outer })
+			ctx.wait_for(function()
+				return reads[1] and reads[2]
+			end, "new confirmation blocked earlier readers", 15000)
+			assert(reads[1] == outer and reads[2] == inner)
+			assert(not next(writes), "a superseded check authorized a write")
+			probes[3]({ root = inner })
+			ctx.wait_for(function()
+				return writes[1] ~= nil and writes[2] ~= nil and writes[3] ~= nil
+			end, "the newest check did not release all writers", 15000)
+			h.eq(writes, { inner, inner, inner })
 		end),
 		h.case("test_svn_untracked_file_cannot_validate_a_git_hunk_at_the_same_root", function()
 			local f = h.make_svn_fixture()
