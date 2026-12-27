@@ -587,9 +587,15 @@ end
 local function comparison_buffer(comparison, side, editor_win, failure_context)
 	if comparison.editable_side == "right" and side.modifiable and side.path then
 		local bufnr = vim.fn.bufadd(side.path)
-		-- bufadd can reuse a buffer by file ID under a directory alias.
-		-- Capture its name before any load or display hooks can rename it.
+		-- bufadd matches file IDs. Directory aliases share an entry, but
+		-- hard links can have different index contents. Check before hooks run.
 		local buffer_path = util.buf_path(bufnr)
+		if buffer_path ~= side.path then
+			local target = util.canonical_entry_path(side.path, true)
+			if not target or util.canonical_entry_path(buffer_path, true) ~= target then
+				return nil
+			end
+		end
 		vim.fn.bufload(bufnr)
 		util.show_win_buffer(editor_win, bufnr)
 		return bufnr, false, buffer_path
@@ -684,6 +690,14 @@ local function open_target_impl(comparison, failure_context)
 	failure_context.original_bufnr = original_bufnr
 	local editable_bufnr, owned, buffer_path =
 		comparison_buffer(comparison, comparison.right, editor_win, failure_context)
+	if not editable_bufnr then
+		cleanup_failed_comparison(failure_context)
+		util.notify(
+			"This file is open under a different repository path. Close that buffer before comparing.",
+			vim.log.levels.WARN
+		)
+		return nil
+	end
 	failure_context.editable_bufnr = editable_bufnr
 	failure_context.owned_editable_buf = owned
 	assert(
