@@ -124,43 +124,10 @@ local function read_sync(method, path)
 	return method(path)
 end
 
--- Both resolvers walk the same paths. During BufEnter, yield each filesystem
--- request so Neovim can keep processing input while checking SVN ancestors.
 local function inside_admin_async(dir, name, task, done)
-	local walk = coroutine.create(function()
-		return inside_admin(dir, name, coroutine.yield)
-	end)
-	local pending, schedule_step
-	local function cancel()
-		if pending then
-			pcall(vim.uv.cancel, pending)
-			pending = nil
-		end
-	end
-	task:on_cancel(cancel)
-	local received = util.safe_callback(function(err, result)
-		pending = nil
-		schedule_step(result, err)
-	end)
-	local function advance(result, read_err)
-		local ok, method, path = coroutine.resume(walk, result, read_err)
-		if not ok then
-			return task:finish(nil, method)
-		end
-		if coroutine.status(walk) == "dead" then
-			return done(method)
-		end
-		local started, request, err = pcall(method, path, received)
-		if not started or err then
-			return task:finish(nil, err or request)
-		end
-		pending = request
-		if not task:is_active() then
-			cancel()
-		end
-	end
-	schedule_step = vim.schedule_wrap(util.safe_callback(task:guard(advance)))
-	schedule_step()
+	util.walk_async(task, function(read)
+		return inside_admin(dir, name, read)
+	end, done)
 end
 
 -- A missing command cannot disprove a cached SVN owner, but removal of the
@@ -174,11 +141,6 @@ local function probe_backend(name, missing)
 	if not executable.available(name) then
 		missing[name] = true
 		return nil
-	end
-	-- The selector can point through a link whose target changed while
-	-- the environment and working directory stayed the same.
-	if name == "git" and vim.env.GIT_WORK_TREE then
-		util.invalidate_git_entries()
 	end
 	return backend_module(name)
 end
@@ -542,7 +504,9 @@ function M.resolve_async(path, on_done, opts)
 	opts = opts or {}
 	local key = cache_key(path)
 	if opts.force_resolve then
-		reset_hints()
+		-- Git refreshes its selectors asynchronously. Other commands can
+		-- use the last snapshot while the new one is pending.
+		executable.invalidate()
 		if not opts.require_complete then
 			cache_evict(key)
 		end

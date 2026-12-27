@@ -14,22 +14,32 @@ end
 local GIT_ENTRY_TTL_MS = 5000
 local GIT_ENTRY_LIMIT = 512
 local git_entries, git_entry_count = {}, 0
-local git_work_tree_cache = {}
+local git_work_tree_cache, latest_selection = {}, nil
 
-local function has_git_entry(directory)
+local function has_git_entry(directory, read)
 	local now = vim.uv.now()
 	local cached = git_entries[directory]
-	if cached and now - cached.at < GIT_ENTRY_TTL_MS then
+	if not read and cached and now - cached.at < GIT_ENTRY_TTL_MS then
 		return cached.found
 	end
-	if not cached then
+	local entries = git_entries
+	local path = directory .. "/.git"
+	local stat
+	if read then
+		stat = read(vim.uv.fs_stat, path)
+	else
+		stat = vim.uv.fs_stat(path)
+	end
+	local found = stat ~= nil and (stat.type == "directory" or stat.type == "file")
+	if entries ~= git_entries then
+		return found
+	end
+	if not entries[directory] then
 		if git_entry_count >= GIT_ENTRY_LIMIT then
 			git_entries, git_entry_count = {}, 0
 		end
 		git_entry_count = git_entry_count + 1
 	end
-	local stat = vim.uv.fs_stat(directory .. "/.git")
-	local found = stat ~= nil and (stat.type == "directory" or stat.type == "file")
 	git_entries[directory] = { found = found, at = now }
 	return found
 end
@@ -37,26 +47,26 @@ end
 ---A refresh must also follow a retargeted GIT_WORK_TREE link.
 function M.invalidate_git_entries()
 	git_entries, git_entry_count = {}, 0
-	git_work_tree_cache = {}
+	git_work_tree_cache, latest_selection = {}, nil
 end
 
 -- A .git file or directory between cwd and the work tree root marks a nested
 -- repository. The work tree root itself is not checked.
-local function inside_nested_repository(root, relative)
+local function inside_nested_repository(root, relative, read)
 	if relative == "." then
 		return false
 	end
 	local parts = vim.split(relative, "/", { plain = true })
 	local base = root:sub(-1) == "/" and root or (root .. "/")
 	for count = #parts, 1, -1 do
-		if has_git_entry(base .. table.concat(parts, "/", 1, count)) then
+		if has_git_entry(base .. table.concat(parts, "/", 1, count), read) then
 			return true
 		end
 	end
 	return false
 end
 
-local function uses_git_work_tree(environment, cwd)
+local function git_work_tree(environment, cwd, read)
 	local git_dir, work_tree
 	for key, value in pairs(environment) do
 		local name = key:upper()
@@ -66,26 +76,51 @@ local function uses_git_work_tree(environment, cwd)
 			work_tree = value
 		end
 	end
-	local base = vim.uv.cwd()
-	if
-		git_work_tree_cache.git_dir ~= git_dir
-		or git_work_tree_cache.work_tree ~= work_tree
-		or git_work_tree_cache.base ~= base
-	then
-		git_work_tree_cache = { git_dir = git_dir, work_tree = work_tree, base = base }
+	local base, cached = vim.uv.cwd(), git_work_tree_cache
+	local selection = cached
+	if read or cached.git_dir ~= git_dir or cached.work_tree ~= work_tree or cached.base ~= base then
+		selection = { git_dir = git_dir, work_tree = work_tree, base = base }
+		latest_selection = selection
 		if type(git_dir) == "string" and git_dir ~= "" and type(work_tree) == "string" and work_tree ~= "" then
 			local resolved_work_tree = util().absolute_literal_path(work_tree)
 			local resolved_git_dir = util().absolute_literal_path(git_dir)
-			git_work_tree_cache.canonical = resolved_work_tree and util().canonical_path(resolved_work_tree) or nil
-			git_work_tree_cache.directory = resolved_git_dir and util().normalize_literal_path(resolved_git_dir) or nil
+			selection.canonical = resolved_work_tree and util().canonical_path(resolved_work_tree, read) or nil
+			selection.directory = resolved_git_dir and util().normalize_literal_path(resolved_git_dir) or nil
+		end
+		if latest_selection == selection then
+			git_work_tree_cache = selection
 		end
 	end
-	local root = git_work_tree_cache.canonical
+	local root = selection.canonical
 	if not root or not cwd or cwd == "" then
 		return false
 	end
-	local relative = util().relative_literal_path(root, util().canonical_path(cwd), vim.fn.has("win32") == 1)
-	return relative ~= nil and not inside_nested_repository(root, relative), git_work_tree_cache.directory, root
+	local relative = util().relative_literal_path(root, util().canonical_path(cwd, read), vim.fn.has("win32") == 1)
+	return relative and not inside_nested_repository(root, relative, read) and selection or false
+end
+
+-- Probe selectors can live on a different mount. Resolve them inside the
+-- probe's deadline and pass that decision directly to its child process.
+function M.git_probe_async(task, cwd, done)
+	local tree, dir = vim.env.GIT_WORK_TREE, vim.env.GIT_DIR
+	if not tree or not dir then
+		return done()
+	end
+	local base = vim.uv.cwd()
+	util().walk_async(task, function(read)
+		local function checked_read(method, path)
+			local value, err = read(method, path)
+			if err and not (err:match("^ENOENT") or err:match("^ENOTDIR")) then
+				error(err, 0)
+			end
+			return value
+		end
+		local selection = git_work_tree({ GIT_WORK_TREE = tree, GIT_DIR = dir }, cwd, checked_read)
+		if tree ~= vim.env.GIT_WORK_TREE or dir ~= vim.env.GIT_DIR or base ~= vim.uv.cwd() then
+			error("Git environment changed during repository discovery", 0)
+		end
+		return selection
+	end, done)
 end
 
 local function apply_c_messages_locale(opts, extra)
@@ -127,14 +162,18 @@ function M.command_options(args, opts)
 		-- Preserve a dotfiles repository only within its explicit work tree and
 		-- outside nested repositories.
 		local environment = apply_c_messages_locale(opts, { GIT_TERMINAL_PROMPT = "0", GIT_OPTIONAL_LOCKS = "0" })
-		local keep_work_tree, git_dir, work_tree = uses_git_work_tree(environment, opts.cwd)
+		local selection = opts.git_selection
+		opts.git_selection = nil
+		if selection == nil then
+			selection = git_work_tree(environment, opts.cwd)
+		end
 		local selectors = {
 			GIT_LITERAL_PATHSPECS = true,
 			GIT_GLOB_PATHSPECS = true,
 			GIT_NOGLOB_PATHSPECS = true,
 			GIT_ICASE_PATHSPECS = true,
-			GIT_DIR = not keep_work_tree,
-			GIT_WORK_TREE = not keep_work_tree,
+			GIT_DIR = not selection,
+			GIT_WORK_TREE = not selection,
 			GIT_COMMON_DIR = true,
 			GIT_INDEX_FILE = true,
 			GIT_OBJECT_DIRECTORY = true,
@@ -148,10 +187,10 @@ function M.command_options(args, opts)
 		for key in pairs(environment) do
 			if selectors[key:upper()] then
 				environment[key] = nil
-			elseif keep_work_tree and key:upper() == "GIT_DIR" then
-				environment[key] = git_dir
-			elseif keep_work_tree and key:upper() == "GIT_WORK_TREE" then
-				environment[key] = work_tree
+			elseif selection and key:upper() == "GIT_DIR" then
+				environment[key] = selection.directory
+			elseif selection and key:upper() == "GIT_WORK_TREE" then
+				environment[key] = selection.canonical
 			end
 		end
 		-- Git's global literal flag exports GIT_LITERAL_PATHSPECS to hooks.

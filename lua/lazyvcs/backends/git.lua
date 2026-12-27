@@ -51,6 +51,10 @@ local function status_label(code)
 end
 
 function M.probe(path)
+	-- A worktree link can have a new target with the same environment.
+	if vim.env.GIT_WORK_TREE then
+		util.invalidate_git_entries()
+	end
 	local root, err = get_root(path)
 	if not root then
 		return nil, err
@@ -64,13 +68,20 @@ local function discover_root_async(path, opts, callback)
 		if not cwd then
 			return task:finish(nil, cwd_err)
 		end
-		task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
-			cwd = cwd,
-			root = opts.root,
-			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-		}, function(root, err, extra)
-			task:finish(root, err, extra)
-		end))
+		local function discover(selection)
+			task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
+				cwd = cwd,
+				root = opts.root,
+				git_selection = selection,
+				timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
+			}, function(root, err, extra)
+				task:finish(root, err, extra)
+			end))
+		end
+		if opts.root then
+			return discover()
+		end
+		require("lazyvcs.process_options").git_probe_async(task, cwd, discover)
 	end)
 	return process.probe_directory(task, path, opts, probe)
 end

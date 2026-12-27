@@ -276,6 +276,45 @@ function M.existing_directory(path)
 	return nil, "No existing directory for " .. path
 end
 
+---Run a filesystem walk without blocking input. The walk calls read(method, path)
+---for each request. Cancellation stops both the outstanding request and the walk.
+function M.walk_async(task, visit, done)
+	local walk = coroutine.create(function()
+		return visit(coroutine.yield)
+	end)
+	local pending, schedule_step
+	local function cancel()
+		if pending then
+			pcall(vim.uv.cancel, pending)
+			pending = nil
+		end
+	end
+	task:on_cancel(cancel)
+	local received = M.safe_callback(function(err, result)
+		pending = nil
+		schedule_step(result, err)
+	end)
+	local function advance(result, read_err)
+		local ok, method, path = coroutine.resume(walk, result, read_err)
+		if not ok then
+			return task:finish(nil, method)
+		end
+		if coroutine.status(walk) == "dead" then
+			return done(method)
+		end
+		local started, request, err = pcall(method, path, received)
+		if not started or err then
+			return task:finish(nil, err or request)
+		end
+		pending = request
+		if not task:is_active() then
+			cancel()
+		end
+	end
+	schedule_step = vim.schedule_wrap(M.safe_callback(task:guard(advance)))
+	schedule_step()
+end
+
 ---Discover ancestors without blocking navigation; cancellation stops the walk.
 function M.existing_directory_async(path, callback)
 	local task = require("lazyvcs.backends.task").new(callback)
@@ -382,14 +421,22 @@ end
 -- Canonicalize root identities by resolving symlinks. Missing paths retain their
 -- normalized spelling; verified membership uses relpath instead.
 ---@param path string|nil
+---@param read? function Filesystem reader for an asynchronous walk.
 ---@return string
-function M.canonical_path(path)
+function M.canonical_path(path, read)
 	if not path or path == "" then
 		return path or ""
 	end
 	local absolute = absolute_literal_path(path)
 	local normalized = M.normalize_literal_path(absolute or path)
-	local resolved = absolute and vim.uv.fs_realpath(absolute)
+	local resolved
+	if absolute then
+		if read then
+			resolved = read(vim.uv.fs_realpath, absolute)
+		else
+			resolved = vim.uv.fs_realpath(absolute)
+		end
+	end
 	return resolved and M.normalize_literal_path(resolved) or normalized
 end
 
