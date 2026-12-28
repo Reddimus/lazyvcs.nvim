@@ -96,8 +96,20 @@ local function implicit_git_root(real, admin, read, task)
 	return require("lazyvcs.backends.git_index").default_worktree(admin, read, task) and admin or true
 end
 
-local function git_work_tree(real, admin, read, task)
-	local git_dir, tree = vim.env.GIT_DIR, vim.env.GIT_WORK_TREE
+local function selectors_match(shared)
+	if not shared or vim.deep_equal(shared.git_selectors, selectors.git_selectors()) then
+		return true
+	end
+	shared.drifted = true
+	return false
+end
+
+local function git_work_tree(real, admin, read, task, shared)
+	if not selectors_match(shared) then
+		return true
+	end
+	local env = shared and shared.git_selectors or vim.env
+	local git_dir, tree = env.GIT_DIR, env.GIT_WORK_TREE
 	if admin == true or not git_dir or git_dir == "" or not tree or tree == "" then
 		return implicit_git_root(real, admin, read, task)
 	end
@@ -106,7 +118,7 @@ local function git_work_tree(real, admin, read, task)
 		return true
 	end
 	local root, err = read(vim.uv.fs_realpath, absolute)
-	if inconclusive(err) then
+	if inconclusive(err) or not selectors_match(shared) then
 		return true
 	end
 	root = root or absolute
@@ -122,7 +134,7 @@ local function git_work_tree(real, admin, read, task)
 	return root
 end
 
-local function inside_admin(dir, name, read, task)
+local function inside_admin(dir, name, read, task, shared)
 	local admin = find_admin(dir, name, read, task)
 	if admin == true then
 		return true
@@ -144,7 +156,7 @@ local function inside_admin(dir, name, read, task)
 		admin = find_admin(real, name, read, task)
 	end
 	if name == "git" then
-		return git_work_tree(real, admin, read, task)
+		return git_work_tree(real, admin, read, task, shared)
 	end
 	return admin
 end
@@ -153,9 +165,9 @@ local function read_sync(method, path)
 	return method(path)
 end
 
-local function inside_admin_async(dir, name, task, done)
+local function inside_admin_async(dir, name, task, done, shared)
 	util.walk_async(task, function(read)
-		return inside_admin(dir, name, read, task)
+		return inside_admin(dir, name, read, task, shared)
 	end, done)
 end
 
@@ -486,10 +498,6 @@ local timeout_error = "Repository discovery timed out"
 -- Each confirmation needs a lookup started after its prompt. Move pending
 -- writers to that lookup, keeping their original deadlines and cancellation
 -- handles. Readers can still use the earlier result.
-local function selectors_match(shared)
-	return vim.deep_equal(shared.git_selectors, selectors.git_selectors())
-end
-
 local function start_lookup(key, previous)
 	local shared = { listeners = {}, owner = Task.new(), git_selectors = selectors.git_selectors() }
 	in_flight[key] = shared
@@ -685,44 +693,41 @@ probe_directory = function(key, path, shared, opts)
 			completed(name, info, err, extra)
 		end))
 		local function probed(info, err, extra)
-			shared.drifted = shared.drifted
-				or not selectors_match(shared)
-				or err == "Git environment changed during repository discovery"
+			if not selectors_match(shared) or err == "Git environment changed during repository discovery" then
+				shared.drifted = true
+			end
 			if name == "git" and not info and not repository_failure(err, key, true) and probe:is_active() then
 				if shared.drifted then
 					admin.git = true
 				else
 					return inside_admin_async(key, name, probe, function(found)
-						shared.drifted = shared.drifted or not selectors_match(shared)
-						admin.git = found or shared.drifted
+						admin.git = found or not selectors_match(shared) or shared.drifted == true
 						probe:finish(nil, err, extra)
-					end)
+					end, shared)
 				end
 			end
 			probe:finish(info, err, extra)
 		end
-		local function launch()
-			executable.check_async(
+		local function start_probe()
+			local ok, err = pcall(
+				executable.check_async,
 				probe,
 				name,
-				probe:guard(function(present, err)
+				probe:guard(function(present, check_err)
 					if not present then
 						if present == false then
 							missing[name] = true
 						end
-						return probed(nil, err or (name .. " executable not found"))
+						return probed(nil, check_err or (name .. " executable not found"))
 					end
-					local ok, call_err = pcall(function()
+					local started, call_err = pcall(function()
 						probe:add(backend_module(name).probe_async(key, probed, probe_opts))
 					end)
-					if not ok then
+					if not started then
 						probe:finish_later(nil, call_err)
 					end
 				end)
 			)
-		end
-		local function start_probe()
-			local ok, err = pcall(launch)
 			if not ok then
 				probe:finish_later(nil, err)
 			end
@@ -953,9 +958,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			if not backend then
 				return task:finish(nil, err)
 			end
-			target.root = target.root or root
-			target.repo_root = target.repo_root or root
-			target.vcs = backend.name
+			target.root, target.repo_root, target.vcs = target.root or root, target.repo_root or root, backend.name
 			load(backend)
 		end, opts))
 	else
