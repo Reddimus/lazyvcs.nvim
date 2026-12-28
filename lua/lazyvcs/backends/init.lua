@@ -5,6 +5,9 @@ local executable = require("lazyvcs.backends.executable")
 local selectors = require("lazyvcs.process_options")
 local admin_scan = require("lazyvcs.backends.admin")
 local ownership = require("lazyvcs.backends.ownership")
+local repository_failure = ownership.repository_failure
+local add_probe_error = ownership.add_probe_error
+local absence_error = ownership.absence_error
 local selectors_match = admin_scan.selectors_match
 
 local M = {}
@@ -67,8 +70,12 @@ local function cache_evict(key)
 	end
 end
 
-local function cache_put(key, value, env)
+local function cache_put(key, value, env, seq_for, observed)
 	value.git_selectors = env or selectors.git_selectors()
+	if seq_for then
+		value.seq_for = { git = seq_for.git, svn = seq_for.svn }
+		value.observed = observed and { git = observed.git == true, svn = observed.svn == true } or {}
+	end
 	if not probe_cache[key] then
 		probe_cursor = probe_cursor % 512 + 1
 		local previous = probe_order[probe_cursor]
@@ -101,12 +108,22 @@ local function git_only_display(hit, opts)
 		and executable.cached("svn", true) ~= true
 end
 
+local function cached_contradicted(key, hit, env)
+	return hit ~= nil
+		and hit.seq_for ~= nil
+		and ownership.contradicted(key, hit.seq_for, hit.backend and hit or nil, env, hit.observed)
+end
+
 local function cache_get(key, opts)
 	local hit = probe_cache[key]
 	if opts and opts.require_complete and (in_flight[key] or (hit and hit.problem)) then
 		return nil
 	end
-	if not hit or not vim.deep_equal(hit.git_selectors, selectors.git_selectors()) then
+	local env = selectors.git_selectors()
+	if not hit or not vim.deep_equal(hit.git_selectors, env) then
+		return nil
+	end
+	if cached_contradicted(key, hit, env) then
 		return nil
 	end
 	if hit.backend and (not hit.problem or git_only_display(hit, opts)) then
@@ -160,50 +177,6 @@ function M.invalidate(path)
 	for key in pairs(in_flight) do
 		invalidate_lookup(key)
 	end
-end
-
-local function repository_failure(err, path, missing_only)
-	-- Error messages quote repository paths; words within those paths are not
-	-- cancellation, timeout or output-limit diagnostics.
-	err = tostring(err or "")
-	if path then
-		err = err:gsub(vim.pesc(path), "")
-	end
-	err = err:gsub("(['\"]).-%1", ""):lower()
-	if
-		err:find("cancel")
-		or err:find("timed out")
-		or err:find("timeout")
-		or err:find("truncat")
-		or err:find("output limit")
-	then
-		return false
-	end
-	-- A broken worktree pointer names a specific Git directory. Discovery
-	-- failed there, so an enclosing SVN checkout cannot authorize a write.
-	if missing_only and err:find("not a git repository:", 1, true) then
-		return false
-	end
-	return err:find("not a git repository", 1, true)
-		or err:find("not a working copy", 1, true)
-		or err:find("e155007", 1, true)
-		or (not missing_only and err:find("cannot change to", 1, true))
-end
-
--- Absence is the normal answer outside a working copy. Keep only errors that explain
--- why a probe failed, such as Git's dubious-ownership refusal.
-local function add_probe_error(errors, err, key)
-	err = err and tostring(err) or ""
-	if err ~= "" and not repository_failure(err, key, true) and not err:match("executable not found$") then
-		if not vim.tbl_contains(errors, err) then
-			errors[#errors + 1] = err
-		end
-	end
-end
-
-local function absence_error(path, errors)
-	local generic = "No Git or SVN working copy found for " .. path
-	return #errors == 0 and generic or generic .. ": " .. table.concat(errors, "; ")
 end
 
 -- A known outer root cannot win. Git wins ties. A true marker means
@@ -310,6 +283,7 @@ function M.resolve(path, opts)
 		and previous
 		and previous.backend
 		and previous.backend.name == "git"
+		and not cached_contradicted(key, previous, env)
 		and executable.same_env(previous.git_only)
 		and previous.missing
 		and previous.missing.svn
@@ -326,7 +300,14 @@ function M.resolve(path, opts)
 		local epoch = key_epoch(key)
 		local seq = ownership.next_seq()
 		local seq_for = { git = seq, svn = seq }
-		local results, missing, admin, svn_skip_env = {}, {}, {}, nil
+		local results, missing, admin, observed, svn_skip_env = {}, {}, {}, {}, nil
+		local function record_sync(name)
+			if epoch == key_epoch(key) and vim.deep_equal(selectors.git_selectors(), env) then
+				if ownership.record(key, name, seq_for[name], env, results, missing, admin) then
+					observed[name] = true
+				end
+			end
+		end
 		for _, name in ipairs(names) do
 			local backend, info, probe_err, extra
 			if
@@ -342,6 +323,7 @@ function M.resolve(path, opts)
 			elseif needs_svn_scan(name, previous, opts.require_complete) then
 				admin.svn = admin_scan.inside_admin_sync(key, name)
 				if admin.svn then
+					record_sync(name)
 					backend = probe_backend(name, missing)
 				end
 			else
@@ -355,6 +337,14 @@ function M.resolve(path, opts)
 				err = probe_err,
 				problem = (info and info.problem) or (extra and extra.problem),
 			}
+			if
+				name == "svn"
+				or results.git.root
+				or results.git.problem ~= nil
+				or (repository_failure(results.git.err, key, true) and not missing.git)
+			then
+				record_sync(name)
+			end
 		end
 		local had_git = previous and previous.backend and previous.backend.name == "git"
 		if
@@ -364,20 +354,23 @@ function M.resolve(path, opts)
 		then
 			admin.git = admin_scan.inside_admin_sync(key, "git")
 		end
+		if not observed.git then
+			record_sync("git")
+		end
 		local best, errors = choose_owner(key, previous, results, missing, admin, svn_skip_env)
 		local stale = epoch ~= key_epoch(key) or not vim.deep_equal(selectors.git_selectors(), env)
-		if not stale and ownership.reconcile(key, seq_for, best, env, results, missing, admin, repository_failure) then
+		if not stale and ownership.contradicted(key, seq_for, best, env, observed) then
 			stale = true
 		end
 		if not best then
 			local err = absence_error(path, errors)
 			if not stale then
-				cache_put(key, { err = err, at = vim.uv.now(), missing = missing }, env)
+				cache_put(key, { err = err, at = vim.uv.now(), missing = missing }, env, seq_for, observed)
 			end
 			return resolution(nil, err, opts.require_complete, stale)
 		end
 		if not stale then
-			cache_put(key, best, env)
+			cache_put(key, best, env, seq_for, observed)
 		end
 		return resolution(best, nil, opts.require_complete, stale)
 	end)
@@ -565,7 +558,14 @@ probe_directory = function(key, path, shared, opts)
 	local seq = ownership.next_seq()
 	shared.seq_for = { git = seq, svn = seq }
 	local pending = #names
-	local results, missing, admin, svn_skip_env = {}, {}, {}, nil
+	local results, missing, admin, observed, svn_skip_env = {}, {}, {}, {}, nil
+	local function record_backend(name)
+		if not shared.drifted and selectors_match(shared) and shared.epoch == key_epoch(key) then
+			if ownership.record(key, name, shared.seq_for[name], shared.git_selectors, results, missing, admin) then
+				observed[name] = true
+			end
+		end
+	end
 	-- A reader may expire before the shared probes. Use the usual ownership
 	-- rules and let its follow-up reads reuse the provisional result.
 	shared.partial = function()
@@ -581,20 +581,11 @@ probe_directory = function(key, path, shared, opts)
 		local failure = not best and absence_error(path, errors) or nil
 		local superseded = valid_env
 			and shared.epoch == key_epoch(key)
-			and ownership.reconcile(
-				key,
-				shared.seq_for,
-				best,
-				shared.git_selectors,
-				results,
-				missing,
-				admin,
-				repository_failure
-			)
+			and ownership.contradicted(key, shared.seq_for, best, shared.git_selectors, observed)
 		if current and not superseded then
 			if best then
 				best.git_only = nil
-				cache_put(key, best, shared.git_selectors)
+				cache_put(key, best, shared.git_selectors, shared.seq_for, observed)
 			elseif not next(shared.listeners) then
 				-- Never cache a timed-out lookup as absence; only clear any
 				-- stale entry that choose_owner already definitively rejected.
@@ -615,6 +606,7 @@ probe_directory = function(key, path, shared, opts)
 			err = err,
 			problem = (info and info.problem) or (extra and extra.problem),
 		}
+		record_backend(name)
 		pending = pending - 1
 		if pending > 0 then
 			return
@@ -633,16 +625,7 @@ probe_directory = function(key, path, shared, opts)
 		if
 			valid_env
 			and shared.epoch == key_epoch(key)
-			and ownership.reconcile(
-				key,
-				shared.seq_for,
-				best,
-				shared.git_selectors,
-				results,
-				missing,
-				admin,
-				repository_failure
-			)
+			and ownership.contradicted(key, shared.seq_for, best, shared.git_selectors, observed)
 		then
 			stale = true
 		end
@@ -652,7 +635,18 @@ probe_directory = function(key, path, shared, opts)
 		end
 		if not stale and not shared.isolated then
 			checked_at[key] = vim.uv.now()
-			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing }, shared.git_selectors)
+			cache_put(
+				key,
+				best or { err = failure, at = vim.uv.now(), missing = missing },
+				shared.git_selectors,
+				shared.seq_for,
+				observed
+			)
+		elseif not stale and shared.isolated then
+			local cached = cached_previous(key, shared.git_selectors)
+			if cached and (cached.backend ~= (best and best.backend) or cached.root ~= (best and best.root)) then
+				cache_evict(key)
+			end
 		end
 		shared.owner:finish()
 		shared.release()
@@ -724,6 +718,7 @@ probe_directory = function(key, path, shared, opts)
 				if not found then
 					return probe:finish(nil, "not a working copy")
 				end
+				record_backend(name)
 				start_probe()
 			end)
 		elseif probe:is_active() then
@@ -732,7 +727,7 @@ probe_directory = function(key, path, shared, opts)
 			if name == "svn" then
 				svn_skip_env = executable.env_key()
 				shared.check_svn = function()
-					shared.check_svn, missing.svn, results.svn, svn_skip_env = nil, nil, nil, nil
+					shared.check_svn, missing.svn, results.svn, observed.svn, svn_skip_env = nil, nil, nil, nil, nil
 					shared.seq_for.svn = ownership.next_seq()
 					if probe:is_active() then
 						shared.owner:remove(probe)
