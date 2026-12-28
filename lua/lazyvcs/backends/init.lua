@@ -81,6 +81,16 @@ end
 -- Bound both negative results and provisional results for readers.
 local NEGATIVE_TTL_MS = 5000
 
+local function git_only_display(hit, opts)
+	return opts
+		and opts.display_only
+		and hit.git_only
+		and hit.git_only.path == vim.env.PATH
+		and hit.git_only.pathext == vim.env.PATHEXT
+		and executable.cached("git") ~= false
+		and executable.cached("svn", true) ~= true
+end
+
 local function cache_get(key, opts)
 	local hit = probe_cache[key]
 	if opts and opts.require_complete and (in_flight[key] or (hit and hit.problem)) then
@@ -89,7 +99,7 @@ local function cache_get(key, opts)
 	if not hit or not vim.deep_equal(hit.git_selectors, selectors.git_selectors()) then
 		return nil
 	end
-	if hit.backend and (not hit.problem or (not hit.partial and opts and opts.display_only)) then
+	if hit.backend and (not hit.problem or git_only_display(hit, opts)) then
 		return hit
 	end
 	if not hit.at then
@@ -200,6 +210,9 @@ local function check_owner(best, errors, missing, admin)
 	if #errors > 0 or missing[other] then
 		best.problem = #errors > 0 and table.concat(errors, "; ") or other .. " executable not found"
 		best.at, best.missing = vim.uv.now(), missing
+		if other == "svn" and marker == nil and #errors == 0 and missing.svn then
+			best.git_only = { path = vim.env.PATH, pathext = vim.env.PATHEXT }
+		end
 	end
 end
 
@@ -220,7 +233,7 @@ local function choose_owner(key, previous, results, missing, admin)
 	if best then
 		check_owner(best, errors, missing, admin)
 		if results.git.problem then
-			best.problem, best.at, best.missing = results.git.problem, vim.uv.now(), missing
+			best.problem, best.at, best.missing, best.git_only = results.git.problem, vim.uv.now(), missing, nil
 		end
 	end
 	if previous and previous.backend and (not best or (best.problem and #best.root <= #previous.root)) then
@@ -503,7 +516,7 @@ probe_directory = function(key, path, shared, opts)
 		local failure = not best and absence_error(path, errors) or nil
 		if current then
 			if best then
-				best.partial = true
+				best.git_only = nil
 				cache_put(key, best, shared.git_selectors)
 			elseif not next(shared.listeners) then
 				-- Never cache a timed-out lookup as absence; only clear any

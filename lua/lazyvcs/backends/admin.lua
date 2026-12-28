@@ -125,11 +125,11 @@ local function git_work_tree(real, admin, read, task, shared)
 	local windows = vim.fn.has("win32") == 1
 	-- Child processes drop the selectors outside the tree and inside
 	-- nested repositories. A .git at or above the tree does not override it.
-	if not util.relative_literal_path(root, real, windows) then
+	if
+		not util.relative_literal_path(root, real, windows)
+		or (admin and not util.relative_literal_path(admin, root, windows))
+	then
 		return implicit_git_root(real, admin, read, task)
-	end
-	if admin and not util.relative_literal_path(admin, root, windows) then
-		return true
 	end
 	return root
 end
