@@ -56,41 +56,47 @@ end
 -- One worker reads both the selector paths and the index. Separate
 -- callbacks leave a window for edits while the other lookup is pending.
 local function snapshot(requests, index)
-	local values = {}
-	local paths = vim.mpack.decode(requests)
-	paths[#paths + 1] = { "fs_stat", index }
-	for n, request in ipairs(paths) do
-		local method = request[1]
-		local optional = method == "fs_stat_optional"
-		local value, err, code
-		if method == "fs_readlink" then
-			local lstat, lerr, lcode = vim.uv.fs_lstat(request[2])
-			if not lstat then
-				if lcode ~= "ENOENT" and lcode ~= "ENOTDIR" then
-					return nil, lerr or "Git metadata unavailable"
-				end
-				value = false
-			elseif lstat.type == "link" then
-				value, err, code = vim.uv.fs_readlink(request[2])
-				if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
-					return nil, err or "Git metadata unavailable"
+	local ok, packed, err = pcall(function()
+		local values = {}
+		local paths = vim.mpack.decode(requests)
+		paths[#paths + 1] = { "fs_stat", index }
+		for n, request in ipairs(paths) do
+			local method = request[1]
+			local optional = method == "fs_stat_optional"
+			local value, stat_err, code
+			if method == "fs_readlink" then
+				local lstat, lerr, lcode = vim.uv.fs_lstat(request[2])
+				if not lstat then
+					if lcode ~= "ENOENT" and lcode ~= "ENOTDIR" then
+						return nil, lerr or "Git metadata unavailable"
+					end
+					value = false
+				elseif lstat.type == "link" then
+					value, stat_err, code = vim.uv.fs_readlink(request[2])
+					if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
+						return nil, stat_err or "Git metadata unavailable"
+					end
+				else
+					value = false
 				end
 			else
-				value = false
-			end
-		else
-			value, err, code = vim.uv[optional and "fs_stat" or method](request[2])
-			if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
-				if optional then
-					value = "error:" .. tostring(code or err)
-				else
-					return nil, err or "Git metadata unavailable"
+				value, stat_err, code = vim.uv[optional and "fs_stat" or method](request[2])
+				if not value and code ~= "ENOENT" and code ~= "ENOTDIR" then
+					if optional then
+						value = "error:" .. tostring(code or stat_err)
+					else
+						return nil, stat_err or "Git metadata unavailable"
+					end
 				end
 			end
+			values[n] = value or false
 		end
-		values[n] = value or false
+		return vim.mpack.encode(values)
+	end)
+	if not ok then
+		return nil, tostring(packed)
 	end
-	return vim.mpack.encode(values)
+	return packed, err
 end
 
 local function verify(task, probe, dir, done)
