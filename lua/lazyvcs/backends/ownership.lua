@@ -135,14 +135,20 @@ function M.choose_owner(key, previous, results, missing, admin, svn_skip_env)
 			best.problem, best.at, best.missing, best.git_only = results.git.problem, vim.uv.now(), missing, nil
 		end
 	end
-	if previous and previous.backend and (not best or (best.problem and #best.root <= #previous.root)) then
+	if
+		previous
+		and previous.backend
+		and (not best or (best.problem and not competes(best.backend.name, best.root, previous.root)))
+	then
 		local name = previous.backend.name
+		local other = name == "git" and "svn" or "git"
 		local result = results[name]
 		local marker = admin[name]
 		if
 			not result.root
 			and marker ~= false
 			and (type(marker) ~= "string" or same_path(previous.root, marker))
+			and not (type(admin[other]) == "string" and competes(other, admin[other], previous.root))
 			and not M.repository_failure(result.err, key, true)
 		then
 			return {
@@ -251,7 +257,10 @@ local function is_contradicted(state, seq_for, best, observed, ignore_start)
 			local recorded = obs ~= nil and obs ~= false
 			local definitive = type(obs) == "number"
 			for _, item in ipairs(state[name] or {}) do
-				local ignored = ignore_start and item.start == ignore_start[name] and not is_definitive(item)
+				local ignored = ignore_start
+					and item.start == ignore_start[name]
+					and not is_definitive(item)
+					and item.root == nil
 				if
 					not ignored
 					and (item.start ~= start_seq or (not recorded and is_complete(item)))
@@ -273,7 +282,10 @@ local function is_contradicted(state, seq_for, best, observed, ignore_start)
 	local owner_recorded = owner_obs ~= nil and owner_obs ~= false
 	local owner_definitive = type(owner_obs) == "number"
 	for _, item in ipairs(state[owner] or {}) do
-		local ignored = ignore_start and item.start == ignore_start[owner] and not is_definitive(item)
+		local ignored = ignore_start
+			and item.start == ignore_start[owner]
+			and not is_definitive(item)
+			and item.root == nil
 		local same_start_contradicts = not owner_recorded
 			and (is_complete(item) or (type(item.marker) == "string" and not same_path(root, item.marker)))
 		if not ignored and (item.start ~= owner_start or same_start_contradicts) then
@@ -293,10 +305,15 @@ local function is_contradicted(state, seq_for, best, observed, ignore_start)
 	local other_recorded = other_obs ~= nil and other_obs ~= false
 	local other_definitive = type(other_obs) == "number"
 	for _, item in ipairs(state[other] or {}) do
-		local ignored = ignore_start and item.start == ignore_start[other] and not is_definitive(item)
+		local ignored = ignore_start
+			and item.start == ignore_start[other]
+			and not is_definitive(item)
+			and item.root == nil
+		local same_start_contradicts = not other_recorded
+			and (is_complete(item) or (type(item.marker) == "string" and competes(other, item.marker, root)))
 		if
 			not ignored
-			and (item.start ~= other_start or (not other_recorded and is_complete(item)))
+			and (item.start ~= other_start or same_start_contradicts)
 			and (not other_definitive or item.done > other_start)
 		then
 			if contradicts_other(item, other, root, needs_clean_owner) then

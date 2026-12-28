@@ -215,7 +215,6 @@ function M.resolve(path, opts)
 	if opts.require_complete and not opts.force_resolve then
 		-- A synchronous revert must make its own fresh decision. An older
 		-- asynchronous read can finish, but cannot replace that decision.
-		dir_tokens[key] = nil
 		reset_hints()
 		invalidate_lookup(key)
 	end
