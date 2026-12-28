@@ -499,15 +499,18 @@ end
 
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
+	local selectors = require("lazyvcs.process_options")
+	local environment = selectors.git_selectors()
 	return process.locate_async(M, path, on_done, opts, "Not a Git working tree", function(task, root, relpath, timeout)
+		if not vim.deep_equal(environment, selectors.git_selectors()) then
+			return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+		end
 		-- A direct call has no confirmation snapshot. Capture its Git directory
 		-- before the first index read and verify it again before writing.
 		local confirmed = opts.confirmed_repo
 		local selection = { canonical = root, directory = confirmed and confirmed.git_dir }
 		local index = require("lazyvcs.backends.git_index")
 		local inspect, before, retried
-		local selectors = require("lazyvcs.process_options")
-		local environment = selectors.git_selectors()
 		local function perform_restore(after)
 			if not vim.deep_equal(environment, selectors.git_selectors()) then
 				return task:finish(nil, "Git environment changed during Discard; nothing was restored")

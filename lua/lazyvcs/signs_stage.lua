@@ -135,156 +135,178 @@ end
 -- HEAD's blob for relpath and its oid, or nil and why there is nothing to restore.
 local function read_head(snapshot, callback)
 	local selection, relpath = snapshot.git_selection, snapshot.base_identity.relpath
-	local query = {
-		"git",
-		"-c",
-		"core.warnAmbiguousRefs=false",
-		"rev-parse",
-		"--git-common-dir",
-		"--revs-only",
-		"HEAD^{commit}",
-		"--symbolic-full-name",
-		"HEAD",
-	}
-	git(selection, query, nil, function(result, err)
-		if not result then
-			return callback(nil, err)
-		end
-		-- Only the directory may contain newlines. Detached HEAD has no branch.
-		local output = vim.fn.has("win32") == 1 and result.stdout:gsub("\r\n", "\n") or result.stdout
-		local common, revision, ref = output:match("^(.+)\n(%x+)\n([^\n]+)\n$")
-		if not revision then
-			return callback(nil, "HEAD has no commit to unstage to")
-		end
-		if vim.fn.has("win32") == 1 then
-			common = common:gsub("\\", "/")
-		end
-		if common:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and common:match("^%a:/")) then
-			local base = selection.canonical == "/" and "" or selection.canonical:gsub("/+$", "")
-			common = base .. "/" .. common
-		end
-		local dir = selection.directory
-		local seen_refs, refs = {}, {}
-		local function add_ref(path)
-			if not seen_refs[path] then
-				seen_refs[path] = true
-				refs[#refs + 1] = path
+	git(selection, { "git", "symbolic-ref", "-q", "HEAD" }, nil, function(sym_result, sym_err, sym_raw)
+		local sym_ref
+		if sym_result then
+			if sym_result.stdout_truncated or sym_result.stderr_truncated then
+				return callback(nil, "HEAD reference output was truncated")
 			end
-		end
-		local function ref_path(name)
-			if name:match("^refs/bisect/") or name:match("^refs/worktree/") or name:match("^refs/rewritten/") then
-				return dir .. "/" .. name
+			sym_ref = vim.trim(sym_result.stdout)
+			if sym_ref == "" or sym_ref:find("[\r\n%z]") then
+				return callback(nil, "HEAD has no commit to unstage to")
 			end
-			return common .. "/" .. name
+		elseif
+			sym_raw
+			and sym_raw.code == 1
+			and (sym_raw.signal or 0) == 0
+			and not sym_raw.stdout_truncated
+			and not sym_raw.stderr_truncated
+		then
+			sym_ref = "HEAD"
+		else
+			return callback(nil, sym_err)
 		end
-		add_ref(dir .. "/HEAD")
-		add_ref(dir .. "/reftable/tables.list")
-		if common ~= dir then
-			add_ref(common .. "/reftable/tables.list")
-		end
-		local function load_blob()
-			if ref ~= "HEAD" then
-				add_ref(ref_path(ref))
-				add_ref(common .. "/packed-refs")
+		local query = {
+			"git",
+			"-c",
+			"core.warnAmbiguousRefs=false",
+			"rev-parse",
+			"--git-common-dir",
+			"--revs-only",
+			sym_ref .. "^{commit}",
+			"--symbolic-full-name",
+			sym_ref,
+		}
+		git(selection, query, nil, function(result, err)
+			if not result then
+				return callback(nil, err)
 			end
-			if snapshot.refs and not vim.deep_equal(snapshot.refs, refs) then
-				return callback(nil, "HEAD changed while confirmation was open")
+			-- Only the directory may contain newlines. Detached HEAD has no branch.
+			local output = vim.fn.has("win32") == 1 and result.stdout:gsub("\r\n", "\n") or result.stdout
+			local common, revision, ref = output:match("^(.+)\n(%x+)\n([^\n]+)\n$")
+			if not revision or ref ~= sym_ref then
+				return callback(nil, "HEAD has no commit to unstage to")
 			end
-			snapshot.refs = refs
-			local args = { "git", "--literal-pathspecs", "ls-tree", "-z", revision, "--", relpath }
-			git(selection, args, nil, function(listing, list_err)
-				if not listing then
-					return callback(nil, list_err)
+			if vim.fn.has("win32") == 1 then
+				common = common:gsub("\\", "/")
+			end
+			if common:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and common:match("^%a:/")) then
+				local base = selection.canonical == "/" and "" or selection.canonical:gsub("/+$", "")
+				common = base .. "/" .. common
+			end
+			local dir = selection.directory
+			local seen_refs, refs = {}, {}
+			local function add_ref(path)
+				if not seen_refs[path] then
+					seen_refs[path] = true
+					refs[#refs + 1] = path
 				end
-				if listing.stdout == "" then
-					return callback(nil, "This file is new in the index; unstage it with gu in the sidebar")
+			end
+			local function ref_path(name)
+				if name:match("^refs/bisect/") or name:match("^refs/worktree/") or name:match("^refs/rewritten/") then
+					return dir .. "/" .. name
 				end
-				local mode, kind, oid, name = listing.stdout:match("^(%d+) (%S+) (%x+)\t([^%z]+)%z$")
-				if name ~= relpath or kind ~= "blob" or (mode ~= "100644" and mode ~= "100755") then
-					return callback(nil, "HEAD has no regular file at this path; unstage it from the sidebar")
+				return common .. "/" .. name
+			end
+			add_ref(dir .. "/HEAD")
+			add_ref(dir .. "/reftable/tables.list")
+			if common ~= dir then
+				add_ref(common .. "/reftable/tables.list")
+			end
+			local function load_blob()
+				if ref ~= "HEAD" then
+					add_ref(ref_path(ref))
+					add_ref(common .. "/packed-refs")
 				end
-				git(
-					selection,
-					{ "git", "cat-file", "blob", oid },
-					{ output_limit_bytes = blob_limit() },
-					function(blob, read_err)
-						if not blob or blob.stdout_truncated then
-							return callback(nil, read_err or "HEAD blob is too large")
-						end
-						if blob.stdout:find("\0", 1, true) then
-							return callback(nil, "Git stores this file as binary; unstage it from the sidebar")
-						end
-						callback(blob.stdout, nil, oid)
+				if snapshot.refs and not vim.deep_equal(snapshot.refs, refs) then
+					return callback(nil, "HEAD changed while confirmation was open")
+				end
+				snapshot.refs = refs
+				local args = { "git", "--literal-pathspecs", "ls-tree", "-z", revision, "--", relpath }
+				git(selection, args, nil, function(listing, list_err)
+					if not listing then
+						return callback(nil, list_err)
 					end
-				)
+					if listing.stdout == "" then
+						return callback(nil, "This file is new in the index; unstage it with gu in the sidebar")
+					end
+					local mode, kind, oid, name = listing.stdout:match("^(%d+) (%S+) (%x+)\t([^%z]+)%z$")
+					if name ~= relpath or kind ~= "blob" or (mode ~= "100644" and mode ~= "100755") then
+						return callback(nil, "HEAD has no regular file at this path; unstage it from the sidebar")
+					end
+					git(
+						selection,
+						{ "git", "cat-file", "blob", oid },
+						{ output_limit_bytes = blob_limit() },
+						function(blob, read_err)
+							if not blob or blob.stdout_truncated then
+								return callback(nil, read_err or "HEAD blob is too large")
+							end
+							if blob.stdout:find("\0", 1, true) then
+								return callback(nil, "Git stores this file as binary; unstage it from the sidebar")
+							end
+							callback(blob.stdout, nil, oid)
+						end
+					)
+				end)
+			end
+			-- Watch every intermediate symbolic ref (both textual loose symrefs and
+			-- core.preferSymlinkRefs OS symlinks) asynchronously under a deadline.
+			local Task = require("lazyvcs.backends.task")
+			local symref_task = Task.new(function(ok, sym_err)
+				if not ok then
+					return callback(nil, sym_err or "HEAD reference check timed out")
+				end
+				load_blob()
 			end)
-		end
-		-- Watch every intermediate symbolic ref (both textual loose symrefs and
-		-- core.preferSymlinkRefs OS symlinks) asynchronously under a deadline.
-		local Task = require("lazyvcs.backends.task")
-		local symref_task = Task.new(function(ok, sym_err)
-			if not ok then
-				return callback(nil, sym_err or "HEAD reference check timed out")
+			local limit = require("lazyvcs.backends.executable").TIMEOUT_MS
+			if limit and limit > 0 then
+				symref_task:set_deadline(math.min(math.ceil(limit), 2147483646), "HEAD reference check timed out")
 			end
-			load_blob()
-		end)
-		local limit = require("lazyvcs.backends.executable").TIMEOUT_MS
-		if limit and limit > 0 then
-			symref_task:set_deadline(math.min(math.ceil(limit), 2147483646), "HEAD reference check timed out")
-		end
-		util.walk_async(symref_task, function(read)
-			local path, visited = dir .. "/HEAD", {}
-			for _ = 1, 16 do
-				local lstat, lstat_err = read(vim.uv.fs_lstat, path)
-				if not lstat then
-					if lstat_err and not (lstat_err:match("^ENOENT") or lstat_err:match("^ENOTDIR")) then
-						error(lstat_err, 0)
-					end
-					return true
-				end
-				local target
-				if lstat.type == "link" then
-					local link, rl_err = read(vim.uv.fs_readlink, path)
-					if not link then
-						if rl_err and not (rl_err:match("^ENOENT") or rl_err:match("^ENOTDIR")) then
-							error(rl_err, 0)
+			util.walk_async(symref_task, function(read)
+				local path, visited = dir .. "/HEAD", {}
+				for _ = 1, 16 do
+					local lstat, lstat_err = read(vim.uv.fs_lstat, path)
+					if not lstat then
+						if lstat_err and not (lstat_err:match("^ENOENT") or lstat_err:match("^ENOTDIR")) then
+							error(lstat_err, 0)
 						end
 						return true
 					end
-					if link:sub(1, 5) == "refs/" then
-						target = link
+					local target
+					if lstat.type == "link" then
+						local link, rl_err = read(vim.uv.fs_readlink, path)
+						if not link then
+							if rl_err and not (rl_err:match("^ENOENT") or rl_err:match("^ENOTDIR")) then
+								error(rl_err, 0)
+							end
+							return true
+						end
+						if link:sub(1, 5) == "refs/" then
+							target = link
+						end
 					end
-				end
-				if not target and (lstat.type == "file" or lstat.type == "link") then
-					local bytes, rerr = read(function(file, cb)
-						require("lazyvcs.fs").read_file_async(symref_task, file, 65536, function(raw, e)
-							cb(e, raw)
-						end)
-					end, path)
-					if rerr and not (rerr:match("^ENOENT") or rerr:match("^ENOTDIR")) then
-						error(rerr, 0)
+					if not target and (lstat.type == "file" or lstat.type == "link") then
+						local bytes, rerr = read(function(file, cb)
+							require("lazyvcs.fs").read_file_async(symref_task, file, 65536, function(raw, e)
+								cb(e, raw)
+							end)
+						end, path)
+						if rerr and not (rerr:match("^ENOENT") or rerr:match("^ENOTDIR")) then
+							error(rerr, 0)
+						end
+						target = bytes and bytes:match("^ref:%s*([^\r\n]+)")
+					elseif not target then
+						return true
 					end
-					target = bytes and bytes:match("^ref:%s*([^\r\n]+)")
-				elseif not target then
-					return true
+					target = target and vim.trim(target)
+					if
+						not target
+						or target == ""
+						or target == "refs/heads/.invalid"
+						or target:find("%z")
+						or visited[target]
+					then
+						return true
+					end
+					visited[target] = true
+					path = ref_path(target)
+					add_ref(path)
 				end
-				target = target and vim.trim(target)
-				if
-					not target
-					or target == ""
-					or target == "refs/heads/.invalid"
-					or target:find("%z")
-					or visited[target]
-				then
-					return true
-				end
-				visited[target] = true
-				path = ref_path(target)
-				add_ref(path)
-			end
-			return true
-		end, function(ok)
-			symref_task:finish(ok)
+				return true
+			end, function(ok)
+				symref_task:finish(ok)
+			end)
 		end)
 	end)
 end
@@ -514,7 +536,7 @@ local function stage_with_gitsigns(context, range, stage_hunk)
 		if not unchanged(true) then
 			return false
 		end
-		local _, root = backends.resolve_cached(context.path)
+		local _, root = backends.resolve_cached(context.path, { display_only = true })
 		local actions = package.loaded["lazyvcs.actions"]
 		local change = root
 			and actions

@@ -126,7 +126,9 @@ function M.available(name, preliminary)
 			at = at,
 			preliminary = preliminary,
 		}
-		in_flight[name] = nil
+		if present then
+			in_flight[name] = nil
+		end
 	end
 	return present
 end
