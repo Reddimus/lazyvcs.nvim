@@ -175,10 +175,13 @@ end
 -- Probe selectors can live on a different mount. Resolve them inside the
 -- probe's deadline and pass that decision directly to its child process.
 -- A writer can capture the selector identity within the same environment check.
-function M.git_probe_async(task, cwd, done, observe, watch_subdir)
-	local env = M.git_selectors()
+function M.git_probe_async(task, cwd, done, observe, watch_subdir, expected_env)
+	local env = expected_env or M.git_selectors()
 	local explicit = env.GIT_WORK_TREE and env.GIT_DIR
 	if not observe and not explicit then
+		if expected_env and not vim.deep_equal(env, M.git_selectors()) then
+			return task:finish(nil, "Git environment changed during repository discovery")
+		end
 		return done(false)
 	end
 	local function check_environment()

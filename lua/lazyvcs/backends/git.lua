@@ -102,7 +102,7 @@ local function discover_root_async(path, opts, callback)
 		if opts.root then
 			return discover()
 		end
-		require("lazyvcs.process_options").git_probe_async(task, cwd, discover)
+		require("lazyvcs.process_options").git_probe_async(task, cwd, discover, nil, nil, opts.git_selectors)
 	end)
 	return process.probe_directory(task, path, opts, probe)
 end

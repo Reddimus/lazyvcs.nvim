@@ -2,6 +2,7 @@
 local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
 local executable = require("lazyvcs.backends.executable")
+local selectors = require("lazyvcs.process_options")
 
 local M = {}
 
@@ -485,12 +486,16 @@ local timeout_error = "Repository discovery timed out"
 -- Each confirmation needs a lookup started after its prompt. Move pending
 -- writers to that lookup, keeping their original deadlines and cancellation
 -- handles. Readers can still use the earlier result.
+local function selectors_match(shared)
+	return vim.deep_equal(shared.git_selectors, selectors.git_selectors())
+end
+
 local function start_lookup(key, previous)
-	local shared = { listeners = {}, owner = Task.new() }
+	local shared = { listeners = {}, owner = Task.new(), git_selectors = selectors.git_selectors() }
 	in_flight[key] = shared
 	if previous then
 		for listener, task in pairs(previous.listeners) do
-			if listener.recheck then
+			if listener.recheck and vim.deep_equal(previous.git_selectors, shared.git_selectors) then
 				previous.listeners[listener] = nil
 				listener.shared = shared
 				shared.listeners[listener] = task
@@ -515,7 +520,7 @@ invalidate_lookup = function(key)
 		return
 	end
 	for listener in pairs(previous.listeners) do
-		if listener.recheck then
+		if listener.recheck and selectors_match(previous) then
 			local shared = start_lookup(key, previous)
 			vim.schedule(util.safe_callback(function()
 				if in_flight[key] == shared and not shared.started then
@@ -569,7 +574,7 @@ function M.resolve_async(path, on_done, opts)
 		end
 	end
 	local shared = in_flight[key]
-	if not shared or opts.force_resolve then
+	if not shared or opts.force_resolve or shared.drifted or not selectors_match(shared) then
 		shared = start_lookup(key, shared)
 	end
 	local listener = {
@@ -611,7 +616,7 @@ probe_directory = function(key, path, shared, opts)
 	-- A reader may expire before the shared probes. Use the usual ownership
 	-- rules and let its follow-up reads reuse the provisional result.
 	shared.partial = function()
-		local current = in_flight[key] == shared
+		local current = in_flight[key] == shared and not shared.drifted and selectors_match(shared)
 		local snapshot = {
 			git = results.git or { err = "Git root discovery timed out" },
 			svn = results.svn or { err = "SVN root discovery timed out" },
@@ -646,13 +651,16 @@ probe_directory = function(key, path, shared, opts)
 		if pending > 0 then
 			return
 		end
-		local stale = in_flight[key] ~= shared
+		local current = in_flight[key] == shared
+		local stale = not current or shared.drifted or not selectors_match(shared)
 		local best, errors = choose_owner(key, not stale and probe_cache[key], results, missing, admin)
 		local failure = not best and absence_error(path, errors) or nil
+		if current then
+			in_flight[key] = nil
+		end
 		if not stale then
 			checked_at[key] = vim.uv.now()
 			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing })
-			in_flight[key] = nil
 		end
 		shared.owner:finish()
 		for subscription, waiting in pairs(shared.listeners) do
@@ -668,7 +676,7 @@ probe_directory = function(key, path, shared, opts)
 		end
 		shared.listeners = {}
 	end
-	local probe_opts = vim.tbl_extend("force", opts, {})
+	local probe_opts = vim.tbl_extend("force", opts, { git_selectors = shared.git_selectors })
 	probe_opts.root = nil
 	-- The last listener to leave stops both probes, including their commands.
 	probe_opts.timeout_ms = 0
@@ -677,11 +685,19 @@ probe_directory = function(key, path, shared, opts)
 			completed(name, info, err, extra)
 		end))
 		local function probed(info, err, extra)
+			shared.drifted = shared.drifted
+				or not selectors_match(shared)
+				or err == "Git environment changed during repository discovery"
 			if name == "git" and not info and not repository_failure(err, key, true) and probe:is_active() then
-				return inside_admin_async(key, name, probe, function(found)
-					admin.git = found
-					probe:finish(nil, err, extra)
-				end)
+				if shared.drifted then
+					admin.git = true
+				else
+					return inside_admin_async(key, name, probe, function(found)
+						shared.drifted = shared.drifted or not selectors_match(shared)
+						admin.git = found or shared.drifted
+						probe:finish(nil, err, extra)
+					end)
+				end
 			end
 			probe:finish(info, err, extra)
 		end
@@ -782,10 +798,13 @@ local function read_async(method, path, on_done, opts, arguments)
 	return task
 end
 
----Asynchronous full session payload. No synchronous repository probe occurs.
-function M.load_async(path, on_done, opts)
-	return read_async("load_async", path, on_done, opts)
+local function dispatch_async(method)
+	return function(path, on_done, opts)
+		return read_async(method, path, on_done, opts)
+	end
 end
+
+M.load_async = dispatch_async("load_async")
 
 -- Thin dispatchers. Each mirrors the identically named backend function.
 local function dispatch(fn_name)
@@ -818,9 +837,10 @@ M.line_revision = dispatch("line_revision")
 M.revision_log = dispatch("revision_log")
 
 --- Async variants report failure through `on_done(nil, err)` rather than returning.
-function M.load_base_async(path, on_done, opts)
-	return read_async("load_base_async", path, on_done, opts)
-end
+M.load_base_async = dispatch_async("load_base_async")
+M.blame_lines_async = dispatch_async("blame_lines_async")
+M.changed_files_async = dispatch_async("changed_files_async")
+M.is_versioned_async = dispatch_async("is_versioned_async")
 
 ---@param path string
 ---@param base_identity table?
@@ -851,10 +871,6 @@ function M.validate_editable_base_async(path, base_identity, callback, opts)
 	return task
 end
 
-function M.blame_lines_async(path, on_done, opts)
-	return read_async("blame_lines_async", path, on_done, opts)
-end
-
 function M.line_revision_async(path, line_number, on_done, opts)
 	return read_async("line_revision_async", path, on_done, opts, { line_number })
 end
@@ -863,16 +879,11 @@ function M.revision_log_async(path, revision, on_done, opts)
 	return read_async("revision_log_async", path, on_done, opts, { revision })
 end
 
-function M.changed_files_async(path, on_done, opts)
-	return read_async("changed_files_async", path, on_done, opts)
-end
-
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
 	local confirmed = opts.confirmed_repo
-	local selectors = require("lazyvcs.process_options")
 	local git_environment = selectors.git_selectors()
-	local lookup = vim.tbl_extend("force", opts, { require_original_lookup = not confirmed })
+	local lookup = vim.tbl_extend("force", opts, { force_resolve = true, require_original_lookup = not confirmed })
 	local task = Task.new(on_done)
 	task:add(resolve_for_write(path, function(backend, root, err)
 		if not task:is_active() then
@@ -894,16 +905,9 @@ function M.revert_file_async(path, on_done, opts)
 	return task
 end
 
-function M.is_versioned_async(path, on_done, opts)
-	return read_async("is_versioned_async", path, on_done, opts)
-end
-
 local function normalize_target(target)
 	if target and target.extra then
-		return vim.tbl_extend("keep", vim.deepcopy(target.extra), {
-			path = target.path,
-			name = target.name,
-		})
+		return vim.tbl_extend("keep", vim.deepcopy(target.extra), { path = target.path, name = target.name })
 	end
 	return vim.deepcopy(target or {})
 end
@@ -911,12 +915,8 @@ end
 ---Resolve a source-control file item into a typed, backend-specific comparison.
 function M.resolve_diff_target(target)
 	target = normalize_target(target)
-	local backend
-	if target.vcs == "git" or target.vcs == "svn" then
-		backend = backend_module(target.vcs)
-	elseif target.path then
-		backend = M.resolve(target.path)
-	end
+	local backend = (target.vcs == "git" or target.vcs == "svn") and backend_module(target.vcs)
+		or (target.path and M.resolve(target.path))
 	if not backend then
 		return nil, "Diff target requires a Git or SVN backend"
 	end
@@ -974,10 +974,7 @@ vim.api.nvim_create_augroup("lazyvcs_backends", { clear = true })
 vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost" }, {
 	group = "lazyvcs_backends",
 	callback = util.safe_callback(function(args)
-		if not util.is_real_file_buffer(args.buf) then
-			return
-		end
-		local path = util.buf_path(args.buf)
+		local path = util.is_real_file_buffer(args.buf) and util.buf_path(args.buf)
 		if not path then
 			return
 		end
