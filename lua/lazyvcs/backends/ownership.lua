@@ -1,13 +1,12 @@
 -- Per-backend ownership observations for concurrent repository discovery.
--- Keeps older lookups from overwriting or authorizing writes against a newer
--- discovery result without conflating skipped or timed-out backends with real
--- repository changes.
+-- Keeps overlapping observations lossless while lookups are active, evicts
+-- contradicted cached entries when the last active lookup finishes, and frees
+-- per-directory observation state once idle.
 local util = require("lazyvcs.util")
 
 local M = {}
 
 local NAMES = { "git", "svn" }
-local MAX_SELECTORS = 16
 
 local lookup_seq = 0
 local dir_owner = {}
@@ -19,63 +18,23 @@ local function same_path(a, b)
 		and util.relative_literal_path(a, b, vim.fn.has("win32") == 1) == "."
 end
 
+local function is_definitive(item)
+	return item.root ~= nil or item.absent == true
+end
+
 local function is_complete(item)
-	return item.root ~= nil or item.absent == true or item.failed == true
+	return is_definitive(item) or item.failed == true
 end
 
 local function same_partial(a, b)
 	return not is_complete(a) and not is_complete(b) and (a.marker == b.marker or same_path(a.marker, b.marker))
 end
 
-local function compact_list(list)
-	if not list or #list <= 1 then
-		return list
-	end
-	local kept = {}
-	for i = #list, 1, -1 do
-		local item = list[i]
-		local duplicate = false
-		if not is_complete(item) then
-			for _, newer in ipairs(kept) do
-				if same_partial(item, newer) then
-					duplicate = true
-					break
-				end
-			end
-		end
-		if not duplicate then
-			kept[#kept + 1] = item
-		end
-	end
-	if #kept == #list then
-		return list
-	end
-	local ordered = {}
-	for i = #kept, 1, -1 do
-		ordered[#ordered + 1] = kept[i]
-	end
-	return ordered
-end
-
-local function trim_bucket(key)
-	local bucket = dir_owner[key]
-	if not bucket then
-		return
-	end
-	for _, entry in ipairs(bucket) do
-		for _, name in ipairs(NAMES) do
-			entry[name] = compact_list(entry[name])
-		end
-	end
-	if #bucket <= MAX_SELECTORS then
-		return
-	end
-	table.sort(bucket, function(a, b)
-		return a.seq < b.seq
-	end)
-	while #bucket > MAX_SELECTORS do
-		table.remove(bucket, 1)
-	end
+local function same_failure(a, b)
+	return a.failed == true
+		and b.failed == true
+		and a.problem == b.problem
+		and (a.marker == b.marker or same_path(a.marker, b.marker))
 end
 
 local function competes(other, marker_or_root, root)
@@ -131,6 +90,83 @@ end
 function M.absence_error(path, errors)
 	local generic = "No Git or SVN working copy found for " .. path
 	return #errors == 0 and generic or generic .. ": " .. table.concat(errors, "; ")
+end
+
+-- A known outer root cannot win. Git wins ties. A true marker means
+-- discovery could not rule out a deeper root.
+local function check_owner(best, errors, missing, admin, svn_skip_env)
+	local other = best.backend.name == "git" and "svn" or "git"
+	local marker = admin[other]
+	if marker == false then
+		return
+	end
+	if type(marker) == "string" then
+		local relative = util.relative_literal_path(marker, best.root, vim.fn.has("win32") == 1)
+		if relative and (relative ~= "." or other == "svn") then
+			return
+		end
+	end
+	if #errors > 0 or missing[other] then
+		best.problem = #errors > 0 and table.concat(errors, "; ") or other .. " executable not found"
+		best.at, best.missing = vim.uv.now(), missing
+		if other == "svn" and marker == nil and #errors == 0 and missing.svn and svn_skip_env then
+			best.git_only = svn_skip_env
+		end
+	end
+end
+
+-- Apply the same tie-break, error handling and previous-owner fallback
+-- regardless of how the probes ran or in which order they completed.
+function M.choose_owner(key, previous, results, missing, admin, svn_skip_env)
+	local best, errors = nil, {}
+	for _, name in ipairs(NAMES) do
+		local result = results[name]
+		if result.root then
+			if not best or #result.root > #best.root then
+				best = { backend = require("lazyvcs.backends." .. name), root = result.root }
+			end
+		else
+			M.add_probe_error(errors, result.err, key)
+		end
+	end
+	if best then
+		check_owner(best, errors, missing, admin, svn_skip_env)
+		if results.git.problem then
+			best.problem, best.at, best.missing, best.git_only = results.git.problem, vim.uv.now(), missing, nil
+		end
+	end
+	if previous and previous.backend and (not best or (best.problem and #best.root <= #previous.root)) then
+		local name = previous.backend.name
+		local result = results[name]
+		local marker = admin[name]
+		if
+			not result.root
+			and marker ~= false
+			and (type(marker) ~= "string" or same_path(previous.root, marker))
+			and not M.repository_failure(result.err, key, true)
+		then
+			return {
+				backend = previous.backend,
+				root = previous.root,
+				retained = previous.retained or not previous.problem,
+				at = vim.uv.now(),
+				missing = missing,
+				problem = #errors > 0 and table.concat(errors, "; ") or name .. " executable not found",
+			}
+		end
+	end
+	return best, errors
+end
+
+-- A refresh can supersede a shared lookup while its listeners wait.
+function M.resolution(best, failure, require_complete, stale)
+	if require_complete and stale then
+		return nil, nil, "Repository discovery changed; retry the operation"
+	end
+	if best and require_complete and best.problem then
+		return nil, nil, "Could not verify repository ownership: " .. best.problem
+	end
+	return best and best.backend, best and best.root, failure
 end
 
 local function extract_obs(name, key, results, missing, admin)
@@ -203,7 +239,7 @@ local function contradicts_other(item, other, root, needs_clean_owner)
 	return item.marker ~= nil and competes(other, item.marker, root)
 end
 
-local function is_contradicted(state, seq_for, best, observed)
+local function is_contradicted(state, seq_for, best, observed, ignore_start)
 	if not state then
 		return false
 	end
@@ -211,11 +247,15 @@ local function is_contradicted(state, seq_for, best, observed)
 	if not best then
 		for _, name in ipairs(NAMES) do
 			local start_seq = seq_for[name]
-			local was_observed = type(observed[name]) == "number"
+			local obs = observed[name]
+			local recorded = obs ~= nil and obs ~= false
+			local definitive = type(obs) == "number"
 			for _, item in ipairs(state[name] or {}) do
+				local ignored = ignore_start and item.start == ignore_start[name] and not is_definitive(item)
 				if
-					(item.start ~= start_seq or (not was_observed and is_complete(item)))
-					and (not was_observed or item.done > start_seq)
+					not ignored
+					and (item.start ~= start_seq or (not recorded and is_complete(item)))
+					and (not definitive or item.done > start_seq)
 					and (item.root or item.marker or item.problem)
 				then
 					return true
@@ -229,11 +269,15 @@ local function is_contradicted(state, seq_for, best, observed)
 	local root = best.root
 	local needs_clean_owner = not best.problem or best.git_only ~= nil
 	local owner_start = seq_for[owner]
-	local owner_done = observed[owner]
-	local owner_observed = type(owner_done) == "number"
+	local owner_obs = observed[owner]
+	local owner_recorded = owner_obs ~= nil and owner_obs ~= false
+	local owner_definitive = type(owner_obs) == "number"
 	for _, item in ipairs(state[owner] or {}) do
-		if item.start ~= owner_start or (not owner_observed and is_complete(item)) then
-			if not owner_observed or item.start > owner_start or item.done > owner_done then
+		local ignored = ignore_start and item.start == ignore_start[owner] and not is_definitive(item)
+		local same_start_contradicts = not owner_recorded
+			and (is_complete(item) or (type(item.marker) == "string" and not same_path(root, item.marker)))
+		if not ignored and (item.start ~= owner_start or same_start_contradicts) then
+			if not owner_definitive or item.start > owner_start or item.done > owner_obs then
 				if contradicts_owner(item, root, needs_clean_owner, false) then
 					return true
 				end
@@ -245,11 +289,15 @@ local function is_contradicted(state, seq_for, best, observed)
 		end
 	end
 	local other_start = seq_for[other]
-	local other_observed = type(observed[other]) == "number"
+	local other_obs = observed[other]
+	local other_recorded = other_obs ~= nil and other_obs ~= false
+	local other_definitive = type(other_obs) == "number"
 	for _, item in ipairs(state[other] or {}) do
+		local ignored = ignore_start and item.start == ignore_start[other] and not is_definitive(item)
 		if
-			(item.start ~= other_start or (not other_observed and is_complete(item)))
-			and (not other_observed or item.done > other_start)
+			not ignored
+			and (item.start ~= other_start or (not other_recorded and is_complete(item)))
+			and (not other_definitive or item.done > other_start)
 		then
 			if contradicts_other(item, other, root, needs_clean_owner) then
 				return true
@@ -274,12 +322,9 @@ end
 
 local function create_entry(key, env)
 	local bucket = dir_owner[key] or {}
-	local entry = { seq = 0, git_selectors = env }
+	local entry = { git_selectors = env }
 	bucket[#bucket + 1] = entry
 	dir_owner[key] = bucket
-	if not active_lookups[key] then
-		trim_bucket(key)
-	end
 	return entry
 end
 
@@ -288,7 +333,7 @@ function M.next_seq()
 	return lookup_seq
 end
 
-function M.acquire(key, has_cache)
+function M.acquire(key, on_idle)
 	active_lookups[key] = (active_lookups[key] or 0) + 1
 	local released = false
 	return function()
@@ -299,11 +344,10 @@ function M.acquire(key, has_cache)
 		local count = (active_lookups[key] or 0) - 1
 		active_lookups[key] = count > 0 and count or nil
 		if not active_lookups[key] then
-			if has_cache(key) then
-				trim_bucket(key)
-			else
-				dir_owner[key] = nil
+			if on_idle then
+				on_idle(key)
 			end
+			dir_owner[key] = nil
 		end
 	end
 end
@@ -325,8 +369,8 @@ end
 ---Record an observation for a single backend as soon as it becomes available.
 ---Keeps overlapping observations lossless so completion order cannot erase a
 ---concurrent root, marker, or failure, and prunes strictly older entries once
----a complete observation supersedes them.
----@return integer|nil done
+---a definitive observation supersedes them.
+---@return integer|boolean|nil recorded
 function M.record(key, name, start_seq, env, results, missing, admin)
 	local obs = extract_obs(name, key, results, missing, admin)
 	if not obs then
@@ -335,27 +379,28 @@ function M.record(key, name, start_seq, env, results, missing, admin)
 	obs.start = start_seq
 	obs.done = M.next_seq()
 	local entry = find_entry(key, env) or create_entry(key, env)
-	local complete = is_complete(obs)
+	local definitive = is_definitive(obs)
 	local next_list = {}
 	for _, item in ipairs(entry[name] or {}) do
-		local superseded = complete and obs.start > item.done
-		local duplicate_partial = not complete and obs.start > item.done and same_partial(item, obs)
-		if item.start ~= obs.start and not superseded and not duplicate_partial then
+		local superseded = definitive and obs.start > item.done
+		local duplicate_partial = not is_complete(obs) and obs.start > item.done and same_partial(item, obs)
+		local duplicate_failure = obs.failed == true and obs.start > item.done and same_failure(item, obs)
+		if item.start ~= obs.start and not superseded and not duplicate_partial and not duplicate_failure then
 			next_list[#next_list + 1] = item
 		end
 	end
 	next_list[#next_list + 1] = obs
 	entry[name] = next_list
-	if obs.done > entry.seq then
-		entry.seq = obs.done
+	if definitive then
+		return obs.done
 	end
-	return complete and obs.done or nil
+	return obs.failed and true or nil
 end
 
 ---Check whether recorded observations contradict a lookup's chosen owner.
 ---@return boolean superseded
-function M.contradicted(key, seq_for, best, env, observed)
-	return is_contradicted(find_entry(key, env), seq_for, best, observed)
+function M.contradicted(key, seq_for, best, env, observed, ignore_start)
+	return is_contradicted(find_entry(key, env), seq_for, best, observed, ignore_start)
 end
 
 return M

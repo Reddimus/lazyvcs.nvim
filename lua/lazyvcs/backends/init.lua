@@ -6,8 +6,9 @@ local selectors = require("lazyvcs.process_options")
 local admin_scan = require("lazyvcs.backends.admin")
 local ownership = require("lazyvcs.backends.ownership")
 local repository_failure = ownership.repository_failure
-local add_probe_error = ownership.add_probe_error
 local absence_error = ownership.absence_error
+local choose_owner = ownership.choose_owner
+local resolution = ownership.resolution
 local selectors_match = admin_scan.selectors_match
 
 local M = {}
@@ -46,14 +47,15 @@ local probe_cache = {}
 local probe_order, probe_slot, probe_cursor = {}, {}, 0
 local in_flight = {}
 local checked_at = {}
-local global_epoch, dir_epoch = 0, {}
+local dir_tokens = setmetatable({}, { __mode = "v" })
 
-local function has_cache(key)
-	return probe_cache[key] ~= nil
-end
-
-local function key_epoch(key)
-	return global_epoch + (dir_epoch[key] or 0)
+local function dir_token(key)
+	local token = dir_tokens[key]
+	if not token then
+		token = {}
+		dir_tokens[key] = token
+	end
+	return token
 end
 
 local function cache_key(path)
@@ -92,9 +94,30 @@ local function cache_put(key, value, env, seq_for, observed)
 	probe_cache[key] = value
 end
 
-local function cached_previous(key, env)
+local function cached_contradicted(key, hit, env, ignore_start)
+	return hit ~= nil
+		and hit.seq_for ~= nil
+		and ownership.contradicted(key, hit.seq_for, hit.backend and hit or nil, env, hit.observed, ignore_start)
+end
+
+local function evict_contradicted(key)
+	local hit = probe_cache[key]
+	if hit and cached_contradicted(key, hit, hit.git_selectors) then
+		cache_evict(key)
+	end
+end
+
+local function cached_entry(key, env)
 	local hit = probe_cache[key]
 	return hit and vim.deep_equal(hit.git_selectors, env) and hit or nil
+end
+
+local function cached_previous(key, env, ignore_start)
+	local hit = cached_entry(key, env)
+	if not hit or cached_contradicted(key, hit, env, ignore_start) then
+		return nil
+	end
+	return hit
 end
 
 -- Bound both negative results and provisional results for readers.
@@ -106,12 +129,6 @@ local function git_only_display(hit, opts)
 		and executable.same_env(hit.git_only)
 		and executable.cached("git") ~= false
 		and executable.cached("svn", true) ~= true
-end
-
-local function cached_contradicted(key, hit, env)
-	return hit ~= nil
-		and hit.seq_for ~= nil
-		and ownership.contradicted(key, hit.seq_for, hit.backend and hit or nil, env, hit.observed)
 end
 
 local function cache_get(key, opts)
@@ -163,13 +180,13 @@ function M.invalidate(path)
 	reset_hints()
 	if path then
 		local key = cache_key(path)
-		dir_epoch[key] = (dir_epoch[key] or 0) + 1
+		dir_tokens[key] = nil
 		ownership.clear(key)
 		cache_evict(key)
 		invalidate_lookup(key)
 		return
 	end
-	global_epoch = global_epoch + 1
+	dir_tokens = setmetatable({}, { __mode = "v" })
 	probe_cache = {}
 	checked_at = {}
 	ownership.clear()
@@ -177,83 +194,6 @@ function M.invalidate(path)
 	for key in pairs(in_flight) do
 		invalidate_lookup(key)
 	end
-end
-
--- A known outer root cannot win. Git wins ties. A true marker means
--- discovery could not rule out a deeper root.
-local function check_owner(best, errors, missing, admin, svn_skip_env)
-	local other = best.backend.name == "git" and "svn" or "git"
-	local marker = admin[other]
-	if marker == false then
-		return
-	end
-	if type(marker) == "string" then
-		local relative = util.relative_literal_path(marker, best.root, vim.fn.has("win32") == 1)
-		if relative and (relative ~= "." or other == "svn") then
-			return
-		end
-	end
-	if #errors > 0 or missing[other] then
-		best.problem = #errors > 0 and table.concat(errors, "; ") or other .. " executable not found"
-		best.at, best.missing = vim.uv.now(), missing
-		if other == "svn" and marker == nil and #errors == 0 and missing.svn and svn_skip_env then
-			best.git_only = svn_skip_env
-		end
-	end
-end
-
--- Apply the same tie-break, error handling and previous-owner fallback
--- regardless of how the probes ran or in which order they completed.
-local function choose_owner(key, previous, results, missing, admin, svn_skip_env)
-	local best, errors = nil, {}
-	for _, name in ipairs(names) do
-		local result = results[name]
-		if result.root then
-			if not best or #result.root > #best.root then
-				best = { backend = backend_module(name), root = result.root }
-			end
-		else
-			add_probe_error(errors, result.err, key)
-		end
-	end
-	if best then
-		check_owner(best, errors, missing, admin, svn_skip_env)
-		if results.git.problem then
-			best.problem, best.at, best.missing, best.git_only = results.git.problem, vim.uv.now(), missing, nil
-		end
-	end
-	if previous and previous.backend and (not best or (best.problem and #best.root <= #previous.root)) then
-		local name = previous.backend.name
-		local result = results[name]
-		local marker = admin[name]
-		if
-			not result.root
-			and marker ~= false
-			and (type(marker) ~= "string" or util.relative_literal_path(previous.root, marker, vim.fn.has("win32") == 1) == ".")
-			and not repository_failure(result.err, key, true)
-		then
-			return {
-				backend = previous.backend,
-				root = previous.root,
-				retained = previous.retained or not previous.problem,
-				at = vim.uv.now(),
-				missing = missing,
-				problem = #errors > 0 and table.concat(errors, "; ") or name .. " executable not found",
-			}
-		end
-	end
-	return best, errors
-end
-
--- A refresh can supersede a shared lookup while its listeners wait.
-local function resolution(best, failure, require_complete, stale)
-	if require_complete and stale then
-		return nil, nil, "Repository discovery changed; retry the operation"
-	end
-	if best and require_complete and best.problem then
-		return nil, nil, "Could not verify repository ownership: " .. best.problem
-	end
-	return best and best.backend, best and best.root, failure
 end
 
 --- Resolve the backend owning `path`.
@@ -273,7 +213,7 @@ function M.resolve(path, opts)
 	if opts.require_complete and not opts.force_resolve then
 		-- A synchronous revert must make its own fresh decision. An older
 		-- asynchronous read can finish, but cannot replace that decision.
-		dir_epoch[key] = (dir_epoch[key] or 0) + 1
+		dir_tokens[key] = nil
 		reset_hints()
 		invalidate_lookup(key)
 	end
@@ -289,7 +229,6 @@ function M.resolve(path, opts)
 		and previous
 		and previous.backend
 		and previous.backend.name == "git"
-		and not cached_contradicted(key, previous, env)
 		and executable.same_env(previous.git_only)
 		and previous.missing
 		and previous.missing.svn
@@ -301,33 +240,34 @@ function M.resolve(path, opts)
 		return previous.backend, previous.root
 	end
 
-	local release = ownership.acquire(key, has_cache)
+	local release = ownership.acquire(key, evict_contradicted)
 	local ok, r1, r2, r3 = pcall(function()
-		local epoch = key_epoch(key)
+		local token = dir_token(key)
 		local seq = ownership.next_seq()
 		local seq_for = { git = seq, svn = seq }
 		local results, missing, admin, observed, svn_skip_env = {}, {}, {}, {}, nil
 		local function record_sync(name)
-			if epoch == key_epoch(key) and vim.deep_equal(selectors.git_selectors(), env) then
+			if token == dir_tokens[key] and vim.deep_equal(selectors.git_selectors(), env) then
 				local done = ownership.record(key, name, seq_for[name], env, results, missing, admin)
 				if done then
 					observed[name] = done
 				end
 			end
 		end
+		local scan_previous = cached_entry(key, env)
 		for _, name in ipairs(names) do
 			local backend, info, probe_err, extra
 			if
 				name == "svn"
 				and results.git.root
 				and not opts.require_complete
-				and not (previous and previous.backend and previous.backend.name == name)
-				and not (previous and previous.problem and not previous.git_only)
+				and not (scan_previous and scan_previous.backend and scan_previous.backend.name == name)
+				and not (scan_previous and scan_previous.problem and not scan_previous.git_only)
 				and not executable.available(name, true)
 			then
 				missing.svn = true
 				svn_skip_env = executable.env_key()
-			elseif needs_svn_scan(name, previous, opts.require_complete) then
+			elseif needs_svn_scan(name, scan_previous, opts.require_complete) then
 				admin.svn = admin_scan.inside_admin_sync(key, name)
 				if admin.svn then
 					record_sync(name)
@@ -364,8 +304,9 @@ function M.resolve(path, opts)
 		if not observed.git then
 			record_sync("git")
 		end
-		local best, errors = choose_owner(key, previous, results, missing, admin, svn_skip_env)
-		local stale = epoch ~= key_epoch(key) or not vim.deep_equal(selectors.git_selectors(), env)
+		local best, errors =
+			choose_owner(key, cached_previous(key, env, seq_for), results, missing, admin, svn_skip_env)
+		local stale = token ~= dir_tokens[key] or not vim.deep_equal(selectors.git_selectors(), env)
 		if not stale and ownership.contradicted(key, seq_for, best, env, observed) then
 			stale = true
 		end
@@ -406,7 +347,7 @@ local timeout_error = "Repository discovery timed out"
 -- writers to that lookup, keeping their original deadlines and cancellation
 -- handles. Readers can still use the earlier result.
 local function start_lookup(key, previous, isolated)
-	local release = ownership.acquire(key, has_cache)
+	local release = ownership.acquire(key, evict_contradicted)
 	local owner = Task.new()
 	owner:on_cancel(release)
 	local seq = ownership.next_seq()
@@ -416,7 +357,7 @@ local function start_lookup(key, previous, isolated)
 		release = release,
 		git_selectors = selectors.git_selectors(),
 		isolated = isolated == true,
-		epoch = key_epoch(key),
+		token = dir_token(key),
 		seq_for = { git = seq, svn = seq },
 	}
 	if isolated then
@@ -567,7 +508,7 @@ probe_directory = function(key, path, shared, opts)
 	local pending = #names
 	local results, missing, admin, observed, svn_skip_env = {}, {}, {}, {}, nil
 	local function record_backend(name)
-		if not shared.drifted and selectors_match(shared) and shared.epoch == key_epoch(key) then
+		if not shared.drifted and selectors_match(shared) and shared.token == dir_tokens[key] then
 			local done =
 				ownership.record(key, name, shared.seq_for[name], shared.git_selectors, results, missing, admin)
 			if done then
@@ -585,11 +526,16 @@ probe_directory = function(key, path, shared, opts)
 			svn = results.svn or { err = "SVN root discovery timed out" },
 		}
 		local misses = vim.deepcopy(missing)
-		local best, errors =
-			choose_owner(key, current and cached_previous(key, shared.git_selectors), snapshot, misses, admin)
+		local best, errors = choose_owner(
+			key,
+			current and cached_previous(key, shared.git_selectors, shared.seq_for),
+			snapshot,
+			misses,
+			admin
+		)
 		local failure = not best and absence_error(path, errors) or nil
 		local superseded = valid_env
-			and shared.epoch == key_epoch(key)
+			and shared.token == dir_tokens[key]
 			and ownership.contradicted(key, shared.seq_for, best, shared.git_selectors, observed)
 		if current and not superseded then
 			if best then
@@ -620,12 +566,12 @@ probe_directory = function(key, path, shared, opts)
 		if pending > 0 then
 			return
 		end
-		local current = shared.isolated and shared.epoch == key_epoch(key) or in_flight[key] == shared
+		local current = shared.isolated and shared.token == dir_tokens[key] or in_flight[key] == shared
 		local valid_env = not shared.drifted and selectors_match(shared)
 		local stale = not current or not valid_env
 		local best, errors = choose_owner(
 			key,
-			not stale and cached_previous(key, shared.git_selectors),
+			not stale and cached_previous(key, shared.git_selectors, shared.seq_for),
 			results,
 			missing,
 			admin,
@@ -633,7 +579,7 @@ probe_directory = function(key, path, shared, opts)
 		)
 		if
 			valid_env
-			and shared.epoch == key_epoch(key)
+			and shared.token == dir_tokens[key]
 			and ownership.contradicted(key, shared.seq_for, best, shared.git_selectors, observed)
 		then
 			stale = true
@@ -652,8 +598,12 @@ probe_directory = function(key, path, shared, opts)
 				observed
 			)
 		elseif not stale and shared.isolated then
-			local cached = cached_previous(key, shared.git_selectors)
-			if cached and (cached.backend ~= (best and best.backend) or cached.root ~= (best and best.root)) then
+			local cached = probe_cache[key]
+			if
+				cached
+				and vim.deep_equal(cached.git_selectors, shared.git_selectors)
+				and (cached.backend ~= (best and best.backend) or cached.root ~= (best and best.root))
+			then
 				cache_evict(key)
 			end
 		end
@@ -721,7 +671,7 @@ probe_directory = function(key, path, shared, opts)
 				probe:finish_later(nil, err)
 			end
 		end
-		if needs_svn_scan(name, cached_previous(key, shared.git_selectors), require_complete) then
+		if needs_svn_scan(name, cached_entry(key, shared.git_selectors), require_complete) then
 			admin_scan.inside_admin_async(key, name, probe, function(found)
 				admin.svn = found
 				if not found then
