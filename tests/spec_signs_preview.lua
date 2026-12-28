@@ -130,12 +130,15 @@ return function(ctx)
 		local call_ms = (vim.uv.hrtime() - started) / 1e6
 		assert(state.preview_work, "large preview ran synchronously")
 		s.wait(function()
-			return s.api.nvim_get_current_win() ~= source
-		end, "real worker preview did not open", 20000)
+			return not state.preview_work
+		end, "preview worker did not finish", 30000 + math.ceil(synchronous_ms))
+		assert(s.api.nvim_get_current_win() ~= source, "real worker preview did not open")
+		-- Sample after opening the window so a stall during display counts toward the gap.
+		local opened = beats
 		s.wait(function()
-			return beats >= 10
+			return beats > opened and beats >= 10
 		end, "preview heartbeat did not advance", 2000)
-		local budget = synchronous_ms * 0.5 + 30
+		local budget = math.min(synchronous_ms * 0.5 + 30, 2000)
 		assert(gap < budget and call_ms < budget, "preview exceeded measured event-loop budget")
 		preview_text(expected)
 		print(

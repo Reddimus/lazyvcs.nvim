@@ -193,15 +193,16 @@ return function(ctx)
 					write(f.root .. "/" .. rel, bytes)
 					local sample_before = read(f.root .. "/sample.txt")
 					local out = {}
-					open({
+					local task = open({
 						path = f.root .. "/" .. rel,
 						on_done = function(value, err)
 							out.text, out.err, out.done = value, err, true
 						end,
 					})
-					wait(function()
-						return out.done
-					end)
+					ctx.wait_for_vcs(f.root, function()
+						return out.done or task.cancelled
+					end, "Unicode path export did not finish")
+					assert(out.done and not task.cancelled, "Unicode path export was cancelled")
 					if vcs == "svn" and vim.fn.has("win32") == 1 then
 						require("patch_svn_encoding_controls").check(h, f, parent, rel, bytes, out, sample_before)
 						return

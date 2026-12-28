@@ -276,6 +276,45 @@ function M.existing_directory(path)
 	return nil, "No existing directory for " .. path
 end
 
+---Run a filesystem walk without blocking input. The walk calls read(method, path)
+---for each request. Cancellation stops both the outstanding request and the walk.
+function M.walk_async(task, visit, done)
+	local walk = coroutine.create(function()
+		return visit(coroutine.yield)
+	end)
+	local pending, schedule_step
+	local function cancel()
+		if pending then
+			pcall(vim.uv.cancel, pending)
+			pending = nil
+		end
+	end
+	task:on_cancel(cancel)
+	local received = M.safe_callback(function(err, result)
+		pending = nil
+		schedule_step(result, err)
+	end)
+	local function advance(result, read_err)
+		local ok, method, path = coroutine.resume(walk, result, read_err)
+		if not ok then
+			return task:finish(nil, method)
+		end
+		if coroutine.status(walk) == "dead" then
+			return done(method)
+		end
+		local started, request, err = pcall(method, path, received)
+		if not started or err then
+			return task:finish(nil, err or request)
+		end
+		pending = request
+		if not task:is_active() then
+			cancel()
+		end
+	end
+	schedule_step = vim.schedule_wrap(M.safe_callback(task:guard(advance)))
+	schedule_step()
+end
+
 ---Discover ancestors without blocking navigation; cancellation stops the walk.
 function M.existing_directory_async(path, callback)
 	local task = require("lazyvcs.backends.task").new(callback)
@@ -460,6 +499,78 @@ function M.canonical_entry_path(path, strict)
 	return normalized
 end
 
+---Asynchronous counterpart to `canonical_entry_path` for UI paths.
+---@param task table
+---@param path string?
+---@param strict? boolean
+---@param done fun(entry: string?, err: string?)
+function M.canonical_entry_path_async(task, path, strict, done)
+	if not path or path == "" then
+		if strict then
+			return done(nil, "Cannot resolve an empty repository entry path")
+		end
+		return done(path or "")
+	end
+	local absolute, absolute_err = absolute_literal_path(path)
+	if not absolute then
+		if strict then
+			return done(nil, absolute_err)
+		end
+		return done(M.normalize_literal_path(path), absolute_err)
+	end
+	local normalized = M.normalize_literal_path(absolute)
+	local parent = vim.fs.dirname(absolute)
+	local base_name = vim.fs.basename(absolute)
+	local suffix = (parent == absolute or base_name == "") and {} or { base_name }
+	if suffix[1] == "." or suffix[1] == ".." then
+		parent, suffix = absolute, {}
+	end
+	M.walk_async(task, function(read)
+		while parent do
+			local resolved, err = read(vim.uv.fs_realpath, parent)
+			if resolved then
+				local stat = read(vim.uv.fs_stat, resolved)
+				if stat and stat.type == "directory" then
+					local root_part = M.normalize_literal_path(resolved)
+					if #suffix == 0 then
+						return root_part
+					end
+					local parts = { root_part == "/" and "" or root_part:gsub("/$", "") }
+					for i = #suffix, 1, -1 do
+						parts[#parts + 1] = suffix[i]
+					end
+					return M.normalize_literal_path(table.concat(parts, "/"))
+				end
+				break
+			end
+			local component = vim.fs.basename(parent)
+			local is_enoent = err and err:match("^ENOENT") ~= nil
+			local lstat = is_enoent and read(vim.uv.fs_lstat, parent) or nil
+			if not is_enoent or lstat or component == "." or component == ".." then
+				if strict then
+					return { err = "Cannot resolve repository entry parent: " .. tostring(err):gsub("[%c]", " ") }
+				end
+				return normalized
+			end
+			suffix[#suffix + 1] = component
+			local next_parent = vim.fs.dirname(parent)
+			if next_parent == parent then
+				break
+			end
+			parent = next_parent
+		end
+		if strict then
+			return { err = "Cannot resolve repository entry parent" }
+		end
+		return normalized
+	end, function(result)
+		if type(result) == "table" then
+			return done(nil, result.err)
+		end
+		done(result)
+	end)
+end
+
 ---Verified repository entry, never a guessed basename. Resolve roots and ancestors
 ---again at mutation start; retain the final component even when it is a symlink.
 ---@param root string?
@@ -578,20 +689,26 @@ function M.capture_buffer_context(winid)
 	}
 end
 
+function M.buffer_content_is_unchanged(context)
+	return context
+		and M.buf_is_valid(context.bufnr)
+		and vim.api.nvim_buf_is_loaded(context.bufnr)
+		and M.buf_path(context.bufnr) == context.path
+		and vim.api.nvim_buf_get_changedtick(context.bufnr) == context.changedtick
+		and vim.deep_equal(require("lazyvcs.compare_text").identity(context.bufnr), context.text_identity)
+end
+
 function M.buffer_context_is_unchanged(context, opts)
 	if
 		not context
 		or not M.win_is_valid(context.winid)
-		or not M.buf_is_valid(context.bufnr)
 		or vim.api.nvim_win_get_buf(context.winid) ~= context.bufnr
+		or not M.buffer_content_is_unchanged(context)
 	then
 		return false
 	end
 	local cursor = vim.api.nvim_win_get_cursor(context.winid)
-	return M.buf_path(context.bufnr) == context.path
-		and vim.api.nvim_buf_get_changedtick(context.bufnr) == context.changedtick
-		and vim.deep_equal(require("lazyvcs.compare_text").identity(context.bufnr), context.text_identity)
-		and ((opts and opts.ignore_cursor) or (cursor[1] == context.cursor[1] and cursor[2] == context.cursor[2]))
+	return (opts and opts.ignore_cursor) or (cursor[1] == context.cursor[1] and cursor[2] == context.cursor[2])
 end
 
 ---Truncate to a byte budget without ever splitting a UTF-8 sequence.

@@ -14,10 +14,10 @@ local M = {}
 local BOM = "\239\187\191"
 local running = {}
 
-local function git(root, args, opts, callback)
+local function git(selection, args, opts, callback)
 	return require("lazyvcs.backends.process").start(
 		args,
-		vim.tbl_extend("force", { cwd = root, text = false }, opts or {}),
+		vim.tbl_extend("force", { cwd = selection.canonical, text = false, git_selection = selection }, opts or {}),
 		util.safe_callback(callback)
 	)
 end
@@ -99,7 +99,8 @@ end
 
 -- Index blob bytes for the base the signs were computed from. Filtered bases
 -- and checkout-expanded ident blobs differ from raw index bytes and cannot be patched.
-local function read_index(path, identity, callback)
+local function read_index(path, snapshot, callback)
+	local identity = snapshot.base_identity
 	backends.validate_editable_base_async(
 		path,
 		identity,
@@ -111,7 +112,7 @@ local function read_index(path, identity, callback)
 				return callback(nil, "Git filters this file; stage or unstage it from the sidebar")
 			end
 			git(
-				identity.root,
+				snapshot.git_selection,
 				{ "git", "cat-file", "blob", identity.oid },
 				{ output_limit_bytes = blob_limit() },
 				function(result, read_err)
@@ -126,43 +127,186 @@ local function read_index(path, identity, callback)
 					callback(result.stdout)
 				end
 			)
-		end)
+		end),
+		{ git_selection = snapshot.git_selection }
 	)
 end
 
 -- HEAD's blob for relpath and its oid, or nil and why there is nothing to restore.
-local function read_head(root, relpath, callback)
-	git(root, { "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, nil, function(result, err, raw)
-		local revision = result and util.trim(result.stdout)
-		if not revision or revision == "" then
-			return callback(nil, raw and raw.code == 1 and "HEAD has no commit to unstage to" or err)
+local function read_head(snapshot, callback)
+	local selection, relpath = snapshot.git_selection, snapshot.base_identity.relpath
+	git(selection, { "git", "symbolic-ref", "-q", "HEAD" }, nil, function(sym_result, sym_err, sym_raw)
+		local sym_ref
+		if sym_result then
+			if sym_result.stdout_truncated or sym_result.stderr_truncated then
+				return callback(nil, "HEAD reference output was truncated")
+			end
+			sym_ref = vim.trim(sym_result.stdout)
+			if sym_ref == "" or sym_ref:find("[\r\n%z]") then
+				return callback(nil, "HEAD has no commit to unstage to")
+			end
+		elseif
+			sym_raw
+			and sym_raw.code == 1
+			and (sym_raw.signal or 0) == 0
+			and not sym_raw.stdout_truncated
+			and not sym_raw.stderr_truncated
+		then
+			sym_ref = "HEAD"
+		else
+			return callback(nil, sym_err)
 		end
-		local args = { "git", "--literal-pathspecs", "ls-tree", "-z", revision, "--", relpath }
-		git(root, args, nil, function(listing, list_err)
-			if not listing then
-				return callback(nil, list_err)
+		local query = {
+			"git",
+			"-c",
+			"core.warnAmbiguousRefs=false",
+			"rev-parse",
+			"--git-common-dir",
+			"--revs-only",
+			sym_ref .. "^{commit}",
+			"--symbolic-full-name",
+			sym_ref,
+		}
+		git(selection, query, nil, function(result, err)
+			if not result then
+				return callback(nil, err)
 			end
-			if listing.stdout == "" then
-				return callback(nil, "This file is new in the index; unstage it with gu in the sidebar")
+			-- Only the directory may contain newlines. Detached HEAD has no branch.
+			local output = vim.fn.has("win32") == 1 and result.stdout:gsub("\r\n", "\n") or result.stdout
+			local common, revision, ref = output:match("^(.+)\n(%x+)\n([^\n]+)\n$")
+			if not revision or ref ~= sym_ref then
+				return callback(nil, "HEAD has no commit to unstage to")
 			end
-			local mode, kind, oid, name = listing.stdout:match("^(%d+) (%S+) (%x+)\t([^%z]+)%z$")
-			if name ~= relpath or kind ~= "blob" or (mode ~= "100644" and mode ~= "100755") then
-				return callback(nil, "HEAD has no regular file at this path; unstage it from the sidebar")
+			if vim.fn.has("win32") == 1 then
+				common = common:gsub("\\", "/")
 			end
-			git(
-				root,
-				{ "git", "cat-file", "blob", oid },
-				{ output_limit_bytes = blob_limit() },
-				function(blob, read_err)
-					if not blob or blob.stdout_truncated then
-						return callback(nil, read_err or "HEAD blob is too large")
-					end
-					if blob.stdout:find("\0", 1, true) then
-						return callback(nil, "Git stores this file as binary; unstage it from the sidebar")
-					end
-					callback(blob.stdout, nil, oid)
+			if common:sub(1, 1) ~= "/" and not (vim.fn.has("win32") == 1 and common:match("^%a:/")) then
+				local base = selection.canonical == "/" and "" or selection.canonical:gsub("/+$", "")
+				common = base .. "/" .. common
+			end
+			local dir = selection.directory
+			local seen_refs, refs = {}, {}
+			local function add_ref(path)
+				if not seen_refs[path] then
+					seen_refs[path] = true
+					refs[#refs + 1] = path
 				end
-			)
+			end
+			local function ref_path(name)
+				if name:match("^refs/bisect/") or name:match("^refs/worktree/") or name:match("^refs/rewritten/") then
+					return dir .. "/" .. name
+				end
+				return common .. "/" .. name
+			end
+			add_ref(dir .. "/HEAD")
+			add_ref(dir .. "/reftable/tables.list")
+			if common ~= dir then
+				add_ref(common .. "/reftable/tables.list")
+			end
+			local function load_blob()
+				if ref ~= "HEAD" then
+					add_ref(ref_path(ref))
+					add_ref(common .. "/packed-refs")
+				end
+				if snapshot.refs and not vim.deep_equal(snapshot.refs, refs) then
+					return callback(nil, "HEAD changed while confirmation was open")
+				end
+				snapshot.refs = refs
+				local args = { "git", "--literal-pathspecs", "ls-tree", "-z", revision, "--", relpath }
+				git(selection, args, nil, function(listing, list_err)
+					if not listing then
+						return callback(nil, list_err)
+					end
+					if listing.stdout == "" then
+						return callback(nil, "This file is new in the index; unstage it with gu in the sidebar")
+					end
+					local mode, kind, oid, name = listing.stdout:match("^(%d+) (%S+) (%x+)\t([^%z]+)%z$")
+					if name ~= relpath or kind ~= "blob" or (mode ~= "100644" and mode ~= "100755") then
+						return callback(nil, "HEAD has no regular file at this path; unstage it from the sidebar")
+					end
+					git(
+						selection,
+						{ "git", "cat-file", "blob", oid },
+						{ output_limit_bytes = blob_limit() },
+						function(blob, read_err)
+							if not blob or blob.stdout_truncated then
+								return callback(nil, read_err or "HEAD blob is too large")
+							end
+							if blob.stdout:find("\0", 1, true) then
+								return callback(nil, "Git stores this file as binary; unstage it from the sidebar")
+							end
+							callback(blob.stdout, nil, oid)
+						end
+					)
+				end)
+			end
+			-- Watch every intermediate symbolic ref (both textual loose symrefs and
+			-- core.preferSymlinkRefs OS symlinks) asynchronously under a deadline.
+			local Task = require("lazyvcs.backends.task")
+			local symref_task = Task.new(function(ok, sym_err)
+				if not ok then
+					return callback(nil, sym_err or "HEAD reference check timed out")
+				end
+				load_blob()
+			end)
+			local limit = require("lazyvcs.backends.executable").TIMEOUT_MS
+			if limit and limit > 0 then
+				symref_task:set_deadline(math.min(math.ceil(limit), 2147483646), "HEAD reference check timed out")
+			end
+			util.walk_async(symref_task, function(read)
+				local path, visited = dir .. "/HEAD", {}
+				for _ = 1, 16 do
+					local lstat, lstat_err = read(vim.uv.fs_lstat, path)
+					if not lstat then
+						if lstat_err and not (lstat_err:match("^ENOENT") or lstat_err:match("^ENOTDIR")) then
+							error(lstat_err, 0)
+						end
+						return true
+					end
+					local target
+					if lstat.type == "link" then
+						local link, rl_err = read(vim.uv.fs_readlink, path)
+						if not link then
+							if rl_err and not (rl_err:match("^ENOENT") or rl_err:match("^ENOTDIR")) then
+								error(rl_err, 0)
+							end
+							return true
+						end
+						if link:sub(1, 5) == "refs/" then
+							target = link
+						end
+					end
+					if not target and (lstat.type == "file" or lstat.type == "link") then
+						local bytes, rerr = read(function(file, cb)
+							require("lazyvcs.fs").read_file_async(symref_task, file, 65536, function(raw, e)
+								cb(e, raw)
+							end)
+						end, path)
+						if rerr and not (rerr:match("^ENOENT") or rerr:match("^ENOTDIR")) then
+							error(rerr, 0)
+						end
+						target = bytes and bytes:match("^ref:%s*([^\r\n]+)")
+					elseif not target then
+						return true
+					end
+					target = target and vim.trim(target)
+					if
+						not target
+						or target == ""
+						or target == "refs/heads/.invalid"
+						or target:find("%z")
+						or visited[target]
+					then
+						return true
+					end
+					visited[target] = true
+					path = ref_path(target)
+					add_ref(path)
+				end
+				return true
+			end, function(ok)
+				symref_task:finish(ok)
+			end)
 		end)
 	end)
 end
@@ -308,7 +452,17 @@ end
 
 -- Run a Git index mutation, invalidating matching bases like sidebar mutations.
 -- Mutation scope lets an index write finish when the editor exits.
-local function mutate(root, path, kind, args, stdin, done)
+local function mutate(snapshot, path, kind, args, stdin, done)
+	local root = snapshot.base_identity.root
+	-- The confirmed patch is fixed by the time it enters the queue.
+	-- Navigation is safe, but a new edit or save invalidates the input.
+	local function start(argv, opts, on_exit)
+		local context = snapshot.context
+		if not util.buffer_content_is_unchanged(context) or (argv[2] == "add" and vim.bo[context.bufnr].modified) then
+			return on_exit(nil, "The buffer changed before the index write")
+		end
+		return util.system_start(argv, opts, on_exit)
+	end
 	local signs = require("lazyvcs.signs")
 	local change = signs.begin_base_change(root, { path })
 	local actions = package.loaded["lazyvcs.actions"]
@@ -321,15 +475,37 @@ local function mutate(root, path, kind, args, stdin, done)
 			scope = "mutation",
 			timeout_ms = config.get().source_control.background.mutation_timeout_ms,
 			start = function(argv, scheduled, on_exit)
-				return util.system_start(argv, vim.tbl_extend("force", scheduled, { stdin = stdin }), on_exit)
+				local selection = snapshot.git_selection
+				return require("lazyvcs.backends.git_index").start_hunk(
+					argv,
+					vim.tbl_extend("force", scheduled, { stdin = stdin, git_selection = selection }),
+					snapshot.probe,
+					on_exit,
+					start
+				)
 			end,
 		},
-		util.safe_callback(function(_, err)
+		util.safe_callback(function(result, err)
 			if live then
 				util.safe_callback(actions.finish_base_change)(live)
 			end
 			util.safe_callback(signs.finish_base_change)(change)
 			refresh_sidebar(root)
+			-- Git 2.34 can skip the first file under a nested .git and exit
+			-- successfully. Only verify a silent add against the selected index.
+			local identity = snapshot.base_identity
+			if result and args[2] == "add" and identity.untracked and result.stdout == "" then
+				local list = { "git", "ls-files", "-z", "--", identity.relpath }
+				return git(snapshot.git_selection, list, nil, function(entry, read_err)
+					if not entry then
+						return done(read_err or "Cannot verify the staged file")
+					end
+					if entry.stdout == "" then
+						return done("File still untracked. Older Git can skip files in nested worktrees.")
+					end
+					done()
+				end)
+			end
 			done(err)
 		end)
 	)
@@ -360,7 +536,7 @@ local function stage_with_gitsigns(context, range, stage_hunk)
 		if not unchanged(true) then
 			return false
 		end
-		local _, root = backends.resolve_cached(context.path)
+		local _, root = backends.resolve_cached(context.path, { display_only = true })
 		local actions = package.loaded["lazyvcs.actions"]
 		local change = root
 			and actions
@@ -410,7 +586,7 @@ local function stage(job, state, first, last)
 		end
 		return job.ask("Stage all of " .. snapshot.base_identity.relpath .. "?", function()
 			backends.validate_editable_base_async(
-				state.path,
+				snapshot.context.path,
 				snapshot.base_identity,
 				job.guard(function(valid, err)
 					if not valid then
@@ -419,15 +595,16 @@ local function stage(job, state, first, last)
 					if not job.unchanged(false) then
 						return
 					end
-					job.apply(nil, { "git", "add", "--", snapshot.base_identity.relpath })
-				end)
+					job.apply(nil, { "git", "add", "--verbose", "--", snapshot.base_identity.relpath })
+				end),
+				{ git_selection = snapshot.git_selection }
 			)
 		end)
 	end
 	job.ask(prompt("Stage", #selected, job.range), function()
 		read_index(
-			state.path,
-			snapshot.base_identity,
+			snapshot.context.path,
+			snapshot,
 			job.guard(function(bytes, err)
 				if not bytes then
 					return job.finish(err, "Nothing was staged: ")
@@ -447,7 +624,7 @@ local function stage(job, state, first, last)
 end
 
 -- Unstage the staged hunks shown between buffer rows `first` and `last`.
-local function unstage(job, state, first, last)
+local function unstage(job, _, first, last)
 	local snapshot = job.snapshot
 	local identity = snapshot.base_identity
 	if identity.untracked then
@@ -459,8 +636,8 @@ local function unstage(job, state, first, last)
 	local index_first = index_rows(rows, first)
 	local _, index_last = index_rows(rows, last)
 	read_index(
-		state.path,
-		identity,
+		snapshot.context.path,
+		snapshot,
 		job.guard(function(bytes, err)
 			local lines, line_err = nil, err
 			if bytes then
@@ -470,8 +647,7 @@ local function unstage(job, state, first, last)
 				return job.finish(line_err, "Nothing was unstaged: ")
 			end
 			read_head(
-				identity.root,
-				identity.relpath,
+				snapshot,
 				job.guard(function(head, head_err, head_oid)
 					if not head then
 						return job.finish(head_err, "Nothing was unstaged: ")
@@ -499,8 +675,8 @@ local function unstage(job, state, first, last)
 					job.ask(prompt("Unstage", #selected, job.range), function()
 						-- A commit during the prompt would turn this patch into a staged revert.
 						read_index(
-							state.path,
-							identity,
+							snapshot.context.path,
+							snapshot,
 							job.guard(function(again, index_err)
 								if not again then
 									return job.finish(index_err, "Nothing was unstaged: ")
@@ -509,8 +685,7 @@ local function unstage(job, state, first, last)
 									return
 								end
 								read_head(
-									identity.root,
-									identity.relpath,
+									snapshot,
 									job.guard(function(_, recheck_err, oid)
 										if oid ~= head_oid then
 											return job.finish(
@@ -581,7 +756,7 @@ function M.run(context, operation, range, deps)
 		local generation = state.base_generation
 		local function unchanged(focused)
 			if
-				deps.buffers[bufnr] ~= state
+				not deps.owns(state)
 				or state.base_generation ~= generation
 				or (focused and vim.api.nvim_get_current_win() ~= context.winid)
 				or not util.buffer_context_is_unchanged(context)
@@ -592,34 +767,8 @@ function M.run(context, operation, range, deps)
 			return true
 		end
 		job.unchanged = unchanged
-		function job.ask(text, on_confirm)
-			confirm.mutation({
-				prompt = text,
-				before_confirm = function()
-					return unchanged(false)
-				end,
-			}, function()
-				if unchanged(true) then
-					job.guard(on_confirm)()
-				end
-			end, job.finish)
-		end
-		function job.apply(stdin, args)
-			if not unchanged(false) then
-				return
-			end
-			mutate(
-				job.snapshot.base_identity.root,
-				state.path,
-				"git_" .. operation .. "_hunk",
-				args,
-				stdin,
-				function(err)
-					job.finish(err, "Could not " .. operation .. ": ")
-				end
-			)
-		end
 		job.snapshot = {
+			context = context,
 			base_text = state.base_text,
 			current_text = state.current_text,
 			base_identity = state.base_identity,
@@ -629,7 +778,121 @@ function M.run(context, operation, range, deps)
 		if not (snapshot.base_identity and snapshot.base_text and snapshot.current_text and snapshot.profile) then
 			return job.finish("No Git index base for this buffer")
 		end
-		job.guard(operation == "stage" and stage or unstage)(job, state, first, last)
+		-- Two Git directories can expose identical blobs at the same root.
+		-- Bind the confirmation and the queued mutation to one index.
+		local directory = require("lazyvcs.backends.git_index").directory_async
+		local root = snapshot.base_identity.root
+		-- Verify the directory before checking the index and HEAD. Another
+		-- client can stage or commit while the directory lookup is running.
+		function job.ask(text, on_confirm)
+			confirm.mutation({
+				prompt = text,
+				before_confirm = function()
+					return unchanged(false)
+				end,
+			}, function()
+				if not unchanged(true) then
+					return
+				end
+				directory(
+					root,
+					snapshot.base_identity.relpath,
+					nil,
+					job.guard(function(dir, err, probe)
+						if
+							dir ~= snapshot.git_selection.directory
+							or not vim.deep_equal(
+								probe and probe.metadata and probe.metadata.config and probe.metadata.config[dir],
+								snapshot.git_dir_stamp
+							)
+							or (
+								snapshot.git_common_stamp ~= nil
+								and not vim.deep_equal(
+									probe and probe.metadata and probe.metadata.commondir,
+									snapshot.git_common_stamp
+								)
+							)
+						then
+							return job.finish(
+								err or "Git repository changed since confirmation",
+								"Nothing was " .. operation .. "d: "
+							)
+						end
+						if unchanged(false) then
+							snapshot.probe = probe
+							on_confirm()
+						end
+					end),
+					{
+						at_root = deps.git_dir ~= nil,
+						track_index = true,
+						refs = snapshot.refs,
+						saved = snapshot.saved,
+						watched_paths = snapshot.watched_paths,
+					}
+				)
+			end, job.finish)
+		end
+		function job.apply(stdin, args)
+			if unchanged(false) then
+				mutate(snapshot, context.path, "git_" .. operation .. "_hunk", args, stdin, function(why)
+					job.finish(why, "Could not " .. operation .. ": ")
+				end)
+			end
+		end
+		local from_disk = operation == "stage" and snapshot.base_text.empty and not vim.bo[bufnr].modified
+		directory(
+			root,
+			snapshot.base_identity.relpath,
+			nil,
+			job.guard(function(dir, err, probe)
+				local parent_mismatch = false
+				if deps.git_dir and probe and probe.watched_paths then
+					local actual_parent = probe.watched_paths[1]
+						and type(probe.watched_paths[1].real) == "string"
+						and util.normalize_literal_path(probe.watched_paths[1].real)
+					if actual_parent then
+						local expected_parent = util.normalize_literal_path(
+							vim.fs.dirname(vim.fs.joinpath(root, snapshot.base_identity.relpath))
+						)
+						parent_mismatch = actual_parent ~= expected_parent
+							and not (vim.fn.has("win32") == 1 and actual_parent:lower() == expected_parent:lower())
+					end
+				end
+				if
+					not dir
+					or parent_mismatch
+					or (
+						deps.git_dir
+						and (
+							dir ~= deps.git_dir
+							or (deps.git_dir_stamp and not vim.deep_equal(probe and probe.dir_stamp, deps.git_dir_stamp))
+							or (
+								deps.git_common_stamp ~= nil
+								and not vim.deep_equal(probe and probe.common_stamp, deps.git_common_stamp)
+							)
+						)
+					)
+				then
+					return job.finish(err or "Git repository changed; reopen the comparison")
+				end
+				if unchanged(true) then
+					snapshot.saved = probe.saved
+					snapshot.watched_paths = probe.watched_paths
+					snapshot.git_dir_stamp = probe.dir_stamp
+					snapshot.git_common_stamp = probe.common_stamp
+					snapshot.git_selection = { directory = dir, canonical = root }
+					local prepare = operation == "stage" and stage or unstage
+					prepare(job, state, first, last)
+				end
+			end),
+			{
+				at_root = deps.git_dir ~= nil,
+				capture_dir = true,
+				capture_file = from_disk and context.path or nil,
+				capture_path = context.path,
+			}
+		)
 		return true
 	end, true)
 end

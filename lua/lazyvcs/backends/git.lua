@@ -51,26 +51,58 @@ local function status_label(code)
 end
 
 function M.probe(path)
+	-- A worktree link can have a new target with the same environment.
+	---@type string?
+	local problem
+	if vim.env.GIT_WORK_TREE then
+		util.invalidate_git_entries()
+		if vim.env.GIT_DIR and vim.env.GIT_DIR ~= "" and vim.env.GIT_WORK_TREE ~= "" then
+			local abs = util.absolute_literal_path(vim.env.GIT_WORK_TREE)
+			if abs then
+				local _, err, code = vim.uv.fs_realpath(abs)
+				if err and code ~= "ENOENT" and code ~= "ENOTDIR" then
+					problem = tostring(err)
+				end
+			end
+		end
+	end
 	local root, err = get_root(path)
 	if not root then
-		return nil, err
+		return nil, err or problem, problem and { problem = problem } or nil
 	end
-	return { root = root }
+	return { root = root, problem = problem }
 end
 
 local function discover_root_async(path, opts, callback)
 	local task = Task.new(callback)
+	local timeout = opts.timeout_ms
+	if timeout == nil then
+		timeout = ASYNC_TIMEOUT_MS
+	end
+	if timeout > 0 then
+		task:set_deadline(math.min(math.ceil(timeout), 2147483646), "Git root discovery timed out")
+	end
 	local probe = task:guard(function(cwd, cwd_err)
 		if not cwd then
 			return task:finish(nil, cwd_err)
 		end
-		task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
-			cwd = cwd,
-			root = opts.root,
-			timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS,
-		}, function(root, err, extra)
-			task:finish(root, err, extra)
-		end))
+		local function discover(selection, problem)
+			task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
+				cwd = cwd,
+				root = opts.root,
+				git_selection = selection,
+				timeout = timeout,
+			}, function(root, err, extra)
+				if problem and not root then
+					extra = vim.tbl_extend("force", extra or {}, { problem = problem })
+				end
+				task:finish(root, err or problem, extra)
+			end))
+		end
+		if opts.root then
+			return discover()
+		end
+		require("lazyvcs.process_options").git_probe_async(task, cwd, discover, nil, nil, opts.git_selectors)
 	end)
 	return process.probe_directory(task, path, opts, probe)
 end
@@ -91,10 +123,48 @@ function M.root(path)
 	return get_root(path)
 end
 
+local function with_git_dir(task, root, relpath, timeout, done, opts)
+	task:add(
+		require("lazyvcs.backends.git_index").directory_async(
+			root,
+			relpath,
+			timeout,
+			task:guard(function(dir, err, extra)
+				if not dir then
+					return task:finish(nil, err, extra)
+				end
+				done(dir, extra)
+			end),
+			opts
+		)
+	)
+end
+
 M.is_versioned_async = process.tracking_probe(M, function(relpath)
-	return { "git", "ls-files", "--error-unmatch", "--", relpath }
+	if relpath == "." then
+		return { "git", "ls-files", "--error-unmatch", "--", relpath }
+	end
+	return { "git", "ls-files", "--stage", "-z", "--error-unmatch", "--", relpath }
 end, function(_, raw)
 	return raw and raw.code == 1
+end, function(task, relpath, options, inspect)
+	with_git_dir(task, options.cwd, relpath, options.timeout, function(dir, probe)
+		options.git_selection = { directory = dir, canonical = options.cwd }
+		inspect({ git_dir = dir, git_metadata = probe and probe.metadata, git_explicit = probe and probe.explicit })
+	end, { track_config = true })
+end, function(result, relpath, identity)
+	if relpath ~= "." then
+		if not result.stdout_truncated and not result.stderr_truncated then
+			local mode, oid, stage, indexed = result.stdout:match("^(%d+) (%x+) (%d)\t([^%z]+)%z$")
+			if stage == "0" and indexed == relpath and (mode == "100644" or mode == "100755" or mode == "120000") then
+				identity.git_entry = mode .. " " .. oid
+				return
+			end
+		end
+		-- Mark non-stage-0 entries (such as unmerged conflicts) explicitly so
+		-- resolving them in the index during confirmation cannot authorize Discard.
+		identity.git_entry = false
+	end
 end)
 
 -- Base content for gutter signs and previews: the index, matching what the live
@@ -115,7 +185,7 @@ function M.load_base(path)
 			relpath = relpath,
 			base_label = "EMPTY",
 			base_bytes = "",
-			base_identity = { root = root, relpath = relpath, untracked = true },
+			base_identity = { vcs = M.name, root = root, relpath = relpath, untracked = true },
 		})
 	end
 
@@ -144,17 +214,13 @@ function M.load_base(path)
 	}, not encoding.checkout)
 end
 
-local function load_payload_async(path, on_done, opts, base_only)
-	opts = opts or {}
-	local timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS
+local function load_payload_async(path, on_done, options, base_only)
+	options = options or {}
 	-- Only full session payloads name their backend.
 	local name = not base_only and M.name or nil
 	local task = Task.new(on_done)
-	if executable.missing(task, "git") then
-		return task
-	end
 
-	local on_root = process.with_relpath(task, path, function(root, relpath)
+	local function read(root, relpath, opts)
 		task:add(entry.classify_async(path, function(kind, kind_err)
 			local valid, eligibility_err, rejection = entry.editable(kind, kind_err)
 			if not valid then
@@ -163,7 +229,7 @@ local function load_payload_async(path, on_done, opts, base_only)
 			task:add(
 				process.start(
 					{ "git", "ls-files", "--stage", "-z", "--error-unmatch", "--", relpath },
-					{ cwd = root, timeout = timeout },
+					base.read_options(root, opts),
 					task:guard(function(_, tracked_err, raw)
 						if tracked_err then
 							-- `--error-unmatch` uses exit 1 for an ordinary untracked path.
@@ -178,12 +244,12 @@ local function load_payload_async(path, on_done, opts, base_only)
 								tracked = false,
 								base_label = "EMPTY",
 								base_bytes = "",
-								base_identity = { root = root, relpath = relpath, untracked = true },
+								base_identity = { vcs = M.name, root = root, relpath = relpath, untracked = true },
 							}
 							return task:add(
 								process.start(
 									{ "git", "check-ignore", "-q", "--", "./" .. relpath },
-									{ cwd = root, timeout = timeout },
+									base.read_options(root, opts),
 									function(ignored, ignore_err, ignore_raw)
 										if ignored then
 											return task:finish(nil, "File is ignored by Git", { code = "untracked" })
@@ -210,31 +276,65 @@ local function load_payload_async(path, on_done, opts, base_only)
 
 						-- Start the larger read first; check-attr finishes while it streams.
 						local attributes
-						task:add(process.bytes({ "git", "show", item.oid }, {
-							cwd = root,
-							timeout = timeout,
-						}, function(bytes, show_err)
-							if bytes == nil then
-								return task:finish(nil, show_err)
-							end
-							local payload = {
-								name = name,
-								root = root,
-								relpath = relpath,
-								tracked = true,
-								base_label = "INDEX",
-								base_bytes = bytes,
-								base_identity = { root = root, relpath = relpath, mode = item.mode, oid = item.oid },
-							}
-							base.finish_index_payload(task, root, relpath, payload, opts, nil, attributes)
-						end))
+						task:add(
+							process.bytes(
+								{ "git", "show", item.oid },
+								base.read_options(root, opts),
+								function(bytes, show_err)
+									if bytes == nil then
+										return task:finish(nil, show_err)
+									end
+									local payload = {
+										name = name,
+										root = root,
+										relpath = relpath,
+										tracked = true,
+										base_label = "INDEX",
+										base_bytes = bytes,
+										base_identity = {
+											root = root,
+											relpath = relpath,
+											mode = item.mode,
+											oid = item.oid,
+										},
+									}
+									base.finish_index_payload(task, root, relpath, payload, opts, nil, attributes)
+								end
+							)
+						)
 						attributes = base.attributes_async(task, root, relpath, opts)
 					end)
 				)
 			)
 		end))
+	end
+	local on_root = process.with_relpath(task, path, function(root, relpath)
+		local subdir = relpath:match("^(.+)/")
+		if options.index_at_root or options.git_selection ~= nil or not subdir then
+			return read(root, relpath, options)
+		end
+		-- A nested Git directory can use this same worktree. Refresh from
+		-- the index Git selects at the file, just as hunk writes do.
+		local function selected(dir, err, extra)
+			if err then
+				return task:finish(nil, err, extra)
+			end
+			if not dir then
+				return read(root, relpath, options)
+			end
+			local selection = { canonical = root, directory = dir }
+			read(root, relpath, vim.tbl_extend("force", options, { git_selection = selection }))
+		end
+		local index = require("lazyvcs.backends.git_index")
+		task:add(index.directory_async(root, relpath, options.timeout_ms, task:guard(selected), { subdir = subdir }))
 	end)
-	task:add(discover_root_async(path, opts, on_root))
+	local timeout = options.timeout_ms or ASYNC_TIMEOUT_MS
+	executable.with_available(task, "git", function(remaining)
+		if remaining ~= timeout then
+			options = vim.tbl_extend("force", options, { timeout_ms = remaining })
+		end
+		task:add(discover_root_async(path, options, on_root))
+	end, timeout)
 	return task
 end
 
@@ -326,8 +426,8 @@ function M.changed_files_async(path, on_done, opts)
 	return task
 end
 
-local function revert_index_error(result, relpath)
-	local mode, stage, indexed = result.stdout:match("^(%d+) %x+ (%d)\t([^%z]+)%z$")
+local function revert_index_error(result, relpath, expected_entry)
+	local mode, oid, stage, indexed = result.stdout:match("^(%d+) (%x+) (%d)\t([^%z]+)%z$")
 	if result.stdout == "" and not result.stdout_truncated then
 		return "File is untracked; nothing to revert"
 	end
@@ -339,6 +439,9 @@ local function revert_index_error(result, relpath)
 		or (mode ~= "100644" and mode ~= "100755" and mode ~= "120000")
 	then
 		return "Whole-file Discard requires an exact index file; refresh and retry"
+	end
+	if expected_entry ~= nil and (mode .. " " .. oid) ~= expected_entry then
+		return "Git index changed since confirmation; nothing was restored"
 	end
 end
 
@@ -396,8 +499,31 @@ end
 
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
+	local selectors = require("lazyvcs.process_options")
+	local environment = opts.git_environment or selectors.git_selectors()
 	return process.locate_async(M, path, on_done, opts, "Not a Git working tree", function(task, root, relpath, timeout)
-		local perform_restore = task:guard(function()
+		if not vim.deep_equal(environment, selectors.git_selectors()) then
+			return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+		end
+		-- A direct call has no confirmation snapshot. Capture its Git directory
+		-- before the first index read and verify it again before writing.
+		local confirmed = opts.confirmed_repo
+		local selection = { canonical = root, directory = confirmed and confirmed.git_dir }
+		local index = require("lazyvcs.backends.git_index")
+		local inspect, before, retried
+		local function perform_restore(after)
+			if not vim.deep_equal(environment, selectors.git_selectors()) then
+				return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+			end
+			-- Another client can replace a staged file with an intent entry
+			-- while Git checks the directory. Recheck once for unrelated edits.
+			if not vim.deep_equal(before, after) then
+				if retried then
+					return task:finish(nil, "Git index changed during Discard; refresh and retry")
+				end
+				retried = true
+				return inspect(after)
+			end
 			local current, current_err = util.relpath(root, path)
 			if current ~= relpath or util.canonical_path(root) ~= root then
 				return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
@@ -405,73 +531,105 @@ function M.revert_file_async(path, on_done, opts)
 			local start = opts.start or util.system_start
 			task:add(start({ "git", "restore", "--worktree", "--no-recurse-submodules", "--", relpath }, {
 				cwd = root,
+				git_selection = selection,
 				timeout = timeout,
 				preserve_on_shutdown = true,
 				scope = "mutation",
 			}, function(result, restore_err)
 				task:finish(result, restore_err)
 			end))
-		end)
+		end
+		local function verify(dir, probe)
+			if dir ~= selection.directory then
+				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
+			end
+			probe.metadata = before
+			index.stat_async(task, selection, timeout, perform_restore, probe)
+		end
 		local function restore()
+			task:add(index.intent_to_add_async(root, relpath, process.start, function(intent, intent_err)
+				if intent == nil then
+					return task:finish(nil, intent_err)
+				end
+				if intent then
+					return task:finish(nil, "Intent-to-add file has no saved index content; nothing to revert")
+				end
+				with_git_dir(task, root, relpath, timeout, verify)
+			end, { timeout = timeout, git_selection = selection }))
+		end
+
+		local checked = task:guard(function(result, index_err)
+			index_err = result and revert_index_error(result, relpath, confirmed and confirmed.git_entry) or index_err
+			if index_err or not result then
+				return task:finish(nil, index_err)
+			end
+			local request, submit_err = vim.uv.fs_lstat(path, function(stat_err, stat)
+				vim.schedule(util.safe_callback(task:guard(function()
+					local refusal = revert_stat_error(stat, stat_err)
+					if refusal then
+						return task:finish(nil, refusal)
+					end
+					if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
+						local command, env = util.windows_link_command(path)
+						return task:add(process.start(command, {
+							cwd = root,
+							env = env,
+							timeout = timeout,
+						}, function(link)
+							if not util.parse_windows_symlink(link) then
+								return task:finish(
+									nil,
+									"Whole-file Discard refuses junction or directory link obstruction"
+								)
+							end
+							restore()
+						end))
+					end
+					restore()
+				end)))
+			end)
+			if not request then
+				return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
+			end
+		end)
+		inspect = function(stat)
+			if
+				confirmed
+				and confirmed.git_metadata
+				and (
+					not vim.deep_equal(stat.config, confirmed.git_metadata.config)
+					or not vim.deep_equal(stat.worktrees, confirmed.git_metadata.worktrees)
+					or not vim.deep_equal(stat.markers, confirmed.git_metadata.markers)
+					or not vim.deep_equal(stat.commondir, confirmed.git_metadata.commondir)
+				)
+			then
+				return task:finish(nil, "Git repository changed since confirmation; nothing was restored")
+			end
+			before = stat
 			task:add(
-				require("lazyvcs.backends.git_index").intent_to_add_async(
-					root,
-					relpath,
-					process.start,
-					function(intent, intent_err)
-						if intent == nil then
-							return task:finish(nil, intent_err)
-						end
-						if intent then
-							return task:finish(nil, "Intent-to-add file has no saved index content; nothing to revert")
-						end
-						perform_restore()
-					end,
-					opts
+				process.start(
+					{ "git", "ls-files", "--stage", "-z", "--", relpath },
+					{ cwd = root, timeout = timeout, git_selection = selection },
+					checked
 				)
 			)
 		end
-
-		task:add(
-			process.start(
-				{ "git", "ls-files", "--stage", "-z", "--", relpath },
-				{ cwd = root, timeout = timeout },
-				task:guard(function(result, index_err)
-					index_err = result and revert_index_error(result, relpath) or index_err
-					if index_err or not result then
-						return task:finish(nil, index_err)
-					end
-					local request, submit_err = vim.uv.fs_lstat(path, function(stat_err, stat)
-						vim.schedule(util.safe_callback(task:guard(function()
-							local refusal = revert_stat_error(stat, stat_err)
-							if refusal then
-								return task:finish(nil, refusal)
-							end
-							if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
-								local command, env = util.windows_link_command(path)
-								return task:add(process.start(command, {
-									cwd = root,
-									env = env,
-									timeout = timeout,
-								}, function(link)
-									if not util.parse_windows_symlink(link) then
-										return task:finish(
-											nil,
-											"Whole-file Discard refuses junction or directory link obstruction"
-										)
-									end
-									restore()
-								end))
-							end
-							restore()
-						end)))
-					end)
-					if not request then
-						return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
-					end
-				end)
+		local function begin(dir, probe)
+			selection.directory = dir
+			local explicit = probe and probe.explicit or (confirmed and confirmed.git_explicit) or false
+			index.stat_async(
+				task,
+				selection,
+				timeout,
+				inspect,
+				nil,
+				{ explicit_worktree = explicit, relpath = relpath }
 			)
-		)
+		end
+		if selection.directory then
+			return begin(selection.directory)
+		end
+		with_git_dir(task, root, relpath, timeout, begin)
 	end)
 end
 

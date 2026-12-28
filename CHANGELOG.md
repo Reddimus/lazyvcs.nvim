@@ -15,6 +15,20 @@ and this project adheres to
 - `:LazyVCS conflicts choose` now accepts table rows and comparisons that
   resemble incomplete conflict markers. It also protects another conflict's
   divider or base marker when both ends fall outside the preview scan.
+- Detect Git and SVN again if a missing command returns on the same `PATH`. An
+  explicit refresh retries immediately. Failed lookups expire after five
+  seconds.
+- Find SVN working copies through links even when the target directory name
+  contains literal text such as `$HOME`.
+- Stop Discard if a directory link points to a different file, the repository
+  changes after the prompt or a missing command makes ownership uncertain.
+- Stage and unstage hunks in the Git index shown in the sidebar diff when two
+  repositories share a worktree. Buffer signs use the file's own index.
+- Moving the cursor no longer cancels a queued hunk. Changes to the file, index
+  or worktree still stop the write. Unstage also checks HEAD.
+- Warn when older Git versions silently skip a new file in a nested worktree.
+- Keep the current comparison open when an existing buffer belongs to a
+  different hard link or symlink.
 
 ## [0.18.1] - 2026-12-26
 

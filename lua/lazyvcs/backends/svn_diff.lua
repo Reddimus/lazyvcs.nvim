@@ -3,7 +3,6 @@
 local util = require("lazyvcs.util")
 local process = require("lazyvcs.backends.process")
 local entry = require("lazyvcs.backends.entry")
-local Task = require("lazyvcs.backends.task")
 local svn_xml = require("lazyvcs.backends.xml")
 local executable = require("lazyvcs.backends.executable")
 local wc = require("lazyvcs.backends.svn_wc")
@@ -114,19 +113,27 @@ function M.resolve_diff_target(target)
 	return comparison
 end
 
-function M.load_diff_target_async(target, on_done, opts)
-	opts = opts or {}
-	local comparison, resolve_err
-	if target and target.left and target.right then
-		comparison = vim.deepcopy(target)
-	else
-		comparison, resolve_err = svn().resolve_diff_target(target)
+local function comparison_deadline(task, timeout)
+	local limit = wc.resolve_timeout(timeout)
+	if limit and limit > 0 then
+		task:set_deadline(math.min(math.ceil(limit), 2147483646), "SVN comparison timed out")
 	end
-	local task = Task.new(on_done)
-	if not comparison then
-		return task:finish_later(nil, resolve_err)
-	end
+end
 
+local function load_untracked(task, comparison, timeout)
+	comparison_deadline(task, timeout)
+	local root = comparison.root
+	task:add(entry.classify_async(comparison.path, function(kind, entry_err)
+		local valid, why = entry.editable(kind, entry_err)
+		if not valid then
+			return task:finish(nil, why)
+		end
+		comparison.base_identity = { vcs = svn().name, root = root, relpath = comparison.relpath, untracked = true }
+		task:finish(comparison)
+	end))
+end
+
+local function load_sides_for_target(task, comparison, opts)
 	local needs_remote_url = comparison.section == "remote"
 
 	local function snapshot_side(side, bytes)
@@ -159,15 +166,7 @@ function M.load_diff_target_async(target, on_done, opts)
 			if comparison.editable_side == "right" and not comparison.property_only then
 				pending = 1
 				if comparison.kind == "svn_untracked" then
-					task:add(entry.classify_async(comparison.path, function(kind, err)
-						local valid, why = entry.editable(kind, err)
-						if not valid then
-							return task:finish(nil, why)
-						end
-						comparison.base_identity =
-							{ root = comparison.root, relpath = comparison.relpath, untracked = true }
-						task:finish(comparison)
-					end))
+					load_untracked(task, comparison, opts.timeout_ms)
 				else
 					task:add(svn().load_base_async(comparison.path, function(payload, err)
 						if not payload then
@@ -198,10 +197,7 @@ function M.load_diff_target_async(target, on_done, opts)
 				-- Preserve the logical empty snapshot; only ENOENT proves absence.
 				comparison.presence = comparison.presence or { left = "unknown", right = "unknown" }
 				comparison.presence.right = "unknown"
-				local timeout_ms = wc.resolve_timeout(opts.timeout_ms)
-				if timeout_ms then
-					task:set_deadline(timeout_ms, "SVN comparison timed out")
-				end
+				comparison_deadline(task, opts.timeout_ms)
 				vim.uv.fs_lstat(comparison.path, function(err, stat)
 					vim.schedule(util.safe_callback(task:guard(function()
 						if not stat and err and tostring(err):match("^ENOENT[: ]") then
@@ -446,6 +442,10 @@ function M.load_diff_target_async(target, on_done, opts)
 	end
 	resolve_url(comparison.path, "")
 	return task
+end
+
+function M.load_diff_target_async(target, on_done, opts)
+	return diff_side.load(svn(), target, on_done, opts, load_sides_for_target)
 end
 
 return M

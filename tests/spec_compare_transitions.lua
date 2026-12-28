@@ -2,9 +2,9 @@ return function(ctx)
 	local api, h = vim.api, ctx.helpers
 	local compare, util = require("lazyvcs.compare"), require("lazyvcs.util")
 	local function ready(s)
-		ctx.wait_for(function()
-			return s.preview_result and not s.preview_job
-		end, "comparison did not load", 15000)
+		ctx.wait_for_comparison(s, function()
+			return s.preview_result and not s.preview_job and not s.job
+		end, "comparison did not load")
 	end
 	local function held_preview(s)
 		local original, delivery = s.provider.preview, nil
@@ -12,6 +12,7 @@ return function(ctx)
 		s.provider.preview = function(snapshot, item, callback)
 			return original(snapshot, item, function(result, err)
 				delivery = function()
+					assert(result and not err, err)
 					callback(result, err)
 				end
 			end)
@@ -19,9 +20,9 @@ return function(ctx)
 		api.nvim_set_current_win(s.sidewin)
 		-- Refresh the file to force a preview rather than use the current pair.
 		compare.refresh(s)
-		ctx.wait_for(function()
+		ctx.wait_for_comparison(s, function()
 			return delivery ~= nil
-		end, "real Git preview did not complete", 15000)
+		end, "real Git preview did not complete")
 		s.provider.preview = original
 		assert(type(delivery) == "function")
 		return delivery
@@ -164,6 +165,7 @@ return function(ctx)
 				s.provider.preview = function(snapshot, item, callback)
 					return original(snapshot, item, function(result, err)
 						deliver = function()
+							assert(result and not err, err)
 							callback(result, err)
 						end
 					end)
@@ -173,9 +175,9 @@ return function(ctx)
 				local function start_reload()
 					s.provider.preview = hold
 					s.reload(resource)
-					ctx.wait_for(function()
+					ctx.wait_for_vcs(f.root, function()
 						return deliver ~= nil
-					end, "reload did not complete", 15000)
+					end, "reload did not complete")
 					s.provider.preview = original
 				end
 				if reload_first then
@@ -188,10 +190,11 @@ return function(ctx)
 				vim.wait(30)
 				api.nvim_win_set_cursor(s.sidewin, { s.row_by_path["beta.txt"], 0 })
 				s.actions.preview()
-				ctx.wait_for(function()
-					return not s.preview_job and s.deferred_display and s.deferred_display.result
-				end, "new preview was not deferred", 15000)
+				ctx.wait_for_comparison(s, function()
+					return not s.preview_job and s.deferred_display
+				end, "new preview was not deferred")
 				local deferred = s.deferred_display
+				assert(deferred.result, table.concat(deferred.left or {}, "\n"))
 				if not reload_first then
 					start_reload()
 				end

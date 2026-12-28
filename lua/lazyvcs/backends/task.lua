@@ -13,33 +13,33 @@ function M.new(on_done, opts)
 		cancel_callbacks = {},
 	}
 
-	local function stop_handle(handle, signal)
+	local function stop_handle(handle, signal, reason)
 		if type(handle) == "table" or type(handle) == "userdata" then
 			local ok, cancel = pcall(function()
 				return handle.cancel or handle.kill
 			end)
 			if ok and type(cancel) == "function" then
-				pcall(cancel, handle, signal or 15)
+				pcall(cancel, handle, signal or 15, reason)
 			end
 		elseif type(handle) == "number" and type(opts.cancel_id) == "function" then
-			pcall(opts.cancel_id, handle)
+			pcall(opts.cancel_id, handle, reason)
 		end
 	end
 
 	local deadline_timer
 	-- Stop the deadline and every child. A cancellation or timeout also runs the
 	-- cancel callbacks; a normal finish drops them.
-	local function stop(self, signal, notify)
+	local function stop(self, signal, notify, reason)
 		util.close_timer(deadline_timer)
 		deadline_timer = nil
 		local handles, callbacks = self.handles, self.cancel_callbacks
 		self.handles, self.cancel_callbacks = {}, {}
 		for handle in pairs(handles) do
-			stop_handle(handle, signal)
+			stop_handle(handle, signal, reason)
 		end
 		if notify then
 			for _, callback in ipairs(callbacks) do
-				pcall(callback, self)
+				pcall(callback, self, signal, reason)
 			end
 		end
 	end
@@ -72,7 +72,9 @@ function M.new(on_done, opts)
 					return
 				end
 				self.done = true
-				stop(self, 15, true)
+				-- Preserve the deadline through nested tasks so the process
+				-- layer can stop the entire command tree on Windows.
+				stop(self, 15, true, "deadline")
 				if type(on_done) == "function" then
 					on_done(nil, message or "Comparison timed out")
 				end
@@ -146,12 +148,12 @@ function M.new(on_done, opts)
 		return self
 	end
 
-	function task:kill(signal)
+	function task:kill(signal, reason)
 		if self.done or self.cancelled then
 			return false
 		end
 		self.cancelled = true
-		stop(self, signal, true)
+		stop(self, signal, true, reason)
 		return true
 	end
 

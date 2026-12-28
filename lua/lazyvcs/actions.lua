@@ -584,14 +584,7 @@ local function target_editor_window()
 	return vim.api.nvim_get_current_win(), true
 end
 
-local function comparison_buffer(comparison, side, editor_win, failure_context)
-	if comparison.editable_side == "right" and side.modifiable and side.path then
-		local bufnr = vim.fn.bufadd(side.path)
-		vim.fn.bufload(bufnr)
-		util.show_win_buffer(editor_win, bufnr)
-		return bufnr, false
-	end
-
+local function comparison_snapshot(comparison, side, editor_win, failure_context)
 	target_sequence = target_sequence + 1
 	local bufnr = vim.api.nvim_create_buf(false, true)
 	failure_context.editable_bufnr, failure_context.owned_editable_buf = bufnr, true
@@ -656,7 +649,7 @@ local function cleanup_failed_comparison(context)
 	end
 end
 
-local function open_target_impl(comparison, failure_context)
+local function open_target_impl(comparison, failure_context, opts)
 	if not comparison or not comparison.left or not comparison.right then
 		util.notify("Invalid LazyVCS diff target", vim.log.levels.ERROR)
 		return nil
@@ -669,6 +662,47 @@ local function open_target_impl(comparison, failure_context)
 		comparison.editable_side = nil
 	end
 
+	-- bufadd matches file IDs. Directory aliases share an entry, but a
+	-- hard link or a final symlink has its own repository path. Reject a
+	-- mismatch before changing focus or closing the current comparison.
+	local editable_bufnr, buffer_path, owned
+	local side = comparison.right
+	if comparison.editable_side == "right" and side.modifiable and side.path then
+		editable_bufnr = vim.fn.bufadd(side.path)
+		buffer_path = util.buf_path(editable_bufnr)
+		if buffer_path ~= side.path then
+			local verified = comparison._verified_editable_buf
+			local same
+			if
+				verified
+				and verified.bufnr == editable_bufnr
+				and verified.buffer_path == buffer_path
+				and verified.side_path == side.path
+			then
+				same = verified.match
+			else
+				local target = util.canonical_entry_path(side.path, true)
+				same = target ~= nil and util.canonical_entry_path(buffer_path, true) == target
+			end
+			if not same then
+				util.notify(
+					("Buffer %d uses a different path. Save any edits, then run :bwipeout %d before comparing."):format(
+						editable_bufnr,
+						editable_bufnr
+					),
+					vim.log.levels.WARN
+				)
+				return nil
+			end
+		end
+	end
+	if opts then
+		if not require("lazyvcs.editor_target").valid(opts) then
+			util.notify("Comparison destination changed before opening", vim.log.levels.WARN)
+			return nil
+		end
+		vim.api.nvim_set_current_win(opts.winid)
+	end
 	local editor_win, created_editor_win = target_editor_window()
 	failure_context.editor_win = editor_win
 	failure_context.created_editor_win = created_editor_win
@@ -679,7 +713,13 @@ local function open_target_impl(comparison, failure_context)
 	end
 	local original_bufnr = vim.api.nvim_win_get_buf(editor_win)
 	failure_context.original_bufnr = original_bufnr
-	local editable_bufnr, owned = comparison_buffer(comparison, comparison.right, editor_win, failure_context)
+	if editable_bufnr then
+		vim.fn.bufload(editable_bufnr)
+		util.show_win_buffer(editor_win, editable_bufnr)
+		owned = false
+	else
+		editable_bufnr, owned = comparison_snapshot(comparison, side, editor_win, failure_context)
+	end
 	failure_context.editable_bufnr = editable_bufnr
 	failure_context.owned_editable_buf = owned
 	assert(
@@ -693,7 +733,7 @@ local function open_target_impl(comparison, failure_context)
 	local session = {
 		editable_bufnr = editable_bufnr,
 		editable_win = editor_win,
-		source_path = comparison.path,
+		source_path = buffer_path or comparison.path,
 		backend = comparison.backend or comparison.vcs,
 		root = comparison.root,
 		relpath = comparison.relpath,
@@ -743,25 +783,22 @@ end
 
 function M.open_target(comparison, opts)
 	local previous_win = vim.api.nvim_get_current_win()
-	if opts then
-		if not require("lazyvcs.editor_target").valid(opts) then
-			util.notify("Comparison destination changed before opening", vim.log.levels.WARN)
-			return nil
-		end
-		vim.api.nvim_set_current_win(opts.winid)
+	if opts and not require("lazyvcs.editor_target").valid(opts) then
+		util.notify("Comparison destination changed before opening", vim.log.levels.WARN)
+		return nil
 	end
 	ensure_global_autocmds()
 	local failure_context = {
-		tabpage = vim.api.nvim_get_current_tabpage(),
+		tabpage = opts and opts.tabid or vim.api.nvim_get_current_tabpage(),
 		original_windows = {},
 	}
 	for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(failure_context.tabpage)) do
 		failure_context.original_windows[winid] = true
 	end
 	local ok, result = xpcall(function()
-		return open_target_impl(comparison, failure_context)
+		return open_target_impl(comparison, failure_context, opts)
 	end, debug.traceback)
-	if opts and opts.preserve_focus and util.win_is_valid(previous_win) then
+	if opts and (opts.preserve_focus or not ok or not result) and util.win_is_valid(previous_win) then
 		vim.api.nvim_set_current_win(previous_win)
 	end
 	if not ok then
@@ -836,6 +873,7 @@ function M.toggle()
 end
 
 M.revert_hunk, M.jump_to_hunk = hunks.revert_hunk, hunks.jump_to_hunk
+M.stage_comparison = hunks.stage_comparison
 
 function M.next_hunk()
 	M.jump_to_hunk("next")

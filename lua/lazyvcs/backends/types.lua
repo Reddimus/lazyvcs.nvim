@@ -62,7 +62,7 @@
 
 ---@class lazyvcs.Backend
 ---@field name "git"|"svn" Stored on payloads, comparisons and blame entries.
----@field probe fun(path: string): info: { root: string }?, err: string? Find the working copy owning `path`, blocking.
+---@field probe fun(path: string): info: { root: string, problem?: string }?, err: string?, extra: table? Find the working copy owning `path`, blocking.
 ---@field probe_async fun(path: string, on_done: lazyvcs.ProbeDone, opts?: lazyvcs.BackendOptions): lazyvcs.BackendTask Find the working copy owning `path`.
 ---@field root fun(path: string): root: string?, err: string? Root of the working copy owning `path`, blocking.
 ---@field load fun(path: string): payload: lazyvcs.BackendPayload?, err: string? Load the live-diff base of a file, blocking.

@@ -4,8 +4,8 @@
 
 - Neovim 0.11+ (CI tests 0.11.0, 0.12.7, and 0.13.0 on Linux; 0.11.7 and 0.13.0
   on Windows; 0.13.0 on macOS)
-- `git`, and `svn` (`svn` + `svnadmin`) so Subversion tests run instead of
-  skipping
+- `git` (2.31+), and `svn` (`svn` + `svnadmin`) so Subversion tests run instead
+  of skipping
 - [StyLua](https://github.com/JohnnyMorganz/StyLua) 2.5.2 and
   [lua-language-server](https://github.com/LuaLS/lua-language-server) 3.18.2
 - Node 22+ (`npm ci`) for Markdown checks and workflow scripts

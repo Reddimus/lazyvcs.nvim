@@ -165,7 +165,7 @@ function M.revert_buffer()
 		util.notify("Discard context changed; nothing was restored", vim.log.levels.WARN)
 		return false
 	end
-	owner:set(backends.is_versioned_async(path, function(versioned, version_err)
+	owner:set(backends.is_versioned_async(path, function(versioned, version_err, repo)
 		if not owner.active then
 			return
 		end
@@ -177,12 +177,12 @@ function M.revert_buffer()
 		if not unchanged(true) then
 			return
 		end
-		local backend, root = backends.resolve_cached(path)
+		local root = repo and repo.root
 		if not buffer_guard.check(root or util.dir_of(path), { path }) then
 			owner:finish()
 			return
 		end
-		local backend_name = backend and backend.name or "VCS"
+		local backend_name = repo and repo.vcs or "VCS"
 		confirm.open({
 			prompt = string.format(
 				"Discard all %s worktree changes in %s?",
@@ -220,9 +220,16 @@ function M.revert_buffer()
 					signs.refresh(bufnr, true)
 				end
 			end, {
+				-- A lookup started before confirmation may already have
+				-- checked the old working copy. Verify the choice afresh.
+				force_resolve = true,
+				confirmed_repo = repo,
 				start = function(args, opts, on_exit)
 					local guard_err = not unchanged(false) and "Discard context changed; nothing was restored"
 						or buffer_guard.error(root or util.dir_of(path), { path })
+					if repo and (repo.vcs ~= args[1] or root ~= opts.cwd) then
+						guard_err = "Repository changed since confirmation; nothing was restored"
+					end
 					if guard_err then
 						local raw = {
 							code = 1,

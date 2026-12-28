@@ -88,7 +88,7 @@ REQUIREMENTS                                           *lazyvcs-requirements*
 
 - Neovim 0.11 or newer. Windows command-tree ownership requires LuaJIT FFI
   (included in standard Neovim Windows builds).
-- `git` for Git repositories.
+- `git` (2.31 or newer) for Git repositories.
 - `svn` for SVN working copies.
 - A Nerd Font is recommended for sidebar icons.
 
@@ -197,7 +197,8 @@ lazyvcs exposes a single command with subcommand completion. Press <Tab> after
                       after confirming. Git restores the index version and
                       preserves staged changes. SVN runs svn revert, restoring
                       BASE for ordinary modified versioned files.
-                      Refuse paths that cannot be placed in the repository.
+                      Refuse paths that cannot be placed in the repository or
+                      that resolve to another entry after confirmation.
                       Git refuses directory replacements and requires an exact
                       index file. External filesystem changes are not atomic
                       with these checks.
@@ -649,10 +650,13 @@ are staged from the sidebar instead. If the index changed since the signs
 loaded, nothing is staged; retry after the signs update. Unstage also stops
 when a commit changes HEAD's copy of the file while its prompt is open.
 
-SVN has no index: both commands report that and change nothing. Compare panes
-show hunks against another base, so staging is unavailable there.
+In an editable Changes diff opened from the sidebar, both commands use the
+hunks and Git index shown in the diff. This also applies when gitsigns.nvim
+owns the gutter. If a separate checkout owns the file, use the sidebar to
+stage or unstage the whole file. Hunk staging is unavailable in Compare,
+conflict views and SVN working copies.
 
-When gitsigns.nvim owns the buffer's signs (see `use_gitsigns`), `hunk stage`
+In other Git buffers where gitsigns.nvim owns the signs, `hunk stage`
 calls its stage_hunk, so it stages the hunk gitsigns shows. gitsigns unstages
 a hunk that is already staged, and stages exactly the selected lines for a
 range. The live diff and sidebar refresh when gitsigns.nvim 0.8 or later
@@ -1704,7 +1708,9 @@ NOTES                                                           *lazyvcs-notes*
   symlink previews remain available.
 - Hunk commands retain the invoking window, filename, cursor, text, and text
   options while loading or confirming. A changed context cancels the operation.
-  Git also revalidates the effective base bytes after attribute conversion.
+  Once a Git hunk write is queued, you can move the cursor. LazyVCS rechecks
+  the buffer, worktree and index before starting the write. Git also
+  revalidates the effective base bytes after attribute conversion.
   Renaming a buffer invalidates its cached base. Delete-only hunks select only
   the displayed sign anchor, including deletions at the start or end of a file.
 - Whole-file revert identifies the target pathname in its confirmation and

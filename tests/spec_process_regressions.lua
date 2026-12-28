@@ -97,6 +97,11 @@ return function(ctx)
 				probe({}, false)
 				probe({ cwd = "" }, false)
 				probe({ cwd = cwd, clear_env = true }, false)
+				probe({
+					cwd = cwd,
+					clear_env = true,
+					env = { git_dir = f.git_dir, Git_Work_Tree = raw_tree },
+				}, has("win32") == 1)
 				probe({ cwd = cwd, env = { GIT_WORK_TREE = "" } }, false)
 				probe({ cwd = cwd, env = { GIT_DIR = "" } }, false)
 				with_environment({ GIT_WORK_TREE = false }, function()

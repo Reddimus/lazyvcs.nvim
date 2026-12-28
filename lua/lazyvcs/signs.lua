@@ -253,7 +253,7 @@ notify_waiters = function(bufnr, state, keys, loaded, err)
 end
 
 local function hold_native(bufnr, state)
-	local backend = backends.resolve_cached(state.path)
+	local backend = backends.resolve_cached(state.path, { display_only = true })
 	if defers_to_gitsigns(state.backend or (backend and backend.name), bufnr) then
 		state.delegate_after_command = true
 	end
@@ -425,7 +425,7 @@ local function build_reads()
 end
 
 local function matches_change(change, state)
-	local root = state.root or select(2, backends.resolve_cached(state.path))
+	local root = state.root or select(2, backends.resolve_cached(state.path, { display_only = true }))
 	return build_reads().matches(change, root, state.path)
 end
 
@@ -474,7 +474,7 @@ end
 
 -- Release every continuation before abandoning a native load or diff worker.
 delegate_to_gitsigns = function(bufnr, state, on_ready)
-	local backend = backends.resolve_cached(state.path)
+	local backend = backends.resolve_cached(state.path, { display_only = true })
 	if not defers_to_gitsigns(state.backend or (backend and backend.name), bufnr) then
 		return false
 	end
@@ -554,10 +554,10 @@ function M.refresh(bufnr, reload_base, on_ready, native)
 			reason == "too_large"
 			and state
 			and state.path == skipped_path
-			and ((state.native_holds or 0) > 0 or state.gitsigns_refresh_needed)
+			and (state.command or (state.native_holds or 0) > 0 or state.gitsigns_refresh_needed)
 		then
-			-- A delegated revert shares the native command hold and settlement waiters,
-			-- but cannot load a native base. Preserve it across automatic refreshes.
+			-- A delegated command can still be checking repository ownership
+			-- before it acquires the native hold. Preserve it across refreshes.
 			if (state.native_holds or 0) == 0 then
 				invalidate_base(bufnr, state)
 				state.native, state.delegated, state.computing = nil, nil, nil

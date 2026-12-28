@@ -384,22 +384,29 @@ return function(ctx)
 			---@diagnostic disable-next-line: return-type-mismatch
 			return open(p, ...)
 		end
-		local completed = false
+		local completed, failure = false, nil
 		local request = patch.open({
 			path = f.root,
-			on_done = function()
-				completed = true
+			on_done = function(_, err)
+				completed, failure = true, err
 			end,
 		})
-		wait(function()
-			return held or completed
+		ctx.wait_for_vcs(f.root, function()
+			return held or completed or request.cancelled
+		end, "SVN patch did not reach the parent lookup")
+		local resume = assert(held, failure or "SVN patch finished before checking the parent")
+		request:cancel()
+		local drained = false
+		resume()
+		vim.schedule(function()
+			vim.schedule(function()
+				drained = true
+			end)
 		end)
-		if held then
-			request:cancel()
-			assert(held)()
-			vim.wait(30)
-		end
-		assert(held and not opened and not completed, "parent lookup cancellation opened/published a late leaf")
+		wait(function()
+			return drained
+		end, "cancelled parent lookup did not drain scheduled callbacks")
+		assert(not opened and not completed, "parent lookup cancellation opened/published a late leaf")
 	end)
 	case("legacy_walk_returns_no_identity_or_parent_io", function()
 		local f = h.make_svn_fixture()

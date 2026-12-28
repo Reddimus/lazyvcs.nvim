@@ -45,9 +45,6 @@ function M.blame_lines_async(path, on_done, opts)
 	opts = vim.tbl_extend("force", {}, opts or {})
 	local cwd = util.dir_of(path)
 	local task = Task.new(on_done)
-	if executable.missing(task, "git") then
-		return task
-	end
 
 	local timeout = opts.timeout_ms or ASYNC_TIMEOUT_MS
 	local on_root = process.with_relpath(task, path, function(root, relpath)
@@ -184,11 +181,17 @@ function M.blame_lines_async(path, on_done, opts)
 		)
 	end)
 
-	task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
-		cwd = cwd,
-		root = opts.root,
-		timeout = timeout,
-	}, on_root))
+	executable.with_available(task, "git", function(remaining)
+		if remaining ~= timeout then
+			timeout = remaining
+			opts = vim.tbl_extend("force", opts, { timeout_ms = remaining })
+		end
+		task:add(process.root({ "git", "rev-parse", "--show-toplevel" }, {
+			cwd = cwd,
+			root = opts.root,
+			timeout = timeout,
+		}, on_root))
+	end, timeout)
 	return task
 end
 

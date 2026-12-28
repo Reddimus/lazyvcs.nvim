@@ -7,6 +7,37 @@ return function(ctx)
 	end
 	local bytes = h.read_bytes
 	return {
+		h.case("test_core_git_discard_rechecks_intent_after_directory_lookup", function()
+			local f = h.make_git_fixture()
+			local rel, path = "staged.txt", f.root .. "/staged.txt"
+			write(path, "")
+			h.exec({ "git", "add", "--", rel }, f.root)
+			write(path, "keep this work\n")
+			local backends = require("lazyvcs.backends")
+			local tracked, err, repo = h.await(function(cb)
+				backends.is_versioned_async(path, cb)
+			end, "missing staged addition", 15000)
+			assert(tracked, err)
+			local util = require("lazyvcs.util")
+			local start, changed = util.system_start, false
+			h.stub(util, "system_start", function(args, opts, cb)
+				if not changed and vim.tbl_contains(args, "--absolute-git-dir") then
+					return start(args, opts, function(...)
+						-- Both entries have the empty blob ID. Only the second is intent-to-add.
+						changed = true
+						h.exec({ "git", "reset", "-q", "HEAD", "--", rel }, f.root)
+						h.exec({ "git", "add", "-N", "--", rel }, f.root)
+						cb(...)
+					end)
+				end
+				return start(args, opts, cb)
+			end)
+			local restored, why = await(function(cb)
+				backends.revert_file_async(path, cb, { confirmed_repo = repo, force_resolve = true })
+			end)
+			assert(changed and bytes(path) == "keep this work\n", "discard erased the worktree file")
+			assert(not restored and why and why:find("Intent-to-add", 1, true), tostring(why))
+		end),
 		h.case("test_core_git_discard_refuses_hidden_intent_to_add", function()
 			local git = require("lazyvcs.backends.git")
 			for _, flags in ipairs({

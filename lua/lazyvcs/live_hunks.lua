@@ -180,6 +180,44 @@ function M.new(deps)
 		end
 	end
 
+	-- A sidebar row can show a different index from the buffer's signs.
+	-- Stage the hunks on screen, including when gitsigns owns the gutter.
+	function hunks.stage_comparison(session, context, operation, range)
+		local comparison = session.comparison
+		local function owns()
+			return state.get(context.bufnr) == session
+				and session.comparison == comparison
+				and session.phase == "active"
+				and not session.closing
+				and not session.paused
+				and not session.readonly_comparison
+				and not session.refresh_job
+				and not session.base_changing
+				and not session.base_invalid
+				and util.win_is_valid(context.winid)
+				and util.get_win_option(context.winid, "diff")
+		end
+		local supported, err = diff.native_hunks_supported()
+		if not supported or not comparison.git_dir or hunk_pane(session) ~= "editable" or not owns() then
+			util.notify(err or "Hunk staging is unavailable in this comparison", vim.log.levels.WARN)
+			return false
+		end
+		refresh(context.bufnr, true)
+		if not owns() or session.hunks_pending or not session.hunk_cache then
+			util.notify("Wait for the live diff to update before staging a hunk", vim.log.levels.WARN)
+			return false
+		end
+		return require("lazyvcs.signs_stage").run(context, operation, range, {
+			git_dir = comparison.git_dir,
+			git_dir_stamp = comparison.git_dir_stamp,
+			git_common_stamp = comparison.git_common_stamp,
+			owns = owns,
+			with_current_state = function(_, ready)
+				return ready(session, function() end)
+			end,
+		})
+	end
+
 	function hunks.revert_hunk()
 		if require("lazyvcs.compare_navigation").owns(require("lazyvcs.compare").current()) then
 			util.notify("Hunk revert is unavailable in Compare", vim.log.levels.WARN)
@@ -339,7 +377,8 @@ function M.new(deps)
 							return util.notify(err or "Hunk base is no longer editable", vim.log.levels.WARN)
 						end
 						reset()
-					end)
+					end),
+					{ index_at_root = session.comparison ~= nil }
 				)
 			end
 		)
@@ -492,7 +531,7 @@ function M.new(deps)
 				end
 			end
 			if not live.comparison then
-				local backend = backends.resolve_cached(live.source_path)
+				local backend = backends.resolve_cached(live.source_path, { display_only = true })
 				if backend then
 					live.backend = backend.name
 				end

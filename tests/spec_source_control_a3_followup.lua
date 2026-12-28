@@ -368,6 +368,7 @@ return function(ctx)
 
 	cases[#cases + 1] = case("test_source_control_a3_cached_row_hidden_intent_never_loses_bytes", function()
 		require("lazyvcs").setup({ source_control = { confirm_mutations = false } })
+		local timeout = require("lazyvcs.config").get().source_control.background.mutation_timeout_ms
 		---@diagnostic disable-next-line: duplicate-set-field
 		util.notify = function() end
 		for _, flags in ipairs({
@@ -404,12 +405,19 @@ return function(ctx)
 						return true
 					end
 				end
-			end, "discard did not settle", 15000)
+			end, "discard did not settle", timeout + 5000)
 			assert(
 				table.concat(vim.fn.readfile(f.file, "b"), "\n") == before,
 				"cached row erased hidden intent-to-add bytes"
 			)
-			assert(require("lazyvcs.state").get_repo_job(f.root).error, "hidden intent-to-add restore was not refused")
+			local job = require("lazyvcs.state").get_repo_job(f.root)
+			assert(
+				job
+					and job.status == "error"
+					and job.timed_out == false
+					and job.error:find("Discard refuses intent-to-add", 1, true),
+				vim.inspect(job)
+			)
 		end
 	end)
 

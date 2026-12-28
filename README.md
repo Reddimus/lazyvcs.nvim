@@ -12,8 +12,8 @@ AstroNvim on Linux, macOS, and Windows, without required Lua dependencies.
 
 ## Install
 
-Requires **Neovim 0.11+** and `git` or `svn`. Windows requires LuaJIT, included
-in standard Neovim builds. A Nerd Font is optional.
+Requires **Neovim 0.11+** and `git` (2.31+) or `svn`. Windows requires LuaJIT,
+included in standard Neovim builds. A Nerd Font is optional.
 
 For AstroNvim, save this as `lua/plugins/lazyvcs.lua`. With lazy.nvim, add the
 inner spec to your plugin list:

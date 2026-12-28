@@ -4,7 +4,7 @@ local Task = require("lazyvcs.backends.task")
 local executable = require("lazyvcs.backends.executable")
 local M = {}
 
-function M.root_output(stdout)
+function M.root_output(stdout, read)
 	if stdout:sub(-1) ~= "\n" then
 		return nil, "Repository root output has no record terminator"
 	end
@@ -14,6 +14,10 @@ function M.root_output(stdout)
 	end
 	if root == "" then
 		return nil, "Repository returned an empty root"
+	end
+	if read then
+		local resolved = read(vim.uv.fs_realpath, root)
+		return resolved and util.normalize_literal_path(resolved)
 	end
 	return util.canonical_path(root)
 end
@@ -59,25 +63,32 @@ end
 function M.root_probe(name, discover, empty_error)
 	return function(path, on_done, opts)
 		local task = Task.new(on_done)
-		if executable.missing(task, name) then
-			return task
+		local timeout_ms = opts and opts.timeout_ms
+		if timeout_ms == nil then
+			timeout_ms = executable.TIMEOUT_MS
 		end
-		task:add(discover(path, opts or {}, function(root, err, extra)
-			if not root then
-				return task:finish(nil, err, extra)
+		executable.with_available(task, name, function(remaining)
+			local discover_opts = opts or {}
+			if remaining ~= timeout_ms then
+				discover_opts = vim.tbl_extend("force", discover_opts, { timeout_ms = remaining })
 			end
-			if root == "" then
-				return task:finish(nil, empty_error)
-			end
-			task:finish({ root = root })
-		end))
+			task:add(discover(path, discover_opts, function(root, err, extra)
+				if not root then
+					return task:finish(nil, err, extra)
+				end
+				if root == "" then
+					return task:finish(nil, empty_error)
+				end
+				task:finish({ root = root, problem = err })
+			end))
+		end, timeout_ms)
 		return task
 	end
 end
 
 function M.with_relpath(task, path, fn)
 	return task:guard(function(root, err, extra)
-		if err then
+		if not root then
 			return task:finish(nil, err, extra)
 		end
 		local relpath, path_err = util.relpath(root, path)
@@ -120,6 +131,10 @@ function M.locate_async(backend, path, on_done, opts, absent, fn, failed)
 		if not relpath then
 			return task:finish(failed, path_err)
 		end
+		local confirmed = opts.confirmed_repo
+		if confirmed and confirmed.relpath ~= relpath then
+			return task:finish(failed, "Repository entry changed since confirmation; nothing was restored")
+		end
 		fn(task, info.root, relpath, opts.timeout_ms or executable.TIMEOUT_MS)
 	end, opts))
 	return task
@@ -135,10 +150,10 @@ function M.start(args, opts, callback)
 		return util.system_start(args, opts, callback)
 	end
 	local task = Task.new(callback, {
-		cancel_id = function(id)
+		cancel_id = function(id, reason)
 			jobs.cancel(function(job)
 				return job.id == id
-			end)
+			end, reason)
 		end,
 	})
 	local root = opts.cwd or vim.fn.getcwd()
@@ -155,17 +170,31 @@ function M.start(args, opts, callback)
 	return task
 end
 
-function M.tracking_probe(backend, command, is_unversioned)
+function M.tracking_probe(backend, command, is_unversioned, prepare, enrich)
 	local function check(task, root, relpath, timeout)
-		task:add(M.start(command(relpath), { cwd = root, timeout = timeout }, function(result, err, raw)
-			if result then
-				return task:finish(true)
-			end
-			if is_unversioned(err, raw) then
-				return task:finish(false)
-			end
-			task:finish(false, err)
-		end))
+		local options = { cwd = root, timeout = timeout }
+		local function inspect(identity)
+			task:add(M.start(command(relpath), options, function(result, err, raw)
+				if result then
+					-- Preserve the entry checked by the command. A directory link
+					-- can change targets within the same working copy.
+					identity = identity or {}
+					identity.relpath = relpath
+					if enrich then
+						enrich(result, relpath, identity)
+					end
+					return task:finish(true, nil, identity)
+				end
+				if is_unversioned(err, raw) then
+					return task:finish(false)
+				end
+				task:finish(false, err)
+			end))
+		end
+		if prepare then
+			return prepare(task, relpath, options, inspect)
+		end
+		inspect()
 	end
 	return function(path, on_done, opts)
 		return M.locate_async(backend, path, on_done, opts, nil, check, false)

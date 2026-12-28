@@ -87,6 +87,76 @@ return function(ctx)
 			end, "signs kept the staged hunk", 15000)
 		end),
 
+		case("test_signs_stage_hunk_rejects_changed_git_directory", function()
+			local f, buf = s.fixture(false, { source_control = { confirm_mutations = true } })
+			local other = h.make_git_fixture()
+			-- Both indexes have the same blob. Only the selected Git directory changes.
+			local backends = require("lazyvcs.backends")
+			h.defer(backends.invalidate)
+			h.stub(vim.env, "GIT_DIR", other.root .. "/.git")
+			h.stub(vim.env, "GIT_WORK_TREE", f.root)
+			backends.invalidate()
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local util = require("lazyvcs.util")
+			local start, during_read = util.system_start, false
+			h.stub(util, "system_start", function(args, opts, cb)
+				if during_read and args[2] == "ls-files" then
+					during_read = false
+					vim.env.GIT_WORK_TREE = other.root
+				end
+				return start(args, opts, cb)
+			end)
+			for _, late in ipairs({ false, true }) do
+				local seen = messages()
+				vim.cmd("LazyVCS hunk stage")
+				local confirm = wait_confirm()
+				if late then
+					during_read = true
+				else
+					vim.env.GIT_WORK_TREE = other.root
+				end
+				confirm()
+				settle()
+				vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = nil, nil
+				assert(not during_read, "the selector never changed during the index read")
+				assert(#staged(f.root) == 0 and #staged(other.root) == 0, "staged into a different Git index")
+				wait_message(seen, late and "Git repository changed" or "Nothing was staged")
+				vim.env.GIT_DIR, vim.env.GIT_WORK_TREE = other.root .. "/.git", f.root
+			end
+		end),
+
+		case("test_signs_queued_stage_checks_the_worktree_but_keeps_the_confirmed_hunk", function()
+			local f, buf = s.fixture(false, { source_control = { confirm_mutations = true } })
+			local other = h.tempdir()
+			local index = require("lazyvcs.backends.git_index")
+			local start, redirect = index.start_hunk, true
+			h.stub(index, "start_hunk", function(...)
+				if redirect then
+					h.exec({ "git", "config", "core.worktree", other }, f.root)
+				else
+					api.nvim_win_set_cursor(0, { 1, 0 })
+				end
+				return start(...)
+			end)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			local seen = messages()
+			vim.cmd("LazyVCS hunk stage")
+			wait_confirm()()
+			wait_message(seen, "worktree changed")
+			h.exec({ "git", "config", "--file", f.root .. "/.git/config", "--unset", "core.worktree" }, f.root)
+			assert(#staged(f.root) == 0, "staged a hunk after the worktree changed")
+
+			redirect = false
+			require("lazyvcs.backends").invalidate()
+			s.refresh(buf, true)
+			api.nvim_win_set_cursor(0, { 2, 0 })
+			vim.cmd("LazyVCS hunk stage")
+			wait_confirm()()
+			settle()
+			assert(api.nvim_win_get_cursor(0)[1] == 1 and vim.deep_equal(staged(f.root), { "-two", "+changed" }))
+		end),
+
 		case("test_signs_stage_hunk_keeps_other_hunks_and_the_worktree", function()
 			local f, buf = two_hunks()
 			api.nvim_win_set_cursor(0, { 9, 0 })
@@ -185,12 +255,28 @@ return function(ctx)
 			assert(h.exec({ "git", "diff", "--cached", "--name-only" }, f.root) == "")
 			vim.cmd.write()
 			s.refresh(buf, false)
+
+			-- A save while the write is queued must not replace the confirmed file.
+			local index = require("lazyvcs.backends.git_index")
+			local start = index.start_hunk
+			h.stub(index, "start_hunk", function(...)
+				index.start_hunk = start
+				s.edit(buf, { "later save" })
+				vim.cmd.write()
+				return start(...)
+			end)
+			vim.cmd("LazyVCS hunk stage")
+			settle()
+			assert(#staged(f.root) == 0, "staged a later save")
+			wait_message(seen, "changed before the index write")
+
+			s.refresh(buf, true)
 			vim.cmd("LazyVCS hunk stage")
 			s.wait(function()
 				return h.exec({ "git", "diff", "--cached", "--name-status" }, f.root) == "A\tnew.txt\n"
 			end, "new file was not staged", 15000)
 			settle()
-			assert(h.exec({ "git", "show", ":new.txt" }, f.root) == "fresh\nunsaved\n")
+			assert(h.exec({ "git", "show", ":new.txt" }, f.root) == "later save\n")
 		end),
 
 		case("test_signs_unstage_hunk_under_cursor", function()
@@ -270,11 +356,16 @@ return function(ctx)
 			s.edit(buf, { long, "SHORT" })
 			s.refresh(buf, true)
 			api.nvim_win_set_cursor(0, { 2, 0 })
-			local started = vim.uv.hrtime()
+			-- Catch quadratic line splitting without charging Neovim for waiting on Git.
+			local function cpu_seconds()
+				local usage = (vim.uv.getrusage_thread and vim.uv.getrusage_thread()) or assert(vim.uv.getrusage())
+				return usage.utime.sec + usage.stime.sec + (usage.utime.usec + usage.stime.usec) / 1e6
+			end
+			local started = cpu_seconds()
 			vim.cmd("LazyVCS hunk stage")
 			wait_staged(f.root, { "-short", "+SHORT" })
-			local seconds = (vim.uv.hrtime() - started) / 1e9
-			assert(seconds < 5, string.format("staging beside a 128 KiB line took %.1f s", seconds))
+			local seconds = cpu_seconds() - started
+			assert(seconds < 5, string.format("staging beside a 128 KiB line used %.1f CPU seconds", seconds))
 		end),
 
 		case("test_signs_stage_hunk_writes_the_index_as_a_mutation", function()

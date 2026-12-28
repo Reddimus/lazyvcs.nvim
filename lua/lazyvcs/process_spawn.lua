@@ -273,7 +273,20 @@ function M.system_start(args, opts, on_exit)
 	end
 	local mutation = args[1] == "git" and opts and opts.scope == "mutation"
 	local tree_termination = cancel_tree(args, opts and opts.scope)
+	local raw_selection = opts and opts.git_selection
 	opts, args = options.command_options(args, opts)
+	local recovery_selection
+	if mutation then
+		if type(raw_selection) == "table" then
+			recovery_selection = { directory = raw_selection.directory, canonical = raw_selection.canonical }
+		elseif raw_selection ~= nil then
+			recovery_selection = raw_selection
+		elseif opts.env and opts.env.GIT_DIR and opts.env.GIT_WORK_TREE then
+			recovery_selection = { directory = opts.env.GIT_DIR, canonical = opts.env.GIT_WORK_TREE }
+		else
+			recovery_selection = false
+		end
+	end
 	opts.scope = nil
 	local text_mode = opts.text ~= false
 	local timeout_ms = opts.timeout_ms or opts.timeout
@@ -488,7 +501,7 @@ function M.system_start(args, opts, on_exit)
 				.. "; Windows forced Git termination may leave index or ref locks. After all Git processes stop, remove stale locks before retrying."
 			raw.stderr = message
 		end
-		tree_termination = tree_termination or kind == "timeout" or reason == "editor shutdown"
+		tree_termination = tree_termination or kind == "timeout" or reason == "deadline" or reason == "editor shutdown"
 		forced_result = {
 			result = nil,
 			err = message,
@@ -542,11 +555,11 @@ function M.system_start(args, opts, on_exit)
 		return begin_termination("cancelled", signal or 15)
 	end
 
-	function wrapper:cancel(reason)
-		if type(reason) == "number" then
-			return begin_termination("cancelled", reason)
+	function wrapper:cancel(signal_or_reason, reason)
+		if type(signal_or_reason) == "number" then
+			return begin_termination("cancelled", signal_or_reason, reason)
 		end
-		return begin_termination("cancelled", 15, reason)
+		return begin_termination("cancelled", 15, signal_or_reason)
 	end
 
 	function wrapper:force()
@@ -606,21 +619,22 @@ function M.system_start(args, opts, on_exit)
 			if windows and mutation and not runtime.is_shutting_down() then
 				hint_pending = true
 				local command = { "git", "rev-parse", "--path-format=absolute", "--git-path", "index.lock" }
-				util().system_start(
-					command,
-					{ cwd = opts.cwd, timeout_ms = 2000, on_exit_during_shutdown = true },
-					function(location)
-						local path = location and util().trim(location.stdout)
-						if path and path ~= "" and vim.uv.fs_lstat(path) then
-							local hint = "; Git lock remains at "
-								.. path
-								.. ". After all Git processes stop, remove this lock before retrying."
-							forced_result.err = forced_result.err .. hint
-							forced_result.raw.stderr = forced_result.err
-						end
-						complete(forced_result.result, forced_result.err, forced_result.raw)
+				util().system_start(command, {
+					cwd = opts.cwd,
+					git_selection = recovery_selection,
+					timeout_ms = 2000,
+					on_exit_during_shutdown = true,
+				}, function(location)
+					local path = location and util().trim(location.stdout)
+					if path and path ~= "" and vim.uv.fs_lstat(path) then
+						local hint = "; Git lock remains at "
+							.. path
+							.. ". After all Git processes stop, remove this lock before retrying."
+						forced_result.err = forced_result.err .. hint
+						forced_result.raw.stderr = forced_result.err
 					end
-				)
+					complete(forced_result.result, forced_result.err, forced_result.raw)
+				end)
 				return
 			end
 			complete(forced_result.result, forced_result.err, forced_result.raw)

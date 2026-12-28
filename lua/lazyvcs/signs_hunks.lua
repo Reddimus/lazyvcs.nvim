@@ -23,24 +23,24 @@ function M.bind(engine)
 	return M
 end
 
-local function gitsigns_api()
+local function gitsigns_api(opts)
 	local bufnr = vim.api.nvim_get_current_buf()
 	local path = util.buf_path(bufnr)
-	local backend = path and backends.resolve_cached(path) or nil
+	local backend = path and backends.resolve_cached(path, opts) or nil
 	if not backend or not defers_to_gitsigns(backend.name, bufnr) then
 		return nil
 	end
 	return package.loaded.gitsigns
 end
 
-local function gitsigns_method(method)
-	local gitsigns = gitsigns_api()
+local function gitsigns_method(method, opts)
+	local gitsigns = gitsigns_api(opts)
 	local fn = gitsigns and gitsigns[method]
 	return type(fn) == "function" and fn or nil
 end
 
 local function call_gitsigns(method, ...)
-	local fn = gitsigns_method(method)
+	local fn = gitsigns_method(method, { display_only = true })
 	if not fn then
 		return false
 	end
@@ -575,7 +575,7 @@ local function preview_diff(context)
 	local bufnr = context.bufnr
 	local _, reason = supported_buffer(bufnr)
 	if reason == "too_large" then
-		local gs = gitsigns_api()
+		local gs = gitsigns_api({ display_only = true })
 		if gs and type(gs.get_hunks) == "function" then
 			local ok, hunks = pcall(gs.get_hunks, bufnr)
 			if ok and type(hunks) == "table" then
@@ -680,7 +680,13 @@ local function preview_diff(context)
 	end, true)
 end
 
-local function dispatch_command(operation, range)
+local function staging_view()
+	local live = package.loaded["lazyvcs.state"]
+	local session = live and live.current()
+	return session and session.comparison and session or nil
+end
+
+local function dispatch_command(operation, range, view)
 	local context = util.capture_buffer_context()
 	if
 		not context
@@ -699,7 +705,7 @@ local function dispatch_command(operation, range)
 		pcall(state.command.kill, state.command, 15)
 		state.command = nil
 	end
-	local function dispatch(backend, _, err)
+	local function dispatch(backend, root, err)
 		if state and command ~= nil and state.command ~= command then
 			return
 		end
@@ -725,8 +731,19 @@ local function dispatch_command(operation, range)
 			if backend.name ~= "git" then
 				return util.notify("SVN has no staging area; nothing was " .. operation .. "d", vim.log.levels.WARN)
 			end
+			if staging_view() ~= view then
+				return util.notify("The comparison changed; retry the action", vim.log.levels.WARN)
+			end
+			if view then
+				if view.backend ~= "git" or root ~= view.root then
+					return util.notify("This file belongs to another repository; use the sidebar", vim.log.levels.WARN)
+				end
+				return require("lazyvcs.actions").stage_comparison(view, context, operation, range)
+			end
 			return require("lazyvcs.signs_stage").run(context, operation, range, {
-				buffers = buffers,
+				owns = function(loaded)
+					return buffers[context.bufnr] == loaded
+				end,
 				with_current_state = with_current_state,
 				gitsigns_stage = gitsigns_method("stage_hunk"),
 			})
@@ -735,11 +752,13 @@ local function dispatch_command(operation, range)
 		end
 		return jump_to_hunk(context, operation)
 	end
-	local backend = backends.resolve_cached(context.path)
+	local write = operation == "stage" or operation == "unstage" or operation == "revert"
+	local opts = write and { require_complete = true } or { display_only = true }
+	local backend, root = backends.resolve_cached(context.path, opts)
 	if backend then
-		return dispatch(backend)
+		return dispatch(backend, root)
 	end
-	command = backends.resolve_async(context.path, util.safe_callback(dispatch))
+	command = backends.resolve_async(context.path, util.safe_callback(dispatch), opts)
 	if state and not settled then
 		state.command = command
 	end
@@ -758,7 +777,7 @@ local function stage_command(operation, range)
 		util.notify("Hunk staging is unavailable in Compare", vim.log.levels.WARN)
 		return false
 	end
-	return dispatch_command(operation, range)
+	return dispatch_command(operation, range, staging_view())
 end
 
 ---@param range? integer[] first and last buffer line; defaults to the cursor
