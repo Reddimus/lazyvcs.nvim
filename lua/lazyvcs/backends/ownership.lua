@@ -13,9 +13,61 @@ local lookup_seq = 0
 local dir_owner = {}
 local active_lookups = {}
 
+local function same_path(a, b)
+	return type(a) == "string"
+		and type(b) == "string"
+		and util.relative_literal_path(a, b, vim.fn.has("win32") == 1) == "."
+end
+
+local function is_complete(item)
+	return item.root ~= nil or item.absent == true or item.failed == true
+end
+
+local function same_partial(a, b)
+	return not is_complete(a) and not is_complete(b) and (a.marker == b.marker or same_path(a.marker, b.marker))
+end
+
+local function compact_list(list)
+	if not list or #list <= 1 then
+		return list
+	end
+	local kept = {}
+	for i = #list, 1, -1 do
+		local item = list[i]
+		local duplicate = false
+		if not is_complete(item) then
+			for _, newer in ipairs(kept) do
+				if same_partial(item, newer) then
+					duplicate = true
+					break
+				end
+			end
+		end
+		if not duplicate then
+			kept[#kept + 1] = item
+		end
+	end
+	if #kept == #list then
+		return list
+	end
+	local ordered = {}
+	for i = #kept, 1, -1 do
+		ordered[#ordered + 1] = kept[i]
+	end
+	return ordered
+end
+
 local function trim_bucket(key)
 	local bucket = dir_owner[key]
-	if not bucket or #bucket <= MAX_SELECTORS then
+	if not bucket then
+		return
+	end
+	for _, entry in ipairs(bucket) do
+		for _, name in ipairs(NAMES) do
+			entry[name] = compact_list(entry[name])
+		end
+	end
+	if #bucket <= MAX_SELECTORS then
 		return
 	end
 	table.sort(bucket, function(a, b)
@@ -24,12 +76,6 @@ local function trim_bucket(key)
 	while #bucket > MAX_SELECTORS do
 		table.remove(bucket, 1)
 	end
-end
-
-local function same_path(a, b)
-	return type(a) == "string"
-		and type(b) == "string"
-		and util.relative_literal_path(a, b, vim.fn.has("win32") == 1) == "."
 end
 
 local function competes(other, marker_or_root, root)
@@ -165,10 +211,10 @@ local function is_contradicted(state, seq_for, best, observed)
 	if not best then
 		for _, name in ipairs(NAMES) do
 			local start_seq = seq_for[name]
-			local was_observed = observed[name] == true
+			local was_observed = type(observed[name]) == "number"
 			for _, item in ipairs(state[name] or {}) do
 				if
-					item.start ~= start_seq
+					(item.start ~= start_seq or (not was_observed and is_complete(item)))
 					and (not was_observed or item.done > start_seq)
 					and (item.root or item.marker or item.problem)
 				then
@@ -183,10 +229,11 @@ local function is_contradicted(state, seq_for, best, observed)
 	local root = best.root
 	local needs_clean_owner = not best.problem or best.git_only ~= nil
 	local owner_start = seq_for[owner]
-	local owner_observed = observed[owner] == true
+	local owner_done = observed[owner]
+	local owner_observed = type(owner_done) == "number"
 	for _, item in ipairs(state[owner] or {}) do
-		if item.start ~= owner_start then
-			if not owner_observed or item.start > owner_start then
+		if item.start ~= owner_start or (not owner_observed and is_complete(item)) then
+			if not owner_observed or item.start > owner_start or item.done > owner_done then
 				if contradicts_owner(item, root, needs_clean_owner, false) then
 					return true
 				end
@@ -198,9 +245,12 @@ local function is_contradicted(state, seq_for, best, observed)
 		end
 	end
 	local other_start = seq_for[other]
-	local other_observed = observed[other] == true
+	local other_observed = type(observed[other]) == "number"
 	for _, item in ipairs(state[other] or {}) do
-		if item.start ~= other_start and (not other_observed or item.done > other_start) then
+		if
+			(item.start ~= other_start or (not other_observed and is_complete(item)))
+			and (not other_observed or item.done > other_start)
+		then
 			if contradicts_other(item, other, root, needs_clean_owner) then
 				return true
 			end
@@ -276,19 +326,21 @@ end
 ---Keeps overlapping observations lossless so completion order cannot erase a
 ---concurrent root, marker, or failure, and prunes strictly older entries once
 ---a complete observation supersedes them.
----@return boolean complete
+---@return integer|nil done
 function M.record(key, name, start_seq, env, results, missing, admin)
 	local obs = extract_obs(name, key, results, missing, admin)
 	if not obs then
-		return false
+		return nil
 	end
 	obs.start = start_seq
 	obs.done = M.next_seq()
 	local entry = find_entry(key, env) or create_entry(key, env)
-	local complete = obs.root ~= nil or obs.absent == true or obs.failed == true
+	local complete = is_complete(obs)
 	local next_list = {}
 	for _, item in ipairs(entry[name] or {}) do
-		if item.start ~= obs.start and (not complete or obs.start <= item.done) then
+		local superseded = complete and obs.start > item.done
+		local duplicate_partial = not complete and obs.start > item.done and same_partial(item, obs)
+		if item.start ~= obs.start and not superseded and not duplicate_partial then
 			next_list[#next_list + 1] = item
 		end
 	end
@@ -297,7 +349,7 @@ function M.record(key, name, start_seq, env, results, missing, admin)
 	if obs.done > entry.seq then
 		entry.seq = obs.done
 	end
-	return complete
+	return complete and obs.done or nil
 end
 
 ---Check whether recorded observations contradict a lookup's chosen owner.

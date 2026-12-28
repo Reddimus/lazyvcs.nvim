@@ -74,7 +74,7 @@ local function cache_put(key, value, env, seq_for, observed)
 	value.git_selectors = env or selectors.git_selectors()
 	if seq_for then
 		value.seq_for = { git = seq_for.git, svn = seq_for.svn }
-		value.observed = observed and { git = observed.git == true, svn = observed.svn == true } or {}
+		value.observed = observed and { git = observed.git or false, svn = observed.svn or false } or {}
 	end
 	if not probe_cache[key] then
 		probe_cursor = probe_cursor % 512 + 1
@@ -309,8 +309,9 @@ function M.resolve(path, opts)
 		local results, missing, admin, observed, svn_skip_env = {}, {}, {}, {}, nil
 		local function record_sync(name)
 			if epoch == key_epoch(key) and vim.deep_equal(selectors.git_selectors(), env) then
-				if ownership.record(key, name, seq_for[name], env, results, missing, admin) then
-					observed[name] = true
+				local done = ownership.record(key, name, seq_for[name], env, results, missing, admin)
+				if done then
+					observed[name] = done
 				end
 			end
 		end
@@ -567,8 +568,10 @@ probe_directory = function(key, path, shared, opts)
 	local results, missing, admin, observed, svn_skip_env = {}, {}, {}, {}, nil
 	local function record_backend(name)
 		if not shared.drifted and selectors_match(shared) and shared.epoch == key_epoch(key) then
-			if ownership.record(key, name, shared.seq_for[name], shared.git_selectors, results, missing, admin) then
-				observed[name] = true
+			local done =
+				ownership.record(key, name, shared.seq_for[name], shared.git_selectors, results, missing, admin)
+			if done then
+				observed[name] = done
 			end
 		end
 	end
