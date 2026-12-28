@@ -118,57 +118,43 @@ local function extract_obs(name, key, results, missing, admin)
 	return nil
 end
 
-local function is_stricter(cur, prev)
-	if prev.absent then
-		return cur.root ~= nil or cur.marker ~= nil or cur.problem == true
-	end
-	if cur.problem and not prev.problem then
-		return true
-	end
-	if cur.marker == true and prev.marker ~= true then
-		return true
-	end
-	local cur_path = cur.root or (type(cur.marker) == "string" and cur.marker or nil)
-	local prev_path = prev.root or (type(prev.marker) == "string" and prev.marker or nil)
-	if cur_path and prev_path then
-		local rel = util.relative_literal_path(prev_path, cur_path, vim.fn.has("win32") == 1)
-		if rel and rel ~= "." then
+local function contradicts_owner(item, root, needs_clean_owner, strict_only)
+	if strict_only then
+		if (item.problem and needs_clean_owner) or item.marker == true then
 			return true
 		end
-	end
-	if cur.failed and not prev.failed and not prev.problem then
-		return true
-	end
-	return false
-end
-
-local function merge_obs(prev, cur)
-	if not prev or cur.start > prev.done or cur.start == prev.start then
-		return cur
-	end
-	if cur.root and not cur.problem and not prev.root and not prev.failed and same_path(cur.root, prev.marker) then
-		return { start = math.max(prev.start, cur.start), done = cur.done, root = cur.root, problem = false }
-	end
-	if prev.root and not prev.problem and not cur.root and not cur.failed and same_path(prev.root, cur.marker) then
-		return { start = math.max(prev.start, cur.start), done = prev.done, root = prev.root, problem = false }
-	end
-	if is_stricter(cur, prev) then
-		return cur
-	end
-	if is_stricter(prev, cur) then
-		return prev
-	end
-	return cur.start > prev.start and cur or prev
-end
-
-local function is_newer(latest, was_observed, start_seq)
-	if not latest then
+		local path = item.root or (type(item.marker) == "string" and item.marker or nil)
+		if path then
+			local rel = util.relative_literal_path(root, path, vim.fn.has("win32") == 1)
+			if rel and rel ~= "." then
+				return true
+			end
+		end
 		return false
 	end
-	if not was_observed then
+	if item.absent then
 		return true
 	end
-	return latest.start ~= start_seq and latest.done > start_seq
+	if item.root then
+		return item.root ~= root or (item.problem and needs_clean_owner)
+	end
+	if item.failed and needs_clean_owner then
+		return true
+	end
+	if item.marker == true then
+		return true
+	end
+	return type(item.marker) == "string" and not same_path(root, item.marker)
+end
+
+local function contradicts_other(item, other, root, needs_clean_owner)
+	if item.problem and needs_clean_owner then
+		return true
+	end
+	if item.root and competes(other, item.root, root) then
+		return true
+	end
+	return item.marker ~= nil and competes(other, item.marker, root)
 end
 
 local function is_contradicted(state, seq_for, best, observed)
@@ -178,9 +164,16 @@ local function is_contradicted(state, seq_for, best, observed)
 	observed = observed or {}
 	if not best then
 		for _, name in ipairs(NAMES) do
-			local latest = state[name]
-			if is_newer(latest, observed[name], seq_for[name]) and (latest.root or latest.marker or latest.problem) then
-				return true
+			local start_seq = seq_for[name]
+			local was_observed = observed[name] == true
+			for _, item in ipairs(state[name] or {}) do
+				if
+					item.start ~= start_seq
+					and (not was_observed or item.done > start_seq)
+					and (item.root or item.marker or item.problem)
+				then
+					return true
+				end
 			end
 		end
 		return false
@@ -189,37 +182,28 @@ local function is_contradicted(state, seq_for, best, observed)
 	local other = owner == "git" and "svn" or "git"
 	local root = best.root
 	local needs_clean_owner = not best.problem or best.git_only ~= nil
-	local latest_owner = state[owner]
-	if is_newer(latest_owner, observed[owner], seq_for[owner]) then
-		if latest_owner.absent then
-			return true
-		end
-		if latest_owner.root then
-			if latest_owner.root ~= root or (latest_owner.problem and needs_clean_owner) then
-				return true
-			end
-		else
-			if latest_owner.failed and needs_clean_owner then
-				return true
-			end
-			if latest_owner.marker == true then
-				return true
-			end
-			if type(latest_owner.marker) == "string" and not same_path(root, latest_owner.marker) then
-				return true
+	local owner_start = seq_for[owner]
+	local owner_observed = observed[owner] == true
+	for _, item in ipairs(state[owner] or {}) do
+		if item.start ~= owner_start then
+			if not owner_observed or item.start > owner_start then
+				if contradicts_owner(item, root, needs_clean_owner, false) then
+					return true
+				end
+			elseif item.done > owner_start then
+				if contradicts_owner(item, root, needs_clean_owner, true) then
+					return true
+				end
 			end
 		end
 	end
-	local latest_other = state[other]
-	if is_newer(latest_other, observed[other], seq_for[other]) then
-		if latest_other.problem and needs_clean_owner then
-			return true
-		end
-		if latest_other.root and competes(other, latest_other.root, root) then
-			return true
-		end
-		if latest_other.marker and competes(other, latest_other.marker, root) then
-			return true
+	local other_start = seq_for[other]
+	local other_observed = observed[other] == true
+	for _, item in ipairs(state[other] or {}) do
+		if item.start ~= other_start and (not other_observed or item.done > other_start) then
+			if contradicts_other(item, other, root, needs_clean_owner) then
+				return true
+			end
 		end
 	end
 	return false
@@ -289,7 +273,10 @@ function M.clear(key)
 end
 
 ---Record an observation for a single backend as soon as it becomes available.
----@return boolean recorded
+---Keeps overlapping observations lossless so completion order cannot erase a
+---concurrent root, marker, or failure, and prunes strictly older entries once
+---a complete observation supersedes them.
+---@return boolean complete
 function M.record(key, name, start_seq, env, results, missing, admin)
 	local obs = extract_obs(name, key, results, missing, admin)
 	if not obs then
@@ -298,12 +285,19 @@ function M.record(key, name, start_seq, env, results, missing, admin)
 	obs.start = start_seq
 	obs.done = M.next_seq()
 	local entry = find_entry(key, env) or create_entry(key, env)
-	local merged = merge_obs(entry[name], obs)
-	entry[name] = merged
-	if merged.done > entry.seq then
-		entry.seq = merged.done
+	local complete = obs.root ~= nil or obs.absent == true or obs.failed == true
+	local next_list = {}
+	for _, item in ipairs(entry[name] or {}) do
+		if item.start ~= obs.start and (not complete or obs.start <= item.done) then
+			next_list[#next_list + 1] = item
+		end
 	end
-	return true
+	next_list[#next_list + 1] = obs
+	entry[name] = next_list
+	if obs.done > entry.seq then
+		entry.seq = obs.done
+	end
+	return complete
 end
 
 ---Check whether recorded observations contradict a lookup's chosen owner.

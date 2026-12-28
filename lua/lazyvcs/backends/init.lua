@@ -225,7 +225,13 @@ local function choose_owner(key, previous, results, missing, admin, svn_skip_env
 	if previous and previous.backend and (not best or (best.problem and #best.root <= #previous.root)) then
 		local name = previous.backend.name
 		local result = results[name]
-		if not result.root and admin[name] ~= false and not repository_failure(result.err, key, true) then
+		local marker = admin[name]
+		if
+			not result.root
+			and marker ~= false
+			and (type(marker) ~= "string" or util.relative_literal_path(previous.root, marker, vim.fn.has("win32") == 1) == ".")
+			and not repository_failure(result.err, key, true)
+		then
 			return {
 				backend = previous.backend,
 				root = previous.root,
