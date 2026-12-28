@@ -31,10 +31,10 @@ lua-language-server --check=. --check_format=pretty --checklevel=Warning
 node --test .github/scripts/review-fallback.test.cjs
 actionlint                                    # workflow lint
 zizmor --offline --format plain .github       # workflow security audit
-SHELLCHECK_OPTS=--external-sources shellcheck tests/minitest.sh tests/ci/install-neovim.sh tests/e2e/*.sh
+SHELLCHECK_OPTS=--external-sources shellcheck tests/minitest.sh tests/ci/*.sh tests/e2e/*.sh
 python3 -m py_compile tests/e2e/*.py tests/fixtures/*.py
 python3 -m unittest discover -s tests/e2e -p 'test_*.py'
-for script in tests/minitest.sh tests/ci/install-neovim.sh tests/e2e/*.sh; do bash -n "$script" || exit "$?"; done
+for script in tests/minitest.sh tests/ci/*.sh tests/e2e/*.sh; do bash -n "$script" || exit "$?"; done
 
 nvim --headless -u NONE -l tests/native_smoke.lua   # startup smoke
 LAZYVCS_REQUIRE_SVN=1 nvim --headless -u NONE -l tests/run.lua
@@ -54,6 +54,12 @@ explicit script paths to `shellcheck` in PowerShell. Container E2E checks can be
 run locally with `tests/e2e/ubuntu-native.sh` and
 `tests/e2e/ubuntu-astronvim.sh`. Set `LAZYVCS_REQUIRE_SVN=1` when verifying with
 Subversion installed so missing SVN tools fail loudly instead of skipping.
+
+To reproduce either macOS test job, run the headless `tests/run.lua` command
+above with `LAZYVCS_TEST_PART=svn` for the SVN group or
+`LAZYVCS_TEST_PART=general` for the other four groups. Leave it unset for the
+full suite. To run one test, set `LAZYVCS_TEST_GROUP` and `LAZYVCS_TEST_CASE` to
+its group and full name.
 
 ## Conventions
 

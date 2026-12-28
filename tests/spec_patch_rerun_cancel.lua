@@ -1,9 +1,6 @@
 return function(ctx)
 	local api, h, p = vim.api, ctx.helpers, require("patch_helpers")
 	local cases, text, tracked = {}, h.buf_text, nil
-	local function wait(fn)
-		ctx.wait_for(fn, "cancel reentry did not settle", 15000)
-	end
 	local function open(root, untracked)
 		return assert(tracked)({ path = root, include_untracked = untracked })
 	end
@@ -26,9 +23,7 @@ return function(ctx)
 			fired = fired + 1
 		end)
 		local second = open(f.root, false)
-		wait(function()
-			return second.done
-		end)
+		p.wait_for_task(ctx, f.root, second)
 		assert(first.cancelled and fired == 1 and not second.cancelled)
 		assert(api.nvim_get_current_buf() == buf and not vim.bo[buf].modifiable)
 		assert(text(buf):find("+changed", 1, true) and not text(buf):find("untracked request bytes", 1, true))
@@ -48,9 +43,7 @@ return function(ctx)
 			local outer = open(f.root, true)
 			assert(first.cancelled and fired == 1 and replacement)
 			assert(outer.cancelled and not outer:is_active(), "outer reload superseded a callback's newer request")
-			wait(function()
-				return replacement.done
-			end)
+			p.wait_for_task(ctx, f.root, replacement)
 			assert(not replacement.cancelled and not replacement:is_active())
 			assert(text(0):find("+changed", 1, true) and not text(0):find("untracked request bytes", 1, true))
 		end)
@@ -66,9 +59,7 @@ return function(ctx)
 		local outer = open(f.root, true)
 		assert(first.cancelled and outer.cancelled and fired == 1 and replacement)
 		assert(not api.nvim_buf_is_valid(buf))
-		wait(function()
-			return replacement.done
-		end)
+		p.wait_for_task(ctx, f.root, replacement)
 		assert(not replacement.cancelled and not text(0):find("untracked request bytes", 1, true))
 	end)
 	for _, renamed in ipairs({ false, true }) do
@@ -94,9 +85,7 @@ return function(ctx)
 			assert(api.nvim_win_get_buf(win) == buf and vim.wo[win].winbar == "USER OWNED")
 			local retry = open(f.root, false)
 			if renamed then
-				wait(function()
-					return retry.done
-				end)
+				p.wait_for_task(ctx, f.root, retry)
 				assert(not retry.cancelled and api.nvim_get_current_buf() ~= buf)
 			else
 				assert(retry.cancelled and api.nvim_get_current_buf() == buf)

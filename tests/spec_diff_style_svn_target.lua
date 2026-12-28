@@ -151,10 +151,18 @@ return function(ctx)
 					task:kill()
 				end
 			end)
+			if mode == "deadline" then
+				-- Shorten only the held disk read. Real SVN commands can take seconds on Windows.
+				local process = require("lazyvcs.backends.process")
+				local bytes = process.bytes
+				h.stub(process, "bytes", function(args, opts, done)
+					return bytes(args, vim.tbl_extend("force", opts, { timeout = 15000 }), done)
+				end)
+			end
 			local result, failure
 			task = require("lazyvcs.backends").load_diff_target_async(target(f), function(value, why)
 				result, failure, calls = value, why, calls + 1
-			end, { timeout_ms = 15000 })
+			end, { timeout_ms = mode == "deadline" and 150 or 15000 })
 			ctx.wait_for(function()
 				return held ~= nil
 			end, "typed deletion must inspect disk", 15000)
@@ -163,13 +171,18 @@ return function(ctx)
 			elseif mode == "deadline" then
 				ctx.wait_for(function()
 					return calls == 1
-				end, "filesystem deadline failed", 17000)
+				end, "filesystem deadline failed", 3000)
 				assert(not result and failure:lower():find("timed out", 1, true))
 			end
 			assert(held)(mode == "error" and "EACCES: permission denied" or "ENOENT: missing")
-			vim.wait(80, function()
-				return false
-			end, 10)
+			-- Flush the scheduled lstat callback before inspecting its effect.
+			local drained = false
+			vim.schedule(function()
+				drained = true
+			end)
+			ctx.wait_for(function()
+				return drained
+			end)
 			if mode == "error" then
 				snapshot(assert(result, failure), "unknown")
 			elseif mode == "cancel" then

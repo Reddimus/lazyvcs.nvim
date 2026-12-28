@@ -23,19 +23,29 @@ return function(ctx)
 		return changes(h.exec({ "git", "diff", "--no-color", "--no-ext-diff" }, root))
 	end
 	-- Wait for a hunk command to release the current buffer's signs.
-	local function settle()
+	local function settle(root)
 		local buf = api.nvim_get_current_buf()
-		s.wait(function()
+		local function ready()
 			local state = s.signs.current_state(buf)
-			return state and state.loaded and (state.native_holds or 0) == 0
-		end, "hunk command did not settle", 15000)
+			if not state or state.command or (state.native_holds or 0) > 0 then
+				return false
+			end
+			if root and state.unavailable_reason and not state.loading then
+				error(state.unavailable_reason)
+			end
+			return state.loaded
+		end
+		if root then
+			local timeout = require("lazyvcs.config").get().source_control.background.mutation_timeout_ms
+			ctx.wait_for_vcs(root, ready, "hunk command did not settle", timeout + 5000)
+		else
+			s.wait(ready, "hunk command did not settle", 15000)
+		end
 	end
 	local function wait_staged(root, expected, msg)
-		local reached = vim.wait(15000, function()
-			return vim.deep_equal(staged(root), expected)
-		end, 50)
-		assert(reached, (msg or "index did not reach the expected patch") .. ": " .. vim.inspect(staged(root)))
-		settle()
+		settle(root)
+		local actual = staged(root)
+		assert(vim.deep_equal(actual, expected), (msg or "unexpected index patch") .. ": " .. vim.inspect(actual))
 	end
 	local function messages()
 		local seen = {}

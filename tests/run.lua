@@ -7,6 +7,16 @@ local groups = { "core", "source_control", "blame_signs", "live_diff", "svn" }
 -- skipped external-tool tests, timers, buffers, and module state from leaking
 -- into unrelated coverage while remaining portable across Unix and Windows.
 if not vim.env.LAZYVCS_TEST_GROUP or vim.env.LAZYVCS_TEST_GROUP == "" then
+	-- macOS runs the long SVN group separately. Both parts use the same
+	-- child deadlines and completion checks as the full suite.
+	local part = vim.env.LAZYVCS_TEST_PART
+	if part and part ~= "" then
+		assert(part == "general" or part == "svn", "Unknown test part: " .. part)
+		vim.env.LAZYVCS_TEST_PART = nil
+		groups = vim.tbl_filter(function(group)
+			return (group == "svn") == (part == "svn")
+		end, groups)
+	end
 	local failures = {}
 	local function forward(output, captured)
 		return function(err, data)

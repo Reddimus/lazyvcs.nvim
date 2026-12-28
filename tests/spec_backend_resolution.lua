@@ -1653,18 +1653,30 @@ return function(ctx)
 				signs = { enabled = true },
 				blame = { mode = "inline", persist = false },
 			})
+			local now = vim.uv.now()
+			h.stub(vim.uv, "now", function()
+				return now
+			end)
 			local f, path, init = nested(true)
 			init()
 			h.write_file(path, "one\ntwo\nthree\nfour\nfive\nsix")
 			h.exec({ "git", "add", "." }, f.root .. "/inner")
 			-- Exercise BufEnter independently of the initial signs read.
 			vim.cmd("noautocmd edit " .. vim.fn.fnameescape(path))
-			-- Positive cached lookups remain valid after the revalidation interval.
-			vim.wait(5100, function()
-				return false
-			end, 50)
+			local resolve, checks = backends.resolve_async, 0
+			h.stub(backends, "resolve_async", function(p, cb, opts)
+				if p == path and opts and opts.revalidate then
+					checks = checks + 1
+				end
+				return resolve(p, cb, opts)
+			end)
+			now = now + 4999
+			vim.api.nvim_exec_autocmds("BufEnter", { buffer = 0 })
+			assert(checks == 0, "BufEnter revalidated too early")
+			now = now + 1
 			assert(select(2, backends.resolve_cached(path)) == f.root, "positive cache expired on elapsed time")
 			vim.api.nvim_exec_autocmds("BufEnter", { buffer = 0 })
+			assert(checks == 1, "BufEnter did not revalidate at five seconds")
 			ctx.wait_for(function()
 				return select(2, backends.resolve_cached(path)) == f.root .. "/inner"
 			end, "BufEnter kept stale repository ownership", 15000)

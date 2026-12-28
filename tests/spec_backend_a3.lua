@@ -7,17 +7,31 @@ return function(ctx)
 	end
 	return {
 		h.case("test_core_runner_rejects_crashed_and_incomplete_groups", function()
-			for _, mode in ipairs({ "signal", "incomplete", "timeout", "cwd", "success", "stderr" }) do
+			local function run(mode, part, failure)
 				local result = vim.system(
 					h.nvim("-l", root .. "/tests/fixtures/runner_a3.lua", root, mode),
-					{ text = true, cwd = root }
+					{ text = true, cwd = root, env = { LAZYVCS_TEST_PART = part or "" } }
 				):wait(10000)
-				local failure = mode == "signal" or mode == "incomplete"
-				assert(
-					(result.code ~= 0 or (result.signal or 0) ~= 0) == failure,
-					mode .. ": " .. (result.stdout or "") .. (result.stderr or "")
-				)
+				local output = (result.stdout or "") .. (result.stderr or "")
+				assert((result.signal or 0) == 0 and result.code == (failure and 1 or 0), mode .. ": " .. output)
+				if failure then
+					assert(output:find(failure, 1, true), mode .. ": " .. output)
+				end
+				local groups = {}
+				for group in output:gmatch("===== lazyvcs test group: ([%w_]+) =====") do
+					groups[#groups + 1] = group
+				end
+				return groups
 			end
+			local all = run("success")
+			local general = run("timeout", "general", "FAILED GROUPS: core (exit 124, signal 0)")
+			local svn = run("stderr", "svn")
+			h.eq(svn, { "svn" })
+			h.eq(vim.list_extend(general, svn), all, "macOS parts did not cover the full suite exactly once")
+			run("signal", "general", "FAILED GROUPS: core (exit 0, signal 9)")
+			run("incomplete", "svn", "FAILED GROUPS: svn (exit 0, signal 0)")
+			run("success", "unknown", "Unknown test part: unknown")
+			run("cwd")
 		end),
 		h.case("test_core_git_hooks_keep_globs_and_character_locale", function()
 			h.skip_if(vim.fn.has("win32") == 1, "POSIX hook fixture")
@@ -615,19 +629,23 @@ return function(ctx)
 				local config = vim.fn.readfile(directory .. "/config", "b")
 				local head = vim.fn.readfile(directory .. "/HEAD", "b")
 				local index = not bare and vim.fn.readfile(directory .. "/index", "b")
-				local result = vim.system(h.nvim("-l", root .. "/tests/minitest.lua"), {
-					text = true,
-					cwd = root,
-					env = {
-						MINI_TEST_PATH = mini,
-						GIT_DIR = directory,
-						GIT_WORK_TREE = f.root,
-						GIT_INDEX_FILE = directory .. "/index",
-						GIT_CONFIG_COUNT = "1",
-						GIT_CONFIG_KEY_0 = "user.name",
-						GIT_CONFIG_VALUE_0 = "inherited",
-					},
-				}):wait(300000)
+				local result = vim.system(
+					h.nvim("--cmd", "luafile tests/fixtures/minitest_entry.lua", "-l", root .. "/tests/minitest.lua"),
+					{
+						text = true,
+						cwd = root,
+						env = {
+							MINI_TEST_PATH = mini,
+							MINI_TEST_FIXTURE = h.tempdir(),
+							GIT_DIR = directory,
+							GIT_WORK_TREE = f.root,
+							GIT_INDEX_FILE = directory .. "/index",
+							GIT_CONFIG_COUNT = "1",
+							GIT_CONFIG_KEY_0 = "user.name",
+							GIT_CONFIG_VALUE_0 = "inherited",
+						},
+					}
+				):wait(30000)
 				assert(
 					vim.deep_equal(config, vim.fn.readfile(directory .. "/config", "b")),
 					"MiniTest changed decoy config"
@@ -640,6 +658,7 @@ return function(ctx)
 					)
 				end
 				assert(result.code == 0 and (result.signal or 0) == 0, (result.stdout or "") .. (result.stderr or ""))
+				assert((result.stdout or ""):find("MiniTest entry isolated", 1, true), "entry check did not run")
 			end
 		end),
 		h.case("test_svn_untracked_external_ignore_rules_stop_at_external_root", function()

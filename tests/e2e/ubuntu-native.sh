@@ -162,6 +162,10 @@ try:
 finally:
     child.sendline(":qa!")
     child.expect(pexpect.EOF, timeout=30)
+    child.close()
+
+if child.exitstatus != 0 or child.signalstatus is not None:
+    raise AssertionError(f"Neovim exited with status {child.exitstatus}, signal {child.signalstatus}")
 PY
 
 LAZYVCS_E2E_WORKSPACE="${workspace}" python3 /tmp/lazyvcs-pty-smoke.py >/artifacts/pty-smoke.log 2>&1

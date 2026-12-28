@@ -1,8 +1,32 @@
 local M = {}
 
+-- A previous setup may still be pruning when the next case replaces libuv.
+-- Drain the queued setup and its scan before installing the platform mocks.
+local function wait_for_startup_prune()
+	local ready = false
+	vim.schedule(function()
+		ready = true
+	end)
+	local prune = require("lazyvcs.source_control.commit_files").prune
+	local function idle()
+		if not ready then
+			return false
+		end
+		for i = 1, debug.getinfo(prune, "u").nups do
+			local name, active = debug.getupvalue(prune, i)
+			if name == "pruning" then
+				return not active
+			end
+		end
+		error("cannot observe the startup prune")
+	end
+	assert(vim.wait(5000, idle, 10), "startup prune did not finish")
+end
+
 -- Model the kernel scope independently of the machine running the suite.
 -- Non-Linux platforms must not accidentally borrow the host's /proc evidence.
 function M.scope(h, platform, opts)
+	wait_for_startup_prune()
 	opts = opts or {}
 	local uname, stat, open = vim.uv.os_uname, vim.uv.fs_stat, vim.uv.fs_open
 	local boot = h.tempdir() .. "/boot_id"

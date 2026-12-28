@@ -2,6 +2,22 @@ local h = require("helpers")
 return function(ctx)
 	local s = require("signs_helpers")(ctx)
 	local case = h.case_with(s.guard)
+	-- A failed lookup or base read emits a warning instead of opening the
+	-- prompt. Report it as soon as the command fails.
+	local function watch_reverts()
+		local failure
+		h.stub(require("lazyvcs.util"), "notify", function(msg, level)
+			if level == vim.log.levels.WARN or level == vim.log.levels.ERROR then
+				failure = failure or tostring(msg)
+			end
+		end)
+		return function(root, ready, why)
+			ctx.wait_for_vcs(root, function()
+				assert(not failure, failure)
+				return ready()
+			end, why)
+		end
+	end
 	local function attach(buf, reset, hunks)
 		package.loaded.gitsigns = {
 			get_hunks = function(target)
@@ -187,6 +203,7 @@ return function(ctx)
 			end
 		end),
 		case("test_signs_confirmation_dismissals_release_command_ownership", function()
+			local wait_for_revert = watch_reverts()
 			for _, large in ipairs({ false, true }) do
 				for _, dismissal in ipairs({ "q", "<Esc>", "window", "buffer" }) do
 					local f, buf = s.fixture(false, {
@@ -199,7 +216,7 @@ return function(ctx)
 						resets = resets + 1
 					end)
 					vim.cmd("LazyVCS hunk revert")
-					ctx.wait_for_vcs(f.root, function()
+					wait_for_revert(f.root, function()
 						return type(vim.fn.maparg("1", "n", false, true).callback) == "function"
 					end, "confirmation absent")
 					local state = s.signs.current_state(buf)
@@ -216,7 +233,7 @@ return function(ctx)
 					assert(not state.large_revert_pending and resets == 0)
 					assert(s.api.nvim_get_current_buf() == buf, "dismissal left the first confirmation open")
 					vim.cmd("LazyVCS hunk revert")
-					ctx.wait_for_vcs(f.root, function()
+					wait_for_revert(f.root, function()
 						return type(vim.fn.maparg("3", "n", false, true).callback) == "function"
 					end, "dismissal blocked the next revert")
 					vim.fn.maparg("3", "n", false, true).callback()
@@ -266,6 +283,7 @@ return function(ctx)
 			assert((s.signs.current_state(pending.buf).native_holds or 0) == 0)
 		end),
 		case("test_signs_recent_settlement_waits_for_buffer_update", function()
+			local wait_for_revert = watch_reverts()
 			for _, large in ipairs({ true, false }) do
 				local f, buf = s.fixture(false, {
 					use_gitsigns = true,
@@ -280,7 +298,7 @@ return function(ctx)
 				-- An automatic refresh between settlement and command must retain the mark.
 				s.signs.refresh(buf, false)
 				vim.cmd("LazyVCS hunk revert")
-				ctx.wait_for_vcs(f.root, function()
+				wait_for_revert(f.root, function()
 					return gitsigns.refreshes == 1 or type(vim.fn.maparg("1", "n", false, true).callback) == "function"
 				end, "recent settlement command did not start")
 				if large then
@@ -300,14 +318,13 @@ return function(ctx)
 				end
 				assert(#s.marks(buf) == 0)
 				vim.fn.maparg("1", "n", false, true).callback()
-				ctx.wait_for_vcs(f.root, function()
+				wait_for_revert(f.root, function()
 					return s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "staged"
 				end, "matching refreshed hunk did not delegate")
-				assert(s.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "staged")
 				-- Once the update arrives, a later revert does not wait again.
 				s.api.nvim_buf_set_lines(buf, 1, 2, false, { "changed" })
 				vim.cmd("LazyVCS hunk revert")
-				ctx.wait_for_vcs(f.root, function()
+				wait_for_revert(f.root, function()
 					return type(vim.fn.maparg("1", "n", false, true).callback) == "function"
 				end, "settlement mark was not cleared")
 				assert(gitsigns.refreshes == (large and 1 or 0))

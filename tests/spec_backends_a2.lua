@@ -100,49 +100,52 @@ return function(ctx)
 	add("test_svn_incoming_final_newline_documents", function()
 		setup()
 		local actions = require("lazyvcs.actions")
-		for _, pair in ipairs({
+		local samples = {
 			{ "same\n", "same" },
 			{ "same", "same\n" },
 			{ "", "\n" },
 			{ "\n", "" },
 			{ "same\r\n", "same\n" },
 			{ "one\n", "two\n" },
-		}) do
-			local f = h.make_svn_fixture()
-			bytes(f.file, pair[1])
-			h.exec({ "svn", "commit", "-m", "base" }, f.root)
-			h.exec({ "svn", "update" }, f.root)
-			local other = h.tempdir() .. "/other"
-			h.exec({ "svn", "checkout", h.file_url(f.repo), other }, f.root)
-			bytes(other .. "/sample.txt", pair[2])
-			h.exec({ "svn", "commit", "-m", "incoming" }, other)
-			local item = await(function(done)
-				require("lazyvcs.source_control.model").load_repo_details_async(
-					{ root = f.root, vcs = "svn" },
-					{ remote_refresh = true },
-					function(args, _, cb)
-						return require("lazyvcs.util").system_start(args, { cwd = f.root }, cb)
-					end,
-					function(model, err)
-						if not model then
-							return done(nil, err)
-						end
-						for _, section in ipairs(model.sections) do
-							if section.id == "remote" then
-								for _, row in ipairs(section.items) do
-									if row.extra.relpath == "sample.txt" then
-										return done(row)
-									end
-								end
-							end
-						end
-						done(nil, "incoming row missing")
-					end
-				)
-			end)
+		}
+		local f, paths = h.make_svn_fixture(), {}
+		for i, pair in ipairs(samples) do
+			paths[i] = "case-" .. i .. ".txt"
+			bytes(f.root .. "/" .. paths[i], pair[1])
+		end
+		h.exec(vim.list_extend({ "svn", "add", "--" }, paths), f.root)
+		h.exec({ "svn", "commit", "-m", "base" }, f.root)
+		h.exec({ "svn", "update" }, f.root)
+		local other = h.tempdir() .. "/other"
+		h.exec({ "svn", "checkout", h.file_url(f.repo), other }, f.root)
+		for i, pair in ipairs(samples) do
+			bytes(other .. "/" .. paths[i], pair[2])
+		end
+		h.exec({ "svn", "commit", "-m", "incoming" }, other)
+		local model = await(function(done)
+			require("lazyvcs.source_control.model").load_repo_details_async(
+				{ root = f.root, vcs = "svn" },
+				{ remote_refresh = true },
+				function(args, _, cb)
+					return require("lazyvcs.util").system_start(args, { cwd = f.root }, cb)
+				end,
+				done
+			)
+		end)
+		local incoming = {}
+		for _, section in ipairs(model.sections) do
+			if section.id == "remote" then
+				for _, row in ipairs(section.items) do
+					incoming[row.extra.relpath] = row
+				end
+			end
+		end
+		for i, pair in ipairs(samples) do
+			local item = assert(incoming[paths[i]], "incoming row missing: " .. paths[i])
 			local result = await(function(done)
 				backends.load_diff_target_async(item, done)
 			end)
+			assert(result.left.bytes == pair[1] and result.right.bytes == pair[2], paths[i])
 			local session = assert(actions.open_target(result))
 			assert(#session.hunks == 1, "incoming byte change disappeared")
 			assert(vim.bo[session.base_bufnr].endofline == (pair[1]:sub(-1) == "\n"))

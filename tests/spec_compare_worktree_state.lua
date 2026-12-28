@@ -160,7 +160,10 @@ return function(ctx)
 		api.nvim_win_set_buf(s.rightwin, picked)
 		-- Compare updates while the preview is open.
 		api.nvim_buf_set_lines(buf, 0, -1, false, { "first", "added" })
-		vim.wait(400)
+		ctx.wait_for(function()
+			return s.preview_result.right[2] == "added" and not s.navigation.pending
+		end, "Compare did not process the edit during the picker preview", 15000)
+		assert(api.nvim_win_get_buf(s.rightwin) == picked, "Compare replaced the picker preview")
 		assert(
 			not tostring(util.get_win_option(s.rightwin, "winbar")):find("WORKTREE", 1, true),
 			"the preview received Compare's label"

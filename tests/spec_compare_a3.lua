@@ -90,13 +90,14 @@ return function(ctx)
 			api.nvim_buf_set_lines(buf, 0, 1, false, { "binary\0text" })
 			api.nvim_exec_autocmds("TextChanged", { buffer = buf })
 			ctx.wait_for(function()
-				return s.navigation and s.navigation.pending
+				return s.worktree and s.worktree.capture_error ~= nil
 			end, "capture did not fail", 15000)
+			assert(s.navigation.pending and #s.navigation.saved == 0, "failed capture retained stale hunks")
 			assert(s.worktree and s.right == buf and api.nvim_win_get_buf(s.rightwin) == buf and vim.bo[buf].modifiable)
 			api.nvim_buf_set_lines(buf, 0, 1, false, { "line 1" })
 			api.nvim_exec_autocmds("TextChanged", { buffer = buf })
 			ready(s)
-			assert(#s.navigation.saved > 0)
+			assert(not s.worktree.capture_error and #s.navigation.saved > 0, "hunks did not recover after repair")
 		end),
 		case("test_core_compare_a3_picker_routes_same_worktree_position", function()
 			local _, s = fixture()

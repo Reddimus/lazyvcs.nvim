@@ -6,13 +6,18 @@ return function(ctx)
 	local function wait(fn)
 		ctx.wait_for(fn, "patch reload owner did not settle", 15000)
 	end
-	local function settled(win)
-		wait(function()
-			return api.nvim_win_is_valid(win)
-				and not api.nvim_get_option_value("winbar", { win = win }):find("LOADING", 1, true)
-		end)
-	end
 	local text = h.buf_text
+	local function reload(root, win, buf)
+		local tick = api.nvim_buf_get_changedtick(buf)
+		keys("R")
+		local title
+		ctx.wait_for_vcs(root, function()
+			title = api.nvim_get_option_value("winbar", { win = win })
+			return not title:find("LOADING", 1, true)
+		end, "patch reload did not finish")
+		assert(api.nvim_buf_get_changedtick(buf) ~= tick, "R left the old patch in place")
+		assert(title:match("%d+ files %+%d+ %-%d+"), title .. "\n" .. text(buf))
+	end
 	local track, hooks
 	local function open(opts)
 		return assert(track)(opts)
@@ -20,9 +25,7 @@ return function(ctx)
 	local function ui(path)
 		local task = open({ path = path })
 		local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-		wait(function()
-			return task.done
-		end)
+		p.wait_for_task(ctx, path, task)
 		return win, buf
 	end
 	local function anchor(buf)
@@ -72,8 +75,7 @@ return function(ctx)
 		-- Reload remains scoped to its original path even when the window cwd changes.
 		api.nvim_set_current_win(win)
 		vim.cmd.lcd(h.tempdir())
-		keys("R")
-		settled(win)
+		reload(child, win, buf)
 		assert(text(buf):find("+NESTED STAGED OWN BYTES", 1, true), "R retained the cached outer repository owner")
 		assert(not text(buf):find("+changed", 1, true), "R changed its captured scope to the cwd")
 	end)
@@ -117,8 +119,7 @@ return function(ctx)
 			end
 			api.nvim_set_current_win(wins[invoking])
 			api.nvim_win_set_cursor(wins[invoking], { row, 0 })
-			keys("R")
-			settled(wins[invoking])
+			reload(f.root, wins[invoking], buf)
 			assert(api.nvim_win_get_cursor(wins[invoking])[1] == row, "R restored the anchor into another patch copy")
 		end)
 	end
@@ -145,8 +146,7 @@ return function(ctx)
 					end
 				end
 			end)
-			keys("R")
-			settled(other)
+			reload(f.root, other, buf)
 			assert(fired and api.nvim_win_get_buf(other) == buf)
 			assert(api.nvim_win_get_cursor(other)[1] ~= row, "departed invoker's anchor was stolen into another copy")
 			if replacement then
@@ -199,8 +199,7 @@ return function(ctx)
 					api.nvim_set_current_win(editor)
 				end
 			end)
-			keys("R")
-			settled(win)
+			reload(f.root, win, buf)
 			assert(fired and api.nvim_win_get_cursor(editor)[1] == 2)
 			assert(api.nvim_win_get_cursor(win)[1] == row, "callback focus moved the patch anchor into another editor")
 		end)

@@ -106,19 +106,28 @@ return function(ctx)
 			assert(current(repo) == repo.layout .. "/trunk")
 		end),
 		h.case("test_source_control_svn_switch_literal_segments", function()
-			local repo = fixture("repository", "project % space", "sub % space")
+			local suffix = "sub % space"
+			local repo = fixture("repository", "project % space", suffix)
 			local names = { "release%20x", "release x", "%", "a@b", "café ✓" }
-			for _, kind in ipairs({ "branches", "tags" }) do
-				local urls = {}
+			local kinds, targets = { "branches", "tags" }, {}
+			for _, kind in ipairs(kinds) do
+				targets[kind] = {}
 				for _, name in ipairs(names) do
-					local url = copy(repo, kind, name)
-					urls[name] = url
-					local peer = h.tempdir()
-					h.exec({ "svn", "checkout", util.svn_target(url), peer }, repo.root)
-					h.write_file(peer .. "/sample.txt", kind .. ":" .. name .. "\n")
-					h.exec({ "svn", "commit", "-m", "Set target contents", util.svn_target(peer) }, peer)
-					vim.fn.delete(peer, "rf")
+					targets[kind][name] = copy(repo, kind, name)
 				end
+			end
+			-- Check out all ten literal names together so each has distinct contents in one revision.
+			local peer = h.tempdir()
+			h.exec({ "svn", "checkout", util.svn_target(repo.layout), peer }, repo.root)
+			for _, kind in ipairs(kinds) do
+				for _, name in ipairs(names) do
+					local path = table.concat({ peer, kind, name, suffix, "sample.txt" }, "/")
+					h.write_file(path, kind .. ":" .. name .. "\n")
+				end
+			end
+			h.exec({ "svn", "commit", "-m", "Set target contents", util.svn_target(peer) }, peer)
+			for _, kind in ipairs(kinds) do
+				local urls = targets[kind]
 				local target_kind = kind == "branches" and "branch" or "tag"
 				for _, name in ipairs(names) do
 					assert(pick(repo, target_kind, name) == 1)
