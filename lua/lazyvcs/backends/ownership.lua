@@ -144,11 +144,18 @@ function M.choose_owner(key, previous, results, missing, admin, svn_skip_env)
 		local other = name == "git" and "svn" or "git"
 		local result = results[name]
 		local marker = admin[name]
+		local other_result = results[other]
+		local other_absent = other_result
+			and not other_result.root
+			and other_result.problem == nil
+			and M.repository_failure(other_result.err, key, true)
+			and not missing[other]
+		local other_marker = not other_absent and admin[other] or nil
 		if
 			not result.root
 			and marker ~= false
 			and (type(marker) ~= "string" or same_path(previous.root, marker))
-			and not (type(admin[other]) == "string" and competes(other, admin[other], previous.root))
+			and not (type(other_marker) == "string" and competes(other, other_marker, previous.root))
 			and not M.repository_failure(result.err, key, true)
 		then
 			return {
@@ -305,10 +312,8 @@ local function is_contradicted(state, seq_for, best, observed, ignore_start)
 	local other_recorded = other_obs ~= nil and other_obs ~= false
 	local other_definitive = type(other_obs) == "number"
 	for _, item in ipairs(state[other] or {}) do
-		local ignored = ignore_start
-			and item.start == ignore_start[other]
-			and not is_definitive(item)
-			and item.root == nil
+		local same_ignore = ignore_start and item.start == ignore_start[other]
+		local ignored = same_ignore and not is_definitive(item) and item.root == nil
 		local same_start_contradicts = not other_recorded
 			and (is_complete(item) or (type(item.marker) == "string" and competes(other, item.marker, root)))
 		if
@@ -316,7 +321,7 @@ local function is_contradicted(state, seq_for, best, observed, ignore_start)
 			and (item.start ~= other_start or same_start_contradicts)
 			and (not other_definitive or item.done > other_start)
 		then
-			if contradicts_other(item, other, root, needs_clean_owner) then
+			if contradicts_other(item, other, root, needs_clean_owner and not same_ignore) then
 				return true
 			end
 		end

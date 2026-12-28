@@ -294,9 +294,9 @@ function M.resolve(path, opts)
 				record_sync(name)
 			end
 		end
-		local had_git = scan_previous and scan_previous.backend and scan_previous.backend.name == "git"
+		local had_previous = scan_previous and scan_previous.backend ~= nil
 		if
-			(results.svn.root or had_git)
+			(results.svn.root or had_previous)
 			and not results.git.root
 			and not repository_failure(results.git.err, key, true)
 		then
