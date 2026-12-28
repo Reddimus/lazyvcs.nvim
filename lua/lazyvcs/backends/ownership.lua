@@ -145,12 +145,11 @@ function M.choose_owner(key, previous, results, missing, admin, svn_skip_env)
 		local result = results[name]
 		local marker = admin[name]
 		local other_result = results[other]
-		local other_absent = other_result
-			and not other_result.root
+		local other_resolved = other_result
 			and other_result.problem == nil
-			and M.repository_failure(other_result.err, key, true)
 			and not missing[other]
-		local other_marker = not other_absent and admin[other] or nil
+			and (other_result.root ~= nil or M.repository_failure(other_result.err, key, true))
+		local other_marker = not other_resolved and admin[other] or nil
 		if
 			not result.root
 			and marker ~= false
@@ -283,7 +282,7 @@ local function is_contradicted(state, seq_for, best, observed, ignore_start)
 	local owner = best.backend.name
 	local other = owner == "git" and "svn" or "git"
 	local root = best.root
-	local needs_clean_owner = not best.problem or best.git_only ~= nil
+	local needs_clean_owner = not ignore_start and (not best.problem or best.git_only ~= nil)
 	local owner_start = seq_for[owner]
 	local owner_obs = observed[owner]
 	local owner_recorded = owner_obs ~= nil and owner_obs ~= false
@@ -312,8 +311,10 @@ local function is_contradicted(state, seq_for, best, observed, ignore_start)
 	local other_recorded = other_obs ~= nil and other_obs ~= false
 	local other_definitive = type(other_obs) == "number"
 	for _, item in ipairs(state[other] or {}) do
-		local same_ignore = ignore_start and item.start == ignore_start[other]
-		local ignored = same_ignore and not is_definitive(item) and item.root == nil
+		local ignored = ignore_start
+			and item.start == ignore_start[other]
+			and not is_definitive(item)
+			and item.root == nil
 		local same_start_contradicts = not other_recorded
 			and (is_complete(item) or (type(item.marker) == "string" and competes(other, item.marker, root)))
 		if
@@ -321,7 +322,7 @@ local function is_contradicted(state, seq_for, best, observed, ignore_start)
 			and (item.start ~= other_start or same_start_contradicts)
 			and (not other_definitive or item.done > other_start)
 		then
-			if contradicts_other(item, other, root, needs_clean_owner and not same_ignore) then
+			if contradicts_other(item, other, root, needs_clean_owner) then
 				return true
 			end
 		end
