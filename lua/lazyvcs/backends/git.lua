@@ -500,7 +500,7 @@ end
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
 	local selectors = require("lazyvcs.process_options")
-	local environment = selectors.git_selectors()
+	local environment = opts.git_environment or selectors.git_selectors()
 	return process.locate_async(M, path, on_done, opts, "Not a Git working tree", function(task, root, relpath, timeout)
 		if not vim.deep_equal(environment, selectors.git_selectors()) then
 			return task:finish(nil, "Git environment changed during Discard; nothing was restored")

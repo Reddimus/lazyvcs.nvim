@@ -116,6 +116,7 @@ function M.available(name, preliminary)
 		-- Once a working copy is found, confirm an earlier miss without
 		-- extending its retry time if the command is still unavailable.
 		local at = M.cached(name, true) == false and cache[name].at or vim.uv.now()
+		local checked = vim.uv.hrtime()
 		local path_env = vim.env.PATH
 		present = vim.fn.executable(name) == 1
 		cache[name] = {
@@ -124,6 +125,7 @@ function M.available(name, preliminary)
 			cwd = cache_cwd(path_env, vim.fn.has("win32") == 1),
 			present = present,
 			at = at,
+			checked = checked,
 			preliminary = preliminary,
 		}
 		if present then
@@ -204,20 +206,21 @@ local function probe_path_async(owner, entries, exts, is_win)
 			pending = nil
 		end
 	end)
-	local function finish(present, err)
+	local function finish(present, err, observed_hr)
 		if not active then
 			return
 		end
 		active = false
 		pending = nil
 		vim.schedule(util.safe_callback(function()
-			owner:finish(present, err)
+			owner:finish(present, err, observed_hr)
 		end))
 	end
 	local uv = vim.uv
+	local started_hr = uv.hrtime()
 	local count = #entries
 	if count == 0 or (is_win and #exts == 0) then
-		return finish(false)
+		return finish(false, nil, started_hr)
 	end
 	local dir_idx, ext_idx = 1, 1
 	local phase = (is_win and #exts > 1) and "dir" or "file"
@@ -225,7 +228,7 @@ local function probe_path_async(owner, entries, exts, is_win)
 	step = function()
 		while active do
 			if dir_idx > count then
-				return finish(false)
+				return finish(false, nil, started_hr)
 			end
 			local entry = entries[dir_idx]
 			local target = phase == "dir" and entry.dir or (is_win and (entry.base .. exts[ext_idx]) or entry.base)
@@ -246,7 +249,7 @@ local function probe_path_async(owner, entries, exts, is_win)
 				elseif phase == "file" then
 					if res and res.type == "file" then
 						if is_win then
-							return finish(true)
+							return finish(true, nil, uv.hrtime())
 						end
 						phase = "access"
 					elseif is_win and ext_idx < #exts then
@@ -257,7 +260,7 @@ local function probe_path_async(owner, entries, exts, is_win)
 					end
 				else
 					if res == true then
-						return finish(true)
+						return finish(true, nil, uv.hrtime())
 					end
 					dir_idx = dir_idx + 1
 					phase = "file"
@@ -348,11 +351,12 @@ function M.check_async(task, name, done, preliminary)
 			preliminary = preliminary == true,
 			listeners = {},
 		}
-		shared.owner = Task.new(function(present, err)
+		shared.owner = Task.new(function(present, err, observed_hr)
 			local current_slot = in_flight[name] == shared
 			if current_slot then
 				in_flight[name] = nil
 			end
+			local delivered = present
 			if
 				present ~= nil
 				and current_slot
@@ -361,14 +365,38 @@ function M.check_async(task, name, done, preliminary)
 				and vim.env.PATHEXT == pathext_env
 				and (cwd == nil or vim.uv.cwd() == cwd)
 			then
-				cache[name] = {
-					path = path_env,
-					pathext = pathext_env,
-					cwd = cwd,
-					present = present,
-					at = at or vim.uv.now(),
-					preliminary = shared.preliminary,
-				}
+				local existing = cache[name]
+				local same_env = existing
+					and existing.path == path_env
+					and existing.pathext == pathext_env
+					and existing.cwd == cwd
+				if same_env and existing.checked and observed_hr and existing.checked >= observed_hr then
+					if not shared.preliminary then
+						existing.preliminary = false
+					end
+					delivered = existing.present
+				else
+					local miss_at = at
+					local now = vim.uv.now()
+					if
+						not present
+						and same_env
+						and existing.present == false
+						and existing.at
+						and now - existing.at < MISSING_TTL_MS
+					then
+						miss_at = miss_at and math.min(miss_at, existing.at) or existing.at
+					end
+					cache[name] = {
+						path = path_env,
+						pathext = pathext_env,
+						cwd = cwd,
+						present = present,
+						at = miss_at or now,
+						checked = observed_hr or vim.uv.hrtime(),
+						preliminary = shared.preliminary,
+					}
+				end
 			end
 			local listeners = shared.listeners
 			shared.listeners = {}
@@ -376,7 +404,7 @@ function M.check_async(task, name, done, preliminary)
 				if wait:is_active() then
 					wait:finish()
 					if listener.task:is_active() then
-						local ok, cb_err = pcall(listener.done, present, err)
+						local ok, cb_err = pcall(listener.done, delivered, err)
 						if not ok then
 							util.notify("Executable lookup callback failed: " .. tostring(cb_err), vim.log.levels.ERROR)
 						end

@@ -872,6 +872,7 @@ function M.revert_file_async(path, on_done, opts)
 	-- A direct discard without a confirmed owner cannot safely follow
 	-- a refresh into another working copy.
 	local confirmed = opts.confirmed_repo
+	local git_environment = require("lazyvcs.process_options").git_selectors()
 	local lookup = vim.tbl_extend("force", opts, { require_original_lookup = not confirmed })
 	local task = Task.new(on_done)
 	task:add(resolve_for_write(path, function(backend, root, err)
@@ -886,7 +887,7 @@ function M.revert_file_async(path, on_done, opts)
 		end
 		task:add(backend.revert_file_async(path, function(result, revert_err)
 			task:finish(result, revert_err)
-		end, vim.tbl_extend("force", opts, { root = root })))
+		end, vim.tbl_extend("force", opts, { root = root, git_environment = git_environment })))
 	end, lookup))
 	return task
 end
