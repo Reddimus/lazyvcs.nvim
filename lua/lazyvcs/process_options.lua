@@ -133,6 +133,11 @@ local function git_work_tree(environment, cwd, read)
 	return relative and not inside_nested_repository(root, relative, read) and selection or false
 end
 
+function M.git_work_tree_selection(environment, cwd)
+	M.invalidate_git_entries()
+	return git_work_tree(environment, cwd)
+end
+
 local function optional_entry(read, method, path)
 	local value, err = read(method, path)
 	if err and not (err:match("^ENOENT") or err:match("^ENOTDIR")) then

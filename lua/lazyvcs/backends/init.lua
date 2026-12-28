@@ -89,7 +89,7 @@ local function cache_get(key, opts)
 	if not hit or not vim.deep_equal(hit.git_selectors, selectors.git_selectors()) then
 		return nil
 	end
-	if hit.backend and not hit.problem then
+	if hit.backend and (not hit.problem or (not hit.partial and opts and opts.display_only)) then
 		return hit
 	end
 	if not hit.at then
@@ -503,6 +503,7 @@ probe_directory = function(key, path, shared, opts)
 		local failure = not best and absence_error(path, errors) or nil
 		if current then
 			if best then
+				best.partial = true
 				cache_put(key, best, shared.git_selectors)
 			elseif not next(shared.listeners) then
 				-- Never cache a timed-out lookup as absence; only clear any

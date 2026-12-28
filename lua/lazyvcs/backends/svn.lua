@@ -286,7 +286,8 @@ local function revert_windows_link_error(result)
 end
 
 local function git_work_tree_conflict(git_environment, root, relpath)
-	if not vim.deep_equal(git_environment, require("lazyvcs.process_options").git_selectors()) then
+	local selectors = require("lazyvcs.process_options")
+	if not vim.deep_equal(git_environment, selectors.git_selectors()) then
 		return "Git environment changed during Discard; nothing was restored"
 	end
 	if not (git_environment.GIT_DIR and git_environment.GIT_WORK_TREE) then
@@ -296,20 +297,53 @@ local function git_work_tree_conflict(git_environment, root, relpath)
 	if not abs then
 		return "Git environment changed during Discard; nothing was restored"
 	end
-	local resolved, err, code = vim.uv.fs_realpath(abs)
+	local _, err, code = vim.uv.fs_realpath(abs)
 	if err and code ~= "ENOENT" and code ~= "ENOTDIR" then
 		return "Git environment changed during Discard; nothing was restored"
 	end
-	if not resolved then
-		return nil
-	end
-	local wt = util.normalize_literal_path(resolved)
 	local target_dir = vim.fs.dirname(util.normalize_literal_path(root .. "/" .. relpath))
-	local win = vim.fn.has("win32") == 1
-	if util.relative_literal_path(wt, target_dir, win) and util.relative_literal_path(root, wt, win) then
+	local selection = selectors.git_work_tree_selection(git_environment, target_dir)
+	if
+		selection
+		and selection.canonical
+		and util.relative_literal_path(root, selection.canonical, vim.fn.has("win32") == 1)
+	then
 		return "Git environment changed during Discard; nothing was restored"
 	end
 	return nil
+end
+
+local function check_git_work_tree_async(task, git_environment, root, relpath, timeout, done)
+	local selectors = require("lazyvcs.process_options")
+	if not vim.deep_equal(git_environment, selectors.git_selectors()) then
+		return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+	end
+	if not (git_environment.GIT_DIR and git_environment.GIT_WORK_TREE) then
+		return done()
+	end
+	local target_dir = vim.fs.dirname(util.normalize_literal_path(root .. "/" .. relpath))
+	local probe = task:add(Task.new(task:guard(function(selection, problem)
+		if not vim.deep_equal(git_environment, selectors.git_selectors()) then
+			return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+		end
+		if problem then
+			return task:finish(nil, problem)
+		end
+		if
+			selection
+			and selection.canonical
+			and util.relative_literal_path(root, selection.canonical, vim.fn.has("win32") == 1)
+		then
+			return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+		end
+		done()
+	end)))
+	if timeout and timeout > 0 then
+		probe:set_deadline(math.min(math.ceil(timeout), 2147483646), "Git worktree check timed out")
+	end
+	selectors.git_probe_async(probe, target_dir, function(selection, problem)
+		probe:finish(selection, problem)
+	end, nil, nil, git_environment)
 end
 
 function M.revert_file(path)
@@ -353,75 +387,77 @@ function M.revert_file_async(path, on_done, opts)
 		opts,
 		"Not an SVN working copy",
 		function(task, root, relpath, timeout)
-			local conflict = git_work_tree_conflict(git_environment, root, relpath)
-			if conflict then
-				return task:finish(nil, conflict)
-			end
 			local perform_revert = task:guard(function()
-				local current, current_err = util.relpath(root, path)
-				if current ~= relpath or util.canonical_path(root) ~= root then
-					return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
-				end
-				local launch_conflict = git_work_tree_conflict(git_environment, root, relpath)
-				if launch_conflict then
-					return task:finish(nil, launch_conflict)
-				end
-				local start = opts.start or util.system_start
-				task:add(start({ "svn", "revert", "--", util.svn_wc_target(relpath) }, {
-					cwd = root,
-					timeout = timeout,
-					preserve_on_shutdown = true,
-					scope = "mutation",
-				}, function(result, revert_err)
-					task:finish(result, revert_err)
-				end))
-			end)
-			task:add(process.start(
-				{ "svn", "info", "--", util.svn_wc_target(relpath) },
-				{
-					cwd = root,
-					timeout = timeout,
-				},
-				task:guard(function(_, tracked_err, raw)
-					if tracked_err then
-						if wc.is_unversioned_error(tracked_err, raw) then
-							return task:finish(nil, "File is untracked; nothing to revert")
-						end
-						return task:finish(nil, tracked_err)
+				check_git_work_tree_async(task, git_environment, root, relpath, timeout, function()
+					local current, current_err = util.relpath(root, path)
+					if current ~= relpath or util.canonical_path(root) ~= root then
+						return task:finish(
+							nil,
+							current_err or "Repository entry changed before discard; retry the action"
+						)
 					end
-					local target = util.normalize_literal_path(root .. "/" .. relpath)
-					local request, submit_err = vim.uv.fs_lstat(target, function(stat_err, stat)
-						vim.schedule(util.safe_callback(task:guard(function()
-							local refusal = revert_stat_error(stat, stat_err)
-							if refusal then
-								return task:finish(nil, refusal)
-							end
-							if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
-								local command, env = util.windows_link_command(target)
-								return task:add(process.start(
-									command,
-									{
-										cwd = root,
-										env = env,
-										timeout = timeout,
-									},
-									task:guard(function(link)
-										local link_err = revert_windows_link_error(link)
-										if link_err then
-											return task:finish(nil, link_err)
-										end
-										perform_revert()
-									end)
-								))
-							end
-							perform_revert()
-						end)))
-					end)
-					if not request then
-						return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
+					if not vim.deep_equal(git_environment, selectors.git_selectors()) then
+						return task:finish(nil, "Git environment changed during Discard; nothing was restored")
 					end
+					local start = opts.start or util.system_start
+					task:add(start({ "svn", "revert", "--", util.svn_wc_target(relpath) }, {
+						cwd = root,
+						timeout = timeout,
+						preserve_on_shutdown = true,
+						scope = "mutation",
+					}, function(result, revert_err)
+						task:finish(result, revert_err)
+					end))
 				end)
-			))
+			end)
+			check_git_work_tree_async(task, git_environment, root, relpath, timeout, function()
+				task:add(process.start(
+					{ "svn", "info", "--", util.svn_wc_target(relpath) },
+					{
+						cwd = root,
+						timeout = timeout,
+					},
+					task:guard(function(_, tracked_err, raw)
+						if tracked_err then
+							if wc.is_unversioned_error(tracked_err, raw) then
+								return task:finish(nil, "File is untracked; nothing to revert")
+							end
+							return task:finish(nil, tracked_err)
+						end
+						local target = util.normalize_literal_path(root .. "/" .. relpath)
+						local request, submit_err = vim.uv.fs_lstat(target, function(stat_err, stat)
+							vim.schedule(util.safe_callback(task:guard(function()
+								local refusal = revert_stat_error(stat, stat_err)
+								if refusal then
+									return task:finish(nil, refusal)
+								end
+								if stat and stat.type == "link" and vim.fn.has("win32") == 1 then
+									local command, env = util.windows_link_command(target)
+									return task:add(process.start(
+										command,
+										{
+											cwd = root,
+											env = env,
+											timeout = timeout,
+										},
+										task:guard(function(link)
+											local link_err = revert_windows_link_error(link)
+											if link_err then
+												return task:finish(nil, link_err)
+											end
+											perform_revert()
+										end)
+									))
+								end
+								perform_revert()
+							end)))
+						end)
+						if not request then
+							return task:finish(nil, "Cannot verify whole-file Discard target: " .. tostring(submit_err))
+						end
+					end)
+				))
+			end)
 		end
 	)
 end

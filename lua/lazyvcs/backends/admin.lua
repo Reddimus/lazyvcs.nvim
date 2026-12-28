@@ -67,7 +67,7 @@ local function find_admin(path, name, read, task)
 				end
 			else
 				local link, link_err = read(vim.uv.fs_lstat, entry)
-				if inconclusive(link_err) or (link and link.type == "link") then
+				if inconclusive(link_err) or link then
 					return true
 				end
 			end
