@@ -313,6 +313,8 @@ end
 
 function M.revert_file_async(path, on_done, opts)
 	opts = opts or {}
+	local selectors = require("lazyvcs.process_options")
+	local git_environment = opts.git_environment or selectors.git_selectors()
 	return process.locate_async(
 		M,
 		path,
@@ -320,7 +322,13 @@ function M.revert_file_async(path, on_done, opts)
 		opts,
 		"Not an SVN working copy",
 		function(task, root, relpath, timeout)
+			if not vim.deep_equal(git_environment, selectors.git_selectors()) then
+				return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+			end
 			local perform_revert = task:guard(function()
+				if not vim.deep_equal(git_environment, selectors.git_selectors()) then
+					return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+				end
 				local current, current_err = util.relpath(root, path)
 				if current ~= relpath or util.canonical_path(root) ~= root then
 					return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")

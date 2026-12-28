@@ -116,9 +116,10 @@ function M.available(name, preliminary)
 		-- Once a working copy is found, confirm an earlier miss without
 		-- extending its retry time if the command is still unavailable.
 		local at = M.cached(name, true) == false and cache[name].at or vim.uv.now()
-		local checked = vim.uv.hrtime()
+		local before_hr = vim.uv.hrtime()
 		local path_env = vim.env.PATH
 		present = vim.fn.executable(name) == 1
+		local checked = present and before_hr or vim.uv.hrtime()
 		cache[name] = {
 			path = path_env,
 			pathext = vim.env.PATHEXT,
@@ -224,6 +225,7 @@ local function probe_path_async(owner, entries, exts, is_win)
 	end
 	local dir_idx, ext_idx = 1, 1
 	local phase = (is_win and #exts > 1) and "dir" or "file"
+	local match_hr = started_hr
 	local step
 	step = function()
 		while active do
@@ -249,7 +251,7 @@ local function probe_path_async(owner, entries, exts, is_win)
 				elseif phase == "file" then
 					if res and res.type == "file" then
 						if is_win then
-							return finish(true, nil, uv.hrtime())
+							return finish(true, nil, match_hr)
 						end
 						phase = "access"
 					elseif is_win and ext_idx < #exts then
@@ -260,7 +262,7 @@ local function probe_path_async(owner, entries, exts, is_win)
 					end
 				else
 					if res == true then
-						return finish(true, nil, uv.hrtime())
+						return finish(true, nil, match_hr)
 					end
 					dir_idx = dir_idx + 1
 					phase = "file"
@@ -290,6 +292,9 @@ local function probe_path_async(owner, entries, exts, is_win)
 			if phase == "access" then
 				ok, req, start_err = pcall(uv.fs_access, target, "X", cb)
 			else
+				if phase == "file" then
+					match_hr = uv.hrtime()
+				end
 				ok, req, start_err = pcall(uv.fs_stat, target, cb)
 			end
 			in_call = false
