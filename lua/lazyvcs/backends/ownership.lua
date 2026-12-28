@@ -214,7 +214,7 @@ end
 
 local function contradicts_owner(item, root, needs_clean_owner, strict_only)
 	if strict_only then
-		if (item.problem and needs_clean_owner) or item.marker == true then
+		if (item.problem or item.marker == true) and needs_clean_owner then
 			return true
 		end
 		local path = item.root or (type(item.marker) == "string" and item.marker or nil)
@@ -232,23 +232,20 @@ local function contradicts_owner(item, root, needs_clean_owner, strict_only)
 	if item.root then
 		return item.root ~= root or (item.problem and needs_clean_owner)
 	end
-	if item.failed and needs_clean_owner then
-		return true
-	end
-	if item.marker == true then
+	if (item.failed or item.marker == true) and needs_clean_owner then
 		return true
 	end
 	return type(item.marker) == "string" and not same_path(root, item.marker)
 end
 
 local function contradicts_other(item, other, root, needs_clean_owner)
-	if item.problem and needs_clean_owner then
+	if (item.problem or item.marker == true) and needs_clean_owner then
 		return true
 	end
 	if item.root and competes(other, item.root, root) then
 		return true
 	end
-	return item.marker ~= nil and competes(other, item.marker, root)
+	return type(item.marker) == "string" and competes(other, item.marker, root)
 end
 
 local function is_contradicted(state, seq_for, best, observed, ignore_start)
