@@ -3,6 +3,8 @@ local util = require("lazyvcs.util")
 local Task = require("lazyvcs.backends.task")
 local executable = require("lazyvcs.backends.executable")
 local selectors = require("lazyvcs.process_options")
+local admin_scan = require("lazyvcs.backends.admin")
+local selectors_match = admin_scan.selectors_match
 
 local M = {}
 
@@ -11,164 +13,6 @@ local names = { "git", "svn" }
 
 local function backend_module(name)
 	return require("lazyvcs.backends." .. name)
-end
-
--- Look for SVN before launching `svn info` on Git files. If Git itself
--- is unavailable, check for .git directories and worktree pointer files
--- before allowing an enclosing SVN working copy to handle a write.
-local markers = { git = { ".git" }, svn = { ".svn", "_svn" } }
-
-local function ancestors(path, visit)
-	while path do
-		local found = visit(path)
-		if found then
-			return found
-		end
-		local parent = vim.fs.dirname(path)
-		path = parent ~= path and parent or nil
-	end
-	return false
-end
-
--- Let the command decide if a read fails. Only a missing path or a
--- non-directory rules out a marker at that location.
-local function inconclusive(err)
-	local code = err and err:match("^[^: ]+")
-	return code and code ~= "ENOENT" and code ~= "ENOTDIR"
-end
-
--- With no SVN command, an empty leftover directory must not block Git.
--- Keep both modern and pre-1.7 working copies, including unreadable ones.
-local function svn_metadata(dir, read, task)
-	if task then
-		local available = read(function(_, cb)
-			executable.check_async(task, "svn", function(present)
-				cb(nil, present)
-			end)
-		end, "svn")
-		if available then
-			return true
-		end
-	elseif executable.available("svn") then
-		return true
-	end
-	for _, file in ipairs({ "wc.db", "entries", "format" }) do
-		local stat, err = read(vim.uv.fs_stat, dir .. "/" .. file)
-		if stat or inconclusive(err) then
-			return true
-		end
-	end
-	return false
-end
-
-local function find_admin(path, name, read, task)
-	return ancestors(path, function(current)
-		for _, admin in ipairs(markers[name]) do
-			local entry = current .. "/" .. admin
-			local stat, err = read(vim.uv.fs_stat, entry)
-			if inconclusive(err) then
-				return true
-			elseif stat and (name == "git" or (stat.type == "directory" and svn_metadata(entry, read, task))) then
-				return current
-			end
-		end
-	end)
-end
-
--- A parent .git may redirect into the SVN checkout via core.worktree.
--- Only use its directory as the root when we can exclude that case.
-local function implicit_git_root(real, admin, read, task)
-	if not real or type(admin) ~= "string" or executable.cached("git") ~= false then
-		return admin ~= false
-	end
-	local svn = find_admin(real, "svn", read, task)
-	if
-		type(svn) ~= "string"
-		or svn == admin
-		or not util.relative_literal_path(admin, svn, vim.fn.has("win32") == 1)
-	then
-		return true
-	end
-	local parent = vim.fs.dirname(admin)
-	if parent and parent ~= admin and find_admin(parent, "git", read, task) then
-		return true
-	end
-	return require("lazyvcs.backends.git_index").default_worktree(admin, read, task) and admin or true
-end
-
-local function selectors_match(shared)
-	if not shared or vim.deep_equal(shared.git_selectors, selectors.git_selectors()) then
-		return true
-	end
-	shared.drifted = true
-	return false
-end
-
-local function git_work_tree(real, admin, read, task, shared)
-	if not selectors_match(shared) then
-		return true
-	end
-	local env = shared and shared.git_selectors or vim.env
-	local git_dir, tree = env.GIT_DIR, env.GIT_WORK_TREE
-	if admin == true or not git_dir or git_dir == "" or not tree or tree == "" then
-		return implicit_git_root(real, admin, read, task)
-	end
-	local absolute = util.absolute_literal_path(tree)
-	if not absolute or not real then
-		return true
-	end
-	local root, err = read(vim.uv.fs_realpath, absolute)
-	if inconclusive(err) or not selectors_match(shared) then
-		return true
-	end
-	root = root or absolute
-	local windows = vim.fn.has("win32") == 1
-	-- Child processes drop the selectors outside the tree and inside
-	-- nested repositories. A .git at or above the tree does not override it.
-	if not util.relative_literal_path(root, real, windows) then
-		return implicit_git_root(real, admin, read, task)
-	end
-	if admin and not util.relative_literal_path(admin, root, windows) then
-		return true
-	end
-	return root
-end
-
-local function inside_admin(dir, name, read, task, shared)
-	local admin = find_admin(dir, name, read, task)
-	if admin == true then
-		return true
-	end
-	-- A new directory has no real path yet; resolve its nearest existing parent.
-	local real, existing, err
-	ancestors(dir, function(current)
-		existing = current
-		real, err = read(vim.uv.fs_realpath, current)
-		return real ~= nil or inconclusive(err)
-	end)
-	real = real and util.normalize_literal_path(real)
-	if inconclusive(err) then
-		return true
-	end
-	-- The visible and physical ancestors of a symlink can belong to
-	-- different working copies. Only the latter can prove containment.
-	if real and real ~= existing then
-		admin = find_admin(real, name, read, task)
-	end
-	if name == "git" then
-		return git_work_tree(real, admin, read, task, shared)
-	end
-	return admin
-end
-
-local function read_sync(method, path)
-	return method(path)
-end
-
-local function inside_admin_async(dir, name, task, done, shared)
-	util.walk_async(task, function(read)
-		return inside_admin(dir, name, read, task, shared)
-	end, done)
 end
 
 -- A missing command cannot disprove a cached SVN owner, but removal of the
@@ -193,6 +37,11 @@ local probe_cache = {}
 local probe_order, probe_slot, probe_cursor = {}, {}, 0
 local in_flight = {}
 local checked_at = {}
+local global_epoch, dir_epoch = 0, {}
+
+local function key_epoch(key)
+	return global_epoch + (dir_epoch[key] or 0)
+end
 
 local function cache_key(path)
 	return util.dir_of(util.absolute_literal_path(path) or path)
@@ -207,7 +56,8 @@ local function cache_evict(key)
 	end
 end
 
-local function cache_put(key, value)
+local function cache_put(key, value, env)
+	value.git_selectors = env or selectors.git_selectors()
 	if not probe_cache[key] then
 		probe_cursor = probe_cursor % 512 + 1
 		local previous = probe_order[probe_cursor]
@@ -223,6 +73,11 @@ local function cache_put(key, value)
 	probe_cache[key] = value
 end
 
+local function cached_previous(key, env)
+	local hit = probe_cache[key]
+	return hit and vim.deep_equal(hit.git_selectors, env) and hit or nil
+end
+
 -- Bound both negative results and provisional results for readers.
 local NEGATIVE_TTL_MS = 5000
 
@@ -231,10 +86,10 @@ local function cache_get(key, opts)
 	if opts and opts.require_complete and (in_flight[key] or (hit and hit.problem)) then
 		return nil
 	end
-	if not hit or (hit.backend and not hit.problem) then
-		return hit
+	if not hit or not vim.deep_equal(hit.git_selectors, selectors.git_selectors()) then
+		return nil
 	end
-	if hit.backend and opts and opts.display_only then
+	if hit.backend and not hit.problem then
 		return hit
 	end
 	if not hit.at then
@@ -243,7 +98,7 @@ local function cache_get(key, opts)
 	-- Another directory may have found the command missing several seconds
 	-- earlier. Never extend that miss by starting a fresh directory timeout.
 	local expired = vim.uv.now() - hit.at >= NEGATIVE_TTL_MS
-	for name in pairs(hit.missing) do
+	for name in pairs(hit.missing or {}) do
 		if executable.cached(name, true) ~= false then
 			expired = true
 		end
@@ -270,10 +125,12 @@ function M.invalidate(path)
 	reset_hints()
 	if path then
 		local key = cache_key(path)
+		dir_epoch[key] = (dir_epoch[key] or 0) + 1
 		cache_evict(key)
 		invalidate_lookup(key)
 		return
 	end
+	global_epoch = global_epoch + 1
 	probe_cache = {}
 	checked_at = {}
 	probe_order, probe_slot, probe_cursor = {}, {}, 0
@@ -407,9 +264,11 @@ function M.resolve(path, opts)
 	-- the cwd for non-file buffers), and dirname would probe the PARENT of a
 	-- working copy, so a repo root resolved to "no working copy found".
 	local key = cache_key(path)
+	local env = selectors.git_selectors()
 	if opts.require_complete and not opts.force_resolve then
 		-- A synchronous revert must make its own fresh decision. An older
 		-- asynchronous read can finish, but cannot replace that decision.
+		dir_epoch[key] = (dir_epoch[key] or 0) + 1
 		reset_hints()
 		invalidate_lookup(key)
 	end
@@ -417,7 +276,7 @@ function M.resolve(path, opts)
 	if hit and not opts.require_complete then
 		return hit.backend, hit.root, hit.err
 	end
-	local previous = probe_cache[key]
+	local previous = cached_previous(key, env)
 	-- Retry the missing tool without repeating a successful blocking Git
 	-- probe every five seconds on a Git-only system.
 	if
@@ -447,7 +306,7 @@ function M.resolve(path, opts)
 		then
 			missing.svn = true
 		elseif needs_svn_scan(name, previous, opts.require_complete) then
-			admin.svn = inside_admin(key, name, read_sync)
+			admin.svn = admin_scan.inside_admin_sync(key, name)
 			if admin.svn then
 				backend = probe_backend(name, missing)
 			end
@@ -469,15 +328,15 @@ function M.resolve(path, opts)
 		and not results.git.root
 		and not repository_failure(results.git.err, key, true)
 	then
-		admin.git = inside_admin(key, "git", read_sync)
+		admin.git = admin_scan.inside_admin_sync(key, "git")
 	end
 	local best, errors = choose_owner(key, previous, results, missing, admin)
 	if not best then
 		local err = absence_error(path, errors)
-		cache_put(key, { err = err, at = vim.uv.now(), missing = missing })
+		cache_put(key, { err = err, at = vim.uv.now(), missing = missing }, env)
 		return nil, nil, err
 	end
-	cache_put(key, best)
+	cache_put(key, best, env)
 	return resolution(best, nil, opts.require_complete)
 end
 
@@ -498,8 +357,17 @@ local timeout_error = "Repository discovery timed out"
 -- Each confirmation needs a lookup started after its prompt. Move pending
 -- writers to that lookup, keeping their original deadlines and cancellation
 -- handles. Readers can still use the earlier result.
-local function start_lookup(key, previous)
-	local shared = { listeners = {}, owner = Task.new(), git_selectors = selectors.git_selectors() }
+local function start_lookup(key, previous, isolated)
+	local shared = {
+		listeners = {},
+		owner = Task.new(),
+		git_selectors = selectors.git_selectors(),
+		isolated = isolated == true,
+		epoch = isolated and key_epoch(key) or nil,
+	}
+	if isolated then
+		return shared
+	end
 	in_flight[key] = shared
 	if previous then
 		for listener, task in pairs(previous.listeners) do
@@ -581,9 +449,9 @@ function M.resolve_async(path, on_done, opts)
 			return task
 		end
 	end
-	local shared = in_flight[key]
+	local shared = not opts.require_original_lookup and in_flight[key] or nil
 	if not shared or opts.force_resolve or shared.drifted or not selectors_match(shared) then
-		shared = start_lookup(key, shared)
+		shared = start_lookup(key, shared, opts.require_original_lookup == true)
 	end
 	local listener = {
 		write = opts.require_complete == true,
@@ -630,11 +498,12 @@ probe_directory = function(key, path, shared, opts)
 			svn = results.svn or { err = "SVN root discovery timed out" },
 		}
 		local misses = vim.deepcopy(missing)
-		local best, errors = choose_owner(key, current and probe_cache[key], snapshot, misses, admin)
+		local best, errors =
+			choose_owner(key, current and cached_previous(key, shared.git_selectors), snapshot, misses, admin)
 		local failure = not best and absence_error(path, errors) or nil
 		if current then
 			if best then
-				cache_put(key, best)
+				cache_put(key, best, shared.git_selectors)
 			elseif not next(shared.listeners) then
 				-- Never cache a timed-out lookup as absence; only clear any
 				-- stale entry that choose_owner already definitively rejected.
@@ -659,21 +528,22 @@ probe_directory = function(key, path, shared, opts)
 		if pending > 0 then
 			return
 		end
-		local current = in_flight[key] == shared
+		local current = shared.isolated and shared.epoch == key_epoch(key) or in_flight[key] == shared
 		local stale = not current or shared.drifted or not selectors_match(shared)
-		local best, errors = choose_owner(key, not stale and probe_cache[key], results, missing, admin)
+		local best, errors =
+			choose_owner(key, not stale and cached_previous(key, shared.git_selectors), results, missing, admin)
 		local failure = not best and absence_error(path, errors) or nil
-		if current then
+		if not shared.isolated and current then
 			in_flight[key] = nil
 		end
-		if not stale then
+		if not stale and not shared.isolated then
 			checked_at[key] = vim.uv.now()
-			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing })
+			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing }, shared.git_selectors)
 		end
 		shared.owner:finish()
 		for subscription, waiting in pairs(shared.listeners) do
 			-- The previous callback may have invalidated or replaced this result.
-			if subscription.write and best and (in_flight[key] or probe_cache[key] ~= best) then
+			if subscription.write and best and not shared.isolated and (in_flight[key] or probe_cache[key] ~= best) then
 				stale = true
 			end
 			local ok, callback_err =
@@ -700,7 +570,7 @@ probe_directory = function(key, path, shared, opts)
 				if shared.drifted then
 					admin.git = true
 				else
-					return inside_admin_async(key, name, probe, function(found)
+					return admin_scan.inside_admin_async(key, name, probe, function(found)
 						admin.git = found or not selectors_match(shared) or shared.drifted == true
 						probe:finish(nil, err, extra)
 					end, shared)
@@ -732,8 +602,8 @@ probe_directory = function(key, path, shared, opts)
 				probe:finish_later(nil, err)
 			end
 		end
-		if needs_svn_scan(name, probe_cache[key], require_complete) then
-			inside_admin_async(key, name, probe, function(found)
+		if needs_svn_scan(name, cached_previous(key, shared.git_selectors), require_complete) then
+			admin_scan.inside_admin_async(key, name, probe, function(found)
 				admin.svn = found
 				if not found then
 					return probe:finish(nil, "not a working copy")
@@ -984,10 +854,11 @@ vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost" }, {
 		local key = cache_key(path)
 		local now = vim.uv.now()
 		local hit = cache_get(key)
-		if checked_at[key] and now - checked_at[key] < 5000 then
+		local active_flight = in_flight[key] and vim.deep_equal(in_flight[key].git_selectors, selectors.git_selectors())
+		if (hit or active_flight) and checked_at[key] and now - checked_at[key] < 5000 then
 			return
 		end
-		if hit or in_flight[key] then
+		if hit or active_flight then
 			checked_at[key] = now
 		end
 		M.resolve_async(path, function() end, { revalidate = true })

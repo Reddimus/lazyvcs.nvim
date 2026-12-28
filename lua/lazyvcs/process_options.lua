@@ -165,8 +165,11 @@ end
 -- Switching windows can change :lcd. It only affects relative selectors.
 function M.git_selectors()
 	local tree, dir = vim.env.GIT_WORK_TREE, vim.env.GIT_DIR
+	if type(tree) ~= "string" or tree == "" or type(dir) ~= "string" or dir == "" then
+		return {}
+	end
 	local env = { GIT_WORK_TREE = tree, GIT_DIR = dir }
-	if tree and dir and not (absolute(tree) and absolute(dir)) then
+	if not (absolute(tree) and absolute(dir)) then
 		env.base = vim.uv.cwd()
 	end
 	return env

@@ -285,6 +285,33 @@ local function revert_windows_link_error(result)
 	end
 end
 
+local function git_work_tree_conflict(git_environment, root, relpath)
+	if not vim.deep_equal(git_environment, require("lazyvcs.process_options").git_selectors()) then
+		return "Git environment changed during Discard; nothing was restored"
+	end
+	if not (git_environment.GIT_DIR and git_environment.GIT_WORK_TREE) then
+		return nil
+	end
+	local abs = util.absolute_literal_path(git_environment.GIT_WORK_TREE)
+	if not abs then
+		return "Git environment changed during Discard; nothing was restored"
+	end
+	local resolved, err, code = vim.uv.fs_realpath(abs)
+	if err and code ~= "ENOENT" and code ~= "ENOTDIR" then
+		return "Git environment changed during Discard; nothing was restored"
+	end
+	if not resolved then
+		return nil
+	end
+	local wt = util.normalize_literal_path(resolved)
+	local target_dir = vim.fs.dirname(util.normalize_literal_path(root .. "/" .. relpath))
+	local win = vim.fn.has("win32") == 1
+	if util.relative_literal_path(wt, target_dir, win) and util.relative_literal_path(root, wt, win) then
+		return "Git environment changed during Discard; nothing was restored"
+	end
+	return nil
+end
+
 function M.revert_file(path)
 	local root, relpath = process.locate(wc.get_root, path, "Not an SVN working copy")
 	if not root then
@@ -308,6 +335,10 @@ function M.revert_file(path)
 	if current ~= relpath or util.canonical_path(root) ~= root then
 		return nil, current_err or "Repository entry changed before discard; retry the action"
 	end
+	local conflict = git_work_tree_conflict(require("lazyvcs.process_options").git_selectors(), root, relpath)
+	if conflict then
+		return nil, conflict
+	end
 	return util.system({ "svn", "revert", "--", util.svn_wc_target(relpath) }, { cwd = root })
 end
 
@@ -322,16 +353,18 @@ function M.revert_file_async(path, on_done, opts)
 		opts,
 		"Not an SVN working copy",
 		function(task, root, relpath, timeout)
-			if not vim.deep_equal(git_environment, selectors.git_selectors()) then
-				return task:finish(nil, "Git environment changed during Discard; nothing was restored")
+			local conflict = git_work_tree_conflict(git_environment, root, relpath)
+			if conflict then
+				return task:finish(nil, conflict)
 			end
 			local perform_revert = task:guard(function()
-				if not vim.deep_equal(git_environment, selectors.git_selectors()) then
-					return task:finish(nil, "Git environment changed during Discard; nothing was restored")
-				end
 				local current, current_err = util.relpath(root, path)
 				if current ~= relpath or util.canonical_path(root) ~= root then
 					return task:finish(nil, current_err or "Repository entry changed before discard; retry the action")
+				end
+				local launch_conflict = git_work_tree_conflict(git_environment, root, relpath)
+				if launch_conflict then
+					return task:finish(nil, launch_conflict)
 				end
 				local start = opts.start or util.system_start
 				task:add(start({ "svn", "revert", "--", util.svn_wc_target(relpath) }, {
