@@ -43,25 +43,53 @@ local probe_order, probe_slot, probe_cursor = {}, {}, 0
 local in_flight = {}
 local checked_at = {}
 local global_epoch, dir_epoch = 0, {}
-local lookup_seq, dir_owner = 0, {}
+local lookup_seq, dir_owner, active_lookups = 0, {}, {}
 
 local function next_seq()
 	lookup_seq = lookup_seq + 1
 	return lookup_seq
 end
 
-local function owner_superseded(key, seq, best, env)
+local function track_lookup(key, delta)
+	local count = (active_lookups[key] or 0) + delta
+	active_lookups[key] = count > 0 and count or nil
+end
+
+local function owner_superseded(key, seq, best, env, soft_problem)
 	local b = best and best.backend or nil
 	local r = best and best.root or nil
-	local p = best and best.problem ~= nil or false
-	local latest = dir_owner[key]
-	if latest and latest.seq > seq and vim.deep_equal(latest.git_selectors, env) then
+	local soft = soft_problem == true or (best ~= nil and best.git_only ~= nil)
+	local p = best ~= nil and best.problem ~= nil and not soft
+	local bucket = dir_owner[key]
+	local latest
+	if bucket then
+		for _, entry in ipairs(bucket) do
+			if vim.deep_equal(entry.git_selectors, env) then
+				latest = entry
+				break
+			end
+		end
+	end
+	if latest and latest.seq > seq then
 		if latest.backend ~= b or latest.root ~= r or latest.problem ~= p then
 			return true
 		end
 	end
 	if not latest or seq >= latest.seq then
-		dir_owner[key] = { seq = seq, backend = b, root = r, problem = p, git_selectors = env }
+		local problem = p
+		if soft and latest and latest.backend == b and latest.root == r and latest.problem then
+			problem = true
+		end
+		if latest then
+			latest.seq, latest.backend, latest.root, latest.problem = seq, b, r, problem
+		else
+			bucket = bucket or {}
+			if #bucket >= 16 and not active_lookups[key] then
+				table.remove(bucket, 1)
+			end
+			bucket[#bucket + 1] = { seq = seq, backend = b, root = r, problem = problem, git_selectors = env }
+			dir_owner[key] = bucket
+		end
 	end
 	return false
 end
@@ -76,6 +104,9 @@ end
 
 local function cache_evict(key)
 	probe_cache[key], checked_at[key] = nil, nil
+	if not active_lookups[key] then
+		dir_owner[key] = nil
+	end
 	local slot = probe_slot[key]
 	if slot then
 		probe_order[slot] = false
@@ -89,7 +120,10 @@ local function cache_put(key, value, env)
 		probe_cursor = probe_cursor % 512 + 1
 		local previous = probe_order[probe_cursor]
 		if previous then
-			probe_cache[previous], checked_at[previous], dir_owner[previous] = nil, nil, nil
+			probe_cache[previous], checked_at[previous] = nil, nil
+			if not active_lookups[previous] then
+				dir_owner[previous] = nil
+			end
 			if probe_slot[previous] == probe_cursor then
 				probe_slot[previous] = nil
 			end
@@ -133,6 +167,7 @@ local function cache_get(key, opts)
 	-- Another directory may have found the command missing several seconds
 	-- earlier. Never extend that miss by starting a fresh directory timeout.
 	local expired = vim.uv.now() - hit.at >= NEGATIVE_TTL_MS
+		or (hit.git_only ~= nil and (not executable.same_env(hit.git_only) or executable.cached("git") == false))
 	for name in pairs(hit.missing or {}) do
 		if executable.cached(name, true) ~= false then
 			expired = true
@@ -313,6 +348,7 @@ function M.resolve(path, opts)
 		reset_hints()
 		invalidate_lookup(key)
 	end
+	local epoch = key_epoch(key)
 	local hit = cache_get(key, opts)
 	if hit and not opts.require_complete then
 		return hit.backend, hit.root, hit.err
@@ -375,14 +411,21 @@ function M.resolve(path, opts)
 		admin.git = admin_scan.inside_admin_sync(key, "git")
 	end
 	local best, errors = choose_owner(key, previous, results, missing, admin, svn_skip_env)
-	owner_superseded(key, seq, best, env)
+	local stale = epoch ~= key_epoch(key) or not vim.deep_equal(selectors.git_selectors(), env)
+	if not stale and owner_superseded(key, seq, best, env) then
+		stale = true
+	end
 	if not best then
 		local err = absence_error(path, errors)
-		cache_put(key, { err = err, at = vim.uv.now(), missing = missing }, env)
-		return nil, nil, err
+		if not stale then
+			cache_put(key, { err = err, at = vim.uv.now(), missing = missing }, env)
+		end
+		return resolution(nil, err, opts.require_complete, stale)
 	end
-	cache_put(key, best, env)
-	return resolution(best, nil, opts.require_complete)
+	if not stale then
+		cache_put(key, best, env)
+	end
+	return resolution(best, nil, opts.require_complete, stale)
 end
 
 ---Return only a still-valid cached resolution. This never spawns a process.
@@ -403,12 +446,26 @@ local timeout_error = "Repository discovery timed out"
 -- writers to that lookup, keeping their original deadlines and cancellation
 -- handles. Readers can still use the earlier result.
 local function start_lookup(key, previous, isolated)
+	local released = false
+	local function release()
+		if not released then
+			released = true
+			track_lookup(key, -1)
+			if not active_lookups[key] and not probe_cache[key] then
+				dir_owner[key] = nil
+			end
+		end
+	end
+	local owner = Task.new()
+	track_lookup(key, 1)
+	owner:on_cancel(release)
 	local shared = {
 		listeners = {},
-		owner = Task.new(),
+		owner = owner,
+		release = release,
 		git_selectors = selectors.git_selectors(),
 		isolated = isolated == true,
-		epoch = isolated and key_epoch(key) or nil,
+		epoch = key_epoch(key),
 		seq = next_seq(),
 	}
 	if isolated then
@@ -533,12 +590,14 @@ end
 
 probe_directory = function(key, path, shared, opts)
 	shared.started = true
+	shared.seq = next_seq()
 	local pending = #names
 	local results, missing, admin, svn_skip_env = {}, {}, {}, nil
 	-- A reader may expire before the shared probes. Use the usual ownership
 	-- rules and let its follow-up reads reuse the provisional result.
 	shared.partial = function()
-		local current = in_flight[key] == shared and not shared.drifted and selectors_match(shared)
+		local valid_env = not shared.drifted and selectors_match(shared)
+		local current = in_flight[key] == shared and valid_env
 		local snapshot = {
 			git = results.git or { err = "Git root discovery timed out" },
 			svn = results.svn or { err = "SVN root discovery timed out" },
@@ -547,7 +606,14 @@ probe_directory = function(key, path, shared, opts)
 		local best, errors =
 			choose_owner(key, current and cached_previous(key, shared.git_selectors), snapshot, misses, admin)
 		local failure = not best and absence_error(path, errors) or nil
-		if current then
+		local soft_partial = best ~= nil
+			and not (results.git and results.git.problem)
+			and admin[best.backend.name == "git" and "svn" or "git"] == nil
+		local superseded = valid_env
+			and shared.epoch == key_epoch(key)
+			and best ~= nil
+			and owner_superseded(key, shared.seq, best, shared.git_selectors, soft_partial)
+		if current and not superseded then
 			if best then
 				best.git_only = nil
 				cache_put(key, best, shared.git_selectors)
@@ -576,7 +642,8 @@ probe_directory = function(key, path, shared, opts)
 			return
 		end
 		local current = shared.isolated and shared.epoch == key_epoch(key) or in_flight[key] == shared
-		local stale = not current or shared.drifted or not selectors_match(shared)
+		local valid_env = not shared.drifted and selectors_match(shared)
+		local stale = not current or not valid_env
 		local best, errors = choose_owner(
 			key,
 			not stale and cached_previous(key, shared.git_selectors),
@@ -585,7 +652,11 @@ probe_directory = function(key, path, shared, opts)
 			admin,
 			svn_skip_env
 		)
-		if not stale and owner_superseded(key, shared.seq, best, shared.git_selectors) then
+		if
+			valid_env
+			and shared.epoch == key_epoch(key)
+			and owner_superseded(key, shared.seq, best, shared.git_selectors)
+		then
 			stale = true
 		end
 		local failure = not best and absence_error(path, errors) or nil
@@ -597,6 +668,7 @@ probe_directory = function(key, path, shared, opts)
 			cache_put(key, best or { err = failure, at = vim.uv.now(), missing = missing }, shared.git_selectors)
 		end
 		shared.owner:finish()
+		shared.release()
 		for subscription, waiting in pairs(shared.listeners) do
 			-- The previous callback may have invalidated or replaced this result.
 			if subscription.write and best and not shared.isolated and (in_flight[key] or probe_cache[key] ~= best) then
