@@ -102,7 +102,9 @@ end
 
 local function evict_contradicted(key)
 	local hit = probe_cache[key]
-	if hit and cached_contradicted(key, hit, hit.git_selectors) then
+	if not hit then
+		checked_at[key] = nil
+	elseif cached_contradicted(key, hit, hit.git_selectors) then
 		cache_evict(key)
 	end
 end
@@ -293,7 +295,7 @@ function M.resolve(path, opts)
 				record_sync(name)
 			end
 		end
-		local had_git = previous and previous.backend and previous.backend.name == "git"
+		local had_git = scan_previous and scan_previous.backend and scan_previous.backend.name == "git"
 		if
 			(results.svn.root or had_git)
 			and not results.git.root

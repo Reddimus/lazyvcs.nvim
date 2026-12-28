@@ -19,11 +19,11 @@ local function same_path(a, b)
 end
 
 local function is_definitive(item)
-	return item.root ~= nil or item.absent == true
+	return (item.root ~= nil and not item.problem) or item.absent == true
 end
 
 local function is_complete(item)
-	return is_definitive(item) or item.failed == true
+	return item.root ~= nil or item.absent == true or item.failed == true
 end
 
 local function same_partial(a, b)
@@ -31,10 +31,10 @@ local function same_partial(a, b)
 end
 
 local function same_failure(a, b)
-	return a.failed == true
-		and b.failed == true
-		and a.problem == b.problem
-		and (a.marker == b.marker or same_path(a.marker, b.marker))
+	if a.failed == true and b.failed == true then
+		return a.problem == b.problem and (a.marker == b.marker or same_path(a.marker, b.marker))
+	end
+	return a.root ~= nil and a.problem == true and b.root == a.root and b.problem == true
 end
 
 local function competes(other, marker_or_root, root)
@@ -380,11 +380,12 @@ function M.record(key, name, start_seq, env, results, missing, admin)
 	obs.done = M.next_seq()
 	local entry = find_entry(key, env) or create_entry(key, env)
 	local definitive = is_definitive(obs)
+	local complete = is_complete(obs)
 	local next_list = {}
 	for _, item in ipairs(entry[name] or {}) do
 		local superseded = definitive and obs.start > item.done
-		local duplicate_partial = not is_complete(obs) and obs.start > item.done and same_partial(item, obs)
-		local duplicate_failure = obs.failed == true and obs.start > item.done and same_failure(item, obs)
+		local duplicate_partial = not complete and obs.start > item.done and same_partial(item, obs)
+		local duplicate_failure = not definitive and complete and obs.start > item.done and same_failure(item, obs)
 		if item.start ~= obs.start and not superseded and not duplicate_partial and not duplicate_failure then
 			next_list[#next_list + 1] = item
 		end
@@ -394,7 +395,7 @@ function M.record(key, name, start_seq, env, results, missing, admin)
 	if definitive then
 		return obs.done
 	end
-	return obs.failed and true or nil
+	return complete and true or nil
 end
 
 ---Check whether recorded observations contradict a lookup's chosen owner.
