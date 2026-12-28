@@ -19,7 +19,12 @@ end
 -- administrative directory can. Otherwise skip the walk on a known miss.
 local function needs_svn_scan(name, hit, require_complete)
 	return name == "svn"
-		and (require_complete or (hit and hit.backend and hit.backend.name == name) or executable.cached(name) ~= false)
+		and (
+			require_complete
+			or (hit and hit.backend and hit.backend.name == name)
+			or (hit and hit.problem and not hit.git_only)
+			or executable.cached(name) ~= false
+		)
 end
 
 local function probe_backend(name, missing)
@@ -38,6 +43,28 @@ local probe_order, probe_slot, probe_cursor = {}, {}, 0
 local in_flight = {}
 local checked_at = {}
 local global_epoch, dir_epoch = 0, {}
+local lookup_seq, dir_owner = 0, {}
+
+local function next_seq()
+	lookup_seq = lookup_seq + 1
+	return lookup_seq
+end
+
+local function owner_superseded(key, seq, best, env)
+	local b = best and best.backend or nil
+	local r = best and best.root or nil
+	local p = best and best.problem ~= nil or false
+	local latest = dir_owner[key]
+	if latest and latest.seq > seq and vim.deep_equal(latest.git_selectors, env) then
+		if latest.backend ~= b or latest.root ~= r or latest.problem ~= p then
+			return true
+		end
+	end
+	if not latest or seq >= latest.seq then
+		dir_owner[key] = { seq = seq, backend = b, root = r, problem = p, git_selectors = env }
+	end
+	return false
+end
 
 local function key_epoch(key)
 	return global_epoch + (dir_epoch[key] or 0)
@@ -62,7 +89,7 @@ local function cache_put(key, value, env)
 		probe_cursor = probe_cursor % 512 + 1
 		local previous = probe_order[probe_cursor]
 		if previous then
-			probe_cache[previous], checked_at[previous] = nil, nil
+			probe_cache[previous], checked_at[previous], dir_owner[previous] = nil, nil, nil
 			if probe_slot[previous] == probe_cursor then
 				probe_slot[previous] = nil
 			end
@@ -84,9 +111,7 @@ local NEGATIVE_TTL_MS = 5000
 local function git_only_display(hit, opts)
 	return opts
 		and opts.display_only
-		and hit.git_only
-		and hit.git_only.path == vim.env.PATH
-		and hit.git_only.pathext == vim.env.PATHEXT
+		and executable.same_env(hit.git_only)
 		and executable.cached("git") ~= false
 		and executable.cached("svn", true) ~= true
 end
@@ -136,6 +161,7 @@ function M.invalidate(path)
 	if path then
 		local key = cache_key(path)
 		dir_epoch[key] = (dir_epoch[key] or 0) + 1
+		dir_owner[key] = nil
 		cache_evict(key)
 		invalidate_lookup(key)
 		return
@@ -143,6 +169,7 @@ function M.invalidate(path)
 	global_epoch = global_epoch + 1
 	probe_cache = {}
 	checked_at = {}
+	dir_owner = {}
 	probe_order, probe_slot, probe_cursor = {}, {}, 0
 	for key in pairs(in_flight) do
 		invalidate_lookup(key)
@@ -195,7 +222,7 @@ end
 
 -- A known outer root cannot win. Git wins ties. A true marker means
 -- discovery could not rule out a deeper root.
-local function check_owner(best, errors, missing, admin)
+local function check_owner(best, errors, missing, admin, svn_skip_env)
 	local other = best.backend.name == "git" and "svn" or "git"
 	local marker = admin[other]
 	if marker == false then
@@ -210,15 +237,15 @@ local function check_owner(best, errors, missing, admin)
 	if #errors > 0 or missing[other] then
 		best.problem = #errors > 0 and table.concat(errors, "; ") or other .. " executable not found"
 		best.at, best.missing = vim.uv.now(), missing
-		if other == "svn" and marker == nil and #errors == 0 and missing.svn then
-			best.git_only = { path = vim.env.PATH, pathext = vim.env.PATHEXT }
+		if other == "svn" and marker == nil and #errors == 0 and missing.svn and svn_skip_env then
+			best.git_only = svn_skip_env
 		end
 	end
 end
 
 -- Apply the same tie-break, error handling and previous-owner fallback
 -- regardless of how the probes ran or in which order they completed.
-local function choose_owner(key, previous, results, missing, admin)
+local function choose_owner(key, previous, results, missing, admin, svn_skip_env)
 	local best, errors = nil, {}
 	for _, name in ipairs(names) do
 		local result = results[name]
@@ -231,7 +258,7 @@ local function choose_owner(key, previous, results, missing, admin)
 		end
 	end
 	if best then
-		check_owner(best, errors, missing, admin)
+		check_owner(best, errors, missing, admin, svn_skip_env)
 		if results.git.problem then
 			best.problem, best.at, best.missing, best.git_only = results.git.problem, vim.uv.now(), missing, nil
 		end
@@ -278,6 +305,7 @@ function M.resolve(path, opts)
 	-- working copy, so a repo root resolved to "no working copy found".
 	local key = cache_key(path)
 	local env = selectors.git_selectors()
+	local seq = next_seq()
 	if opts.require_complete and not opts.force_resolve then
 		-- A synchronous revert must make its own fresh decision. An older
 		-- asynchronous read can finish, but cannot replace that decision.
@@ -297,6 +325,7 @@ function M.resolve(path, opts)
 		and previous
 		and previous.backend
 		and previous.backend.name == "git"
+		and executable.same_env(previous.git_only)
 		and previous.missing
 		and previous.missing.svn
 		and executable.cached("git")
@@ -307,7 +336,7 @@ function M.resolve(path, opts)
 		return previous.backend, previous.root
 	end
 
-	local results, missing, admin = {}, {}, {}
+	local results, missing, admin, svn_skip_env = {}, {}, {}, nil
 	for _, name in ipairs(names) do
 		local backend, info, probe_err, extra
 		if
@@ -315,9 +344,11 @@ function M.resolve(path, opts)
 			and results.git.root
 			and not opts.require_complete
 			and not (previous and previous.backend and previous.backend.name == name)
+			and not (previous and previous.problem and not previous.git_only)
 			and not executable.available(name, true)
 		then
 			missing.svn = true
+			svn_skip_env = executable.env_key()
 		elseif needs_svn_scan(name, previous, opts.require_complete) then
 			admin.svn = admin_scan.inside_admin_sync(key, name)
 			if admin.svn then
@@ -343,7 +374,8 @@ function M.resolve(path, opts)
 	then
 		admin.git = admin_scan.inside_admin_sync(key, "git")
 	end
-	local best, errors = choose_owner(key, previous, results, missing, admin)
+	local best, errors = choose_owner(key, previous, results, missing, admin, svn_skip_env)
+	owner_superseded(key, seq, best, env)
 	if not best then
 		local err = absence_error(path, errors)
 		cache_put(key, { err = err, at = vim.uv.now(), missing = missing }, env)
@@ -377,6 +409,7 @@ local function start_lookup(key, previous, isolated)
 		git_selectors = selectors.git_selectors(),
 		isolated = isolated == true,
 		epoch = isolated and key_epoch(key) or nil,
+		seq = next_seq(),
 	}
 	if isolated then
 		return shared
@@ -501,7 +534,7 @@ end
 probe_directory = function(key, path, shared, opts)
 	shared.started = true
 	local pending = #names
-	local results, missing, admin = {}, {}, {}
+	local results, missing, admin, svn_skip_env = {}, {}, {}, nil
 	-- A reader may expire before the shared probes. Use the usual ownership
 	-- rules and let its follow-up reads reuse the provisional result.
 	shared.partial = function()
@@ -544,8 +577,17 @@ probe_directory = function(key, path, shared, opts)
 		end
 		local current = shared.isolated and shared.epoch == key_epoch(key) or in_flight[key] == shared
 		local stale = not current or shared.drifted or not selectors_match(shared)
-		local best, errors =
-			choose_owner(key, not stale and cached_previous(key, shared.git_selectors), results, missing, admin)
+		local best, errors = choose_owner(
+			key,
+			not stale and cached_previous(key, shared.git_selectors),
+			results,
+			missing,
+			admin,
+			svn_skip_env
+		)
+		if not stale and owner_superseded(key, shared.seq, best, shared.git_selectors) then
+			stale = true
+		end
 		local failure = not best and absence_error(path, errors) or nil
 		if not shared.isolated and current then
 			in_flight[key] = nil
@@ -628,8 +670,9 @@ probe_directory = function(key, path, shared, opts)
 			-- A reader can skip the scan on a known command miss. A writer
 			-- joining that reader needs the metadata, but can share Git.
 			if name == "svn" then
+				svn_skip_env = executable.env_key()
 				shared.check_svn = function()
-					shared.check_svn, missing.svn, results.svn = nil, nil, nil
+					shared.check_svn, missing.svn, results.svn, svn_skip_env = nil, nil, nil, nil
 					pending = pending + 1
 					start_backend(name, true)
 				end

@@ -72,6 +72,25 @@ local function cache_cwd(path_env, is_win)
 	return nil
 end
 
+function M.env_key()
+	local path_env = vim.env.PATH
+	return {
+		path = path_env,
+		pathext = vim.env.PATHEXT,
+		cwd = cache_cwd(path_env, vim.fn.has("win32") == 1),
+	}
+end
+
+function M.same_env(saved)
+	if not saved then
+		return false
+	end
+	local path_env = vim.env.PATH
+	return saved.path == path_env
+		and saved.pathext == vim.env.PATHEXT
+		and saved.cwd == cache_cwd(path_env, vim.fn.has("win32") == 1)
+end
+
 local function join_path(base, tail, is_win)
 	if is_win then
 		base = base:gsub("\\", "/")
