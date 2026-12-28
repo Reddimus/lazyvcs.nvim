@@ -487,6 +487,7 @@ return function(ctx)
 			h.exec({ "git", "add", "file.txt" }, tilde_repo)
 			h.exec({ "git", "commit", "-m", "init" }, tilde_repo)
 
+			h.defer(backends.invalidate)
 			backends.invalidate()
 			local b, resolved_root = backends.resolve(tilde_repo .. "/file.txt")
 			assert(b and b.name == "git" and util.canonical_path(resolved_root) == util.canonical_path(tilde_repo))
@@ -494,12 +495,22 @@ return function(ctx)
 			backends.invalidate(tilde_repo .. "/file.txt")
 			assert(backends.resolve_cached(tilde_repo .. "/file.txt") == nil)
 
-			-- Fill past 512 probe slots and verify cache lookup/eviction stays clean.
-			for i = 1, 530 do
-				local dir = root_parent .. "/slot_" .. i
-				vim.fn.mkdir(dir, "p")
-				backends.resolve(dir .. "/a.txt")
-			end
+			-- Exercise the exact eviction boundary without launching Git for every slot.
+			local file = tilde_repo .. "/file.txt"
+			assert(backends.resolve(file))
+			h.scoped(function()
+				h.stub(require("lazyvcs.backends.git"), "probe", function(path)
+					return { root = path }
+				end)
+				for i = 1, 511 do
+					assert(backends.resolve(root_parent .. "/slot_" .. i .. "/a.txt"))
+				end
+				assert(backends.resolve_cached(file), "evicted a live entry before the cache filled")
+				local last = root_parent .. "/last"
+				assert(backends.resolve(last .. "/a.txt"))
+				assert(not backends.resolve_cached(file), "oldest entry survived eviction")
+				assert(select(2, backends.resolve_cached(last .. "/a.txt")) == last)
+			end)()
 			assert(backends.resolve(tilde_repo .. "/file.txt").name == "git")
 		end),
 		h.case("test_svn_backend_leading_dash_and_at_paths", function()

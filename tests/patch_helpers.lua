@@ -21,6 +21,15 @@ function M.text(path, opts)
 	return text
 end
 
+-- A patch can span several VCS commands. Stop waiting on cancellation so
+-- a retired request fails immediately instead of consuming the next interval.
+function M.wait_for_task(ctx, root, task)
+	ctx.wait_for_vcs(root, function()
+		return not task:is_active()
+	end, "patch collection did not finish")
+	assert(task.done and not task.cancelled, "patch collection was cancelled")
+end
+
 -- Opens the patch view for `path` and waits for it to fill. Returns its buffer, its
 -- lines, and the task.
 function M.view(path, opts)

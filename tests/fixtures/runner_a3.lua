@@ -10,6 +10,7 @@ if mode == "cwd" then
 	end
 else
 	vim.system = function(_, opts)
+		assert((vim.env.LAZYVCS_TEST_PART or "") == "", "test partition leaked to children")
 		local group = opts.env.LAZYVCS_TEST_GROUP
 		if mode ~= "incomplete" then
 			local emit = mode == "stderr" and opts.stderr or opts.stdout
@@ -20,6 +21,7 @@ else
 			wait = function(_, timeout)
 				if mode == "timeout" then
 					assert(timeout and timeout > 0, "runner has no deadline")
+					return { code = 124, signal = 0 }
 				end
 				return { code = 0, signal = mode == "signal" and 9 or 0 }
 			end,

@@ -158,7 +158,7 @@ if [ -n "${ASTRONVIM_COMMIT}" ]; then
 		"${XDG_CONFIG_HOME}/nvim/lazy-lock.json"
 fi
 cp "${XDG_CONFIG_HOME}/nvim/lazy-lock.json" /artifacts/astronvim-lazy-lock.json
-run_logged plugin-registration timeout 180s nvim --headless "+Lazy! sync" \
+run_logged plugin-registration timeout 180s nvim --headless \
 	"+lua local ok, err = pcall(function() local plugin = require('lazy.core.config').plugins['lazyvcs.nvim']; assert(plugin and plugin.dir == '/work/lazyvcs.nvim', 'lazyvcs.nvim is not registered from the mounted plugin path') end); if not ok then print(err); vim.cmd('cquit 1') end" \
 	"+qa"
 run_logged checkhealth timeout 180s nvim --headless \
@@ -503,8 +503,13 @@ buffer_nav_smoke() {
 		return 1
 	fi
 
-	wait "${nvim_pid}" || true
+	local status=0
+	wait "${nvim_pid}" || status=$?
 	cat /tmp/lazyvcs-buffer-nav-state.log >&2 2>/dev/null || true
+	if (( status != 0 )); then
+		printf 'interactive AstroNvim exited with status %s\n' "${status}" >&2
+		return "${status}"
+	fi
 	if grep -q '^OK ' "${result}"; then
 		return 0
 	fi

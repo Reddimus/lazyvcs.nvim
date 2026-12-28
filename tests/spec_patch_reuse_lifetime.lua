@@ -1,9 +1,6 @@
 return function(ctx)
 	local h, api, util, p = ctx.helpers, vim.api, require("lazyvcs.util"), require("patch_helpers")
 	local cases, track, group = {}, nil, nil
-	local function wait(fn)
-		ctx.wait_for(fn, "patch reuse lifetime did not settle", 15000)
-	end
 	local write = h.write_bytes
 	local read = h.read_bytes
 	local text = h.buf_text
@@ -29,9 +26,7 @@ return function(ctx)
 		api.nvim_buf_set_lines(f.original, 0, -1, false, { "owned unsaved original", "retained bytes" })
 		local task = open({ path = f.root })
 		f.win, f.buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-		wait(function()
-			return task.done
-		end)
+		p.wait_for_task(ctx, f.root, task)
 		assert(text(f.buf):find("+untracked old request bytes", 1, true))
 		return f
 	end
@@ -83,16 +78,12 @@ return function(ctx)
 			local task = open({ path = f.root })
 			assert(fired == 1, "native WinEnter hook did not run once")
 			if mode == "normal" then
-				wait(function()
-					return task.done
-				end)
+				p.wait_for_task(ctx, f.root, task)
 				assert(starts() > 0 and not task.cancelled)
 			else
 				assert(task.cancelled and not task:is_active(), "retired focus request was revived")
 				if replacement then
-					wait(function()
-						return replacement.done
-					end)
+					p.wait_for_task(ctx, f.root, replacement)
 					local buf = api.nvim_get_current_buf()
 					assert(not replacement.cancelled and text(buf):find("+changed", 1, true))
 					assert(
@@ -166,14 +157,10 @@ return function(ctx)
 			assert(fired == 1)
 			if newer then
 				assert(task.cancelled and replacement and not replacement.cancelled)
-				wait(function()
-					return replacement.done
-				end)
+				p.wait_for_task(ctx, f.root, replacement)
 				assert(not text(f.buf):find("untracked old request bytes", 1, true))
 			else
-				wait(function()
-					return task.done
-				end)
+				p.wait_for_task(ctx, f.root, task)
 				assert(not task.cancelled and text(f.buf):find("+untracked old request bytes", 1, true))
 			end
 			preserved(f)

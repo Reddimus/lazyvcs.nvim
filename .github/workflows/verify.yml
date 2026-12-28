@@ -48,17 +48,7 @@ jobs:
             test -s /etc/ssl/certs/ca-certificates.crt; then
             echo "Using existing system tools and CA certificates."
           else
-            apt_options=(
-              -o Acquire::http::Timeout=30
-              -o Acquire::https::Timeout=30
-              -o Acquire::Retries=2
-            )
-            sudo apt-get "${apt_options[@]}" update
-            sudo apt-get "${apt_options[@]}" install -y --no-install-recommends \
-              ca-certificates \
-              curl \
-              shellcheck \
-              unzip
+            bash tests/ci/install-ubuntu-packages.sh ca-certificates curl shellcheck unzip
           fi
 
       - name: Set up Node
@@ -134,11 +124,11 @@ jobs:
         run: |
           actionlint
           zizmor --offline --format plain .github
-          shellcheck tests/minitest.sh tests/ci/install-neovim.sh tests/e2e/*.sh
+          shellcheck tests/minitest.sh tests/ci/*.sh tests/e2e/*.sh
           node --test .github/scripts/review-fallback.test.cjs
           python3 -m py_compile tests/e2e/*.py tests/fixtures/*.py
           python3 -m unittest discover -s tests/e2e -p 'test_*.py'
-          for script in tests/minitest.sh tests/ci/install-neovim.sh tests/e2e/*.sh; do bash -n "$script" || exit "$?"; done
+          for script in tests/minitest.sh tests/ci/*.sh tests/e2e/*.sh; do bash -n "$script" || exit "$?"; done
 
       - name: Check whitespace
         # Check HEAD against its first parent, including push and release merges.
@@ -168,9 +158,7 @@ jobs:
           persist-credentials: false
 
       - name: Install system packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ca-certificates curl git python3-pexpect subversion
+        run: bash tests/ci/install-ubuntu-packages.sh ca-certificates curl git python3-pexpect subversion
 
       - name: Install Neovim
         run: tests/ci/install-neovim.sh "${{ matrix.version }}" "${{ matrix.sha256 }}" "${RUNNER_TEMP}/nvim"
@@ -310,15 +298,20 @@ jobs:
           }
           "MINI_TEST_PATH=$miniPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Headless and isolated Lua tests
+      - name: Native smoke test
+        if: matrix.group == 'core'
+        shell: pwsh
+        run: |
+          nvim --headless -u NONE -l tests/native_smoke.lua
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Isolated Lua tests
         env:
           LAZYVCS_TEST_GROUP: ${{ matrix.group }}
           LAZYVCS_TEST_CASE: ""
         shell: pwsh
         run: |
           nvim --version
-          nvim --headless -u NONE -l tests/native_smoke.lua
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           nvim --headless -u NONE -l tests/run.lua
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -339,9 +332,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
-    name: macOS / Neovim 0.13.0
+    name: macOS / Neovim 0.13.0 / ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [general, svn]
     steps:
       - name: Checkout exact revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -368,26 +365,39 @@ jobs:
           git config --global init.defaultBranch main
 
       - name: Set up Python E2E environment
+        if: matrix.part == 'general'
         run: |
           python3 -m venv "${RUNNER_TEMP}/e2e-python"
           "${RUNNER_TEMP}/e2e-python/bin/pip" install --require-hashes -r tests/e2e/requirements.txt
+          echo "${RUNNER_TEMP}/e2e-python/bin" >> "${GITHUB_PATH}"
 
-      - name: Test plugin
+      - name: Native smoke and MiniTest UI tests
+        if: matrix.part == 'general'
+        env:
+          MINI_TEST_PATH: ${{ runner.temp }}/mini.nvim-v0.18.0
         run: |
-          export PATH="${RUNNER_TEMP}/e2e-python/bin:${PATH}"
-          export MINI_TEST_PATH="${RUNNER_TEMP}/mini.nvim-v0.18.0"
           nvim --headless -u NONE -l tests/native_smoke.lua
           tests/minitest.sh
-          nvim --headless -u NONE -l tests/run.lua
+
+      - name: Isolated Lua tests
+        env:
+          LAZYVCS_TEST_PART: ${{ matrix.part }}
+          MINI_TEST_PATH: ${{ runner.temp }}/mini.nvim-v0.18.0
+        run: nvim --headless -u NONE -l tests/run.lua
+
+      - name: Help and health
+        if: matrix.part == 'general'
+        run: |
           nvim --headless -u NONE -c "helptags doc" -c "if !empty(v:errmsg) | cquit 1 | endif" -c "quitall"
           nvim --headless -u NONE -c "set rtp+=." -c "runtime plugin/lazyvcs.lua" -c "checkhealth lazyvcs" -c "lua assert(vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 20), 'checkhealth did not finish')" -c "if !empty(v:errmsg) || search('ERROR', 'nw') > 0 | cquit 1 | endif" -c "quitall"
 
       - name: Native macOS terminal E2E
+        if: matrix.part == 'general'
         run: |
           LAZYVCS_E2E_PYTHON="${RUNNER_TEMP}/e2e-python/bin/python" E2E_ARTIFACT_DIR="${RUNNER_TEMP}/macos-e2e" tests/e2e/host-native.sh
 
       - name: Upload native macOS E2E artifacts
-        if: always()
+        if: always() && matrix.part == 'general'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-e2e-${{ github.run_id }}-${{ github.run_attempt }}
@@ -396,11 +406,19 @@ jobs:
           retention-days: 14
 
   e2e:
-    name: Ubuntu and AstroNvim E2E
+    name: Ubuntu ${{ matrix.version }} E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "24.04"
+            image: public.ecr.aws/docker/library/ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
+          - version: "22.04"
+            image: public.ecr.aws/docker/library/ubuntu:22.04@sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
     env:
-      UBUNTU_IMAGE: public.ecr.aws/docker/library/ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
+      UBUNTU_IMAGE: ${{ matrix.image }}
     steps:
       - name: Checkout exact revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -413,13 +431,8 @@ jobs:
           E2E_ARTIFACT_DIR: ${{ runner.temp }}/native-e2e
         run: tests/e2e/ubuntu-native.sh
 
-      - name: Run native E2E with Ubuntu 22.04 Git
-        env:
-          UBUNTU_IMAGE: public.ecr.aws/docker/library/ubuntu:22.04@sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-          E2E_ARTIFACT_DIR: ${{ runner.temp }}/native-old-git-e2e
-        run: tests/e2e/ubuntu-native.sh
-
       - name: Run pinned AstroNvim v6 E2E
+        if: matrix.version == '24.04'
         env:
           E2E_ARTIFACT_DIR: ${{ runner.temp }}/astronvim-e2e
         run: tests/e2e/ubuntu-astronvim.sh
@@ -428,11 +441,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          name: e2e-${{ matrix.version }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/native-e2e
             ${{ runner.temp }}/astronvim-e2e
-            ${{ runner.temp }}/native-old-git-e2e
           if-no-files-found: warn
           retention-days: 14
 
