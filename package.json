@@ -11,7 +11,7 @@
   "devDependencies": {
     "markdownlint": "0.42.2",
     "mdast-util-from-markdown": "2.1.0",
-    "prettier": "3.10.1"
+    "prettier": "3.10.3"
   },
   "overrides": {
     "katex": "0.18.2",
